@@ -2297,6 +2297,30 @@ python3 tools/mesh.py check P001 > cp2.txt 2>&1 || true
 grep -q "solvent is categorical, so its value must be a concept link (got 'ethanol')" cp2.txt && pass "a categorical condition value that is no link at all is still an error" || { grep -i categorical cp2.txt; fail "plain categorical value"; }
 cd "$ROOT"
 
+# 59. every adopted concept swept across the sources, mechanically: links where a card already names it, the rest owed until worked (1.35.0)
+cp -r "$ROOT/demo-vault" "$T/sw"; cd "$T/sw"; cp "$MESH" tools/mesh.py
+E1=$(ls sources/P001-*/P001-001-*.md)
+python3 tools/mesh.py propose spin-coating "Casting a film by spinning the substrate while the solution spreads." --kind technique --alias "spin coated" > /dev/null 2>&1
+python3 tools/mesh.py adopt spin-coating > ad.txt 2>&1
+grep -q "spin-coating: linked on 1 card whose own text already names it, in 1 source" ad.txt && grep -q "\[\[spin-coating\]\]" "$E1" && pass "adopt links a new concept on a card whose own text already names it at its passage" || { cat ad.txt; grep concepts "$E1"; fail "adopt links named"; }
+grep -q "^- adopted:: [0-9-]*$" concepts/spin-coating.md && pass "adopt dates the concept, so the sweep owed for it can be counted" || fail "adopted date"
+python3 tools/mesh.py propose unexpected-result "A result its authors did not expect and could not explain." --kind concept --alias "unexpectedly" > /dev/null 2>&1
+python3 tools/mesh.py adopt unexpected-result > ad2.txt 2>&1
+grep -q "^Sweep owed: " ad2.txt && pass "adopt ends by saying what sweep is owed" || { cat ad2.txt; fail "adopt sweep line"; }
+python3 tools/mesh.py sweep > sw.txt 2>&1
+grep -q "^Batch 1 " sw.txt && grep -q "P001: .*unexpected-result (1)" sw.txt && pass "sweep lists the passages owed, in batches by source" || { cat sw.txt; fail "sweep list"; }
+python3 tools/mesh.py check > c.txt 2>&1 || true
+grep -q "unexpected-result: adopted .*still named in .*P001.*mesh.py sweep unexpected-result" c.txt && pass "check warns while an adopted concept is unswept" || { grep -i temperature c.txt; fail "check sweep warning"; }
+SC="$(ls -d sources/P001-*)/P001_scan.md"
+printf '\n### [[unexpected-result]]\n- decided:: [[unexpected-result]] — the oddity card P001-006 states the unexplained rise\n' >> "$SC"
+python3 tools/mesh.py sweep unexpected-result > sw2.txt 2>&1
+! grep -q "P001: .*unexpected-result" sw2.txt && pass "a decided:: line in the source's scan file settles what is owed" || { cat sw2.txt; fail "sweep decided"; }
+sed -i 's/, \[\[spin-coating\]\]//' "$E1"
+env -u BRAIN_MESH_NO_RESOLVE python3 tools/mesh.py build > b.txt 2>&1
+grep -q "concept links on cards that already name them" b.txt && grep -q "\[\[spin-coating\]\]" "$E1" && pass "build links a concept on a card that names it at its passage, by default" || { grep -E "^resolved|check:" b.txt; fail "build links named"; }
+grep -q "check: 0 errors" b.txt && pass "the vault builds clean with the sweep tooling" || { grep -E "^ERROR" b.txt | head -3; fail "build clean 59"; }
+cd "$ROOT"
+
 # 43. the citation index feeds discovery: abstracts raise terms the brain cannot name, and a high-priority work heads the reading list
 cp -r "$ROOT/demo-vault" "$T/cid"; cd "$T/cid"; cp "$MESH" tools/mesh.py; mkdir -p references
 cat > references/R0901-doe-2019-capacity-of-imprinted-films.md <<'REF'
@@ -3213,7 +3237,7 @@ python3 tools/mesh.py check > k.txt 2>&1 || true; grep -q "R0082 and R0081 look 
 python3 tools/mesh.py merge R0081 R0082 > /dev/null && grep -q "^- suggested_by:: 2026-11-21 report — the drift control$" references/R0081-*.md && grep -q "^- retired:: merged into" references/R0082-*.md && pass "merge folds them, and the survivor keeps every suggestion" || { cat references/R0081-*.md; fail "merge keeps suggestions"; }
 if command -v git > /dev/null; then
   git init -q -b main . ; git config user.email t@t; git config user.name t
-  python3 tools/mesh.py sync "the reading queue" > s.txt 2>&1; tail -2 s.txt | head -1 | grep -q "^Reading queue: .*Last forward search: $D\.$" && tail -1 s.txt | grep -q "^Concepts: .* meshed across every source and indexed abstract" && pass "sync ends with the queue's staleness line, then the concept-coverage line" || { cat s.txt; fail "sync staleness"; }
+  python3 tools/mesh.py sync "the reading queue" > s.txt 2>&1; tail -3 s.txt | head -1 | grep -q "^Reading queue: .*Last forward search: $D\.$" && tail -2 s.txt | head -1 | grep -q "^Concepts: .* meshed across every source and indexed abstract" && tail -1 s.txt | grep -q "^Sweep" && pass "sync ends with the queue's staleness line, the concept-coverage line and the sweep line" || { cat s.txt; fail "sync staleness"; }
 fi
 
 cd "$T/xp"  # the vault of the 1.30.0 hypothesis-deepen section above

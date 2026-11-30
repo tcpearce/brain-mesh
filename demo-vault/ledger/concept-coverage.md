@@ -4,7 +4,7 @@
 
 Every concept is to be meshed across every source and every indexed abstract. A source is meshed for a concept when each passage naming it is covered by one of its cards or settled by a `decided::` line in its scan file (`mesh.py scan <concept>`); an indexed abstract when its `concepts::` line links the concept or a `concept_decided::` line settles it (`mesh.py scan --abstracts`). Matching is by the concept's names and aliases. Low-priority concepts need nothing.
 
-Rebuilt 2026-11-28: 3 sources with text, 0 indexed abstracts not yet read, 12 concepts. Concepts: 12 of 12 meshed across every source and indexed abstract (ledger/concept-coverage.md).
+Rebuilt 2026-11-30: 3 sources with text, 0 indexed abstracts not yet read, 12 concepts. Concepts: 12 of 12 meshed across every source and indexed abstract (ledger/concept-coverage.md).
 
 ## Meshed everywhere (12)
 

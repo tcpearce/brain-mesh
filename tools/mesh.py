@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.34.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.35.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1515,6 +1515,8 @@ class Mesh:
                     for rb, fb in grp[x_ + 1:]:
                         if set(ref_keys(fa)) & set(ref_keys(fb)) or (fa.get("doi") and fb.get("doi") and clean_doi(fa["doi"]) != clean_doi(fb["doi"])): continue
                         if same_work(fa, fb): W.append(f"{rb.id} and {ra.id} look like the same work (first author, year and title); merge them with `mesh.py merge`")
+            for cid_, d_, ss_ in sweep_owed(s):  # an adopted concept must be swept across the sources (1.35.0)
+                W.append(f"{cid_}: adopted {d_}, still named in {sum(ss_.values())} passage{'s' * (sum(ss_.values()) != 1)} of {', '.join(sorted(ss_))} that no card covers: run `mesh.py sweep {cid_}` and work each source (brain-mesh-concept-scan)")
             at_ = abstract_todo(s)  # every concept across every indexed abstract (1.34.0)
             if at_: W.append(f"references: {len(at_)} concept mentions in {len({r_ for r_, _c, _w in at_})} indexed abstracts are neither linked on their concepts:: line nor decided: run `mesh.py scan --abstracts --apply`, then link or decide the rest (ledger/concept-coverage.md)")
             rq_ = J(s.root, "ledger", "reading-queue.md")
@@ -4775,6 +4777,8 @@ def backfill_concept(m, cid):
     abstracts still need reading for it. Run by `adopt` for each concept it makes."""
     todo = abstract_todo(m, only=cid)
     n, left = abstracts_apply(m, todo)
+    nl = link_named_concepts(m, only=cid)  # 1.35.0: cards that already name it at their own passage
+    if sum(nl.values()): print(f"{cid}: linked on {sum(nl.values())} card{'s' * (sum(nl.values()) != 1)} whose own text already names it, in {len(nl)} source{'s' * (len(nl) != 1)}"); m = Mesh(m.root)
     srcs = [pid for pid in sorted(c.id for c in m.cards.values() if c.fam == "source" and m.blocks(c.id))
             if (scan_state(m, pid).get(cid) or ((), ()))[1] and cid not in scan_decisions(m, pid)]
     print(f"{cid}: linked on {n} indexed abstract{'s' * (n != 1)} that name it in the title or a claim"
@@ -4930,6 +4934,112 @@ def handover_apply(m, pid):
 
 
 
+
+# ---- every adopted concept swept across every source, mechanically (1.35.0) ----
+
+def card_anchor_index(m, pid):
+    """{paragraph: [evidence cards of the source anchored there]}."""
+    at = defaultdict(list)
+    for c in m.evidence(pid):
+        for a in m.anchors(c):
+            if re.fullmatch(r"[bsc]\d{4}", a): at[a].append(c)
+    return at
+
+
+def link_named_concepts(m, only=None, dry=False):
+    """Concepts a source names in a passage that one of its own cards anchored there already names in its own words:
+    the card gets the concept on its concepts:: line. No reading is needed, since the card's text names the concept;
+    what is left is passages where the fact is not carded yet, which `sweep` lists. Low-priority and retired concepts,
+    and concepts a source's scan file has decided, are left alone. Returns Counter {source: links added}."""
+    out, rx = Counter(), {}
+    srcs = sorted(c.id for c in m.cards.values() if c.fam == "source" and c.status in ("extracted", "integrated")
+                  and not c.get("retired") and m.blocks(c.id))
+    for pid in srcs:
+        st, dec = scan_state(m, pid), scan_decisions(m, pid)
+        at, adds = card_anchor_index(m, pid), defaultdict(set)
+        for cid, (_h, unc) in st.items():
+            if only and cid != only: continue
+            con = m.cards[cid]
+            if not unc or cid in dec or con.priority == "low" or con.get("retired"): continue
+            if cid not in rx: rx[cid] = concept_rx(con, deep=False)[0]
+            if not rx[cid]: continue
+            for b in unc:
+                for c in at.get(b, []):
+                    if cid not in concept_links(m, c) and rx[cid].search((c.title + "\n" + c.prose()).lower()): adds[c.id].add(cid)
+        for card_id, cids in adds.items():
+            if not dry:
+                c = m.cards[card_id]
+                wr(c.path, set_fm(add_ref_concepts(c.raw, sorted(cids)), "updated", TODAY))
+            out[pid] += len(cids)
+    return out
+
+
+def adopted_on(con):
+    """The date a concept was adopted ('- adopted:: <date>', written by `adopt` since 1.35.0), or None."""
+    mo = re.match(r"\s*(\d{4}-\d\d-\d\d)", con.get("adopted") or "")
+    return mo.group(1) if mo else None
+
+
+def sweep_owed(m):
+    """[(concept id, adopted date, {source: passages})]: adopted concepts that sources still name in passages no card
+    covers and no decided:: line settles, oldest adoption first. Concepts adopted before 1.35.0 carry no date and are
+    counted by the coverage record instead."""
+    owed = []
+    cons = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired") and adopted_on(c) and c.priority != "low"]
+    if not cons: return owed
+    ids = {c.id for c in cons}; per = defaultdict(dict)
+    for s_ in [c for c in m.cards.values() if c.fam == "source" and c.status in ("extracted", "integrated") and not c.get("retired") and m.blocks(c.id)]:
+        dec = scan_decisions(m, s_.id)
+        for cid, (_h, unc) in scan_state(m, s_.id).items():
+            if cid in ids and unc and cid not in dec: per[cid][s_.id] = len(unc)
+    for c in sorted(cons, key=lambda c: (adopted_on(c), c.id)):
+        if per.get(c.id): owed.append((c.id, adopted_on(c), per[c.id]))
+    return owed
+
+
+def sweep_line(m, owed=None):
+    owed = sweep_owed(m) if owed is None else owed
+    if not owed: return "Sweep: every adopted concept is meshed across the sources."
+    n_src = len({s for _c, _d, ss in owed for s in ss}); n_p = sum(v for _c, _d, ss in owed for v in ss.values())
+    return (f"Sweep owed: {len(owed)} adopted concept{'s' * (len(owed) != 1)} still named in {n_p} passage{'s' * (n_p != 1)} of {n_src} source{'s' * (n_src != 1)} "
+            f"that no card covers (oldest {owed[0][1]}: {', '.join(c for c, _d, _s in owed[:6])}{' …' if len(owed) > 6 else ''}); run `mesh.py sweep` and work it, by source.")
+
+
+def cmd_sweep(m, args):
+    """`sweep [<concept>...] [--batch N]`: after concepts are adopted, the passages in the sources that name them and no
+    card covers, grouped by source into batches for one agent each (about N passages, 150 unless given). Links the
+    concepts first on cards whose own text already names them (as `build` does). Each source is then worked with
+    `scan P###` (brain-mesh-concept-scan): card the new fact, add the passage to the card that states it, or decide."""
+    size = int(args[args.index("--batch") + 1]) if "--batch" in args and args.index("--batch") + 1 < len(args) else 150
+    want = {m.resolve(a) or a for a in args if not a.startswith("--") and not a.isdigit()}
+    n = link_named_concepts(m)
+    if sum(n.values()):
+        print(f"linked {sum(n.values())} concepts on cards that already name them, in {len(n)} sources"); m = Mesh(m.root)
+    owed = [o for o in sweep_owed(m) if not want or o[0] in want]
+    if want:  # concepts named without an adoption date are swept too
+        have = {o[0] for o in owed}
+        for cid in sorted(want - have):
+            if cid not in m.cards or m.cards[cid].fam != "concept": sys.exit(f"sweep: no concept {cid}")
+            per = {s_.id: len(unc) for s_ in m.cards.values() if s_.fam == "source" and s_.status in ("extracted", "integrated") and m.blocks(s_.id)
+                   for unc in [(scan_state(m, s_.id).get(cid) or ((), ()))[1]] if unc and cid not in scan_decisions(m, s_.id)}
+            if per: owed.append((cid, adopted_on(m.cards[cid]) or "undated", per))
+    if not owed: print("sweep: nothing owed; every adopted concept is meshed across the sources"); return
+    by_src = defaultdict(dict)
+    for cid, _d, ss in owed:
+        for s, k in ss.items(): by_src[s][cid] = k
+    batches, cur, tot = [], [], 0
+    for s in sorted(by_src):
+        k = sum(by_src[s].values())
+        if cur and tot + k > size: batches.append(cur); cur, tot = [], 0
+        cur.append(s); tot += k
+    if cur: batches.append(cur)
+    print(sweep_line(m, owed))
+    for i, b in enumerate(batches, 1):
+        print(f"\nBatch {i} ({sum(sum(by_src[s].values()) for s in b)} passages): " + ", ".join(b))
+        for s in b: print(f"  {s}: " + ", ".join(f"{c} ({k})" for c, k in sorted(by_src[s].items())))
+    print("\nOne agent per batch, one batch at a time: each runs `scan P###` for its sources and works them as brain-mesh-concept-scan says (section 2), writing only in those sources' folders.")
+
+
 def resolve_connections(m, dry=False):
     """The connections the tooling makes by itself, on every `build` unless the vault's MESH.json sets
     "auto_resolve": false (or BRAIN_MESH_NO_RESOLVE is set): the handover of each source whose extraction agent has
@@ -4952,6 +5062,8 @@ def resolve_connections(m, dry=False):
         if not dry: abstracts_apply(m, strong)
         done["concepts linked on indexed abstracts"] += len(strong)
     left["abstract mentions to judge"] += len(todo) - len(strong)
+    linked = link_named_concepts(m, dry=dry)  # 1.35.0: a card that already names a concept at its passage gets the link
+    if sum(linked.values()): done["concept links on cards that already name them"] += sum(linked.values())
     return done, left
 
 
@@ -8186,7 +8298,7 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = queue_stale_line(m) + chr(10) + coverage_line(m)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -11006,6 +11118,7 @@ EXP_SECTIONS = ["Question", "Data", "Code", "Analysis plan", "Leakage and circul
 FROZEN = ("Analysis plan", "Registered predictions", "Decision rule")  # sealed by `experiment register`; later changes go under Amendments
 RECORD_KEYS = {  # Codes lines the tooling writes itself; they record what was done, so they are never written by hand
     "swept": "experiment: the date and the dimensions of the ontology `experiment new` swept into '## What the brain brings'",
+    "adopted": "concept: the date `adopt` made it a card; `check` and `sync` count the sweep owed for it across the sources until it is done (1.35.0)",
     "from_proposal": "experiment: the campaign proposal the user accepted, which this study was promoted from",
     "registered": "experiment: the date and time its analysis plan, predictions and decision rule were sealed",
     "results": "experiment: the own-result source card its run was sealed as",
@@ -12034,6 +12147,7 @@ facts <concept> [<concept> ...]  what a proposal about these concepts must respe
 scan [P### ...|<concept>]       look for every concept across a source's text: passages no card covers, the works cited there, cards missing cites::; writes P###_scan.md
 scan --abstracts [<concept>] [--apply [--all]]  concepts the indexed abstracts name but do not link; --apply links those in a title or claim (--all: in the abstract too)
 resolve [--dry]                make the connections that need no judgement (finished handovers, concepts in abstracts' titles and claims); build does it every run
+sweep [<concept>...] [--batch N]  after adoptions: the passages naming adopted concepts that no card covers, in batches by source for one agent each
 handover <P###...> | --all [--apply]  what extraction agents handed over (hub facts, key figures, links within the batch, contradictions); --apply writes it into the hubs, cards and register
 related <P###>                synthesis and workbench cards, and sources, sharing concepts with a source
 neighbours <id|P###>          per card: likely duplicates, and cards in other sources to link, ranked by rare shared concepts
@@ -12099,7 +12213,13 @@ def main():
         before = {k for k, v in m.cards.items() if v.fam == "concept"}
         cmd_adopt(m, a)
         m2 = Mesh(root)  # each concept adopt made is looked for at once in every indexed abstract and source (1.34.0)
-        for cid in sorted(k for k, v in m2.cards.items() if v.fam == "concept" and k not in before): backfill_concept(m2, cid)
+        new_ = sorted(k for k, v in m2.cards.items() if v.fam == "concept" and k not in before)
+        for cid in new_:  # 1.35.0: the adoption date, so the sweep owed for it can be counted until it is done
+            c_ = m2.cards[cid]
+            if not c_.get("adopted"): wr(c_.path, add_code_line(c_.raw, "adopted", f"- adopted:: {TODAY}"))
+        m2 = Mesh(root)
+        for cid in new_: backfill_concept(m2, cid)
+        if new_: print(sweep_line(Mesh(root)))
     elif c == "propose": cmd_propose(m, a)
     elif c == "contradictions": cmd_contradictions(m, a)
     elif c == "facts": cmd_facts(m, a)
@@ -12113,6 +12233,7 @@ def main():
     elif c == "scan" and "--abstracts" in a: cmd_scan_abstracts(m, [x for x in a if x != "--abstracts"])
     elif c == "handover": cmd_handover(m, a)
     elif c == "resolve": cmd_resolve(m, a)
+    elif c == "sweep": cmd_sweep(m, a)
     elif c == "scan":
         if len(a) > 1 and all(re.fullmatch(r"P\d{3}", x) for x in a):
             for x in a: cmd_scan(Mesh(m.root), [x]); print()

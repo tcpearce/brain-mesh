@@ -2,6 +2,18 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.35.0 (2026-11-30)
+
+**A new concept is swept across every source by default, and the sweep is owed until it is done.**
+
+The owner asked that every new concept be meshed across all sources without having to ask each time.
+
+- `adopt` dates each concept it makes (`- adopted:: <date>`, a record line) and links it at once on every card, in every source, whose own text already names it at the passage the card sits on: no reading is needed there, since the card already states the fact. `build` does the same on every run, for every concept (`resolve` reports it as "concept links on cards that already name them"). On the odour-coding vault this clears 61 of 199 concept-source scans outright and 217 of their 530 passages.
+- `sweep [<concept>...] [--batch N]`: the passages left, for every adopted concept, in batches by source sized for one agent each.
+- The sweep is owed until it is done: `check` warns on each adopted concept still named in passages no card covers, and `sync` ends with a **Sweep owed** line naming them. A `decided::` line in the source's scan file settles a passage, as for `scan`.
+- Skills: access (every session: a session that adopted concepts is not finished while a sweep is owed), concept-scan (the sweep, owed and listed by the tooling), batch (the sweep before the next batch), FORMATS (`adopted::`), README schedule table.
+- Tests: new section 59 (8 checks).
+
 ## 1.34.0 (2026-11-28)
 
 **Integration that cannot be forgotten: every concept across every source and abstract, on the record, and the batch handover applied by the tooling.**

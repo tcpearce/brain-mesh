@@ -3318,6 +3318,8 @@ cat >> $S1/P001_text.md <<'FRATIO'
 
 The two curves could not be told apart, F(1,2) = 0.13, p = 0.944, and the films behaved as others have reported (3). ^b0600
 
+Each film was scored by eye on a five-point scale (0-5) by two assessors working apart from one another. ^b0605
+
 REFERENCES ^b0601
 
 1. Pfister, P., and Smith, B.C. (2020). Odorant receptor inhibition is fundamental to odor encoding. Curr. Biol. 30, 2574-2587. ^b0602
@@ -3331,6 +3333,28 @@ at() { grep -A20 "^## $1$" $S1/P001_refs.md | sed '/^$/q' | grep "^- cited_at::"
 at 3 | grep -q "b0600" && pass "a real citation, (3), is traced to its paragraph" || { at 3; fail "the real citation was lost"; }
 at 1 | grep -q "b0600" && { at 1; fail "F(1,2) was read as a citation of reference 1"; } || pass "F(1,2) is not read as a citation of reference 1"
 at 2 | grep -q "b0600" && { at 2; fail "F(1,2) was read as a citation of reference 2"; } || pass "an F ratio's degrees of freedom stay out of the citation index"
+grep -q "b0605" $S1/P001_refs.md && { grep "cited_at" $S1/P001_refs.md; fail "the scale (0-5) was read as a citation of references 0 to 5"; } || pass "a score range, (0-5), is not a citation: there is no reference 0"
+
+# 80. a paper that cites in square brackets: its round-bracketed numbers are not citations (issue #80)
+cp -r "$ROOT/demo-vault" "$T/sq"; cd "$T/sq"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+rm -f $S1/P001_refs.md
+cat >> $S1/P001_text.md <<'SQUARE'
+
+Imprinted films rebind their template [1], and the effect survives in acetonitrile [2]. Two later studies [3] agree, as do others [2,3], and the original report [1] stands. ^b0700
+
+Films were scored on the number of defects seen (0-5), and the sensitivity analyses were: (1) refitting without the outlier, and (2) including the second assessor. ^b0701
+
+REFERENCES ^b0702
+
+1. Pfister, P., and Smith, B.C. (2020). Odorant receptor inhibition is fundamental to odor encoding. Curr. Biol. 30, 2574-2587. ^b0703
+
+2. Buck, L., and Axel, R. (1991). A novel multigene family may encode odorant receptors. Cell 65, 175-187. ^b0704
+
+3. Zak, J.D., and Murthy, V.N. (2019). Antagonistic odor interactions in olfactory sensory neurons. J. Neurosci. 39, 1-10. ^b0705
+SQUARE
+python3 tools/mesh.py refs P001 > r3.txt 2>&1 || { cat r3.txt; fail "refs with square-bracket citations"; }
+grep -q "b0700" $S1/P001_refs.md && pass "square-bracket citations are traced to their paragraph" || { grep "cited_at" $S1/P001_refs.md; fail "square-bracket citations were lost"; }
+grep -q "b0701" $S1/P001_refs.md && { grep "cited_at" $S1/P001_refs.md; fail "round-bracketed numbers were traced in a paper that cites in square brackets"; } || pass "in a square-bracket paper a score range and an enumeration are not citations"
 
 # 78. a delimited file's field separator is not a thousands separator (issue #78)
 cd "$T/fr"

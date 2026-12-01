@@ -7283,10 +7283,21 @@ def cite_places(m, pid, main, top, pos=None, part=""):
         # Trust the fonts only if they found citations for a fair share of the list; a paper that cites in square
         # brackets gives almost nothing here, and one stray superscript used to suppress the fallback (issue #44)
         if len(at) >= max(3, top // 10): return {n: {b for b in bs} for n, bs in at.items()}
+    # A paper cites in one kind of bracket, not both. Round brackets are allowed for the journals that use them, but
+    # in a paper that cites as [1] every round-bracketed number in the body was traced as a citation too: a score
+    # range "(0-5)", an enumeration "(1) ... (2) ...", a table footnote (issue #80). Count both over the body and
+    # read only the kind that dominates; a tie keeps both, as before.
+    NUMS = r"(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)"
+    body = " ".join(t for _b, (_pg, t) in main.items())
+    sq = len(re.findall(r"(?<![A-Za-z0-9])\[" + NUMS + r"\]", body))
+    rd = len(re.findall(r"(?<![A-Za-z0-9])\(" + NUMS + r"\)", body))
+    cls = "[(\[]%s[)\]]" if sq == rd else "\[%s\]" if sq > rd else "\(%s\)"
+    # a citation's bracket follows a space or punctuation; a statistic's follows its test letter and a journal
+    # issue follows the volume digits, so 'F(3,36)', 't(18)' and 'Mol Biol Evol 3(4)' are not citations (issue #77)
+    pat = re.compile(r"(?<![A-Za-z0-9])" + cls % NUMS)
     for b, (_pg, t) in main.items():
-        # a citation's bracket follows a space or punctuation; a statistic's follows its test letter and a journal
-        # issue follows the volume digits, so 'F(3,36)', 't(18)' and 'Mol Biol Evol 3(4)' are not citations (issue #77)
-        for mo in re.finditer(r"(?<![A-Za-z0-9])[(\[](\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)[)\]]", t):  # square brackets too: PLOS, Elsevier, IEEE (issue #44)
+        for mo in pat.finditer(t):
+            if mo.group(1).lstrip().startswith("0"): continue  # there is no reference 0: a range or a scale (issue #80)
             nums = expand_nums(mo.group(1), top)
             for n in nums: at[n].add(b)
             if pos is not None and nums: pos[b].append((mo.start(), set(nums)))

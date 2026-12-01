@@ -3274,5 +3274,79 @@ sed -i.bak 's/^updated: 2099-12-31/updated: 2026-11-20/' data-sets/D001-*.md; rm
 python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py health > hl.txt
 grep -A3 "changed after they were sealed" hl.txt | grep -q "$EID" && fail "still listed once the data card is older than the seal" || pass "the sealed-inputs queue clears when nothing moved"
 grep -q "Citation-index entries whose work has since been read" hl.txt && pass "health asks after index entries whose work has been read" || fail "no citation-index queue"
+# 75. a PDF whose font subset names its glyphs /G<hex> is decoded, not anchored as a substitution cipher (issue #75)
+if python3 -c "import pymupdf" 2>/dev/null || python3 -c "import fitz" 2>/dev/null; then
+python3 "$MESH" init "$T/gl" "Glyphs" "cipher test" > /dev/null; cd "$T/gl"
+python3 - <<'CIPHER'
+# A one-page PDF written by hand: the font's /Differences maps code 36 onward to /G41 /G4E ... so a reader that
+# cannot resolve those names returns the codes, and the page reads as a substitution cipher. Older Windows
+# typesetting tools make fonts of exactly this kind.
+words = ["ANCHOR", "READS", "THESE", "WORDS", "PLAINLY", "AFTER", "THE", "FIX"]
+letters = "".join(words); first = 36
+txt, code = [], first
+for w in words:
+    txt.append("".join(chr(code + i) for i in range(len(w)))); code += len(w)
+content = ("BT /F1 14 Tf 60 700 Td (%s) Tj ET" % " ".join(txt)).encode("latin-1")
+objs = {1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        4: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+        5: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >>",
+        6: b"<< /Type /Encoding /Differences [ %d " % first + b" ".join(b"/G%02X" % ord(c) for c in letters) + b" ] >>"}
+out, offs = bytearray(b"%PDF-1.4\n"), {}
+for n in sorted(objs):
+    offs[n] = len(out); out += b"%d 0 obj\n" % n + objs[n] + b"\nendobj\n"
+x = len(out)
+out += b"xref\n0 %d\n" % (len(objs) + 1) + b"0000000000 65535 f \n"
+for n in sorted(objs): out += b"%010d 00000 n \n" % offs[n]
+out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
+open("cipher.pdf", "wb").write(bytes(out))
+try: import pymupdf as fitz
+except ImportError: import fitz
+raw = fitz.open("cipher.pdf")[0].get_text()
+assert "ANCHOR" not in raw, ("the fixture should be a cipher before the fix, got " + repr(raw))
+CIPHER
+python3 tools/mesh.py anchor P001 cipher.pdf > g.txt 2>&1 || { cat g.txt; fail "anchor cipher.pdf"; }
+grep -q "ANCHOR READS THESE WORDS PLAINLY AFTER THE FIX" sources/P001/P001_text.md && pass "a /G<hex> font subset is decoded, so the anchored text is the words and not their codes" || { sed -n '1,12p' sources/P001/P001_text.md; fail "the /G<hex> cipher was not decoded"; }
+grep -q "may be a substitution cipher" g.txt && fail "the cipher warning fired on text that decoded" || pass "no cipher warning once the text decodes"
+else echo "skip 75: PyMuPDF not installed"; fi
+
+# 77. a statistic's bracket is not a citation: F(1,2) must not cite references 1 and 2 (issue #77)
+cp -r "$ROOT/demo-vault" "$T/fr"; cd "$T/fr"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+rm -f $S1/P001_refs.md
+cat >> $S1/P001_text.md <<'FRATIO'
+
+The two curves could not be told apart, F(1,2) = 0.13, p = 0.944, and the films behaved as others have reported (3). ^b0600
+
+REFERENCES ^b0601
+
+1. Pfister, P., and Smith, B.C. (2020). Odorant receptor inhibition is fundamental to odor encoding. Curr. Biol. 30, 2574-2587. ^b0602
+
+2. Buck, L., and Axel, R. (1991). A novel multigene family may encode odorant receptors. Cell 65, 175-187. ^b0603
+
+3. Zak, J.D., and Murthy, V.N. (2019). Antagonistic odor interactions in olfactory sensory neurons. J. Neurosci. 39, 1-10. ^b0604
+FRATIO
+python3 tools/mesh.py refs P001 > r2.txt 2>&1 || { cat r2.txt; fail "refs with an F ratio"; }
+at() { grep -A20 "^## $1$" $S1/P001_refs.md | sed '/^$/q' | grep "^- cited_at::"; }
+at 3 | grep -q "b0600" && pass "a real citation, (3), is traced to its paragraph" || { at 3; fail "the real citation was lost"; }
+at 1 | grep -q "b0600" && { at 1; fail "F(1,2) was read as a citation of reference 1"; } || pass "F(1,2) is not read as a citation of reference 1"
+at 2 | grep -q "b0600" && { at 2; fail "F(1,2) was read as a citation of reference 2"; } || pass "an F ratio's degrees of freedom stay out of the citation index"
+
+# 78. a delimited file's field separator is not a thousands separator (issue #78)
+cd "$T/fr"
+printf 'receptor,mean,sem\nh2W1,55136.67,10149.87\npCI,3637.33,898.23\nbig,"12,345.6",1\n' > "$S1/P001-T9.csv"
+python3 - "$S1/P001-T9.csv" <<'CSVNUM'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("mesh", os.path.join("tools", "mesh.py"))
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ns = set(m.csv_numbers(sys.argv[1]))
+assert 3637.33 in ns, ("the field separator was read as a thousands separator: " + repr(sorted(ns)))
+assert 898.23 in ns and 55136.67 in ns, sorted(ns)
+assert 12345.6 in ns, ("a real thousands separator inside a quoted cell was not stripped: " + repr(sorted(ns)))
+assert not any(abs(x - 3637.33898) < 1e-6 for x in ns), ("two fields were joined into one number: " + repr(sorted(ns)))
+print("csv numbers ok")
+CSVNUM
+[ $? = 0 ] && pass "a .csv is read cell by cell, so 'pCI,3637.33,898.23' holds 3637.33 and not 3637.33898" || fail "csv number parsing"
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

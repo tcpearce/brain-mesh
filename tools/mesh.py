@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.35.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.35.2"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -184,13 +184,24 @@ def sheet_cells(path):
 def sheet_text(path):
     """A spreadsheet's text cells joined, kept between runs."""
     return kept(path, "celltext", lambda: sheet_cells(path)[0])
+def strip_thousands(t):
+    """'1,234.5' -> '1234.5'. A thousands separator sits between a digit and exactly three more. Never use this on a
+    delimited file: there the comma between two fields looks the same (issue #78); read such a file cell by cell."""
+    return re.sub(r"(?<=\d),(?=\d{3}\b)", "", t)
+def csv_cells(path):
+    """The cells of a .csv or .tsv, so that a field separator is never read as a thousands separator (issue #78)."""
+    import csv
+    try:
+        with open(path, newline="", encoding="utf-8", errors="replace") as f:
+            return [c for row in csv.reader(f, delimiter="\t" if path.lower().endswith(".tsv") else ",") for c in row]
+    except Exception: return rd(path).splitlines()
 def file_numbers(path):
     """The numbers of a data file, sorted and kept between runs: a workbook's numeric cells, or every number in a .csv or .tsv."""
     return kept(path, "numbers", lambda: sorted(sheet_cells(path)[1] if path.lower().endswith((".xlsx", ".xlsm")) else csv_numbers(path)), floats=True)
 def csv_numbers(path):
     """The numbers of a deposited .csv or .tsv at full precision, read once per file and version (issue #30)."""
     key = (path, os.path.getmtime(path))
-    if key not in _CSVNUMS: _CSVNUMS[key] = [abs(float(x)) for x in re.findall(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", re.sub(r"(?<=\d),(?=\d{3}\b)", "", rd(path)))]
+    if key not in _CSVNUMS: _CSVNUMS[key] = [abs(float(x)) for c in csv_cells(path) for x in re.findall(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", strip_thousands(c))]
     return _CSVNUMS[key]
 def data_tables(path):
     """A data file as [(name, [header], [[cell …]])]: a .csv or .tsv, or every sheet of a .xlsx or .xlsm through
@@ -996,7 +1007,10 @@ class Mesh:
         if key not in s._parts:
             text = lambda: s.blocks(key[1])[key[2]][1] if key[0] == "b" else sheet_text(key[1]) if key[0] == "x" else rd(key[1])
             sq = lambda t: [bool(t.strip()), squeeze(t)]
-            nm = lambda t: sorted(float(x) for x in re.findall(r"\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d{3}\b)", "", t)))
+            prose = lambda t: sorted(float(x) for x in re.findall(r"\d+(?:\.\d+)?", strip_thousands(t)))
+            # a delimited file is read cell by cell, or its field separator is taken for a thousands separator and two
+            # fields join into one number: "pCI,3637.33,898.23" would hold 3637.33898 and not 3637.33 (issue #78)
+            nm = (lambda t: sorted(float(x) for c in csv_cells(key[1]) for x in re.findall(r"\d+(?:\.\d+)?", strip_thousands(c)))) if key[0] == "f" and key[1].lower().endswith((".csv", ".tsv")) else prose
             if key[0] == "b" or os.path.getsize(key[1]) < 200000: t = text(); s._parts[key] = sq(t) + [nm(t)]
             else: s._parts[key] = list(kept(key[1], "squeezed-" + key[0], lambda: sq(text()))) + [kept(key[1], "textnumbers-" + key[0], lambda: nm(text()), floats=True)]
         return s._parts[key]
@@ -1867,7 +1881,40 @@ def cmd_upgrade(vault, quiet=False):
         if not quiet: print(f"recorded obsidian_vault = {cfg['obsidian_vault']} in MESH.json; change it if the vault has another name in Obsidian")
     if not quiet: print(f"tooling {old} -> {VERSION}" + ("; instructions copied to .brain-mesh/" if os.path.isdir(docs) and me != dst else "") + ". Now run `python3 tools/mesh.py build` in the vault.")
 
-def page_blocks(page):
+def glyph_cipher_maps(doc):
+    """{font name: {code: character}} for the subset fonts of a PDF whose /Differences encoding names its glyphs
+    /G<hex>, as older Windows typesetting tools produce (issue #75). PyMuPDF cannot resolve such a name and returns
+    the glyph's code instead, so the page's text comes out as a one-to-one substitution cipher: readable only by
+    accident, and quietly wrong everywhere downstream. The name carries the character it stands for, so the cipher
+    is exactly reversible: /G41 at code 0x24 means the page's '$' is an 'A'. A font whose names are of any other
+    kind is left alone, and so is a page that uses no such font."""
+    maps, seen = {}, set()
+    for pno in range(doc.page_count):
+        try: fonts = doc[pno].get_fonts(full=True)
+        except Exception: continue
+        for f in fonts:
+            xref, base = f[0], (f[3] or "").split("+")[-1]
+            if xref in seen or not base: continue
+            seen.add(xref)
+            try: enc = doc.xref_object(xref, compressed=True)
+            except Exception: continue
+            ind = re.search(r"/Encoding\s+(\d+)\s+0\s+R", enc)
+            if ind:
+                try: enc = doc.xref_object(int(ind.group(1)), compressed=True)
+                except Exception: continue
+            diff = re.search(r"/Differences\s*\[(.*?)\]", enc, re.S)
+            if not diff: continue
+            code, m = 0, {}
+            for tok in re.findall(r"\d+|/[^\s/\[\]<>()]+", diff.group(1)):
+                if tok[0] == "/":
+                    g = re.fullmatch(r"/G([0-9A-Fa-f]{2,4})", tok)
+                    if g: m[code] = chr(int(g.group(1), 16))
+                    code += 1
+                else: code = int(tok)
+            if m: maps.setdefault(base, {}).update(m)
+    return maps
+
+def page_blocks(page, gmaps=None):
     """A page's text blocks in reading order (issue #47). PyMuPDF gives blocks in the order the page draws them; on a
     two-column page that draws its lines across the whole width, as Cell, Nature and Science did before about 2000,
     one block then holds lines of both columns in turn, and the anchored text splices them ('recent eviIsolation of
@@ -1877,9 +1924,14 @@ def page_blocks(page):
     between the lines that cross the gutter (a title, a caption across the page), which stay whole. Paragraphs are
     cut where the gap between lines widens or a short line is followed by an indented one. Any other page is read
     exactly as before, so a page whose blocks already follow its columns is not touched."""
-    plain = [b[4] for b in page.get_text("blocks") if b[6] == 0]
     blks = [bk for bk in page.get_text("dict")["blocks"] if bk.get("type") == 0]
-    lt = lambda ln: "".join(sp["text"] for sp in ln["spans"])
+    gm = lambda sp: (gmaps or {}).get((sp.get("font") or "").split("+")[-1])
+    dec = lambda sp: sp["text"].translate(gm(sp)) if gm(sp) else sp["text"]
+    lt = lambda ln: "".join(dec(sp) for sp in ln["spans"])
+    # a page set in a /G<hex> subset font is rebuilt from its spans, the only form that carries the font (issue #75)
+    if gmaps and any(gm(sp) for bk in blks for ln in bk.get("lines", []) for sp in ln["spans"]):
+        plain = ["\n".join(lt(ln) for ln in bk.get("lines", [])) + "\n" for bk in blks]
+    else: plain = [b[4] for b in page.get_text("blocks") if b[6] == 0]
     lines = [(k, *ln["bbox"], lt(ln)) for k, bk in enumerate(blks) for ln in bk.get("lines", []) if lt(ln).strip()]  # (block, x0, y0, x1, y1, text)
     if len(lines) < 10: return plain
     W, best = page.rect.width, None
@@ -1922,7 +1974,8 @@ def pdf_pages(pdf):
     try:
         try: import pymupdf as fitz
         except ImportError: import fitz
-        return [page_blocks(pg) for pg in fitz.open(pdf)], "PyMuPDF"
+        doc = fitz.open(pdf); gmaps = glyph_cipher_maps(doc)
+        return [page_blocks(pg, gmaps) for pg in doc], "PyMuPDF"
     except ImportError: pass
     if shutil.which("pdftotext"):
         r = subprocess.run(["pdftotext", pdf, "-"], capture_output=True, text=True)
@@ -2023,6 +2076,12 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
     wr(out, "\n".join(lines))
     print(f"{pid}{part}: {len(pages)} pages, {n} paragraph blocks, {chars} chars via {how} -> {relp(out, m.root)}")
     if chars < 200 * max(1, len(pages)): print("warn: very little text; probably scanned. OCR it, then re-run with --force.")
+    body = "".join(l for l in lines if not l.startswith("#"))
+    tight = [ch for ch in body if not ch.isspace()]
+    if chars > 500 and tight and sum(ch.isalpha() for ch in tight) < 0.55 * len(tight):
+        print("warn: fewer than 55% of the characters are letters, so this text may be a substitution cipher from a font"
+              "\n      encoding the extractor could not resolve (issue #75). Read a page of the PDF against the text before"
+              "\n      carding it; paragraph ids come from the page geometry, so `anchor --force` after a fix keeps them.")
 
 
 NUMLABEL = re.compile(r"[-−–]?\d+(?:\.\d+)?%?")
@@ -7225,7 +7284,9 @@ def cite_places(m, pid, main, top, pos=None, part=""):
         # brackets gives almost nothing here, and one stray superscript used to suppress the fallback (issue #44)
         if len(at) >= max(3, top // 10): return {n: {b for b in bs} for n, bs in at.items()}
     for b, (_pg, t) in main.items():
-        for mo in re.finditer(r"[(\[](\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)[)\]]", t):  # square brackets too: PLOS, Elsevier, IEEE (issue #44)
+        # a citation's bracket follows a space or punctuation; a statistic's follows its test letter and a journal
+        # issue follows the volume digits, so 'F(3,36)', 't(18)' and 'Mol Biol Evol 3(4)' are not citations (issue #77)
+        for mo in re.finditer(r"(?<![A-Za-z0-9])[(\[](\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)[)\]]", t):  # square brackets too: PLOS, Elsevier, IEEE (issue #44)
             nums = expand_nums(mo.group(1), top)
             for n in nums: at[n].add(b)
             if pos is not None and nums: pos[b].append((mo.start(), set(nums)))

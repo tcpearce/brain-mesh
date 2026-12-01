@@ -1,0 +1,1 @@
+No MESH.json found: run from inside a vault, or set MESH_ROOT.

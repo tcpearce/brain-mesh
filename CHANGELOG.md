@@ -2,6 +2,18 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.35.2 (2026-12-01)
+
+**Three ways the tooling was quietly wrong about what a source says: a font cipher, an F ratio read as a citation, and a CSV field read as a thousands separator.**
+
+All three were found while merging papers into the odour-coding vault, and all three fail silently — they produce plausible text, plausible citations and plausible warnings, so a session that does not already suspect them will believe the output.
+
+- **A PDF whose font subset names its glyphs `/G<hex>` is now decoded** (issue #75). PyMuPDF cannot resolve such a name and returns the glyph's code instead, so the body of the paper is anchored as a one-to-one substitution cipher while the headings, abstract and reference list, set in other fonts, come out correctly. `anchor` now reads each font's `/Differences` array and translates the affected spans; a page that uses no such font is read exactly as before. The cost of not doing it was not warnings but silence: `scan` found nine concepts in a paper that names dozens and then reported **To do: empty**, so the coverage ledger counted the source as meshed. **Re-anchoring is safe and worth doing:** paragraph ids come from the page geometry, not from the characters, so `anchor P### --force` on an affected source leaves every `^b####` id where it was and existing cards simply start matching their `loc::` phrases again. `anchor` also now says when fewer than 55 per cent of the characters it wrote are letters, in case a font it still cannot decode produces the same kind of text.
+- **A statistic's bracket is no longer read as a citation** (issue #77). The citation tracer's fallback took every bracketed number for a reference, so `F(3,36)` cited references 3 and 36, `F(7,80)` cited 7, and `PLoS Genet 8(7)` on a citation line cited 7. One paper carried seven false `cited_at` paragraphs, which `check` then used to ask cards to cite works their statements do not rest on. A citation in running text is preceded by a space or punctuation, so the bracket is now ignored when a letter or a digit comes immediately before it.
+- **A delimited file is read cell by cell** (issue #78). The thousands-separator regex also deleted the comma between two CSV fields whenever the next field had exactly three digits before its decimal point, joining them into one number: `pCI,3637.33,898.23` held 3637.33898 and not 3637.33, so `check` reported a correct value as "not found in the anchored source" — on some rows of a table and not others, which looks exactly like a transcription error in the card. `csv_numbers` and `check`'s own number reading now parse `.csv` and `.tsv` with the `csv` module; a real thousands separator inside a quoted cell is still stripped.
+
+Tests: a hand-written one-page PDF whose `/Differences` names `/G41 /G4E …`, asserted to be a cipher before the fix and to anchor as words after it; a paragraph holding both `F(1,2)` and a real citation `(3)`, asserted to trace only the latter; and a CSV holding `pCI,3637.33,898.23` and a quoted `"12,345.6"`.
+
 ## 1.35.0 (2026-11-30)
 
 **A new concept is swept across every source by default, and the sweep is owed until it is done.**

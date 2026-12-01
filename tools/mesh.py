@@ -299,22 +299,77 @@ def sha(path):
         for chunk in iter(lambda: f.read(1 << 20), b""): h.update(chunk)
     return h.hexdigest()
 TEXT_DATA = (".csv", ".tsv", ".txt", ".json", ".xml", ".dat", ".tab", ".md", ".r", ".py", ".m")
+GIT_BINARY = tuple(l.split()[0][1:] for l in GITATTR.splitlines() if l.startswith("*.") and l.split()[1:2] == ["binary"])  # never converted
+EOL_READ_MAX = 300 << 20  # a file larger than this is checksummed as it is, never read whole to convert its line ends
+NONPRINT = bytes(c for c in range(32) if c not in (8, 9, 10, 12, 13, 27)) + b"\x7f"
+def git_text(b, name=""):
+    """Whether git takes these bytes for text under the vault's `* text=auto eol=lf`, and so keeps them with LF line ends
+    wherever they were added: not marked binary in .gitattributes, and by git's own test (convert.c) no NUL byte, no CR
+    outside a CRLF pair, and at most one control character for every 128 printable ones (a final ^Z not counted)."""
+    if name.lower().endswith(GIT_BINARY) or b"\0" in b or b.count(b"\r") != b.count(b"\r\n"): return False
+    ctrl = len(b) - len(b.translate(None, NONPRINT))
+    printable = len(b) - ctrl - b.count(b"\r") - b.count(b"\n")
+    return (printable >> 7) >= ctrl - b.endswith(b"\x1a")
+def git_bytes(b, name=""): return b.replace(b"\r\n", b"\n") if git_text(b, name) else b
+def git_sha(path):
+    """The checksum of a file as git keeps it, so the same on every copy of the vault (1.35.1): a text file's CRLF line
+    ends become LF when it is committed, and a clone gets the LF file."""
+    if path.lower().endswith(GIT_BINARY) or os.path.getsize(path) >= EOL_READ_MAX: return sha(path)
+    with open(path, "rb") as f: b = f.read()
+    return hashlib.sha256(git_bytes(b, path)).hexdigest()
 def sha_eol(path):
-    """The checksums a registered file may show and still be unchanged: as it is and, for a text data file, with its line
-    endings converted either way. The vault's .gitattributes keeps text in LF, so a file registered with CRLF endings comes
-    back from a clone differing only in its line ends."""
+    """The checksums a registered file may show and still be unchanged: as it is, as git keeps it, and for a text file
+    with its line ends all converted either way. The vault's .gitattributes keeps text in LF, so a file registered with
+    CRLF endings comes back from a clone differing only in its line ends. Text is what git takes for text, whatever the
+    extension (1.35.1: a supplementary .htm page was missed by the list of data extensions)."""
     out = {sha(path)}
-    if path.lower().endswith(TEXT_DATA) and os.path.getsize(path) < 300 << 20:
+    if not path.lower().endswith(GIT_BINARY) and os.path.getsize(path) < EOL_READ_MAX:
         with open(path, "rb") as f: b = f.read()
-        lf = b.replace(b"\r\n", b"\n"); out |= {hashlib.sha256(lf).hexdigest(), hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest()}
+        if path.lower().endswith(TEXT_DATA) or git_text(b, path):
+            lf = b.replace(b"\r\n", b"\n"); out |= {hashlib.sha256(lf).hexdigest(), hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest()}
     return out
-def checksums(root):  # ledger/checksums.txt: one "<file name> <sha256> <date>" line per registered source file
+def eol_unproven(path, line):
+    """A registered text file that no longer matches, where line ends alone may be why: its checksum line was written
+    before checksums were taken as git keeps a file (no `lf` mark), and the file now holds the LF text a clone gets. Git
+    has already converted it, so whether only the line ends changed can be told only against the original."""
+    if "lf" in line.split()[3:] or path.lower().endswith(GIT_BINARY) or os.path.getsize(path) >= EOL_READ_MAX: return False
+    with open(path, "rb") as f: b = f.read()
+    return b"\r" not in b and git_text(b, path)
+def checksums(root, lines=False):  # ledger/checksums.txt: one "<file name> <sha256> <date> [lf]" line per registered source file
     p = J(root, "ledger", "checksums.txt")
-    return {l.split()[0]: l.split()[1] for l in rd(p).splitlines() if len(l.split()) >= 2 and not l.startswith("#")} if os.path.exists(p) else {}
+    rows = [l for l in rd(p).splitlines() if len(l.split()) >= 2 and not l.startswith("#")] if os.path.exists(p) else []
+    return {l.split()[0]: (l if lines else l.split()[1]) for l in rows}
 def seal(root, path):
+    """Record a source file's checksum as git keeps it. A text file gets the mark `lf`: its checksum is of its LF text, so
+    a copy made on Windows, straight from a download or from a clone all match it."""
     p, name = J(root, "ledger", "checksums.txt"), os.path.basename(path)
     keep = [l for l in (rd(p).splitlines() if os.path.exists(p) else ["# Checksums of the source files as registered. The sources are the ground truth; they must never change."]) if l.split()[:1] != [name]]
-    wr(p, "\n".join(keep + [f"{name} {sha(path)} {TODAY}"]) + "\n")
+    if name.lower().endswith(GIT_BINARY) or os.path.getsize(path) >= EOL_READ_MAX: h, text = sha(path), False
+    else:
+        with open(path, "rb") as f: b = f.read()
+        text = git_text(b, name); h = hashlib.sha256(b.replace(b"\r\n", b"\n") if text else b).hexdigest()
+    wr(p, "\n".join(keep + [f"{name} {h} {TODAY}" + (" lf" if text else "")]) + "\n")
+def fixsums(root):
+    """Checksums written before 1.35.1 were of a file's bytes as they lay on the registering machine. A text file with CRLF
+    line ends there is kept by git with LF ends, so every other copy of the vault reported it changed, and only the copy
+    that registered it could not see why. Where a file still matches its checksum as it is and git would convert it,
+    record its checksum as git keeps it instead: the same file, verified now, so nothing about the source changes."""
+    p = J(root, "ledger", "checksums.txt")
+    if not os.path.exists(p): return []
+    out, done = [], []
+    for l in rd(p).splitlines():
+        f_ = l.split()
+        if len(f_) >= 3 and not l.startswith("#") and "lf" not in f_[3:] and not f_[0].lower().endswith(GIT_BINARY):
+            path = J(SRC(root, f_[0][:4]), f_[0])
+            if os.path.isfile(path) and os.path.getsize(path) < EOL_READ_MAX:
+                with open(path, "rb") as fh: b = fh.read()
+                if b"\r\n" in b and git_text(b, f_[0]) and hashlib.sha256(b).hexdigest() == f_[1]:
+                    l = f"{f_[0]} {hashlib.sha256(git_bytes(b, f_[0])).hexdigest()} {f_[2]} lf"; done.append(f_[0])
+        out.append(l)
+    if done:
+        wr(p, "\n".join(out) + "\n")
+        print(f"checksums: {len(done)} text file{'s' * (len(done) > 1)} registered with CRLF line ends now recorded as git keeps them (LF), so every copy of the vault matches: {', '.join(done[:6])}" + (" …" if len(done) > 6 else ""))
+    return done
 
 
 # Linked files: a source file over the vault's size limit is kept out of git (listed in .gitignore) and recorded in
@@ -1300,7 +1355,11 @@ class Mesh:
                 for f in files:
                     rec = s.sums().get(os.path.basename(f))
                     if not rec: W.append(f"{i}: no checksum recorded for {os.path.basename(f)}; run `mesh.py seal {i}`")
-                    elif rec not in sha_eol(f): E.append(f"{i}: {os.path.basename(f)} has changed since it was registered. The source is the ground truth; restore the original file")
+                    elif rec != sha(f) and rec not in sha_eol(f):
+                        nm = os.path.basename(f)
+                        if eol_unproven(f, checksums(s.root, lines=True).get(nm, "")):
+                            E.append(f"{i}: {nm} no longer matches its checksum, and it is a text file registered before checksums were taken as git keeps a file. If it had CRLF or mixed line ends where it was registered, git stored it with LF ends and only those changed: run `build` on the copy of the vault that registered it, which records the checksum git keeps; or, once the user has compared it with the original download and only the line ends differ, `mesh.py seal {i} --again {nm} --why \"<how it was checked>\"`. Otherwise the source is the ground truth; restore the original file")
+                        else: E.append(f"{i}: {nm} has changed since it was registered. The source is the ground truth; restore the original file")
                 if c.get("run_of"):
                     eid = next(iter(s.ids(c.get("run_of"))[0]), None)
                     rg, ran = regs.get(eid or ""), c.get("ran")[:10]
@@ -3073,7 +3132,7 @@ def write_backlinks(m):
 
 def cmd_build(root):
     for d in ["concepts", "sources", "references", "ledger", "index"] + [v[0] for v in PAGES.values()]: os.makedirs(J(root, d), exist_ok=True)  # git keeps no empty folders
-    fixconcepts(root); fixnames(root); fixfolders(root)
+    fixconcepts(root); fixnames(root); fixfolders(root); fixsums(root)
     seed_grades(Mesh(root)); seed_priority(root)
     n = fixlinks(Mesh(root))
     m = Mesh(root)
@@ -12327,7 +12386,8 @@ health                        housekeeping queues: stale hubs, findings to re-gr
 impact <id|P###>              everything that rests on a card or a source (for corrections and retractions)
 merge <keep> <drop>           redirect links from one card to another and retire the second as a pointer
 mark [P###] [--force]         rewrite the marked PDF copies (build does this when cards change)
-seal [P###]                   record checksums for source files that have none
+seal [P###]                   record checksums for source files that have none, as git keeps each file (text with LF line ends)
+seal P### --again <file> --why "<how checked>"  record a registered file's checksum again, on the user's word that it is the registered file
 linked [<file> [--from <where>] | --all | --restore | --verify]  source files over the size limit (MESH.json large_file_mb, 10) kept out of git: list, link, restore from history, check
 gaps [--all]                  scan for candidate gaps (signals to judge): the head of each section, or every row
 gapsdoc                       assemble gaps/RESEARCH-GAPS.md from the gap cards
@@ -12438,6 +12498,22 @@ def main():
         r = mark(m, next((x for x in a if x.startswith("P")), None), "--force" in a)
         print("PyMuPDF is not installed (pip install pymupdf)" if r is None else f"marked: {' '.join(r) or 'nothing to do'}")
     elif c == "link": cmd_link(m, a)
+    elif c == "seal" and "--again" in a:  # the user's decision only (housekeeping, item 1): the file is the registered one
+        why = a[a.index("--why") + 1].strip() if "--why" in a and a.index("--why") + 1 < len(a) else ""
+        pid = a[0] if a and re.fullmatch(r"P\d{3}", a[0]) else None
+        names = [x for x in a[a.index("--again") + 1:] if not x.startswith("--") and x != why]
+        if not pid or not names or not why:
+            sys.exit("seal P### --again <file name> ... --why \"<how the user checked it is the registered file>\": records a registered file's checksum again, as git keeps it. "
+                     "Only when the user has confirmed the file is the one registered, e.g. that it differs from the original download only in its line ends.")
+        old = checksums(root)
+        for nm in names:
+            f = J(SRC(root, pid), os.path.basename(nm))
+            if not os.path.basename(nm).startswith(pid) or f not in source_files(root, pid): sys.exit(f"{nm}: not a registered file of {pid} (`mesh.py check {pid}` names them)")
+            if os.path.basename(nm) not in old: sys.exit(f"{nm} has no checksum yet: `mesh.py seal {pid}` records it")
+        for nm in names:
+            nm = os.path.basename(nm); seal(root, J(SRC(root, pid), nm)); new = checksums(root)[nm]
+            cmd_log(m, f"re-sealed {nm}: checksum {old[nm][:12]} → {new[:12]}, as git keeps the file — {why}")
+            print(f"re-sealed {nm} ({old[nm][:12]} → {new[:12]}); the reason is in ledger/CHANGELOG.md. Run build.")
     elif c == "seal":
         for s_ in [x for x in m.cards.values() if x.fam == "source" and (not a or x.id == a[0])]:
             for f in source_files(root, s_.id):

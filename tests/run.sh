@@ -3274,5 +3274,46 @@ sed -i.bak 's/^updated: 2099-12-31/updated: 2026-11-20/' data-sets/D001-*.md; rm
 python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py health > hl.txt
 grep -A3 "changed after they were sealed" hl.txt | grep -q "$EID" && fail "still listed once the data card is older than the seal" || pass "the sealed-inputs queue clears when nothing moved"
 grep -q "Citation-index entries whose work has since been read" hl.txt && pass "health asks after index entries whose work has been read" || fail "no citation-index queue"
+
+# 60. checksums as git keeps a file: a text file registered with CRLF or mixed line ends matches on every copy of the vault (1.35.1)
+cp -r "$ROOT/demo-vault" "$T/eol"; cd "$T/eol"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001-*)
+printf '<HTML>\r\n<BODY>\nCORP page\r\n</BODY></HTML>\n' > page.htm  # mixed line ends, as in a page a browser saved: not on the old list of data extensions
+want=$(tr -d '\r' < page.htm | sha256sum | cut -d' ' -f1); raw=$(sha256sum page.htm | cut -d' ' -f1)
+python3 tools/mesh.py anchor P001 --si page.htm > /dev/null
+grep -q "^P001_SI-page.htm $want [0-9-]* lf$" ledger/checksums.txt && pass "a text file is sealed with its checksum as git keeps it (LF text), marked lf" || { cat ledger/checksums.txt; fail "seal as git keeps it"; }
+printf 'a\0b\r\nc\r\n' > blob.dat; python3 tools/mesh.py anchor P001 --si blob.dat > /dev/null
+grep -q "^P001_SI-blob.dat $(sha256sum blob.dat | cut -d' ' -f1) [0-9-]*$" ledger/checksums.txt && pass "a file git takes for binary is sealed as it is, unmarked" || { cat ledger/checksums.txt; fail "binary seal"; }
+if command -v git > /dev/null; then
+  mkdir "$T/eolgit"; ( cd "$T/eolgit" && git init -q . && printf '* text=auto eol=lf\n' > .gitattributes && python3 - "$T/eol/tools/mesh.py" <<'PY'
+import importlib.util, subprocess, sys
+spec = importlib.util.spec_from_file_location("mesh", sys.argv[1]); mesh = importlib.util.module_from_spec(spec); spec.loader.exec_module(mesh)
+samples = {"crlf.txt": b"a,b\r\n1,2\r\n", "mixed.htm": b"<p>\r\nx\n</p>\r\n", "lonecr.txt": b"a\rb\r\nc\n", "nulbyte.dat": b"a\x00b\r\n",
+           "ctrl.dat": b"\x01\x02\x03abc\r\n" * 20, "fewctrl.txt": (b"x" * 300 + b"\x01\r\n") * 3, "eof.txt": b"line\r\n\x1a",
+           "latin1.txt": "café\r\nnaïve\r\n".encode("latin-1"), "utf8.md": "α → β\r\n".encode()}
+for n, b in samples.items(): open(n, "wb").write(b)
+subprocess.run(["git", "add", "-A"], check=True, capture_output=True)
+bad = [n for n, b in samples.items() if subprocess.run(["git", "cat-file", "blob", ":" + n], capture_output=True, check=True).stdout != mesh.git_bytes(b, n)]
+sys.exit(f"git_bytes disagrees with git on: {bad}" if bad else 0)
+PY
+  ) && pass "what the tooling takes for text, and the bytes it expects git to keep, agree with git itself" || fail "git_text against git"
+  git init -q -b main .; git config user.email t@t; git config user.name t; git add -A > /dev/null 2>&1; git commit -qm init
+  git clone -q . "$T/eol2"; S2="$T/eol2/$S1"
+  ! grep -q $'\r' "$S2/P001_SI-page.htm" && (cd "$T/eol2" && { python3 tools/mesh.py check P001 > c.txt 2>&1 || true; } && ! grep -q "P001_SI-page.htm" c.txt) && pass "a clone, which git gives the LF text, matches the checksum" || { grep -i page "$T/eol2/c.txt"; fail "clone matches"; }
+  sed -i "s|^P001_SI-page.htm .*|P001_SI-page.htm $raw 2026-11-28|" ledger/checksums.txt  # as 1.35.0 recorded it, on the copy that still holds the bytes it was given
+  python3 tools/mesh.py build > b.txt 2>&1
+  grep -q "^checksums: 1 text file registered with CRLF line ends now recorded as git keeps them" b.txt && grep -q "^P001_SI-page.htm $want 2026-11-28 lf$" ledger/checksums.txt && pass "build on the copy that registered it records the checksum git keeps, keeping the date" || { grep checksums b.txt; grep page ledger/checksums.txt; fail "fixsums"; }
+  python3 tools/mesh.py build > b2.txt 2>&1; ! grep -q "^checksums:" b2.txt && pass "and does so once" || fail "fixsums repeats"
+  cd "$T/eol2"; sed -i "s|^P001_SI-page.htm .*|P001_SI-page.htm $raw 2026-11-28|" ledger/checksums.txt  # the old checksum reached a clone
+  python3 tools/mesh.py check P001 > c2.txt 2>&1 || true
+  grep -q "P001_SI-page.htm no longer matches its checksum, and it is a text file registered before checksums were taken as git keeps a file" c2.txt && grep -q "seal P001 --again P001_SI-page.htm --why" c2.txt && pass "on a clone of an old checksum, check says line ends may be why, and how to settle it" || { grep page c2.txt; fail "eol diagnosis"; }
+  ! python3 tools/mesh.py seal P001 --again P001_SI-page.htm > s0.txt 2>&1 && grep -q "only when the user has confirmed\|Only when the user has confirmed" s0.txt && pass "seal --again refuses without the reason the user checked" || { cat s0.txt; fail "seal again no why"; }
+  ! python3 tools/mesh.py seal P001 --again P001_SI-other.htm --why "x" > /dev/null 2>&1 && pass "seal --again refuses a file that is not registered" || fail "seal again unknown file"
+  python3 tools/mesh.py seal P001 --again P001_SI-page.htm --why "compared with the publisher's file: only the line ends differ" > s.txt 2>&1
+  grep -q "^re-sealed P001_SI-page.htm" s.txt && grep -q "re-sealed P001_SI-page.htm: checksum [0-9a-f]* → [0-9a-f]*, as git keeps the file — compared with the publisher's file" ledger/CHANGELOG.md && grep -q "^P001_SI-page.htm $want [0-9-]* lf$" ledger/checksums.txt && pass "seal --again, on the user's word, records it as git keeps it and logs why" || { cat s.txt; tail -2 ledger/CHANGELOG.md; fail "seal again"; }
+  python3 tools/mesh.py check P001 > c3.txt 2>&1 || true; ! grep -q "P001_SI-page.htm" c3.txt && pass "then the clone checks clean" || { grep page c3.txt; fail "clean after reseal"; }
+  echo "<!-- edited -->" >> "$S2/P001_SI-page.htm"; python3 tools/mesh.py check P001 > c4.txt 2>&1 || true
+  grep -q "P001_SI-page.htm has changed since it was registered" c4.txt && ! grep -q "registered before checksums were taken" c4.txt && pass "a changed text file sealed as git keeps it is still caught, with no line-end explanation offered" || { grep page c4.txt; fail "changed lf file"; }
+  cd "$T/eol"
+fi
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

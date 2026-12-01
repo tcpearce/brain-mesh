@@ -1971,7 +1971,31 @@ def glyph_cipher_maps(doc):
                     code += 1
                 else: code = int(tok)
             if m: maps.setdefault(base, {}).update(m)
-    return maps
+    return {base: m for base, m in maps.items() if still_in_codes(doc, base, m)}
+
+
+def still_in_codes(doc, base, m):
+    """Whether this PDF reader returns a /G<hex> font's text as the glyph codes, so that the map is wanted. Newer
+    PyMuPDF resolves such names itself and gives the characters; decoding them a second time scrambles the page,
+    and anchored text is permanent, so the map is applied only where the text is demonstrably still in codes.
+    The characters that tell the two apart are those that are a code of the map and not a character it produces,
+    against those that are a character it produces and not a code. Whichever kind the font's spans hold is what
+    the reader returned; a tie, or a map whose codes and characters are the same set, leaves the text alone."""
+    codes, chars = {chr(k) for k in m}, set(m.values())
+    only_code, only_char = codes - chars, chars - codes
+    if not only_code or not only_char: return False
+    nc = nx = 0
+    for pno in range(doc.page_count):
+        try: blocks = doc[pno].get_text("dict")["blocks"]
+        except Exception: continue
+        for bk in blocks:
+            for ln in (bk.get("lines", []) if bk.get("type") == 0 else []):
+                for sp in ln["spans"]:
+                    if (sp.get("font") or "").split("+")[-1] != base: continue
+                    nc += sum(1 for ch in sp["text"] if ch in only_code)
+                    nx += sum(1 for ch in sp["text"] if ch in only_char)
+        if nc + nx >= 200: break
+    return nc > nx
 
 def page_blocks(page, gmaps=None):
     """A page's text blocks in reading order (issue #47). PyMuPDF gives blocks in the order the page draws them; on a
@@ -7350,7 +7374,7 @@ def cite_places(m, pid, main, top, pos=None, part=""):
     body = " ".join(t for _b, (_pg, t) in main.items())
     sq = len(re.findall(r"(?<![A-Za-z0-9])\[" + NUMS + r"\]", body))
     rd = len(re.findall(r"(?<![A-Za-z0-9])\(" + NUMS + r"\)", body))
-    cls = "[(\[]%s[)\]]" if sq == rd else "\[%s\]" if sq > rd else "\(%s\)"
+    cls = r"[(\[]%s[)\]]" if sq == rd else r"\[%s\]" if sq > rd else r"\(%s\)"
     # a citation's bracket follows a space or punctuation; a statistic's follows its test letter and a journal
     # issue follows the volume digits, so 'F(3,36)', 't(18)' and 'Mol Biol Evol 3(4)' are not citations (issue #77)
     pat = re.compile(r"(?<![A-Za-z0-9])" + cls % NUMS)

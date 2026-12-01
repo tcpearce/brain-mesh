@@ -3345,12 +3345,41 @@ out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(o
 open("cipher.pdf", "wb").write(bytes(out))
 try: import pymupdf as fitz
 except ImportError: import fitz
+# Which of the two a reader does is its own business: PyMuPDF up to 1.25 returns the glyph codes, and 1.26 and
+# later resolve the names themselves. The anchored text must come out as the words either way, so the fixture
+# records which reader this is and the checks below hold for both.
 raw = fitz.open("cipher.pdf")[0].get_text()
-assert "ANCHOR" not in raw, ("the fixture should be a cipher before the fix, got " + repr(raw))
+open("reader.txt", "w").write("codes" if "ANCHOR" not in raw else "resolved")
 CIPHER
+echo "     (this PyMuPDF returns the /G<hex> font as $(cat reader.txt))"
 python3 tools/mesh.py anchor P001 cipher.pdf > g.txt 2>&1 || { cat g.txt; fail "anchor cipher.pdf"; }
-grep -q "ANCHOR READS THESE WORDS PLAINLY AFTER THE FIX" sources/P001/P001_text.md && pass "a /G<hex> font subset is decoded, so the anchored text is the words and not their codes" || { sed -n '1,12p' sources/P001/P001_text.md; fail "the /G<hex> cipher was not decoded"; }
+grep -q "ANCHOR READS THESE WORDS PLAINLY AFTER THE FIX" sources/P001/P001_text.md && pass "a /G<hex> font subset is anchored as the words and not their codes" || { sed -n '1,12p' sources/P001/P001_text.md; fail "the /G<hex> text was not anchored plainly"; }
+grep -q "FNEFOR\|RTFRS\|TFTST" sources/P001/P001_text.md && fail "the decoder ran on text the reader had already resolved and scrambled it" || pass "text the reader resolved itself is left alone, not decoded twice"
 grep -q "may be a substitution cipher" g.txt && fail "the cipher warning fired on text that decoded" || pass "no cipher warning once the text decodes"
+# The other half of the same question, and the one a reader's version decides: a page whose text the reader
+# already gives as characters, in a font that still declares /G<hex> names. Decoding it again would scramble it.
+# This fixture draws the words themselves, so it reads that way on every PyMuPDF, old or new.
+python3 - <<'PLAIN'
+words = ["ANCHOR", "READS", "THESE", "WORDS", "PLAINLY", "AFTER", "THE", "FIX"]
+letters = "".join(words); first = 36
+content = ("BT /F1 14 Tf 60 700 Td (%s) Tj ET" % " ".join(words)).encode("latin-1")
+objs = {1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        4: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+        5: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >>",
+        6: b"<< /Type /Encoding /Differences [ %d " % first + b" ".join(b"/G%02X" % ord(c) for c in letters) + b" ] >>"}
+out, offs = bytearray(b"%PDF-1.4\n"), {}
+for n in sorted(objs):
+    offs[n] = len(out); out += b"%d 0 obj\n" % n + objs[n] + b"\nendobj\n"
+x = len(out)
+out += b"xref\n0 %d\n" % (len(objs) + 1) + b"0000000000 65535 f \n"
+for n in sorted(objs): out += b"%010d 00000 n \n" % offs[n]
+out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
+open("plain.pdf", "wb").write(bytes(out))
+PLAIN
+python3 tools/mesh.py anchor P002 plain.pdf > g2.txt 2>&1 || { cat g2.txt; fail "anchor plain.pdf"; }
+grep -q "ANCHOR READS THESE WORDS PLAINLY AFTER THE FIX" sources/P002/P002_text.md && pass "a /G<hex> font whose text the reader already resolved is anchored unchanged, not decoded a second time" || { sed -n '1,12p' sources/P002/P002_text.md; fail "text that was already plain was decoded again and scrambled"; }
 else echo "skip 75: PyMuPDF not installed"; fi
 
 # 77. a statistic's bracket is not a citation: F(1,2) must not cite references 1 and 2 (issue #77)

@@ -3287,7 +3287,7 @@ if command -v git > /dev/null; then
   mkdir "$T/eolgit"; ( cd "$T/eolgit" && git init -q . && printf '* text=auto eol=lf\n' > .gitattributes && python3 - "$T/eol/tools/mesh.py" <<'PY'
 import importlib.util, subprocess, sys
 spec = importlib.util.spec_from_file_location("mesh", sys.argv[1]); mesh = importlib.util.module_from_spec(spec); spec.loader.exec_module(mesh)
-samples = {"crlf.txt": b"a,b\r\n1,2\r\n", "mixed.htm": b"<p>\r\nx\n</p>\r\n", "lonecr.txt": b"a\rb\r\nc\n", "nul.dat": b"a\x00b\r\n",
+samples = {"crlf.txt": b"a,b\r\n1,2\r\n", "mixed.htm": b"<p>\r\nx\n</p>\r\n", "lonecr.txt": b"a\rb\r\nc\n", "nulbyte.dat": b"a\x00b\r\n",
            "ctrl.dat": b"\x01\x02\x03abc\r\n" * 20, "fewctrl.txt": (b"x" * 300 + b"\x01\r\n") * 3, "eof.txt": b"line\r\n\x1a",
            "latin1.txt": "café\r\nnaïve\r\n".encode("latin-1"), "utf8.md": "α → β\r\n".encode()}
 for n, b in samples.items(): open(n, "wb").write(b)

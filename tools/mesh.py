@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.35.2"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.36.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -8118,6 +8118,104 @@ def cmd_priority(m, args):
     else: print("Run `mesh.py sync` to send it to GitHub.")
 
 
+# ---- is a cited work about this brain's subject? (issue #82) ----
+
+RELEVANCE_BANDS = ("core", "topical", "tool", "off-topic", "unknown")
+
+
+def topical_concepts(m):
+    """The concepts that carry topical information: every concept card except the ones the user has set low and the
+    categorical condition variables (species, preparation and the like), which every source names whatever it is about.
+    Rarity is deliberately not used: in a vault built on one subject the commonest concepts are the subject's own."""
+    return {c.id for c in m.cards.values()
+            if c.fam == "concept" and c.priority != "low" and c.get("unit") != "categorical" and not c.get("retired")}
+
+
+def reference_relevance(m):
+    """Per live reference card, how far it overlaps this brain's subject, by two signals that fail in different ways:
+
+    own     the topical concepts of its own indexed abstract. **Undefined, not empty, while it is unindexed** — the
+            commonest mistake here is to read a missing abstract as evidence of irrelevance and throw away the
+            literature the brain has not got to yet.
+    via     the topical concepts of the evidence cards that cite it. Free: it needs no indexing and no network, so it
+            is the signal available the moment `cite` makes the card.
+
+    Returns {R id: dict(band, own, via, sources, indexed)}. A work three or more of the brain's sources cite is kept
+    whatever its abstract says, and a work the brain holds as a source is not judged at all."""
+    top, out = topical_concepts(m), {}
+    citing = defaultdict(set)
+    for c in m.cards.values():
+        if c.fam != "evidence": continue
+        for v in c.all("cites"):
+            for t in m.ids(v)[0]:
+                if t[:1] == "R": citing[t].add(c.id)
+    for r in m.cards.values():
+        if r.fam != "reference" or r.get("retired") or r.status == "held": continue
+        own = sorted({t for v in r.all("concepts") for t in m.ids(v)[0] if t in top})
+        via = sorted({t for cid in citing.get(r.id, ()) for v in m.cards[cid].all("concepts")
+                      for t in m.ids(v)[0] if t in top})
+        srcs = sorted({x for v in r.all("cited_by") for x in re.findall(r"P\d{3}", v)})  # a line may name more than one source
+        indexed = bool(r.all("indexed"))
+        if len(srcs) >= 3: band = "core"
+        elif own: band = "topical"
+        elif not indexed: band = "unknown"
+        elif via: band = "tool"
+        else: band = "off-topic"
+        out[r.id] = dict(band=band, own=own, via=via, sources=srcs, indexed=indexed)
+    return out
+
+
+def relevance_reason(v):
+    """The sentence written onto a card when a band is applied, which has to say what the judgement rests on."""
+    if v["band"] == "tool":
+        return ("a method, tool or background work the brain's sources borrow: its own abstract names no concept of "
+                "this vault, and the card that cites it is about " + ", ".join(v["via"][:3])
+                + ". Kept as a citation; not for reading")
+    return ("no concept of this vault in its own abstract, and none on the card that cites it"
+            + (" (cited by %s)" % ", ".join(v["sources"]) if v["sources"] else "")
+            + ". Kept as a citation; not for reading")
+
+
+def cmd_relevance(m, args):
+    """How far each cited work overlaps this brain's subject, and the low priorities that follow from it."""
+    apply_, show = "--apply" in args, next((a for a in args if a in RELEVANCE_BANDS), None)
+    rel = reference_relevance(m)
+    by = Counter(v["band"] for v in rel.values())
+    print(f"{len(rel)} live cited works (a work the brain holds as a source is not judged):")
+    for b in RELEVANCE_BANDS:
+        note = {"core": "cited by three or more of the brain's sources, so kept whatever its abstract says",
+                "topical": "its own abstract names a concept of this vault",
+                "tool": "nothing topical of its own, but the card citing it is about the subject",
+                "off-topic": "nothing topical of its own and nothing on the card that cites it",
+                "unindexed": ""}.get(b, "not indexed, so not judged: index it before deciding")
+        print(f"  {b:<10} {by.get(b, 0):>5}   {note}")
+    todo = [i for i, v in rel.items() if v["band"] in ("tool", "off-topic") and m.cards[i].priority != "low"]
+    unk = [i for i, v in rel.items() if v["band"] == "unknown"]
+    with_via = [i for i in unk if rel[i]["via"]]
+    print(f"\n{len(with_via)} of the {len(unk)} unindexed works are cited from a card about the subject: index those first.")
+    if show:
+        for i in sorted(i for i, v in rel.items() if v["band"] == show):
+            v = rel[i]
+            print(f"  {i} {one(m.cards[i].title, 70)}"
+                  + (f"\n      via {', '.join(v['via'][:4])}" if v["via"] else "")
+                  + (f"\n      own {', '.join(v['own'][:4])}" if v["own"] else ""))
+    if not apply_:
+        print(f"\n{len(todo)} works in the tool and off-topic bands are not yet set low. "
+              f"`mesh.py relevance --apply` sets them, with the reason on each card; "
+              f"`mesh.py relevance tool` lists one band.")
+        return
+    n = 0
+    for i in sorted(todo):
+        c, v = m.cards[i], rel[i]
+        raw = set_fm(c.raw, "priority", "low")
+        raw = add_code_line(raw, "relevance", f"- relevance:: {TODAY} {v['band']} — {relevance_reason(v)}")
+        raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} low — {relevance_reason(v)}")
+        wr(c.path, raw); n += 1
+    print(f"\nset low, with the reason on the card: {n}. Nothing was deleted: a reference card records that one of "
+          f"the brain's sources cited that work, and `cite` would make it again.")
+    print("Run `mesh.py build`, then `mesh.py sync`.")
+
+
 def review_due(m, only=None):
     """Open gaps, tensions and hypotheses that an integrated source bears on, by shared concepts, with no recorded
     decision for that source: no link to its cards, no reviewed:: or graded:: line naming it. [(page, source, card, score)]"""
@@ -12204,6 +12302,8 @@ mentions <P###>               paragraphs naming data sets and code, with links, 
 repoinfo <github-url>         description, language, licence and README of a repository, for a code card
 remove <id> [--force] [--why "<reason>"]  delete a card for good (retiring is the usual way); --force unlinks it everywhere
 priority [<id> <high|normal|low> "<why>" [--sync]]  set a card's priority with its reason, or list high and low cards
+relevance [core|topical|tool|off-topic|unknown] [--apply]   how far each cited work overlaps this brain's subject, by
+                              the concepts of its own abstract and of the cards that cite it; --apply sets the strays low
 sync ["<message>"]            pull from GitHub, build, commit and push: at the start and end of every session
 refs <P###> [--force]         extract a source's reference list into P###_refs.md, with where each reference is cited
 cite <P###> [--update]       turn the checked reference list into reference cards (references/R####), one per cited work; --update rewrites the cards only this source cites from the checked list
@@ -12275,6 +12375,7 @@ def main():
     elif c == "refs": cmd_refs(m, a[0], "--force" in a)
     elif c == "claims": cmd_claims(m, a[0])
     elif c == "priority": cmd_priority(m, a)
+    elif c == "relevance": cmd_relevance(m, a)
     elif c == "mentions": cmd_mentions(m, a[0])
     elif c == "remove": cmd_remove(m, a[0], "--force" in a, a[a.index("--why") + 1] if "--why" in a else "")
     elif c == "cite": cmd_cite(m, a[0], "--update" in a)

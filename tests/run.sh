@@ -3372,5 +3372,91 @@ print("csv numbers ok")
 CSVNUM
 [ $? = 0 ] && pass "a .csv is read cell by cell, so 'pCI,3637.33,898.23' holds 3637.33 and not 3637.33898" || fail "csv number parsing"
 
+# 82. relevance: how far a cited work overlaps the brain's subject, by its own concepts and by the cards that cite it (issue #82)
+cp -r "$ROOT/demo-vault" "$T/rel"; cd "$T/rel"; cp "$MESH" tools/mesh.py
+cat > concepts/batch-size.md <<'LOWC'
+---
+type: concept
+priority: low
+updated: 2026-01-01
+---
+# Batch size
+
+**Definition.** How many samples a training step uses. A generic machine-learning term, kept low.
+
+## Codes
+- id:: batch-size
+- kind:: variable
+- unit:: 1
+LOWC
+mk_ref() {  # id, title, concepts line, indexed?, cited_by lines...
+cat > "references/$1-fixture.md" <<REFC
+---
+type: reference
+status: not-held
+updated: 2026-01-01
+---
+# $1 fixture
+
+## Codes
+- id:: $1
+- authors:: Fixture, A.
+- year:: 2020
+- title:: $2
+- kind:: article
+$3
+$4
+$5
+REFC
+}
+mk_ref R9001 "Binding capacity of imprinted films" "- concepts:: [[binding-capacity]]" "- indexed:: 2026-01-01 — fixture" "- cited_by:: [[P001-smith-2021-temperature-binding-water]] ref 1 — b0001"
+mk_ref R9002 "Adam: a method for stochastic optimization" "- concepts:: none — a generic optimiser" "- indexed:: 2026-01-01 — fixture" "- cited_by:: [[P001-smith-2021-temperature-binding-water]] ref 2 — b0001"
+mk_ref R9003 "An unrelated paper about nothing here" "- concepts:: none — nothing of this vault" "- indexed:: 2026-01-01 — fixture" "- cited_by:: [[P001-smith-2021-temperature-binding-water]] ref 3 — b0001"
+mk_ref R9004 "A paper nobody has indexed yet" "" "" "- cited_by:: [[P001-smith-2021-temperature-binding-water]] ref 4 — b0001"
+mk_ref R9005 "A work three sources lean on" "- concepts:: none — generic" "- indexed:: 2026-01-01 — fixture" "- cited_by:: [[P001-smith-2021-temperature-binding-water]] ref 5 — b0001, [[P002-garcia-2023-binding-retained-acetonitrile]] ref 5 — b0001, [[P003-own-2026-heat-cool-cycle-results]] ref 5 — b0001"
+# one evidence card of the brain cites the first three; its own concepts are what `via` reads
+C1=$(ls sources/P001*/P001-001-*.md | head -1)
+python3 - "$C1" <<'PY'
+import io, sys
+p = sys.argv[1]; s = io.open(p, encoding="utf-8").read()
+add = ("- cites:: [[R9001]] — the topical one\n- cites:: [[R9002]] — the tool\n")
+i = s.index("- anchor::") if "- anchor::" in s else s.index("\n## Linked from")
+io.open(p, "w", encoding="utf-8").write(s[:i] + add + s[i:])
+PY
+# a card whose only concepts are low or categorical, citing the off-topic work
+cat > sources/P001-smith-2021-temperature-binding-water/P001-901-a-card-with-no-topical-concepts.md <<'CARD'
+---
+type: observation
+status: measured
+updated: 2026-01-01
+---
+# A card whose concepts carry no topical signal
+
+The training step used a batch of sixteen.
+
+**Source:** fixture
+
+## Codes
+- id:: P001-901
+- concepts:: [[batch-size]]
+- cites:: [[R9003]] — the off-topic one
+- anchor:: [[P001_text#^b0001]]
+CARD
+python3 tools/mesh.py build > rb.txt 2>&1
+python3 tools/mesh.py relevance > rel.txt 2>&1 || { cat rel.txt; fail "relevance ran"; }
+band() { python3 tools/mesh.py relevance "$1" 2>/dev/null | grep -c "^  $2 "; }
+[ "$(band topical R9001)" = 1 ] && pass "a work whose own abstract names a topical concept is topical" || { cat rel.txt; fail "R9001 should be topical"; }
+[ "$(band tool R9002)" = 1 ] && pass "a work with no concepts of its own, cited from a topical card, is a tool and not off-topic" || { python3 tools/mesh.py relevance tool; fail "R9002 should be a tool"; }
+[ "$(band off-topic R9003)" = 1 ] && pass "a work with no concepts of its own, cited from a card with none either, is off-topic" || { python3 tools/mesh.py relevance off-topic; fail "R9003 should be off-topic"; }
+[ "$(band unknown R9004)" = 1 ] && pass "an unindexed work is unknown, not off-topic: a missing abstract is not evidence of irrelevance" || { python3 tools/mesh.py relevance unknown; fail "R9004 should be unknown"; }
+[ "$(band core R9005)" = 1 ] && pass "a work three sources cite is kept whatever its own abstract says" || { python3 tools/mesh.py relevance core; fail "R9005 should be core"; }
+python3 tools/mesh.py relevance --apply > rela.txt 2>&1 || { cat rela.txt; fail "relevance --apply"; }
+grep -q "^priority: low" references/R9002-fixture.md && grep -q "^- relevance:: .*tool" references/R9002-fixture.md && pass "--apply sets the tool band low and writes the reason on the card" || { sed -n '1,12p' references/R9002-fixture.md; fail "R9002 not marked"; }
+grep -q "^priority: low" references/R9003-fixture.md && pass "--apply sets the off-topic band low too" || fail "R9003 not marked"
+grep -q "^priority: low" references/R9001-fixture.md && fail "--apply must not touch a topical work" || pass "--apply leaves a topical work alone"
+grep -q "^priority: low" references/R9004-fixture.md && fail "--apply must not touch an unindexed work" || pass "--apply leaves an unindexed work alone"
+grep -q "^priority: low" references/R9005-fixture.md && fail "--apply must not touch a work three sources cite" || pass "--apply leaves a widely cited work alone"
+[ -f references/R9003-fixture.md ] && pass "nothing is deleted: the citation record stays whatever the band" || fail "a reference card was removed"
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

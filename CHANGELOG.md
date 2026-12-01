@@ -2,6 +2,19 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.36.0 (2026-12-01)
+
+**A relevance filter for cited works, so the strays stop crowding the reading queue.**
+
+A vault that has been running a while accumulates citations that have nothing to do with its subject: on the odour-coding vault, ImageNet, FaceNet, Adam, Google Vizier and "The scaling hypothesis" sit among the receptor papers, all cited once from one source's method cards. They crowd `literature --unindexed`, the reading queue and the indexer's attention.
+
+- `relevance [core|topical|tool|off-topic|unknown] [--apply]`: how far each cited work overlaps the brain's subject, from two signals that fail in different ways — the topical concepts of its **own** indexed abstract, and the topical concepts of the cards that **cite** it. The second needs no indexing and no network, so it is available the moment `cite` makes the card, which is what makes the test usable on new references. "Topical" means any concept except the ones the user has set low and the categorical condition variables; rarity is deliberately not used, because in a vault built on one subject the commonest concepts are the subject's own.
+- Bands: `core` (cited by three or more sources, kept whatever its abstract says), `topical`, `tool` (nothing of its own, but cited from a card about the subject), `off-topic` (nothing topical anywhere near it), and `unknown` for anything unindexed. **An unindexed work is `unknown`, never `off-topic`:** on the vault this was built for, reading a missing abstract as a negative answer would have discarded a third of the olfaction literature along with the machine-learning background.
+- `--apply` sets the `tool` and `off-topic` bands to priority low with the reason on each card, which is the judgement `brain-mesh-citation-index` already makes the indexer's. **It deletes nothing**: a reference card records that one of the brain's sources cited that work, removing it would falsify the citation record, and `cite` would make it again. It never touches a `core` work, a source the brain holds, or an unindexed one.
+- Skill: citation-index gains the order to index in (`unknown` works cited from a topical card first) and the warning not to read "no concepts yet" as "not about the subject".
+
+Eleven assertions, including the two failure modes: an unindexed work must come out `unknown`, and a work three sources cite must survive having no concepts of its own.
+
 ## 1.35.2 (2026-12-01)
 
 **Three ways the tooling was quietly wrong about what a source says: a font cipher, an F ratio read as a citation, and a CSV field read as a thousands separator.**

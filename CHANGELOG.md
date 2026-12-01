@@ -2,6 +2,19 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.35.1 (2026-12-01)
+
+**Checksums as git keeps a file: a text source registered with CRLF or mixed line ends no longer shows as changed on every other copy of the vault.**
+
+The drift it catches. The vault's `.gitattributes` (`* text=auto eol=lf`) makes git keep text with LF line ends. `anchor` recorded the checksum of the file as it lay on the registering machine, so a text file that arrived with CRLF or mixed line ends (a web page a browser saved, a table exported on Windows) was committed with different bytes from the ones registered. The copy that registered it kept its original bytes and checked clean; every fresh clone (another computer, a cloud session, a scheduled run) got a build error, "has changed since it was registered … restore the original file", which `sync` refuses to commit past and which no copy of the vault can act on. 1.28.0 tolerated line ends only for a list of data extensions, and only for a file converted wholly one way, so a supplementary `.htm` page with mixed line ends still failed. A weekly scheduled maintenance run found it; a table had needed re-sealing by hand for the same cause earlier.
+
+- `seal` (and so `anchor`, `anchor --si`, `experiment run`) records the checksum of the file as git keeps it: for a text file, its LF text, with the mark `lf` on its line in `ledger/checksums.txt`. Text is what git itself takes for text (no NUL byte, no CR outside a CRLF pair, few control characters; the extensions `.gitattributes` marks binary never), whatever the extension.
+- `build` re-records, once, each older checksum whose file still matches it byte for byte and that git would convert: the same file, verified at that moment, so this is not a re-seal. It runs on the copy that registered the file, which is the only one that can verify it, and says what it changed.
+- `check` accepts any text file, by git's rule rather than the extension list, whose line ends alone differ from the checksum. Where an older checksum cannot be verified any more (the file holds the LF text a clone gets, and its line was written before 1.35.1), the error says that line ends may be the cause and how to settle it, instead of only "restore the original". A file sealed with the `lf` mark that no longer matches has changed, and gets the plain error.
+- `seal P012 --again <file> --why "<how it was checked>"` records a registered file's checksum again, as git keeps it, and logs the reason in `ledger/CHANGELOG.md`. It is the user's decision (housekeeping, item 1), for a file they have compared with the original download.
+- Skills: housekeeping item 1 (what to do with the new error), FORMATS (**The original is sealed**).
+- Tests: new section 60 (12 checks), including one that sets the tooling's rule for text against git itself on nine kinds of file.
+
 ## 1.35.0 (2026-11-30)
 
 **A new concept is swept across every source by default, and the sweep is owed until it is done.**

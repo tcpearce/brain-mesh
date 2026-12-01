@@ -3444,7 +3444,7 @@ CSVNUM
 [ $? = 0 ] && pass "a .csv is read cell by cell, so 'pCI,3637.33,898.23' holds 3637.33 and not 3637.33898" || fail "csv number parsing"
 
 # 82. relevance: how far a cited work overlaps the brain's subject, by its own concepts and by the cards that cite it (issue #82)
-cp -r "$ROOT/demo-vault" "$T/rel"; cd "$T/rel"; cp "$MESH" tools/mesh.py
+cp -r "$ROOT/demo-vault" "$T/rel"; cd "$T/rel"; cp "$MESH" tools/mesh.py; mkdir -p references  # git keeps no empty folder, so a fresh clone of the repository has none
 cat > concepts/batch-size.md <<'LOWC'
 ---
 type: concept

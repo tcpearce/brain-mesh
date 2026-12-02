@@ -3315,5 +3315,135 @@ PY
   grep -q "P001_SI-page.htm has changed since it was registered" c4.txt && ! grep -q "registered before checksums were taken" c4.txt && pass "a changed text file sealed as git keeps it is still caught, with no line-end explanation offered" || { grep page c4.txt; fail "changed lf file"; }
   cd "$T/eol"
 fi
+
+# 75. a PDF whose font subset names its glyphs /G<hex> is decoded, not anchored as a substitution cipher (issue #75)
+if python3 -c "import pymupdf" 2>/dev/null || python3 -c "import fitz" 2>/dev/null; then
+python3 "$MESH" init "$T/gl" "Glyphs" "cipher test" > /dev/null; cd "$T/gl"
+python3 - <<'CIPHER'
+# A one-page PDF written by hand: the font's /Differences maps code 36 onward to /G41 /G4E ... so a reader that
+# cannot resolve those names returns the codes, and the page reads as a substitution cipher. Older Windows
+# typesetting tools make fonts of exactly this kind.
+words = ["ANCHOR", "READS", "THESE", "WORDS", "PLAINLY", "AFTER", "THE", "FIX"]
+letters = "".join(words); first = 36
+txt, code = [], first
+for w in words:
+    txt.append("".join(chr(code + i) for i in range(len(w)))); code += len(w)
+content = ("BT /F1 14 Tf 60 700 Td (%s) Tj ET" % " ".join(txt)).encode("latin-1")
+objs = {1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        4: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+        5: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >>",
+        6: b"<< /Type /Encoding /Differences [ %d " % first + b" ".join(b"/G%02X" % ord(c) for c in letters) + b" ] >>"}
+out, offs = bytearray(b"%PDF-1.4\n"), {}
+for n in sorted(objs):
+    offs[n] = len(out); out += b"%d 0 obj\n" % n + objs[n] + b"\nendobj\n"
+x = len(out)
+out += b"xref\n0 %d\n" % (len(objs) + 1) + b"0000000000 65535 f \n"
+for n in sorted(objs): out += b"%010d 00000 n \n" % offs[n]
+out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
+open("cipher.pdf", "wb").write(bytes(out))
+try: import pymupdf as fitz
+except ImportError: import fitz
+# Which of the two a reader does is its own business: PyMuPDF up to 1.25 returns the glyph codes, and 1.26 and
+# later resolve the names themselves. The anchored text must come out as the words either way, so the fixture
+# records which reader this is and the checks below hold for both.
+raw = fitz.open("cipher.pdf")[0].get_text()
+open("reader.txt", "w").write("codes" if "ANCHOR" not in raw else "resolved")
+CIPHER
+echo "     (this PyMuPDF returns the /G<hex> font as $(cat reader.txt))"
+python3 tools/mesh.py anchor P001 cipher.pdf > g.txt 2>&1 || { cat g.txt; fail "anchor cipher.pdf"; }
+grep -q "ANCHOR READS THESE WORDS PLAINLY AFTER THE FIX" sources/P001/P001_text.md && pass "a /G<hex> font subset is anchored as the words and not their codes" || { sed -n '1,12p' sources/P001/P001_text.md; fail "the /G<hex> text was not anchored plainly"; }
+grep -q "FNEFOR\|RTFRS\|TFTST" sources/P001/P001_text.md && fail "the decoder ran on text the reader had already resolved and scrambled it" || pass "text the reader resolved itself is left alone, not decoded twice"
+grep -q "may be a substitution cipher" g.txt && fail "the cipher warning fired on text that decoded" || pass "no cipher warning once the text decodes"
+# The other half of the same question, and the one a reader's version decides: a page whose text the reader
+# already gives as characters, in a font that still declares /G<hex> names. Decoding it again would scramble it.
+# This fixture draws the words themselves, so it reads that way on every PyMuPDF, old or new.
+python3 - <<'PLAIN'
+words = ["ANCHOR", "READS", "THESE", "WORDS", "PLAINLY", "AFTER", "THE", "FIX"]
+letters = "".join(words); first = 36
+content = ("BT /F1 14 Tf 60 700 Td (%s) Tj ET" % " ".join(words)).encode("latin-1")
+objs = {1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        4: b"<< /Length %d >>\nstream\n%s\nendstream" % (len(content), content),
+        5: b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding 6 0 R >>",
+        6: b"<< /Type /Encoding /Differences [ %d " % first + b" ".join(b"/G%02X" % ord(c) for c in letters) + b" ] >>"}
+out, offs = bytearray(b"%PDF-1.4\n"), {}
+for n in sorted(objs):
+    offs[n] = len(out); out += b"%d 0 obj\n" % n + objs[n] + b"\nendobj\n"
+x = len(out)
+out += b"xref\n0 %d\n" % (len(objs) + 1) + b"0000000000 65535 f \n"
+for n in sorted(objs): out += b"%010d 00000 n \n" % offs[n]
+out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
+open("plain.pdf", "wb").write(bytes(out))
+PLAIN
+if [ "$(cat reader.txt)" = codes ]; then
+python3 tools/mesh.py anchor P002 plain.pdf > g2.txt 2>&1 || { cat g2.txt; fail "anchor plain.pdf"; }
+grep -q "ANCHOR READS THESE WORDS PLAINLY AFTER THE FIX" sources/P002/P002_text.md && pass "a /G<hex> font whose text the reader already resolved is anchored unchanged, not decoded a second time" || { sed -n '1,12p' sources/P002/P002_text.md; fail "text that was already plain was decoded again and scrambled"; }
+else echo "     (plain.pdf check skipped: this reader resolves the names, and the cipher fixture above covers that case)"; fi
+else echo "skip 75: PyMuPDF not installed"; fi
+
+# 77. a statistic's bracket is not a citation: F(1,2) must not cite references 1 and 2 (issue #77)
+cp -r "$ROOT/demo-vault" "$T/fr"; cd "$T/fr"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+rm -f $S1/P001_refs.md
+cat >> $S1/P001_text.md <<'FRATIO'
+
+The two curves could not be told apart, F(1,2) = 0.13, p = 0.944, and the films behaved as others have reported (3). ^b0600
+
+Each film was scored by eye on a five-point scale (0-5) by two assessors working apart from one another. ^b0605
+
+REFERENCES ^b0601
+
+1. Pfister, P., and Smith, B.C. (2020). Odorant receptor inhibition is fundamental to odor encoding. Curr. Biol. 30, 2574-2587. ^b0602
+
+2. Buck, L., and Axel, R. (1991). A novel multigene family may encode odorant receptors. Cell 65, 175-187. ^b0603
+
+3. Zak, J.D., and Murthy, V.N. (2019). Antagonistic odor interactions in olfactory sensory neurons. J. Neurosci. 39, 1-10. ^b0604
+FRATIO
+python3 tools/mesh.py refs P001 > r2.txt 2>&1 || { cat r2.txt; fail "refs with an F ratio"; }
+at() { grep -A20 "^## $1$" $S1/P001_refs.md | sed '/^$/q' | grep "^- cited_at::"; }
+at 3 | grep -q "b0600" && pass "a real citation, (3), is traced to its paragraph" || { at 3; fail "the real citation was lost"; }
+at 1 | grep -q "b0600" && { at 1; fail "F(1,2) was read as a citation of reference 1"; } || pass "F(1,2) is not read as a citation of reference 1"
+at 2 | grep -q "b0600" && { at 2; fail "F(1,2) was read as a citation of reference 2"; } || pass "an F ratio's degrees of freedom stay out of the citation index"
+grep -q "b0605" $S1/P001_refs.md && { grep "cited_at" $S1/P001_refs.md; fail "the scale (0-5) was read as a citation of references 0 to 5"; } || pass "a score range, (0-5), is not a citation: there is no reference 0"
+
+# 80. a paper that cites in square brackets: its round-bracketed numbers are not citations (issue #80)
+cp -r "$ROOT/demo-vault" "$T/sq"; cd "$T/sq"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+rm -f $S1/P001_refs.md
+cat >> $S1/P001_text.md <<'SQUARE'
+
+Imprinted films rebind their template [1], and the effect survives in acetonitrile [2]. Two later studies [3] agree, as do others [2,3], and the original report [1] stands. ^b0700
+
+Films were scored on the number of defects seen (0-5), and the sensitivity analyses were: (1) refitting without the outlier, and (2) including the second assessor. ^b0701
+
+REFERENCES ^b0702
+
+1. Pfister, P., and Smith, B.C. (2020). Odorant receptor inhibition is fundamental to odor encoding. Curr. Biol. 30, 2574-2587. ^b0703
+
+2. Buck, L., and Axel, R. (1991). A novel multigene family may encode odorant receptors. Cell 65, 175-187. ^b0704
+
+3. Zak, J.D., and Murthy, V.N. (2019). Antagonistic odor interactions in olfactory sensory neurons. J. Neurosci. 39, 1-10. ^b0705
+SQUARE
+python3 tools/mesh.py refs P001 > r3.txt 2>&1 || { cat r3.txt; fail "refs with square-bracket citations"; }
+grep -q "b0700" $S1/P001_refs.md && pass "square-bracket citations are traced to their paragraph" || { grep "cited_at" $S1/P001_refs.md; fail "square-bracket citations were lost"; }
+grep -q "b0701" $S1/P001_refs.md && { grep "cited_at" $S1/P001_refs.md; fail "round-bracketed numbers were traced in a paper that cites in square brackets"; } || pass "in a square-bracket paper a score range and an enumeration are not citations"
+
+# 78. a delimited file's field separator is not a thousands separator (issue #78)
+cd "$T/fr"
+printf 'receptor,mean,sem\nh2W1,55136.67,10149.87\npCI,3637.33,898.23\nbig,"12,345.6",1\n' > "$S1/P001-T9.csv"
+python3 - "$S1/P001-T9.csv" <<'CSVNUM'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("mesh", os.path.join("tools", "mesh.py"))
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ns = set(m.csv_numbers(sys.argv[1]))
+assert 3637.33 in ns, ("the field separator was read as a thousands separator: " + repr(sorted(ns)))
+assert 898.23 in ns and 55136.67 in ns, sorted(ns)
+assert 12345.6 in ns, ("a real thousands separator inside a quoted cell was not stripped: " + repr(sorted(ns)))
+assert not any(abs(x - 3637.33898) < 1e-6 for x in ns), ("two fields were joined into one number: " + repr(sorted(ns)))
+print("csv numbers ok")
+CSVNUM
+[ $? = 0 ] && pass "a .csv is read cell by cell, so 'pCI,3637.33,898.23' holds 3637.33 and not 3637.33898" || fail "csv number parsing"
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

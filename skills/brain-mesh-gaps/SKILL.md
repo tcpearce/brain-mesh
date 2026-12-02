@@ -101,7 +101,7 @@ Record every step in the card's **Search log**, dated. The log is what makes an 
 
 **Rung 1: is it in a source we already hold?** Look at `index/coverage.tsv` for the sources that share the gap's concepts. If any relevant section, table, figure or supplementary item is not `full`, or the question is finer than the extraction was, run a lens pass (`brain-mesh-add-paper`). If the answer turns up, card it, set the gap to `closed` or `dropped`, and say in the log that it was an extraction gap.
 
-**Rung 2: is it in the literature?**
+**Rung 2: is it in the literature?** `python3 tools/mesh.py prior-art G003` plans this search and `prior-art add` records it, writing the log line, `searched::` and the status below (`brain-mesh-prior-art`, which also covers the other kinds of open question and lists what is due: `mesh.py agenda`).
 
 - Build queries from the gap's concept cards. Their names and `aliases` are ready-made synonym lists; combine the variable, the system and the condition.
 - Use whatever search this session offers: literature connectors, a literature-search skill, web search. Use at least two independent routes for a high-priority gap.

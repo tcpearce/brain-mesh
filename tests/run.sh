@@ -3531,5 +3531,139 @@ grep -q "^priority: low" references/R9004-fixture.md && fail "--apply must not t
 grep -q "^priority: low" references/R9005-fixture.md && fail "--apply must not touch a work three sources cite" || pass "--apply leaves a widely cited work alone"
 [ -f references/R9003-fixture.md ] && pass "nothing is deleted: the citation record stays whatever the band" || fail "a reference card was removed"
 
+# 90. the search agenda: every open question with whether the literature has been asked, a search plan aimed at an answer, and no experiment on an unsearched question (issue #90)
+cp -r "$ROOT/demo-vault" "$T/ag"; cd "$T/ag"; cp "$MESH" tools/mesh.py; mkdir -p references; D=$(date +%F)
+cat > gaps/G003-third-solvent-swelling-not-measured.md <<'G3'
+---
+type: gap
+status: open
+updated: 2026-11-20
+---
+# Whether the film swells in a third solvent has not been measured
+
+**Unknown.** Whether the [[imprinted-polymer-film|film]] [[swelling|swells]] in a third solvent.
+
+## Why it matters
+It would say whether the swelling is general.
+
+## What is known
+[[film-thickness|Thickness]] rose 18% in water ([[P001-005-film-thickens-18-percent|Smith & Jones 2021]]).
+
+## Search log
+- Not yet searched.
+
+## What would close it
+Ellipsometry of the films in a third solvent at 25 and 45 °C.
+
+## Codes
+- id:: G003
+- kind:: unmeasured
+- graded:: 2026-11-20 open — logged
+- reviewed:: 2026-11-21 P001 — untouched: water only
+- reviewed:: 2026-11-21 P002 — untouched: no thickness measured
+- reviewed:: 2026-11-21 P003 — untouched: no thickness measured
+- from:: [[P001-005-film-thickens-18-percent]]
+- concepts:: [[film-thickness]], [[swelling]], [[imprinted-polymer-film]]
+G3
+cat > experiments/E002-thickness-in-a-third-solvent.md <<'E2'
+---
+type: experiment
+status: proposed
+updated: 2026-11-20
+---
+# Thickness of the film in a third solvent at two temperatures
+
+**Question.** Does the [[imprinted-polymer-film|film]] [[swelling|swell]] in a third solvent?
+
+## Design
+Ellipsometry at 25 and 45 °C.
+
+## Codes
+- id:: E002
+- addresses:: [[G003-third-solvent-swelling-not-measured]]
+- concepts:: [[film-thickness]], [[swelling]], [[temperature]]
+E2
+cat > experiments/E003-repeat-the-heat-cool-cycle.md <<'E3'
+---
+type: experiment
+status: proposed
+updated: 2026-11-20
+---
+# The heat-cool cycle repeated on thicker films
+
+**Question.** Does [[binding-capacity|binding capacity]] recover on cooling in thicker films?
+
+## Design
+The cycle of E001 on 400 nm films.
+
+## Codes
+- id:: E003
+- tests:: [[H001-loss-is-reversible-swelling]]
+- addresses:: [[X001-does-heat-or-solvent-uptake-lower-capacity]]
+- concepts:: [[binding-capacity]], [[temperature]], [[film-thickness]]
+E3
+cat > fx.json <<'EOF'
+{"api.openalex.org/works/doi:10.0000/jtm.2021.001": {"id": "https://openalex.org/W1", "publication_year": 2021},
+ "api.openalex.org/works/doi:10.5555/fwd.2026": {"id": "https://openalex.org/W503", "doi": "https://doi.org/10.5555/fwd.2026", "title": "Thickness of imprinted films in methanol", "publication_year": 2026, "type": "article", "authorships": [{"author": {"display_name": "Ines Ortega"}}]},
+ "filter=cites:W1,": {"meta": {"count": 3, "next_cursor": null}, "results": [
+   {"id": "https://openalex.org/W503", "doi": "https://doi.org/10.5555/fwd.2026", "title": "Thickness of imprinted films in methanol", "publication_year": 2026, "type": "article", "authorships": [{"author": {"display_name": "Ines Ortega"}}, {"author": {"display_name": "Bo Chen"}}], "referenced_works": ["https://openalex.org/W1"], "abstract_inverted_index": {"We": [0], "measured": [1], "swelling": [2], "by": [3], "ellipsometry.": [4]}},
+   {"id": "https://openalex.org/W502", "doi": "https://doi.org/10.5555/fwd.2024", "title": "A survey of sensors", "publication_year": 2024, "type": "article", "authorships": [{"author": {"display_name": "Bo Chen"}}], "referenced_works": ["https://openalex.org/W1"]},
+   {"id": "https://openalex.org/W2", "doi": "https://doi.org/10.0000/psl.2023.014", "title": "Imprinted polymer film swelling and analyte X binding in acetonitrile", "publication_year": 2023, "type": "article", "authorships": [{"author": {"display_name": "Carla Garcia"}}], "referenced_works": ["https://openalex.org/W1"]}
+ ]}
+}
+EOF
+export BRAIN_MESH_FIXTURES="$T/ag/fx.json"
+python3 tools/mesh.py build > b.txt 2>&1
+grep -q "check: 0 errors" b.txt && grep -q "^warn *E002: proposed, with no literature search on record for its question (it stands on G003 (never searched))\. Search before designing further, so the experiment does not repeat a published one: \`mesh.py prior-art G003\`" b.txt && pass "check warns of an experiment proposed on a gap nobody has searched, and names the search to run" || { grep "E002\|ERROR" b.txt; fail "the gate on a proposed experiment"; }
+grep -q "^warn *E003: proposed, with no literature search on record for its question (it stands on H001 (never searched))" b.txt && pass "an experiment's question is carried by the hypothesis it tests" || { grep E003 b.txt; fail "the gate through tests::"; }
+python3 tools/mesh.py agenda > a.txt
+grep -q "^Experiments not yet run, on questions nobody has searched (2)\. Search before designing further" a.txt && grep -q "^- E002 \[experiment, proposed, normal\] open as of 2021 · Thickness of the film in a third solvent at two temperatures — it stands on G003 (never searched)$" a.txt && pass "agenda puts the experiments standing on unsearched questions first" || { cat a.txt; fail "agenda: experiments first"; }
+grep -q "^- G003 \[gap, open, normal\] open as of 2021 · Whether the film swells in a third solvent has not been measured — waited on by E002 — never searched$" a.txt && pass "and lists the gap with the year it was last known open and the experiment waiting on it" || { cat a.txt; fail "agenda: the gap row"; }
+grep -q "^Plan the search for one: \`mesh.py prior-art E00[23]\`" a.txt && pass "and ends with the search to plan first" || { tail -2 a.txt; fail "agenda: next step"; }
+python3 tools/mesh.py health > h.txt; grep -q "^Search agenda: [0-9]* of [0-9]* open questions never searched in the literature.*; 2 experiments not yet run stand on them (E002, E003) (\`mesh.py agenda\`)\.$" h.txt && pass "health counts the open questions never searched and the experiments standing on them" || { grep -i agenda h.txt; fail "health: the agenda line"; }
+python3 tools/mesh.py agenda --bogus > e.txt 2>&1 && fail "agenda took an unknown argument" || pass "agenda refuses an argument it does not know"
+python3 tools/mesh.py prior-art P001-005 > e.txt 2>&1 && fail "prior-art took an evidence card" || { grep -q "is not an open question" e.txt && pass "prior-art refuses a card that is not an open question" || { cat e.txt; fail "prior-art on an evidence card"; }; }
+python3 tools/mesh.py prior-art G003 > p.txt
+grep -q "^Prior art: G003 \[gap, open\] Whether the film swells" p.txt && grep -q "Open as of 2021: the newest source it rests on is P001 Smith & Jones (2021)\. Anything later may have answered it\.$" p.txt && pass "prior-art dates the question by the newest source behind it" || { head -3 p.txt; fail "prior-art: the question dated"; }
+grep -q "^What would close it: Ellipsometry of the films in a third solvent" p.txt && grep -q "A paper on the topic is not an answer" p.txt && grep -q "^Search state: never searched\.$" p.txt && pass "says what would count as an answer, and the search state" || { cat p.txt; fail "prior-art: the answer"; }
+grep -q "^1\. forward: the works citing the papers it rests on, since 2021\." p.txt && grep -q "^   P001 Smith & Jones (2021) doi:10.0000/jtm.2021.001$" p.txt && grep -q "^2\. authors: later work by the people who posed it: Smith A; Jones B\." p.txt && grep -q '^3\. keywords, from 2021\..*("Film thickness"' p.txt && grep -q "^4\. reviews:" p.txt && grep -q "^5\. preprints:" p.txt && grep -q "^6\. cited:" p.txt && pass "and gives the six routes in order, with the papers to follow forward and the starting queries" || { cat p.txt; fail "prior-art: the routes"; }
+grep -q "^'nothing' needs two routes, one of them forward\." p.txt && pass "and what a verdict of nothing needs" || { tail -2 p.txt; fail "prior-art: the rule for nothing"; }
+python3 tools/mesh.py prior-art G003 --search > ps.txt
+grep -q "^forward, from OpenAlex: 3 works cite P001 since 2021; 1 name the question's terms\." ps.txt && grep -q "^- Ortega, I\. et al\. (2026) Thickness of imprinted films in methanol doi:10.5555/fwd.2026 — names .*swelling.*; cites P001$" ps.txt && pass "--search asks who cites the papers behind the question and keeps those that name its terms, reading the abstract as well as the title" || { cat ps.txt; fail "prior-art --search"; }
+! grep -q "A survey of sensors" ps.txt && ! grep -q "Garcia" ps.txt && grep -q "candidates to screen against the answer above, not answers" ps.txt && pass "and leaves out a work that names none of them and a source already in the brain" || { cat ps.txt; fail "prior-art --search: what is left out"; }
+python3 tools/mesh.py prior-art add G003 nothing --routes keywords --where "PubMed" --query "imprinted film swelling methanol" > r.txt 2>&1 && fail "one route was taken as an absence" || { grep -q "'nothing' needs at least two routes searched, one of them forward" r.txt && pass "one keyword search cannot be recorded as nothing found" || { cat r.txt; fail "the two-route rule"; }; }
+python3 tools/mesh.py prior-art add G003 nothing --routes forward,keywords --where "OpenAlex; PubMed" > r.txt 2>&1 && fail "nothing was recorded with no query" || { grep -q "give the exact queries with --query" r.txt && pass "nor without the exact queries" || { cat r.txt; fail "the query rule"; }; }
+python3 tools/mesh.py prior-art add G003 nothing --routes forward,guesswork --where x --query y > r.txt 2>&1 && fail "an unknown route was taken" || { grep -q "say which routes were searched with --routes, from: forward" r.txt && pass "nor by a route that is not one" || { cat r.txt; fail "the route names"; }; }
+grep -q "^status: open" gaps/G003-*.md && [ ! -f ledger/outside.md ] || ! grep -q "G003" ledger/outside.md && pass "a refused record writes nothing" || fail "a refused record changed the vault"
+python3 tools/mesh.py prior-art add G003 nothing --routes forward,keywords --where "OpenAlex; PubMed" --query "cited-by of Smith 2021 since 2021; imprinted film swelling methanol" > r.txt
+grep -q "^G003: Search log written, searched:: $D, status open -> confirmed$" r.txt && grep -q "^status: confirmed" gaps/G003-*.md && grep -q "^- searched:: $D$" gaps/G003-*.md && grep -q "^- graded:: $D confirmed — no answer found in OpenAlex; PubMed on $D$" gaps/G003-*.md && pass "a search that finds nothing confirms the gap: status, searched:: and a graded line" || { cat r.txt; grep -n "status\|searched\|graded" gaps/G003-*.md; fail "prior-art add nothing on a gap"; }
+grep -q "^- $D — routes: forward, keywords\. Where: OpenAlex; PubMed\. Queries: cited-by of Smith 2021 since 2021; imprinted film swelling methanol\. Verdict: no answer found in OpenAlex; PubMed on $D\.$" gaps/G003-*.md && ! grep -qi "not yet searched" gaps/G003-*.md && pass "the gap's Search log has the routes, the places, the queries and the verdict, and 'not yet searched' is gone" || { sed -n '/^## Search log/,/^## What/p' gaps/G003-*.md; fail "the Search log line"; }
+grep -q "^- $D | G003 | nothing | routes: forward, keywords | where: OpenAlex; PubMed | query: cited-by of Smith 2021 since 2021; imprinted film swelling methanol$" ledger/outside.md && grep -q "Say it as that, never as 'nobody has done this'" r.txt && pass "the same search is on the outside record, and the wording rule is said" || { cat ledger/outside.md; fail "the outside record"; }
+python3 tools/mesh.py build > b.txt 2>&1; grep -q "check: 0 errors" b.txt && ! grep -q "E002: proposed, with no literature search" b.txt && pass "the experiment's warning goes once its gap has been searched" || { grep "E002\|ERROR" b.txt; fail "the gate after a search"; }
+python3 tools/mesh.py agenda > a.txt; grep -q "^Searched, no answer found" a.txt && grep -q "^- G003 \[gap, confirmed, normal\].*— waited on by E002 — searched $D: no answer found$" a.txt && grep -q "^- E002 .*— its question (G003) was searched, the latest on $D: no answer found$" a.txt && grep -q "^Experiments not yet run, on questions nobody has searched (1)" a.txt && pass "agenda moves the gap and its experiment to searched, no answer found" || { cat a.txt; fail "agenda after a search"; }
+python3 tools/mesh.py outside add H001 nothing --where "PubMed" --query "reversible swelling imprinted film cooling" > /dev/null
+python3 tools/mesh.py build > b.txt 2>&1; ! grep -q "E003: proposed, with no literature search" b.txt && pass "an outside check of the hypothesis counts for the experiment that tests it; the tension it only addresses is not asked for" || { grep E003 b.txt; fail "the gate through an outside record"; }
+python3 tools/mesh.py prior-art add G003 partly --routes forward --where "OpenAlex" > r.txt 2>&1 && fail "a partial answer was recorded with nothing found" || { grep -q "name what was found with --found" r.txt && pass "an answer needs what was found" || { cat r.txt; fail "the --found rule"; }; }
+python3 tools/mesh.py prior-art add G003 answered --routes forward --where "OpenAlex" --found "10.5555/fwd.2026" --note "measures thickness in methanol by ellipsometry" > r.txt
+grep -q "^G003: Search log written, searched:: $D, status confirmed -> fillable$" r.txt && grep -q "^  queue: " r.txt && grep -q "E002 waits on this question: record there what the search changes" r.txt && pass "a search that finds an answer makes the gap fillable, queues the work and names the experiment that waits" || { cat r.txt; fail "prior-art add answered"; }
+ls references/ | grep -q . && grep -rq "suggested_by::.*prior-art G003" references/ && pass "the work found is on the reading queue with the question as its reason" || { ls references; fail "the queue from prior-art"; }
+python3 tools/mesh.py build > b.txt 2>&1; grep -q "^warn *E002: a search of G003 on $D found work to read, which may already answer its question\. Read it" b.txt && pass "check then tells the experiment to read what was found before going further" || { grep E002 b.txt; fail "the gate after an answer"; }
+python3 - <<EOF
+import glob, io
+p = glob.glob("experiments/E002-*.md")[0]; s = io.open(p, encoding="utf-8").read()
+io.open(p, "w", encoding="utf-8", newline="\n").write(s.rstrip("\n") + "\n- reviewed:: $D G003 — the work found measures methanol; the design moves to a fourth solvent\n")
+EOF
+python3 tools/mesh.py build > b.txt 2>&1; ! grep -q "E002: a search of G003" b.txt && pass "and is satisfied by a reviewed:: line saying what the search changed" || { grep E002 b.txt; fail "the gate cleared by a review"; }
+OLD=$(python3 -c "import datetime; print(datetime.date.today() - datetime.timedelta(days=400))")
+python3 - <<EOF
+import glob, io
+for p in ["ledger/outside.md"] + glob.glob("gaps/G003-*.md"):
+    s = io.open(p, encoding="utf-8").read()
+    s = s.replace("- $D | G003 |", "- $OLD | G003 |").replace("- searched:: $D", "- searched:: $OLD")
+    io.open(p, "w", encoding="utf-8", newline="\n").write(s)
+EOF
+python3 tools/mesh.py agenda --due > a.txt; grep -q "^Searched too long ago (1)" a.txt && grep -q "^- G003 .*— last searched $OLD, over 180 days ago$" a.txt && grep -q "^- E002 .*it stands on G003 (last searched $OLD, over 180 days ago)$" a.txt && ! grep -q "^Searched, no answer found" a.txt && pass "a search older than the limit for its priority is stale: the gap and its experiment are due again, and --due lists only what is due" || { cat a.txt; fail "staleness"; }
+python3 tools/mesh.py help | grep -q "^agenda \[--due\] \[--all\]" && python3 tools/mesh.py help | grep -q "^prior-art <id> \[--search\]" && pass "help lists agenda and prior-art" || fail "help"
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

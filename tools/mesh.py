@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.36.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.37.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1507,6 +1507,12 @@ class Mesh:
                 if i[0] == "E" and c.status in ("proposed", "registered", "running"):
                     for t in [t for v in c.all("addresses") for t in s.ids(v)[0] if t[0] == "G" and s.cards[t].status in ("closed", "dropped") and t not in noted]:
                         W.append(f"{i}: addresses {t}, which is now {s.cards[t].status}: amend the design (under ## Amendments if registered) or abandon it, and record it with '- reviewed:: {TODAY} <P###> — {t} {s.cards[t].status}: <what changes>'")
+                if i[0] == "E" and c.status in AGENDA_OPEN["E"]:  # no experiment on a question nobody has searched (issue #90)
+                    se = experiment_search(s, c)
+                    if se[0] in ("never", "lead", "stale"):
+                        W.append(f"{i}: {c.status}, with no literature search on record for its question ({se[2]}). Search before designing further, so the experiment does not repeat a published one: `mesh.py prior-art {se[3][0] if se[3] else i}` (brain-mesh-prior-art)")
+                    elif se[0] == "found" and not any(v.strip()[:10] >= se[1] for v in c.all("reviewed") + c.all("graded")):
+                        W.append(f"{i}: {se[2]}, which may already answer its question. Read it (`mesh.py queue`) and record what it changes with '- reviewed:: {TODAY} <P### or the question's id> — <what changes>' before going further")
                 if i[0] == "H" and c.status in ("open", "supported"):
                     for t in [t for v in c.all("explains") for t in s.ids(v)[0] if t[0] == "X" and s.cards[t].status == "resolved" and t not in noted]:
                         W.append(f"{i}: explains {t}, which is now resolved: check the hypothesis against what resolved it and record the outcome in a graded:: line naming {t}")
@@ -4170,6 +4176,7 @@ def cmd_health(m):
     rq = [r for r in m.cards.values() if r.fam == "reference" and r.status in ("not-held", "suggested", "queued")]
     sec("Cited works to consider reading (see ledger/reading-queue.md)", [f"{r.id} {one(r.title, 90)} [{r.status}; cited by {len(r.all('cited_by'))} sources]" for r in sorted(rq, key=lambda r: (-len(r.all("cited_by")), r.id)) if len(r.all("cited_by")) > 1], 15)
     print("\n" + queue_stale_line(m))  # issue #56: the queue cannot go stale unnoticed
+    print(agenda_line(m))  # issue #90: nor can an open question go unsearched
     _d, _l = resolve_connections(m, dry=True); print(coverage_line(m) + " " + resolve_line(_d, _l, dry=True))  # 1.34.0: what is left to mesh
     sec("Sources not yet integrated", [f"{row(c)} [{c.status}]" for c in m.cards.values() if c.fam == "source" and c.status != "integrated"])
     newest = lambda cs: max([str(e.fm.get("updated", ""))[:10] for e in m.evidence() if m.terms(e) & cs] or [""])
@@ -8551,7 +8558,7 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -9969,6 +9976,320 @@ def cmd_outside(m, args):
     if prev: print("Checked before: " + "; ".join(f"{d_} {v}" + (f" ({one(r_, 80)})" if r_ else "") for d_, v, r_ in prev[-3:]))
     print(f"\nRecord what comes back: `mesh.py outside add {need_} nothing|answered|partly|lead --where \"<where>\" --query \"<queries>\" --found \"<DOIs>\" --note \"<what it means>\"`.")
     print("What you know without a source is a `lead`. The DOIs given with --found go on the reading queue by themselves; any other paper worth reading goes on it with `mesh.py queue add`. Nothing from outside goes onto an evidence card, a hub or a finding until its source is carded (brain-mesh-add-paper).")
+
+
+# The search agenda (1.37.0, issue #90): every open question the brain holds, and whether the literature has been asked.
+# An open question is a card that says something is not known, not settled or not yet done: a gap, an experiment not yet
+# run, an open hypothesis, tension or contradiction, a finding one group holds, a seed. Each may already be answered in a
+# paper the brain has not read, and an experiment designed on an unsearched question may repeat a published one.
+AGENDA_OPEN = {"E": ("proposed", "registered"), "G": ("open", "fillable", "confirmed", "planned"), "H": ("open",), "X": ("open",), "V": ("open",),
+               "K": ("single-source", "tentative"), "S": ("new", "developing")}
+AGENDA_ASK = {"E": "has this experiment, or one that answers its question, already been published?", "G": "is this answered in the literature?",
+              "H": "has this been tested?", "X": "has this disagreement been settled?", "V": "has a later paper said which side holds?",
+              "K": "has an independent group reported this?", "S": "has this been done?"}
+SEARCH_ROUTES = {"forward": "the works citing the papers the question rests on, since it was posed",
+                 "authors": "later work by the people who posed it",
+                 "keywords": "the question's terms and their other names, in a literature database",
+                 "reviews": "recent reviews of the topic",
+                 "preprints": "preprint servers",
+                 "cited": "the works the brain's own sources cite on it and nobody here has read"}
+
+
+def question_evidence(m, c, depth=0, seen=None):
+    """The evidence cards an open question rests on, followed through the pages it links: an experiment through what
+    it tests and addresses, a hypothesis through what it explains. A card that links none in its Codes gives those its text names."""
+    seen = seen if seen is not None else set(); out = []
+    if c.id in seen: return out
+    seen.add(c.id)
+    for k_ in PAGES[c.id[0]][3] + UNIVERSAL:
+        for v in c.all(k_):
+            for t in m.ids(v)[0]:
+                d = m.cards.get(t)
+                if d is None: continue
+                if d.fam == "evidence": out.append(t)
+                elif d.fam == "page" and depth < 2 and d.id[0] in "KXVGHTS": out += question_evidence(m, d, depth + 1, seen)
+    if not out and depth == 0: out = [t for t in m.ids(card_parts(c)[0])[0] if t in m.cards and m.cards[t].fam == "evidence"]
+    return list(dict.fromkeys(out))
+
+
+def question_posed(m, c):
+    """When a question was last known to be open, and by whom: (year or '', the sources it rests on, newest first).
+    A question is open as of the newest source behind it; anything published later may have answered it."""
+    srcs = sorted({t[:4] for t in question_evidence(m, c)} & set(m.cards), key=lambda p: (year4(source_fields(m.cards[p])), p), reverse=True)
+    ys = [int(y) for y in (year4(source_fields(m.cards[p])) for p in srcs) if y]
+    return (str(max(ys)) if ys else ""), srcs
+
+
+def search_state(m, c):
+    """Whether the literature has been asked about one open question: (state, date, text). state is 'never', 'lead'
+    (only what Claude believes, no search), 'stale' (searched longer ago than the limit for its priority), 'nothing'
+    (searched, no answer found) or 'found' (answered or partly answered: there are works to read). A gap's own
+    searched:: line and the record in ledger/outside.md both count; the later one speaks."""
+    if getattr(m, "_outside", None) is None: m._outside = outside_log(m)
+    recs = m._outside.get(c.id) or []
+    last = recs[-1] if recs else None
+    mo = re.match(r"\s*(\d{4}-\d\d-\d\d)", c.get("searched") or "") if c.id[0] == "G" else None
+    if mo:
+        v = {"fillable": "partly", "confirmed": "nothing", "planned": "nothing"}.get(c.status)
+        if v and (last is None or mo.group(1) >= last[0]): last = (mo.group(1), v, "its Search log")
+    if last is None: return "never", "", "never searched"
+    date, verdict, rest = last
+    if verdict == "lead": return "lead", date, f"a lead only ({date}), from what Claude knows: not a search"
+    lv = m.level(c.id); lim = STALE_DAYS.get(lv if lv in STALE_DAYS else "normal", 180)
+    if days_since(date) > lim: return "stale", date, f"last searched {date}, over {lim} days ago"
+    if verdict == "nothing": return "nothing", date, f"searched {date}: no answer found"
+    return "found", date, f"searched {date}: {verdict}" + (f" ({one(rest, 110)})" if rest and rest != "its Search log" else "")
+
+
+def experiment_search(m, e):
+    """The search behind an experiment: (state, date, text, the unsearched questions it stands on). Its own search
+    counts. Without one, its question is carried by what it tests (the hypotheses), or, where it tests nothing, by the
+    gaps it addresses, or failing those by whatever it addresses: each of those must have a search. The findings,
+    tensions and contradictions an experiment merely addresses are context, and are not asked for."""
+    own = search_state(m, e)
+    if own[0] in ("nothing", "found"): return own + ([],)
+    links = lambda k_: [m.cards[t] for v in e.all(k_) for t in m.ids(v)[0] if t in m.cards and m.cards[t].fam == "page" and t[0] in "GHXVKS"]
+    qs = links("tests") or [q_ for q_ in links("addresses") if q_.id[0] == "G"] or links("addresses")
+    if not qs: return own + ([],)
+    sts = [(q_, search_state(m, q_)) for q_ in qs]
+    bad = [(q_.id, s_) for q_, s_ in sts if s_[0] in ("never", "lead", "stale")]
+    if bad: return ("stale" if all(s_[0] == "stale" for _i, s_ in bad) else "never", "", "it stands on " + ", ".join(f"{i_} ({s_[2]})" for i_, s_ in bad), [i_ for i_, _s in bad])
+    found = [(q_.id, s_) for q_, s_ in sts if s_[0] == "found"]
+    date = max(s_[1] for _q, s_ in sts)
+    if found: return "found", max(s_[1] for _i, s_ in found), "a search of " + ", ".join(f"{i_} on {s_[1]}" for i_, s_ in found) + " found work to read", []
+    return "nothing", date, f"its question ({', '.join(q_.id for q_, _s in sts)}) was searched, the latest on {date}: no answer found", []
+
+
+def agenda_rows(m):
+    """Every open question with its search state: [(card, state, date, text, year posed, sources, the experiments waiting on it)],
+    and the contradictions that lie inside one source, which no other paper can settle."""
+    waits = defaultdict(list)
+    for e in m.pages("E"):
+        if e.status in AGENDA_OPEN["E"] and not e.get("retired"):
+            for k_ in ("addresses", "tests"):
+                for v in e.all(k_):
+                    for t in m.ids(v)[0]:
+                        if t in m.cards and m.cards[t].fam == "page": waits[t].append(e.id)
+    rows, inside = [], []
+    for c in sorted(m.pages("".join(AGENDA_OPEN)), key=lambda c: c.id):
+        if c.get("retired") or c.status not in AGENDA_OPEN[c.id[0]]: continue
+        year, srcs = question_posed(m, c)
+        if c.id[0] == "V" and len(srcs) < 2: inside.append(c.id); continue
+        st = experiment_search(m, c)[:3] if c.id[0] == "E" else search_state(m, c)
+        rows.append((c, st[0], st[1], st[2], year, srcs, sorted(set(waits.get(c.id, [])))))
+    return rows, inside
+
+
+def agenda_line(m):
+    """One line for health and the close of sync, so an unsearched question cannot sit unnoticed."""
+    rows, _in = agenda_rows(m)
+    if not rows: return "Search agenda: no open questions."
+    never = [r for r in rows if r[1] in ("never", "lead")]; stale = [r for r in rows if r[1] == "stale"]
+    exps = [r[0].id for r in rows if r[0].id[0] == "E" and r[1] in ("never", "lead", "stale")]
+    if not never and not stale: return f"Search agenda: all {len(rows)} open questions have a literature search on record."
+    return (f"Search agenda: {len(never)} of {len(rows)} open questions never searched in the literature" + (f", {len(stale)} searched too long ago" if stale else "")
+            + (f"; {len(exps)} experiment{'s' if len(exps) != 1 else ''} not yet run stand{'s' if len(exps) == 1 else ''} on them ({', '.join(exps[:6])}{' …' if len(exps) > 6 else ''})" if exps else "") + " (`mesh.py agenda`).")
+
+
+def cmd_agenda(m, args):
+    """`agenda [--due] [--all]`: the search agenda. Every open question the brain holds (gaps, experiments not yet run,
+    open hypotheses, tensions and contradictions between sources, findings one group holds, seeds), each with the year
+    it was last known open, what waits on it, and whether the literature has been asked. Ordered by risk: an experiment
+    standing on a question nobody has searched comes first. --due lists only what needs a search now; --all prints every row."""
+    bad = [a for a in args if a not in ("--due", "--all")]
+    if bad: sys.exit(f"agenda: unknown argument '{bad[0]}' (use --due or --all; `mesh.py prior-art <id>` plans the search for one question)")
+    due, every = "--due" in args, "--all" in args
+    rows, inside = agenda_rows(m)
+    if not rows: print("No open questions: no gap, experiment, hypothesis, tension, contradiction, one-group finding or seed is open."); return
+    kind = lambda c: PAGES[c.id[0]][1]
+    def line(r):
+        c, st, _d, text, year, srcs, w = r
+        return (f"- {c.id} [{kind(c)}, {c.status}, {m.level(c.id)}]" + (f" open as of {year}" if year else "") + f" · {one(plain(c.title), 110)}"
+                + (f" — waited on by {', '.join(w)}" if w else "") + f" — {text}")
+    rank = lambda r: (PRANK[m.level(r[0].id)], -len(r[6]), r[0].id)
+    groups = [("Experiments not yet run, on questions nobody has searched", [r for r in rows if r[0].id[0] == "E" and r[1] in ("never", "lead", "stale")],
+               "Search before designing further: an experiment must not repeat a published one."),
+              ("Never searched", [r for r in rows if r[0].id[0] != "E" and r[1] in ("never", "lead")], "Each may already be answered in a paper the brain has not read."),
+              ("Searched too long ago", [r for r in rows if r[0].id[0] != "E" and r[1] == "stale"], "The literature has moved since: search again."),
+              ("A search found work to read first", [r for r in rows if r[1] == "found"], "The answer may exist: read what was found (`mesh.py queue`) before proposing anything on these."),
+              ("Searched, no answer found", [r for r in rows if r[1] == "nothing"], "Open as far as a dated search can tell.")]
+    n_due = sum(len(g[1]) for g in groups[:3])
+    print(f"Search agenda: {len(rows)} open questions; {n_due} need a literature search now.")
+    for title, rs, note in groups[:3] if due else groups:
+        if not rs: continue
+        rs = sorted(rs, key=rank); cap = len(rs) if every or due else 12
+        print(f"\n{title} ({len(rs)}). {note}")
+        for r in rs[:cap]: print(line(r))
+        if len(rs) > cap: print(f"- … {len(rs) - cap} more (`agenda --all`)")
+    if inside and not due: print(f"\n{len(inside)} open contradictions lie inside one source ({', '.join(inside[:8])}{' …' if len(inside) > 8 else ''}): no other paper can settle those, only its authors or its data.")
+    first = next((r[0].id for g in groups[:3] for r in sorted(g[1], key=rank)), None)
+    if first: print(f"\nPlan the search for one: `mesh.py prior-art {first}` (brain-mesh-prior-art). Record what it finds: `mesh.py prior-art add {first} …`.")
+
+
+def oa_abstract(w):
+    """The abstract of an OpenAlex work, which arrives as an inverted index of word positions."""
+    inv = (w or {}).get("abstract_inverted_index") or {}
+    pos = sorted((p, word) for word, ps in inv.items() for p in ps)
+    return " ".join(word for _p, word in pos)
+
+
+def prior_art_terms(m, c, evs):
+    """What the question is about, rarest concept first: (concepts, the variables among them, its systems). The card's
+    own concepts and conditions say it; the concepts of the evidence behind it are used only where the card names none,
+    since a card rests on evidence about much else besides."""
+    L = lens(m); w = rarity(m)
+    usable = lambda t: t in m.cards and m.cards[t].fam == "concept" and not m.cards[t].get("retired") and m.level(t) != "low" and t not in L.sysv
+    own = {t for t in m.terms(c) if usable(t)}
+    if not own:
+        for i in evs[:40]: own |= {t for t in m.terms(m.cards[i]) if usable(t)}
+    Q = sorted(own, key=lambda t: (-w(t), t))
+    vs = [t for t in Q if m.cards[t].get("kind") == "variable" and m.cards[t].get("unit") != "categorical"]
+    systems = [v_ for w_, v_, linked in m.whens(c) if linked and w_ in L.sysv and v_ in m.cards]
+    return Q, vs, list(dict.fromkeys(systems))
+
+
+def cmd_prior_art(m, args):
+    """`prior-art <id> [--search] [--max N]`: the search plan for one open question, built to find an answer: the question
+    dated, what would count as an answer, and the routes in the order to take them (the works citing the papers it rests
+    on, the later work of the people who posed it, keywords, reviews, preprints, the unread works the brain's own
+    sources cite). --search asks OpenAlex for the first route: the works citing those papers since the question was
+    posed, ranked by how many of the question's terms each names (only DOIs and OpenAlex ids leave the machine).
+    `prior-art add <id> nothing|answered|partly --routes <route,route> --where "<where>" --query "<queries>"
+    [--found "<DOIs>"] [--note "<what it means>"]` records a search for any kind of question, and for a gap writes its
+    Search log, searched:: line and status too. 'nothing' needs two routes, one of them forward where the question has
+    a paper with a DOI behind it. `prior-art` alone is the agenda."""
+    if not args: return cmd_agenda(m, [])
+    if args[0] == "add":
+        if len(args) < 3 or args[2] not in ("nothing", "answered", "partly"):
+            sys.exit("prior-art add: use `prior-art add <id> nothing|answered|partly --routes <route,route> --where \"<where>\" --query \"<queries>\" [--found \"<DOIs>\"] [--note \"<text>\"]` (what Claude believes without a search is a lead: `mesh.py outside add <id> lead --note ...`)")
+        c, verdict, opt, it = need(m, args[1]), args[2], {}, iter(args[3:])
+        for a in it:
+            if a in ("--routes", "--where", "--query", "--found", "--note"): opt[a[2:]] = " ".join(next(it, "").split())
+            else: sys.exit(f"prior-art add: unknown option '{a}'")
+        if c.fam != "page" or c.id[0] not in AGENDA_OPEN: sys.exit(f"prior-art add: {c.id} is not an open question (a gap, experiment, hypothesis, tension, contradiction, finding or seed)")
+        routes = [r_ for r_ in re.split(r"[,;\s]+", opt.get("routes", "")) if r_]
+        if not routes or any(r_ not in SEARCH_ROUTES for r_ in routes):
+            sys.exit("prior-art add: say which routes were searched with --routes, from: " + "; ".join(f"{k} ({v})" for k, v in SEARCH_ROUTES.items()))
+        if not opt.get("where"): sys.exit("prior-art add: say where you searched with --where (the databases and services)")
+        _year, srcs = question_posed(m, c)
+        anchored = any(clean_doi(m.cards[p].get("doi") or "") for p in srcs)
+        if verdict == "nothing":
+            if len(set(routes)) < 2 or (anchored and "forward" not in routes):
+                sys.exit("prior-art add: 'nothing' needs at least two routes searched" + (f", one of them forward, the works citing the papers this rests on (`mesh.py prior-art {c.id} --search`)" if anchored else "")
+                         + ". One search that finds nothing is not yet an absence.")
+            if not opt.get("query"): sys.exit("prior-art add: give the exact queries with --query, so the search can be repeated")
+        elif not opt.get("found"): sys.exit("prior-art add: name what was found with --found (DOIs, links or reference cards)")
+        p = J(m.root, "ledger", OUTSIDE_LOG)
+        line = f"- {TODAY} | {c.id} | {verdict} | routes: {', '.join(dict.fromkeys(routes))} | " + " | ".join(f"{k}: {opt[k]}" for k in ("where", "query", "found", "note") if opt.get(k))
+        wr(p, (rd(p) if os.path.exists(p) else OUTSIDE_HEAD).rstrip("\n") + "\n" + line + "\n")
+        said = (f"no answer found in {opt['where']} on {TODAY}" if verdict == "nothing" else f"{'an answer' if verdict == 'answered' else 'a partial answer'} found in {opt['where']} on {TODAY}: {opt['found']}")
+        if c.id[0] == "G":  # a gap keeps its own Search log, searched:: line and status (brain-mesh-gaps)
+            raw = c.raw
+            entry = f"- {TODAY} — routes: {', '.join(dict.fromkeys(routes))}. Where: {opt['where']}." + (f" Queries: {opt['query']}." if opt.get("query") else "") + f" Verdict: {said}." + (f" {opt['note']}" if opt.get("note") else "")
+            mo = re.search(r"(?ms)^## Search log[ \t]*\n(.*?)(?=^## |\Z)", raw)
+            if mo:
+                kept = [l for l in mo.group(1).rstrip("\n").split("\n") if l.strip() and not re.match(r"-\s*(\d{4}-\d\d-\d\d\s*[—-]\s*)?not yet searched\b", l.strip(), re.I)]
+                raw = raw[:mo.start(1)] + "\n".join(kept + [entry]) + "\n\n" + raw[mo.end(1):]
+            else:
+                head, sep, tail = raw.partition("\n## Codes\n")
+                raw = head.rstrip("\n") + f"\n\n## Search log\n{entry}\n" + sep + tail
+            raw = re.sub(r"(?m)^- searched::.*\n", "", raw); raw = add_code_line(raw, "searched", f"- searched:: {TODAY}")
+            new = {"nothing": "confirmed" if c.status in ("open", "fillable", "confirmed") else c.status, "answered": "fillable" if c.status in ("open", "confirmed", "fillable") else c.status,
+                   "partly": "fillable" if c.status in ("open", "confirmed", "fillable") else c.status}[verdict]
+            if new != c.status:
+                raw = set_fm(raw, "status", new); raw = add_code_line(raw, "graded", f"- graded:: {TODAY} {new} — {said}")
+            wr(c.path, set_fm(raw, "updated", TODAY))
+            print(f"{c.id}: Search log written, searched:: {TODAY}" + (f", status {c.status} -> {new}" if new != c.status else f", status {c.status}"))
+        queued = queue_found(m, opt.get("found", ""), f"prior-art {c.id}", opt.get("note") or f"may answer {c.id}: {one(plain(c.title), 120)}") if verdict != "nothing" else []
+        for q_ in queued: print(f"  queue: {q_}")
+        waits = [e.id for e in m.pages("E") if e.status in AGENDA_OPEN["E"] and any(c.id in m.ids(v)[0] for k_ in ("addresses", "tests") for v in e.all(k_))]
+        print(f"prior-art: recorded for {c.id}: {said}."
+              + (" The works found are on the reading queue; ask the user for their PDFs. Nothing from outside goes on a card until its source is carded, and nothing is proposed on this question until they are read." if verdict != "nothing" else " Say it as that, never as 'nobody has done this'.")
+              + (f" {', '.join(waits)} wait{'s' if len(waits) == 1 else ''} on this question: record there what the search changes ('- reviewed:: {TODAY} {c.id} — …')." if waits and verdict != "nothing" else ""))
+        return
+    opt, ids, it = {}, [], iter(args)
+    for a in it:
+        if a == "--search": opt["search"] = True
+        elif a == "--max": opt["max"] = next(it, "")
+        else: ids.append(a)
+    if len(ids) != 1 or (opt.get("max") and not opt["max"].isdigit()): sys.exit("prior-art: give one card id, with --search to ask OpenAlex and --max N for how many candidates to list")
+    c = need(m, ids[0])
+    if c.fam != "page" or c.id[0] not in AGENDA_OPEN: sys.exit(f"prior-art: {c.id} is not an open question (a gap, experiment, hypothesis, tension, contradiction, finding or seed); `mesh.py outside {c.id}` checks any card outside the brain")
+    evs = question_evidence(m, c); year, srcs = question_posed(m, c)
+    Q, vs, systems = prior_art_terms(m, c, evs)
+    title = lambda t: m.cards[t].title or t
+    st = experiment_search(m, c)[:3] if c.id[0] == "E" else search_state(m, c)
+    print(f"Prior art: {c.id} [{PAGES[c.id[0]][1]}, {c.status}] {one(plain(c.title), 150)}")
+    print(f"The question: {AGENDA_ASK[c.id[0]]} " + (f"Open as of {year}: the newest source it rests on is {srcs[0]} {short_cite(m.cards[srcs[0]])}. Anything later may have answered it." if year else "It rests on no source in the brain, so it cannot be dated."))
+    ans = ("a result on " + ", ".join(title(t) for t in (vs[:2] + [t for t in Q if t not in vs[:2]])[:4]) if Q else "a result") + ((" in " + ", ".join(title(t) for t in systems[:3])) if systems else "")
+    print(f"An answer would be {ans} that settles the question as it is stated. A paper on the topic is not an answer: screen each hit against the question.")
+    close = re.search(r"(?ms)^## What would close it[ \t]*\n(.*?)(?=^## |\Z)", c.raw)
+    if close and close.group(1).strip(): print("What would close it: " + one(plain(" ".join(close.group(1).split())), 320))
+    print(f"Search state: {st[2]}.")
+    refs = Counter(t for i in evs for v in m.cards[i].all("cites") for t in m.ids(v)[0] if t in m.cards and m.cards[t].fam == "reference" and not m.cards[t].get("retired"))
+    since = year or str(int(TODAY[:4]) - int(m.cfg.get("forward_years", FORWARD_YEARS)))
+    print(f"\n1. forward: the works citing the papers it rests on, since {since}. `mesh.py prior-art {c.id} --search` asks OpenAlex and ranks them.")
+    for p in srcs[:6]: print(f"   {p} {short_cite(m.cards[p])}" + (f" doi:{clean_doi(m.cards[p].get('doi'))}" if clean_doi(m.cards[p].get("doi") or "") else " (no DOI on the source card)"))
+    cited = [(r_, n_) for r_, n_ in ranked(refs) if clean_doi(m.cards[r_].get("doi") or "")][:5]
+    if cited: print("   and the works those passages cite: " + "; ".join(f"{r_} {short_cite(m.cards[r_])} doi:{clean_doi(m.cards[r_].get('doi'))}" for r_, _n in cited))
+    people = list(dict.fromkeys(a_.strip() for p in srcs[:4] for a_ in [x for x in (m.cards[p].get("authors") or "").split(";") if x.strip()][:1] + [x for x in (m.cards[p].get("authors") or "").split(";") if x.strip()][-1:]))
+    print("2. authors: later work by the people who posed it" + (": " + "; ".join(people[:8]) if people else "") + ". The group that asks a question is the likeliest to have answered it.")
+    names = lambda t: " OR ".join('"' + n_ + '"' for n_ in dict.fromkeys([title(t)] + [str(a_).lstrip("=") for a_ in aliases(m.cards[t])[:3]]))
+    core = (vs[:1] + [t for t in Q if t not in vs[:1]])[:3]
+    sysq = (" AND (" + " OR ".join('"' + title(t) + '"' for t in systems[:2]) + ")") if systems else ""
+    narrow = " AND ".join("(" + names(t) + ")" for t in core) + sysq; broad = " AND ".join("(" + names(t) + ")" for t in core[:2])
+    print(f"3. keywords, from {since}. Starting points, to be reworded round the answer above: " + (narrow or "no concept is linked on this card: add its concepts:: first") + (f"   and, wider: {broad}" if len(core) > 2 else ""))
+    print(f"4. reviews: the same terms, limited to reviews of the last five years ({int(TODAY[:4]) - 5} on). A review says in a paragraph whether the question is still open.")
+    print("5. preprints: the same terms on the preprint servers; a preprint found is a lead to its published version.")
+    unread = [(r_, n_) for r_, n_ in ranked(refs) if m.cards[r_].status in ("not-held", "suggested", "queued")][:5]
+    print("6. cited: the works the brain's own sources cite where this rests, and nobody here has read" + (": " + "; ".join(f"{r_} {short_cite(m.cards[r_])} ({n_})" for r_, n_ in unread) if unread else ": none on record") + ".")
+    if opt.get("search"):
+        cap = int(opt.get("max") or 15); q = lambda s: urllib.parse.quote(s, safe="/:;()<>")
+        anchors = [(p, clean_doi(m.cards[p].get("doi") or "")) for p in srcs[:6]] + [(r_, clean_doi(m.cards[r_].get("doi"))) for r_, _n in cited]
+        anchors = [(i, d) for i, d in anchors if d]
+        if not anchors: print("\nforward: no paper behind this question has a DOI, so OpenAlex cannot be asked who cites it. Take the other routes.")
+        else:
+            try:
+                known = forward_log(m)["openalex"]; wid = {}
+                for i, d in anchors:
+                    wid[i] = known.get(i) or ((web_json(f"{OPENALEX}/works/doi:{q(d)}?select=id,doi,publication_year") or {}).get("id") or "").rsplit("/", 1)[-1]
+                wid = {i: w_ for i, w_ in wid.items() if w_}; back = {w_: i for i, w_ in wid.items()}
+                if not wid: print("\nforward: OpenAlex has no record of the papers behind this question.")
+                else:
+                    sel = "id,doi,title,display_name,publication_year,authorships,primary_location,referenced_works,type,biblio,abstract_inverted_index"
+                    seen_, got = {}, []
+                    for i_, w_id in sorted(wid.items()):  # one request for each paper: a filter listing several times out at OpenAlex
+                        base = f"{OPENALEX}/works?filter=cites:{w_id},from_publication_date:{since}-01-01&sort=publication_date:desc&per-page=200&select={sel}&cursor="
+                        cur, n_ = "*", 0
+                        while cur and n_ < 400:
+                            d = web_json(base + urllib.parse.quote(cur)) or {}
+                            res = d.get("results") or []; cur = (d.get("meta") or {}).get("next_cursor"); n_ += len(res)
+                            for x in res:
+                                k_ = (x.get("id") or "").rsplit("/", 1)[-1]
+                                if k_ and k_ not in seen_: seen_[k_] = x; got.append(x)
+                            if not res: break
+                    rx = [(t, concept_rx(m.cards[t])[0]) for t in Q[:12]]; wt = rarity(m)
+                    held = {clean_doi(s_.get("doi") or "") for s_ in m.cards.values() if s_.fam == "source"} - {""}
+                    hits = []
+                    for w_ in got:
+                        f = oa_fields(w_); text = f.get("title", "") + " " + oa_abstract(w_)
+                        about = [t for t, r_ in rx if r_ and r_.search(text)]
+                        if not about or f.get("doi") in held: continue
+                        cites_ = sorted({back[x.rsplit("/", 1)[-1]] for x in w_.get("referenced_works") or [] if x.rsplit("/", 1)[-1] in back})
+                        score = sum(wt(t) for t in about) * (1 + 0.5 * max(0, len(cites_) - 1))  # rare terms count for more, and so does citing several of the question's papers
+                        hits.append((round(score, 3), len(cites_), f.get("year", ""), f, about, cites_))
+                    hits.sort(key=lambda h: (h[0], h[1], h[2]), reverse=True)
+                    print(f"\nforward, from OpenAlex: {len(got)} works cite {', '.join(sorted(wid))} since {since}; {len(hits)} name the question's terms. The first {min(cap, len(hits))}, by the rarity of the terms each names and how many of those papers it cites:")
+                    for n_about, _nc, _y, f, about, cites_ in hits[:cap]:
+                        who = (f.get("authors") or "").split(";")[0].strip() or "Anon"
+                        print(f"- {who}{' et al.' if ';' in (f.get('authors') or '') else ''} ({f.get('year') or 'n.d.'}) {one(f.get('title') or '', 120)}" + (f" doi:{f['doi']}" if f.get("doi") else "")
+                              + f" — names {', '.join(about[:5])}; cites {', '.join(cites_) or 'them'}" + (" · PREPRINT" if f.get("kind") == "preprint" else ""))
+                    if not hits: print("- none. That is one route; it is not yet an absence.")
+                    print("These are candidates to screen against the answer above, not answers. Read the abstract of each before a verdict.")
+            except NoNetwork as e_: print(f"\nforward: OpenAlex could not be reached ({e_}). Take this route by hand: the cited-by list of each paper above, since {since}.")
+    need_two = "'nothing' needs two routes" + (", one of them forward" if any(clean_doi(m.cards[p].get("doi") or "") for p in srcs) else "")
+    print(f"\nRecord what comes back: `mesh.py prior-art add {c.id} nothing|answered|partly --routes forward,keywords --where \"<where>\" --query \"<queries>\" [--found \"<DOIs>\"] [--note \"<what it means>\"]`.")
+    print(f"{need_two}. Say \"no answer found in <where> on <date>\", never \"nobody has done this\". What you know without a source is a lead (`mesh.py outside add {c.id} lead --note ...`), not a search.")
 
 
 def readiness(m):
@@ -12352,6 +12673,14 @@ routes [topic:<slug>|<concept>|<id>] [--route <name>] [--reach in|partner|unclea
 outside [<need> | add <need> nothing|answered|partly|lead [--where "<where>"] [--query "<queries>"] [--found "<DOIs>"] [--note "<text>"]]
                               the brief for checking one need outside the brain (Claude's own knowledge, then the literature), and the
                               record of what came back (ledger/outside.md); `routes` reads it; the DOIs in --found go on the reading queue
+agenda [--due] [--all]        the search agenda: every open question the brain holds (gaps, experiments not yet run, open hypotheses,
+                              tensions and contradictions, one-group findings, seeds) with whether the literature has been asked; --due
+                              lists what needs a search now, experiments standing on unsearched questions first
+prior-art <id> [--search] [--max N] | add <id> nothing|answered|partly --routes <route,route> --where "<where>" --query "<queries>" [--found "<DOIs>"] [--note "<text>"]
+                              the search plan for one open question, aimed at an answer: what would count as one, and the routes in order
+                              (forward, authors, keywords, reviews, preprints, cited); --search asks OpenAlex who cites the papers it rests
+                              on and ranks them by the question's terms; add records the search (for a gap, its Search log, searched:: and
+                              status too); 'nothing' needs two routes, one of them forward
 beyond [terms [topic:<slug>|<concept>] | pointers [--all] | probe "<name>" ... [--from <file>] [--frame "<where from>"] [--scope topic:<slug>]
         | wiki <concept ...|topic:<slug>> [--family] [--lang en] | works "<doi|pmid|title>" ... [--from <file>] [--frame "<where from>"]
         | judge "<term>" skip|concept|alias|lead|tool "<note>"] [--top n] [--budget n]
@@ -12504,6 +12833,8 @@ def main():
     elif c == "routes": cmd_routes(m, a)
     elif c == "profile": cmd_profile(m, a)
     elif c == "outside": cmd_outside(m, a)
+    elif c == "agenda": cmd_agenda(m, a)
+    elif c in ("prior-art", "priorart"): cmd_prior_art(m, a)
     elif c == "queue": cmd_queue(m, a)
     elif c == "forward": cmd_forward(m, a)
     elif c == "beyond": cmd_beyond(m, a)

@@ -3378,8 +3378,10 @@ for n in sorted(objs): out += b"%010d 00000 n \n" % offs[n]
 out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, x)
 open("plain.pdf", "wb").write(bytes(out))
 PLAIN
+if [ "$(cat reader.txt)" = codes ]; then
 python3 tools/mesh.py anchor P002 plain.pdf > g2.txt 2>&1 || { cat g2.txt; fail "anchor plain.pdf"; }
 grep -q "ANCHOR READS THESE WORDS PLAINLY AFTER THE FIX" sources/P002/P002_text.md && pass "a /G<hex> font whose text the reader already resolved is anchored unchanged, not decoded a second time" || { sed -n '1,12p' sources/P002/P002_text.md; fail "text that was already plain was decoded again and scrambled"; }
+else echo "     (plain.pdf check skipped: this reader resolves the names, and the cipher fixture above covers that case)"; fi
 else echo "skip 75: PyMuPDF not installed"; fi
 
 # 77. a statistic's bracket is not a citation: F(1,2) must not cite references 1 and 2 (issue #77)

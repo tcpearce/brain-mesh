@@ -20,6 +20,17 @@ A brain mesh holds a few papers in full and cites hundreds it has never read. Th
 3. **Works on a high-priority concept**, from `literature` with the concept named.
 4. The rest, oldest ids first, so the index stays even.
 
+**Index what the brain is about, and let the tooling say which those are.** `python3 tools/mesh.py relevance`
+sorts every cited work by how far it overlaps this brain's subject, from two signals that fail in different ways: the
+topical concepts of its own abstract, and the topical concepts of the cards that cite it. The second needs no
+indexing, so it is available for a work nobody has read yet, and `relevance unknown` names the unindexed works that
+*are* cited from a card about the subject — index those before the rest.
+
+**A missing abstract is not evidence of irrelevance.** The one mistake to avoid here is treating "no concepts yet" as
+"nothing to do with the subject"; on the vault this was built for, that reading would have thrown out a third of the
+olfaction literature along with the machine-learning background. `relevance` keeps the two apart, and the band for an
+unindexed work is `unknown`, not `off-topic`.
+
 ## 2. Find the abstract
 
 In this order, stopping at the first that works:
@@ -85,6 +96,13 @@ python3 tools/mesh.py priority R0266 high "3,000 mouse sensory neurons against 1
 - **high** — the work is significant in its field (a first measurement, a method everything else uses, a result others argue with), **or** central to what this vault is about, **or** it would fill a hole the brain plainly has: a concept carried by many cited works and few read sources, an open gap, a contradiction that turns on it, a finding stuck at single-source.
 - **low** — the brain cites it only for a method, a reagent or a passing fact, and reading it would change nothing.
 - **normal** — everything else; leave it alone rather than setting it.
+
+`python3 tools/mesh.py relevance --apply` does the **low** half of this in bulk and with the reason on each card: it
+sets low every work whose own abstract names no concept of this vault and that is cited from a card about the
+subject (a method, a tool, a piece of background the sources borrow), and every work with no topical signal anywhere.
+It never touches a work three or more sources cite, a work the brain holds as a source, or a work nobody has indexed.
+**It deletes nothing:** a reference card records that one of the brain's sources cited that work, so removing it
+would falsify the citation record, and `cite` would make it again on the next run.
 
 Be sparing with high: it is a reading list, not a bibliography. A handful per hundred works is right. Say which of the three reasons applies, in a few words, so the user can judge the call.
 

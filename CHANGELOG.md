@@ -2,6 +2,20 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.37.0 (2026-12-02)
+
+**Open questions are searched for in the literature on purpose, and no experiment stands on one that has not been (issue #90).**
+
+The method had every piece of a literature search: the ladder in `brain-mesh-gaps`, the Search log, `outside`, `report novelty`, staleness limits. Nothing drove them. On a 66-source vault seven of eight gap cards had never been searched, eight experiments stood as proposed with `check` asking nothing of them, and 67 of 88 open questions had no search on record. The failure that allows is an experiment that repeats a published paper.
+
+- **`agenda [--due] [--all]`**: the search agenda. Every open question the brain holds (gaps, experiments not yet run, open hypotheses, tensions and contradictions between sources, findings one group holds, seeds), each with the year it was last known open (the newest source behind it), the experiments that wait on it, and its search state: never, a lead only, stale, searched with nothing found, or found and waiting to be read. Ordered by risk, with experiments on unsearched questions first. Contradictions whose sides lie in one source are counted apart, since no other paper can settle them. `health` and the close of `sync` give the count in one line.
+- **`prior-art <id> [--search]`**: the search plan for one question, aimed at an answer. It dates the question, says what would count as an answer, and gives six routes in order: `forward` (the works citing the papers the question rests on), `authors`, `keywords`, `reviews`, `preprints`, `cited`. `--search` takes the first route itself: it asks OpenAlex who cites each paper behind the question since the question was posed, reads titles and abstracts, and ranks the works by the rarity of the question's terms each names and by how many of those papers it cites. Only DOIs and OpenAlex ids leave the machine, as with `forward`.
+- **`prior-art add <id> nothing|answered|partly --routes … --where … --query … [--found …] [--note …]`**: one record for any kind of question. For a gap it also writes the Search log line, `searched::` and the status (`confirmed`, or `fillable`), with a `graded::` line. **`nothing` is refused unless two routes were searched, one of them `forward` where a paper behind the question has a DOI, and the exact queries are given.** What is found goes on the reading queue with the question as its reason.
+- **The gate, in `check`.** A proposed or registered experiment whose question has no search inside the staleness limit gets a warning naming the question and the command. An experiment's question is carried by what it `tests::`, or, where it tests nothing, by the gaps it `addresses::`; a search of those, or of the experiment itself, counts. Where a search found work that may answer the question, the experiment is warned until it carries a `reviewed::` line dated after the search.
+- **`brain-mesh-prior-art`**, a new skill: when to run a pass, the routes and why they come in that order, screening against the answer and not the topic, what each verdict does next, the brief for a search agent, and the wording rule ("no answer found in <where> on <date>", never "nobody has done this"). `brain-mesh-gaps`, `brain-mesh-experiment`, `brain-mesh-discover` and `brain-mesh-batch` point to it.
+- No card format, Codes key or score changes. `ledger/outside.md` keeps its form, with the routes added to a line; records made with `outside add` count as before.
+- Tests: section 90, 31 checks, with OpenAlex stood in for by fixtures.
+
 ## 1.36.0 (2026-12-01)
 
 **A relevance filter for cited works, so the strays stop crowding the reading queue.**

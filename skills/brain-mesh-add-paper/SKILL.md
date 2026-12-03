@@ -80,7 +80,7 @@ Writing each card:
 - One card per finding-bearing statement or comparison, not one per table cell. Expect roughly 40 to 150 cards for a paper.
 - Keep the authors' strength of claim in `status`. A hedge is `speculated`; an interpretation is `inferred`; only what was measured is `measured`.
 - Say what the paper leaves out: no n, an unspecified uncertainty, a missing control. Absences are information for experiment design.
-- **Cite what the paper cites.** When the paper backs a statement with a citation, the card lists each such work: `- cites:: [[R0042]] — what it supports`, after the reference cards exist (step 1). A background statement (`cited`) always does. The paper's own measured or derived results need none. Where the paragraph's citations support a different sentence, write `- cites:: none — <why>`. If the cited work is itself a source in the brain, also link its own card. `check` warns about a card whose paragraph cites works and that has neither.
+- **Cite what the paper cites.** When the paper backs a statement with a citation, the card lists each such work: `- cites:: [[R0042]] — what it supports`, after the reference cards exist (step 1). A background statement (`cited`) always does. The paper's own measured or derived results need none. Where the paragraph's citations support a different sentence, write `- cites:: none — <why>`; where the passage cites no work, or the card is the paper's own measured or derived result, write no `cites::` line at all. If the cited work is itself a source in the brain, also link its own card. `check` warns about a card whose paragraph cites works and that has neither.
 - Write in your own words. The only copied text is the short `loc::` phrase.
 - Give every card a way back to the page. End the **Source:** line with `[[P012.pdf#page=5|open page]]`; `build` re-points it at the card's highlight in the marked PDF. Take the `loc::` phrase from the sentence that carries the statement, because that phrase is what gets highlighted.
 - Choose locator phrases made of plain words. Avoid stretches containing symbols or operators (=, <, ±, ~), citation numbers, and words the PDF breaks across lines with a hyphen: PDFs often encode these oddly, and the phrase then fails to match the page even though it reads correctly.
@@ -89,6 +89,14 @@ Writing each card:
 - Doubt about the extraction goes in `flag::`, not in silence.
 
 Write cards in batches of 20 to 40 in one file, each card starting with a line `=== <file name without .md>`, then run `python3 tools/mesh.py split <batch file>`. Number evidence cards upward from `python3 tools/mesh.py id P012`. `split` adds the `id::` code and refuses a card that duplicates one already in the source.
+
+**Leave to `split` what the card already settles.** Written by hand, these lines were an eighth of all card text. On an evidence card in a batch file:
+- **Anchor by paragraph id:** `- anchor:: b0042, F3b, p7` (`s0042` in the supplementary text). `split` writes the links. A card anchored to one paragraph can leave `anchor::` out: `split` takes the one paragraph that holds the `loc::` phrase, and refuses the card if the phrase is in several or in none.
+- **No `**Source:**` line.** `split` writes it from the anchors: authors and year, figure or table, the page of the anchored paragraph that holds the `loc::` phrase, and the link to that page. Write the line yourself only to say more (the section, or another page).
+- **Conditions the batch shares, once.** Put the `- when::` lines most cards share above the first `===`. A card takes them with `- when:: default`, and its own `- when::` for a variable replaces the default for that variable. A card that does not say `default` gets none, so a cited statement about another species never inherits this paper's preparation.
+- **No `updated:` line.** `split` dates the card.
+
+`split` says what it filled in and why it refused a card. Nothing else is derived: the statement, its type and status, values, concepts, relations and the `loc::` phrase are the reader's.
 
 Write the source card in the first batch, so that the next `build` names the source's folder after it.
 

@@ -2,6 +2,19 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.38.0 (2026-12-03)
+
+**Fewer tokens for each paper, with the same cards: `split` writes what a card already settles, and `neighbours` says each thing once (issue #89).**
+
+Measured on a vault of 65 sources with cards (7,054 evidence cards), a paper is about 17,000 tokens of text to read and about 47,000 tokens of cards to write. Two places spent tokens on text that code can produce, and neither needed a judgement.
+
+- **`neighbours`: one line for each candidate, the calls explained once, a title printed once.** For one 97-card paper it printed 163,691 characters, about 41,000 tokens. 36% of that was three instruction sentences repeated under 485 candidates, and a third of the rest was the titles of 147 cards printed 485 times. It now prints `score, call, card, shared concepts` on one line, says what `DUP`, `LINK`, `PAGE` and `linked` ask at the top, and gives a candidate listed before by its id and `(above)`: 71,638 characters for the same paper, 56% less. The candidates, their scores and their order are unchanged, and the count at the end is the same.
+- **No score floor was added, on purpose.** The first idea was to hold weak candidates back. The vault's own links say not to: of 499 direct links between evidence cards of different sources, the linked pair scores 0.42 at the median and under 0.3 for a quarter, and only 37% of linked cards are within the first five candidates of the card that links them. A floor at 0.5 would have hidden two real links in three.
+- **`split` fills in an evidence card.** In a batch file a card may now give an anchor by its paragraph id (`- anchor:: b0042, F3b, p7`), or leave `anchor::` out where its `loc::` phrase is in exactly one paragraph; leave out the **Source:** line, which `split` writes from the anchors (authors and year, figure or table, the page of the anchored paragraph that holds the `loc::` phrase, the page link); take the conditions the batch shares with `- when:: default`, from `- when::` lines above the first card, its own line for a variable replacing the default; and leave out `updated:`. A phrase in several paragraphs or in none, and `default` with no defaults set, refuse the card with the reason. A card written in full is left as it is, and a card that does not say `default` inherits nothing.
+- **What that is worth, and how far it can be trusted.** Replayed over the vault's existing cards, those lines are 12.4% of all card text, about 5,900 tokens a paper. One paper's 97 cards rewritten in the short form were 13.3% shorter (about 6,300 tokens), and `split` gave back every line of the originals but the Source line and the date. The page `split` composes equals the page of the hand-written Source line on 99.2% of 6,965 cards. It is the page of the anchored paragraph that holds the `loc::` phrase, the passage `build` highlights; taking the first anchored paragraph instead gave 95.1% and left two cards of a 97-card paper with a highlight that could not be placed. The `loc::` phrase is in exactly one paragraph for 96% of 2,728 one-anchor cards. The section is not composed: taken as the nearest standard heading above the paragraph, it disagreed with the hand-written line on about one card in seven (papers with no 'Results' heading, methods set after the discussion).
+- **`cites:: none` only where the rule asks for it.** 2,274 cards say `cites:: none`; for 86% of them the passage cites no work or the card is the paper's own measured or derived result, where `check` asks for nothing. The instructions now say to write no `cites::` line there.
+- `brain-mesh-add-paper` and `FORMATS.md` say all of this in the step that writes cards. Tests: 18 checks.
+
 ## 1.37.0 (2026-12-02)
 
 **Open questions are searched for in the literature on purpose, and no experiment stands on one that has not been (issue #90).**

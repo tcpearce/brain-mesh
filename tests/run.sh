@@ -3665,5 +3665,118 @@ EOF
 python3 tools/mesh.py agenda --due > a.txt; grep -q "^Searched too long ago (1)" a.txt && grep -q "^- G003 .*— last searched $OLD, over 180 days ago$" a.txt && grep -q "^- E002 .*it stands on G003 (last searched $OLD, over 180 days ago)$" a.txt && ! grep -q "^Searched, no answer found" a.txt && pass "a search older than the limit for its priority is stale: the gap and its experiment are due again, and --due lists only what is due" || { cat a.txt; fail "staleness"; }
 python3 tools/mesh.py help | grep -q "^agenda \[--due\] \[--all\]" && python3 tools/mesh.py help | grep -q "^prior-art <id> \[--search\]" && pass "help lists agenda and prior-art" || fail "help"
 
+# 1.38.0: what a card already settles is written by split, and neighbours says each thing once (issue #89, tokens per paper)
+cp -r "$ROOT/demo-vault" "$T/tk"; cd "$T/tk"; cp "$MESH" tools/mesh.py; D=$(date +%F)
+python3 tools/mesh.py build > /dev/null
+cat > tk.md <<'TK'
+Conditions every card in this batch may take with "- when:: default":
+- when:: [[solvent]] = [[water]]
+- when:: [[temperature]] = 25 degC
+
+=== P001-012-thickness-rises-late-in-heating
+---
+type: observation
+status: measured
+---
+# The film thickens late in heating
+
+The [[film-thickness|thickness]] of the [[imprinted-polymer-film|film]] rose by 18% between 25 and 45 °C.
+
+## Codes
+- value:: [[film-thickness]] = 18 % increase at the end of heating
+- when:: default
+- when:: [[temperature]] = 30 to 45 degC
+- concepts:: [[imprinted-polymer-film]]
+- missing:: method — the paper gives no method for the thickness measurement
+- anchor:: b0004, F1a, p1
+- loc:: "Film thickness increased by 18%"
+
+=== P001-013-cured-for-twelve-hours
+---
+type: method
+status: reported
+---
+# Films were cured for twelve hours
+
+Films were spin coated and cured for 12 h.
+
+**Basis:** the authors' description of film preparation.
+
+## Codes
+- when:: default
+- concepts:: [[imprinted-polymer-film]]
+- loc:: "cured for 12 h"
+
+=== P001-014-a-phrase-in-several-paragraphs
+---
+type: claim
+status: asserted
+---
+# A card whose phrase is in several paragraphs
+
+Binding capacity is discussed.
+
+## Codes
+- concepts:: [[imprinted-polymer-film]]
+- loc:: "binding capacity"
+
+=== P001-015-a-phrase-in-no-paragraph
+---
+type: claim
+status: asserted
+---
+# A card whose phrase is nowhere
+
+Nothing.
+
+## Codes
+- concepts:: [[imprinted-polymer-film]]
+- loc:: "this phrase is not in the paper at all"
+
+=== P001-016-written-in-full-by-hand
+---
+type: limitation
+status: asserted
+updated: 2021-05-05
+---
+# Organic solvents were left for later work
+
+The authors did not test organic solvents.
+
+**Source:** Smith & Jones 2021, Discussion, p. 2 · [[P001.pdf#page=2|open page]]
+
+## Codes
+- concepts:: [[imprinted-polymer-film]]
+- anchor:: [[P001_text#^b0005]]
+- loc:: "We did not test organic solvents"
+TK
+python3 tools/mesh.py split tk.md > tk.txt
+A=$(ls sources/P001-*/P001-012-*.md); B=$(ls sources/P001-*/P001-013-*.md); H=$(ls sources/P001-*/P001-016-*.md)
+grep -q "^3 cards written; split filled in: " tk.txt && pass "split writes the cards it can complete and says what it filled in" || { cat tk.txt; fail "split fill summary"; }
+grep -qx -- "- anchor:: \[\[P001_text#^b0004\]\], F1a, p1" "$A" && pass "a bare paragraph id on anchor:: becomes the link to the paragraph" || { cat "$A"; fail "short anchor"; }
+grep -qx -- "- anchor:: \[\[P001_text#^b0003\]\]" "$B" && pass "with no anchor::, the anchor is the one paragraph that holds the loc phrase" || { cat "$B"; fail "anchor from loc"; }
+grep -q "^skipped P001-014-.*its loc phrase is in 4 paragraphs (b0002, b0003, b0004, b0005): give '- anchor::'" tk.txt && [ -z "$(ls sources/P001-*/P001-014-* 2>/dev/null)" ] && pass "a phrase in several paragraphs refuses the card and names them" || { cat tk.txt; fail "ambiguous loc"; }
+grep -q "^skipped P001-015-.*its loc phrase is in no paragraph of P001's text" tk.txt && [ -z "$(ls sources/P001-*/P001-015-* 2>/dev/null)" ] && pass "a phrase in no paragraph refuses the card" || { cat tk.txt; fail "loc not found"; }
+grep -qx -- "- when:: \[\[solvent\]\] = \[\[water\]\]" "$A" && grep -qx -- "- when:: \[\[temperature\]\] = 30 to 45 degC" "$A" && ! grep -q "= 25 degC" "$A" && ! grep -q "when:: default" "$A" \
+  && pass "when:: default takes the batch's conditions, less a variable the card gives itself" || { cat "$A"; fail "when default"; }
+grep -qx -- "- when:: \[\[temperature\]\] = 25 degC" "$B" && grep -qx -- "- when:: \[\[solvent\]\] = \[\[water\]\]" "$B" && pass "a card with only when:: default takes every default" || { cat "$B"; fail "when default all"; }
+grep -qx -- "\*\*Source:\*\* Smith & Jones 2021, Fig. 1a, p. 1 · \[\[P001.pdf#page=1|open page\]\]" "$A" && pass "a card with no Source line gets one from its anchors: who, year, figure, page and the page link" || { cat "$A"; fail "source line"; }
+[ "$(grep -n "^\*\*Basis:\*\*" "$B" | cut -d: -f1)" = "$(( $(grep -n "^\*\*Source:\*\* Smith & Jones 2021, p. 1 · " "$B" | cut -d: -f1) - 1 ))" ] && pass "the Source line goes under the Basis line" || { cat "$B"; fail "source line place"; }
+grep -qx "updated: $D" "$A" && grep -qx "updated: $D" "$B" && pass "a card with no date gets today's" || { cat "$A"; fail "date"; }
+grep -qx -- "\*\*Source:\*\* Smith & Jones 2021, Discussion, p. 2 · \[\[P001.pdf#page=2|open page\]\]" "$H" && [ "$(grep -c "^\*\*Source:" "$H")" = 1 ] && grep -qx "updated: 2021-05-05" "$H" && grep -qx -- "- anchor:: \[\[P001_text#^b0005\]\]" "$H" \
+  && pass "a card written in full is left as its author wrote it" || { cat "$H"; fail "full card untouched"; }
+printf '=== P001-017-no-defaults-in-this-batch\n---\ntype: claim\nstatus: asserted\n---\n# No defaults in this batch\n\nText.\n\n## Codes\n- when:: default\n- anchor:: b0004\n' > tk2.md
+python3 tools/mesh.py split tk2.md > tk2.txt
+grep -q "^0 cards written" tk2.txt && grep -q "says '- when:: default', but the batch gives no '- when::' line" tk2.txt && pass "when:: default with no defaults set refuses the card" || { cat tk2.txt; fail "no defaults"; }
+python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py check P001 > tkc.txt || true
+grep -q "check: 0 errors" tkc.txt && ! grep -q "P001-01[236].*\(anchor\|loc phrase\|no link to the PDF\|updated\)" tkc.txt && pass "the cards split completed build and check clean" || { cat tkc.txt; fail "filled cards check"; }
+python3 tools/mesh.py neighbours P001 > nb.txt
+[ "$(grep -c "Calls: " nb.txt)" = 1 ] && head -1 nb.txt | grep -q "LINK = another source: link with a reason" && ! grep -q "OTHER SOURCE\|^ *-> " nb.txt && pass "neighbours says what each call asks once, at the top" || { head -5 nb.txt; fail "neighbours legend"; }
+[ "$(grep -c -E "^   [0-9]\.[0-9]{2} (LINK|PAGE|DUP) " nb.txt)" = "$(tail -1 nb.txt | cut -d' ' -f1)" ] && grep -q -E "^   [0-9]\.[0-9]{2} (LINK|PAGE|linked) [A-Z][0-9]{3}(-[0-9]{3})? \[[a-z]+\] .* · [a-z]" nb.txt \
+  && pass "one line for each candidate: score, call, card, shared concepts; the count at the end is the lines that ask for a judgement" || { tail -3 nb.txt; fail "neighbours lines"; }
+K=$(grep -o -E "(LINK|PAGE|linked) K001 \[finding\]" nb.txt | wc -l); [ "$K" = 1 ] && grep -q -E " K001 \(above\) · " nb.txt && pass "a candidate's title is printed the first time it is listed, then '(above)'" || { grep K001 nb.txt; fail "neighbours above"; }
+python3 tools/mesh.py neighbours P001-004 > nb1.txt; ! grep -q "(above)" nb1.txt && grep -q "K001 \[finding\]" nb1.txt && pass "neighbours of a single card shows every title" || { cat nb1.txt; fail "neighbours one card"; }
+python3 tools/mesh.py help > hp.txt; grep -q "^split <batch.md> .*it writes the anchor links, the Source line, default conditions and the date" hp.txt && pass "help says what split fills in" || fail "help split"
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

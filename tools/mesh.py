@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.37.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.38.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -2715,9 +2715,83 @@ def cmd_id(m, kind):
     elif kind == "R": print(f"R{nxt(c.id[1:] for c in m.cards.values() if c.fam == 'reference'):04d}")
     else: sys.exit(f"id: give P, L, R or one of {', '.join(PAGES)} for the next free id, or a source id such as P012 for its next card id")
 
+def fill_card(m, pid, content, defaults, did):
+    """What `split` writes on an evidence card so that the agent need not (1.38.0). Each is a fact the card already
+    settles, and about a seventh of all card text on a 65-source vault was these lines written by hand:
+    - a bare paragraph id on `anchor::` (b0042, s0042, c0003) becomes the link to that paragraph;
+    - with a `loc::` phrase and no `anchor::`, the anchor is the one paragraph that holds the phrase;
+    - `- when:: default` becomes the conditions set at the top of the batch, less any variable the card gives itself;
+    - a card with no **Source:** line gets one from its anchors: who and when, figure or table, the page of the anchored
+      paragraph that holds the `loc::` phrase (the first anchored paragraph where none does), and the link to that page. The section is left out: taken as the nearest standard heading above the
+      paragraph, it disagreed with the hand-written line on about one card in seven of that vault (papers with no
+      'Results' heading, methods set after the discussion). An agent that wants it writes the line;
+    - a missing `updated:` is today.
+    Nothing is guessed. A phrase found in two paragraphs or in none, or a default that was never set, refuses the card
+    with the reason. Returns (content, None), or (None, why)."""
+    bl, part_of_letter = m.blocks(pid), {v: k for k, v in PARTS.items()}
+    link = lambda a: f"[[{pid}{part_of_letter[a[0]]}_text#^{a}]]"
+    lines = content.split("\n")
+    is_default = lambda l: re.fullmatch(r"- when::\s*default\s*", l) is not None
+    var = lambda l: (WIKI.search(l).group(1).split("|")[0].strip() if WIKI.search(l) else "")
+    if any(is_default(l) for l in lines):
+        if not defaults: return None, "says '- when:: default', but the batch gives no '- when::' line before its first card"
+        own = {var(l) for l in lines if l.startswith("- when::") and not is_default(l)}
+        lines = [x for l in lines for x in ([d for d in defaults if var(d) not in own] if is_default(l) else [l])]
+        did["default conditions"] += 1
+    for i, l in enumerate(lines):
+        if l.startswith("- anchor::"):
+            toks = [t.strip() for t in re.split(r"[,;]\s*", l[len("- anchor::"):]) if t.strip()]
+            new = "- anchor:: " + ", ".join(link(t.lstrip("^")) if re.fullmatch(r"\^?[bsc]\d{4}", t) and t.lstrip("^") in bl else t for t in toks)
+            if new != l.rstrip(): lines[i] = new; did["anchor links"] += 1
+    if not any(l.startswith("- anchor::") for l in lines):
+        at = next((i for i, l in enumerate(lines) if l.startswith("- loc::")), None)
+        if at is not None:
+            q = squeeze(lines[at].split("::", 1)[1].strip().strip("\"'“”"))
+            hits = [k for k in sorted(bl) if q and q in m.part(("b", pid, k))[1]]
+            if not hits: return None, f"its loc phrase is in no paragraph of {pid}'s text: correct the phrase, or give '- anchor::' (a phrase that runs over two paragraphs needs both named)"
+            if len(hits) > 1: return None, f"its loc phrase is in {len(hits)} paragraphs ({', '.join(hits[:6])}{' …' if len(hits) > 6 else ''}): give '- anchor::', or a longer phrase"
+            lines.insert(at, "- anchor:: " + link(hits[0])); did["anchor from the loc phrase"] += 1
+    codes_at = next((i for i, l in enumerate(lines) if l.strip() == "## Codes"), len(lines))
+    if pid in m.cards and not any(l.startswith("**Source:**") for l in lines[:codes_at]):
+        toks = [a for l in lines if l.startswith("- anchor::") for a in anchor_tokens(l)]
+        texts = [t for t in toks if re.fullmatch(r"[bsc]\d{4}", t) and t in bl]
+        lq = squeeze(next((l.split("::", 1)[1].strip().strip("\"'“”") for l in lines if l.startswith("- loc::")), ""))
+        text = next((t for t in texts if lq and lq in m.part(("b", pid, t))[1]), texts[0] if texts else None)  # the page of the paragraph that holds the loc phrase: it is the passage `mark` highlights
+        pg = next((re.fullmatch(r"(SI-|CR-)?p(\d+)", t) for t in toks if re.fullmatch(r"(SI-|CR-)?p(\d+)", t)), None)
+        part, page = (part_of_letter[text[0]], bl[text][0]) if text else ({"SI-": "_SI", "CR-": "_correction"}.get(pg.group(1) or "", ""), int(pg.group(2))) if pg else (None, 0)
+        if page:
+            who = re.sub(r"\s*\((\d{4}[a-z]?|n\.d\.)\)", r" \1", short_cite(m.cards[pid]))
+            shown = []
+            for t in toks:
+                mo = re.fullmatch(r"(SI-)?(?:(F)(\d+[a-z]*)|(T)(\d+)|(eq)([0-9a-z]+))", t)  # the forms `check` accepts; SI-<name> is a data file, not a table
+                if mo: kind, num = next((mo.group(i), mo.group(i + 1)) for i in (2, 4, 6) if mo.group(i)); shown.append(("Supplementary " if mo.group(1) else "") + {"F": "Fig. ", "T": "Table ", "eq": "Eq. "}[kind] + num)
+            where = [who, {"_SI": "Supplementary material", "_correction": "Correction"}.get(part)] + shown + [f"p. {page}"]
+            src = "**Source:** " + ", ".join(x for x in where if x) + f" · [[{pid}{part}.pdf#page={page}|open page]]"
+            head = lines[:codes_at]
+            while head and not head[-1].strip(): head.pop()
+            lines = head + ([] if head and head[-1].startswith("**") else [""]) + [src, ""] + lines[codes_at:]
+            did["Source line"] += 1
+    content = "\n".join(lines)
+    fm = re.match(r"---\n(.*?)\n---\n", content, re.S)
+    if fm and not re.search(r"^updated:", fm.group(1), re.M): content = content[:fm.end(1)] + f"\nupdated: {TODAY}" + content[fm.end(1):]; did["date"] += 1
+    return content, None
+
+
+def anchor_tokens(line):
+    """The anchors on one `- anchor::` line, as `Mesh.anchors` reads them: b0042 for a paragraph link, p7 for a page link, else the token."""
+    out = []
+    for tok in [t.strip() for t in re.split(r"[,;]\s*", line.split("::", 1)[1])]:
+        b, pg = re.search(r"\^?([bsc]\d{4})\b", tok), re.search(r"(_SI|_correction)?\.pdf#page=(\d+)", tok)
+        out.append(b.group(1) if b else ({"_SI": "SI-p", "_correction": "CR-p"}.get(pg.group(1), "p") + pg.group(2)) if pg else tok)
+    return [a for a in out if a]
+
+
 def cmd_split(m, batch, update=False):
-    """Write many cards from one batch file. Each card starts with a line `=== <file name without .md>`."""
+    """Write many cards from one batch file. Each card starts with a line `=== <file name without .md>`. `- when::`
+    lines before the first card are the batch's default conditions: an evidence card takes them with `- when:: default`.
+    On an evidence card `split` also writes what the card already settles (`fill_card`)."""
     parts, made, skipped, fresh = re.split(r"^=== *(\S+?)(?:\.md)? *$", rd(batch), flags=re.M), 0, [], []
+    defaults, did = [l.rstrip() for l in parts[0].split("\n") if re.match(r"- when::\s*\S", l) and not re.fullmatch(r"- when::\s*default\s*", l)], Counter()
     for name, content in zip(parts[1::2], parts[2::2]):
         ev, pg, cl = re.fullmatch(r"(P\d{3})(-\d{3})?-[a-z0-9-]+", name), re.fullmatch(r"([" + PG + r"])\d{3}-[a-z0-9-]+", name), re.fullmatch(r"(P\d{3})-claims", name)
         if cl: ev = None
@@ -2730,6 +2804,10 @@ def cmd_split(m, batch, update=False):
         path = J(m.root, folder, name + ".md")
         if os.path.exists(path) and not update: skipped.append(f"{name}: exists (use --update to overwrite)"); continue
         content = content.strip("\n") + "\n"
+        mine = Counter()
+        if ev and ev.group(2):
+            content, why = fill_card(m, ev.group(1), content, defaults, mine)
+            if why: skipped.append(f"{name}: {why}"); continue
         if ev and ev.group(2) and not update:  # new evidence card: same source, variable, value and conditions already carded?
             tmp = J(m.root, "index", f".new-{cid}-{os.getpid()}.md")  # one per process and card: agents split in parallel (issue #25)
             try: wr(tmp, content); new = Card(tmp, "evidence", cid)
@@ -2740,8 +2818,8 @@ def cmd_split(m, batch, update=False):
             fresh.append(new)
         if "\n## Codes" not in "\n" + content: content += "\n## Codes\n"
         if not re.search(r"^- id::", content, re.M): content = re.sub(r"^## Codes[ \t]*\n", f"## Codes\n- id:: {cid}\n", content, count=1, flags=re.M)
-        wr(path, content); made += 1
-    print(f"{made} cards written" + "".join(f"\nskipped {x}" for x in skipped))
+        wr(path, content); made += 1; did.update(mine.keys())
+    print(f"{made} cards written" + ("; split filled in: " + ", ".join(f"{k} on {n}" for k, n in did.items()) if did else "") + "".join(f"\nskipped {x}" for x in skipped))
 
 def fixlinks(m):
     """Expand links written with a bare id (or a stale slug) to the card's full file name, so Obsidian resolves them."""
@@ -4099,9 +4177,19 @@ def cmd_concept(m, name):
     for nm, why in rj.items(): print(f"{nm}\tREJECTED by the user ({why}): do not propose it again")
     if not ids and not found: print(f'no existing or proposed concept resembles \'{name}\': propose it with `mesh.py propose <slug> "<definition>" --from P###`; the user makes it a card')
 
+NEIGHBOUR_CALLS = (("DUP", "same source, probably a duplicate: merge into one card"),
+                   ("LINK", "another source: link with a reason (replicates, contradicts, supports, extends, qualifies), or decide it is unrelated"),
+                   ("PAGE", "a finding, tension, gap or other page: does this card support, oppose or change it? If so add it to that card"),
+                   ("linked", "already linked: nothing to do"))
+
+
 def cmd_neighbours(m, target, top=5, floor=0.2):
     """For one card, or each evidence card of a source: likely duplicates in the same source, and the cards in other
-    sources most worth linking, ranked by the concepts they share with the rarest counting most."""
+    sources most worth linking, ranked by the concepts they share with the rarest counting most. One line for each
+    candidate: its score, the call it asks for, the card, and the concepts the two share. What each call asks is said
+    once, at the top, and a candidate's title is printed the first time it is listed (1.38.0): said under every
+    candidate, the calls were over a third of what a 97-card paper printed, and repeated titles a third of the rest.
+    The candidates and their order are as before; nothing is held back."""
     targets = m.evidence(target) if re.fullmatch(r"P\d{3}", target) else [need(m, target)]
     pool = [c for c in m.cards.values() if c.fam in ("evidence", "page") and not c.get("retired")]
     w = rarity(m)  # a concept on every card weighs almost nothing; a high-priority concept half as much again
@@ -4114,21 +4202,29 @@ def cmd_neighbours(m, target, top=5, floor=0.2):
         words = lambda c: toks(c.title) - STOP
         return round(0.75 * sum(w(t) for t in sa & sb) / den + 0.25 * jac(words(a), words(b)) + (0.1 if m.sig(a) and m.sig(a) == m.sig(b) else 0), 2)
     m.linked(targets[0], targets[0]) if targets else None
-    todo = 0
+    todo, blocks_, shown = 0, [], set()
+    def said(b):  # a candidate's kind and title, the first time it is listed; many of a paper's cards draw the same candidate
+        if b.id in shown: return "(above)"
+        shown.add(b.id); return f"[{b.type}] {one(b.title, 85)}"
     for a in targets:
         cand = {i for t in m.terms(a) for i in by_term[t]} - {a.id}
         out = []
         for b in sorted((m.cards[i] for i in cand if m.cards[i].fam == "evidence" and m.cards[i].id[:4] == a.id[:4]), key=lambda b: (-m.score(a, b), b.id)):
-            if m.score(a, b) >= 0.8: out.append(f"   {m.score(a, b):.2f}  {b.id} [{b.type}] {one(b.title, 85)}\n         -> SAME SOURCE: probably a duplicate; merge into one card")
+            if m.score(a, b) >= 0.8: out.append(f"   {m.score(a, b):.2f} DUP {b.id} {said(b)}")
         ranked_ = sorted(((rel(a, m.cards[i]), m.cards[i]) for i in cand if not (m.cards[i].fam == "evidence" and m.cards[i].id[:4] == a.id[:4])), key=lambda r: (-r[0], r[1].id))
         fl = min(floor, 0.15) if m.level(a.id) in ("high", "elevated") else floor
         for sc, b in [r for r in ranked_ if r[0] >= fl][:top]:
             shared = sorted(m.terms(a) & m.terms(b), key=lambda t: (-w(t), t))
-            if b.fam == "page": act = "already linked" if b.id in m._adj[a.id] else "does this card support, oppose or change it? If so add it to that card"
-            else: act = "already linked" if m.linked(a, b) else "OTHER SOURCE: link with a reason (replicates, contradicts, supports, extends, qualifies), or decide it is unrelated"
-            todo += act != "already linked"
-            out.append(f"   {sc:.2f}  {b.id} [{b.type}] {one(b.title, 85)}\n         shared: {', '.join(shared[:5])}\n         -> {act}")
-        if out: print(f"{a.id} [{a.type}] {one(a.title, 100)}\n" + "\n".join(out))
+            if b.fam == "page": act = "linked" if b.id in m._adj[a.id] else "PAGE"
+            else: act = "linked" if m.linked(a, b) else "LINK"
+            todo += act != "linked"
+            out.append(f"   {sc:.2f} {act} {b.id} {said(b)} · {', '.join(shared[:5])}")
+        if out: blocks_.append(f"{a.id} [{a.type}] {one(a.title, 100)}\n" + "\n".join(out))
+    if blocks_:
+        used = {l.split()[1] for b_ in blocks_ for l in b_.split("\n")[1:]}
+        again = " A card listed before is given by its id and '(above)'." if any(" (above)" in b_ for b_ in blocks_) else ""
+        print(f"Each line: score, call, card, then the concepts the two cards share, rarest first.{again} Calls: " + "; ".join(f"{k} = {v}" for k, v in NEIGHBOUR_CALLS if k in used) + ".")
+        print("\n".join(blocks_))
     print(f"{todo} candidate links to judge. Rare shared concepts are the strongest signal; read both cards before linking.")
 
 
@@ -12662,7 +12758,7 @@ figure <P###> <page> [--si]   page image with a coordinate grid, to choose a pan
 figure <P###> <page> <x0,y0,x1,y1> <name> [--logy] [--ycal v@pos,...] [--force]   read a panel's values from the PDF's vector drawing
 crops [--convert [P###…] [--quality N | --lossless]]  room taken by figure and equation crops; --convert turns PNG crops into WebP and rewrites their embeds
 id <P|K|X|G|H|E|D|C|R|L|P###> next free id                   concept <name>                  existing concepts like a name
-split <batch.md> [--update]   write many cards from one file (`=== <file name>` starts each card)
+split <batch.md> [--update]   write many cards from one file (`=== <file name>` starts each card); on an evidence card it writes the anchor links, the Source line, default conditions and the date
 build                         expand links to full names, check, rebuild index/, source lists and MAP.md
 check [P###] [--all]          validate everything (or one source); past forty warnings they are counted by kind, --all prints each
 zoom [topic:<slug>|<concept>|<id>] [--budget n] [--explored "<note>"]   the brain as a hierarchy, most need to know first: topics, then a
@@ -12734,7 +12830,7 @@ resolve [--dry]                make the connections that need no judgement (fini
 sweep [<concept>...] [--batch N]  after adoptions: the passages naming adopted concepts that no card covers, in batches by source for one agent each
 handover <P###...> | --all [--apply]  what extraction agents handed over (hub facts, key figures, links within the batch, contradictions); --apply writes it into the hubs, cards and register
 related <P###>                synthesis and workbench cards, and sources, sharing concepts with a source
-neighbours <id|P###>          per card: likely duplicates, and cards in other sources to link, ranked by rare shared concepts
+neighbours <id|P###>          per card: likely duplicates, and cards in other sources to link, ranked by rare shared concepts; one line a candidate, the calls explained once
 health                        housekeeping queues: stale hubs, findings to re-grade, old searches, unused evidence
 impact <id|P###>              everything that rests on a card or a source (for corrections and retractions)
 merge <keep> <drop>           redirect links from one card to another and retire the second as a pointer

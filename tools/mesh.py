@@ -2059,12 +2059,26 @@ def page_blocks(page, gmaps=None):
             if l is not None: band.append(l)
     return out + paras([x for x in band if side(x) == "L"]) + paras([x for x in band if side(x) == "R"])
 
+def unreadable_text_layer(pages):
+    """True when an extracted text layer is glyph codes rather than characters (issue #104). A subset font that
+    carries neither a /ToUnicode map nor a /Differences encoding says nowhere what its codes stand for, so PyMuPDF
+    returns the codes themselves and the page comes out as control characters. Unlike the /G<hex> cipher of issue
+    #75 this one is not reversible from the file, so the only repair is another extractor. A sound document has
+    effectively no control characters outside whitespace; a ciphered one is full of them."""
+    text = "".join(b for pg in pages for b in pg)
+    if not text: return False
+    bad = sum(1 for c in text if ord(c) < 32 and c not in "\n\r\t\f")
+    return bad > len(text) // 20  # over 5 per cent
+
 def pdf_pages(pdf):
+    ciphered = False
     try:
         try: import pymupdf as fitz
         except ImportError: import fitz
         doc = fitz.open(pdf); gmaps = glyph_cipher_maps(doc)
-        return [page_blocks(pg, gmaps) for pg in doc], "PyMuPDF"
+        pages = [page_blocks(pg, gmaps) for pg in doc]
+        if not unreadable_text_layer(pages): return pages, "PyMuPDF"
+        ciphered = True  # try another extractor: poppler reads such fonts where PyMuPDF cannot
     except ImportError: pass
     if shutil.which("pdftotext"):
         r = subprocess.run(["pdftotext", pdf, "-"], capture_output=True, text=True)
@@ -2079,12 +2093,18 @@ def pdf_pages(pdf):
         return out + (["\n".join(cur)] if cur else [])
     try:
         import pdfplumber
-        with pdfplumber.open(pdf) as d: return [paras(pg.extract_text()) for pg in d.pages], "pdfplumber"
+        with pdfplumber.open(pdf) as d: pages = [paras(pg.extract_text()) for pg in d.pages]
+        if not (ciphered and unreadable_text_layer(pages)): return pages, "pdfplumber"
     except ImportError: pass
     try:
         from pypdf import PdfReader
-        return [paras(pg.extract_text()) for pg in PdfReader(pdf).pages], "pypdf"
-    except ImportError: sys.exit("No PDF text extractor: pip install pymupdf (or pdfplumber), or install poppler.")
+        pages = [paras(pg.extract_text()) for pg in PdfReader(pdf).pages]
+        if not (ciphered and unreadable_text_layer(pages)): return pages, "pypdf"
+    except ImportError: pass
+    if ciphered: sys.exit(f"{os.path.basename(pdf)}: its subset fonts say nowhere what their codes stand for, so every "
+                          "extractor here reads the text as glyph codes (issue #104). Install poppler, whose pdftotext "
+                          "reads such fonts, or supply the paper as a PDF with a sound text layer.")
+    sys.exit("No PDF text extractor: pip install pymupdf (or pdfplumber), or install poppler.")
 
 def anchor_correction(m, pid, srcs):
     """Register a published correction (erratum, corrigendum, notice). Each new one is appended to P###_correction.pdf

@@ -3778,5 +3778,43 @@ K=$(grep -o -E "(LINK|PAGE|linked) K001 \[finding\]" nb.txt | wc -l); [ "$K" = 1
 python3 tools/mesh.py neighbours P001-004 > nb1.txt; ! grep -q "(above)" nb1.txt && grep -q "K001 \[finding\]" nb1.txt && pass "neighbours of a single card shows every title" || { cat nb1.txt; fail "neighbours one card"; }
 python3 tools/mesh.py help > hp.txt; grep -q "^split <batch.md> .*it writes the anchor links, the Source line, default conditions and the date" hp.txt && pass "help says what split fills in" || fail "help split"
 
+# 102. a removed id is never handed out again: id, cite and experiment new allocate above ledger/removed.md (issue #102)
+cp -r "$ROOT/demo-vault" "$T/rid"; cd "$T/rid"; cp "$MESH" tools/mesh.py
+S1=$(ls -d sources/P001*); printf '# P001 reference list
+
+## 1
+- authors:: Novak, P.
+- year:: 2005
+- title:: Thermal response of imprinted films
+- journal:: Eur. Polym. J.
+- volume:: 41
+- pages:: 230--238
+- kind:: article
+- cited_at:: b0004
+
+## 2
+- authors:: Lee, K.; Park, J.
+- year:: 2015
+- title:: Swelling of hydrogel films in water
+- journal:: J. Appl. Polym. Sci.
+- volume:: 98
+- pages:: 101--109
+- kind:: article
+- cited_at:: b0004
+' > $S1/P001_refs.md
+python3 tools/mesh.py cite P001 > c0.txt 2>&1 || { cat c0.txt; fail "cite P001"; }
+TOP=$(ls references/ | grep -o "^R[0-9]*" | sort | tail -1); NEXT=$(printf "R%04d" $((10#${TOP#R} + 1)))
+python3 tools/mesh.py remove "$TOP" --force --why "made by mistake" > rm.txt 2>&1 || { cat rm.txt; fail "remove a reference card"; }
+[ "$(python3 tools/mesh.py id R)" = "$NEXT" ] && pass "id R gives the number above a removed reference card" || fail "id R reused a removed id"
+python3 tools/mesh.py cite P001 > c.txt 2>&1
+if ls references/ | grep -q "^$TOP-"; then cat c.txt; fail "cite reused the removed id $TOP (issue #102)"; fi
+ls references/ | grep -q "^$NEXT-" && pass "cite makes the card again above the removed id, never under it" || { ls references; cat c.txt; fail "cite after remove"; }
+python3 tools/mesh.py experiment new "Does heat swell the film?" > e1.txt 2>&1 || { cat e1.txt; fail "experiment new"; }
+E1=$(ls experiments/ | grep -o "^E[0-9]*" | sort | tail -1); E2=$(printf "E%03d" $((10#${E1#E} + 1)))
+python3 tools/mesh.py remove "$E1" --force --why "made by mistake" > /dev/null 2>&1
+python3 tools/mesh.py experiment new "Does cooling reverse it?" > e2.txt 2>&1 || { cat e2.txt; fail "experiment new after remove"; }
+if ls experiments/ | grep -q "^$E1-"; then ls experiments; fail "experiment new reused the removed id $E1"; fi
+ls experiments/ | grep -q "^$E2-" && pass "experiment new takes the number above a removed experiment, not the lowest gap" || { ls experiments; cat e2.txt; fail "experiment id"; }
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

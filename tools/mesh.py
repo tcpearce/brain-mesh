@@ -2705,15 +2705,26 @@ def cmd_latex(m, cid):
         plt.close(fig)
 
 
-def cmd_id(m, kind):
+def next_id(m, kind):
+    """The next free id of a kind: P, L, R, a page letter, or a source id such as P012 for its next card. One above
+    every id in use and every id in ledger/removed.md, so a removed id is never handed out again and gaps are not
+    filled. Every allocator goes through here (issue #102: `cite` once reused a removed reference id)."""
     gone = removed_ids(m.root)
-    nxt = lambda xs: max([int(x) for x in xs] + [int(re.sub(r"\D", "", g[len(kind):]) or 0) for g in gone if g.startswith(kind) and re.fullmatch(r"\d+", g[len(kind):].lstrip("-"))] + [0]) + 1
-    if re.fullmatch(r"P\d{3}", kind): print(f"{kind}-{nxt(c.id[5:] for c in m.cards.values() if c.fam == 'evidence' and c.id.startswith(kind + '-')):03d}")
-    elif kind == "P": print(f"P{nxt(pid[1:] for pid, _d in source_dirs(m.root)):03d}")  # folders renamed after their cards count too (issue #2)
-    elif kind == "L": print(f"L{nxt(l[1:] for l in m.lenses):03d}")
-    elif kind in PAGES: print(f"{kind}{nxt(c.id[1:] for c in m.pages(kind)):03d}")
-    elif kind == "R": print(f"R{nxt(c.id[1:] for c in m.cards.values() if c.fam == 'reference'):04d}")
-    else: sys.exit(f"id: give P, L, R or one of {', '.join(PAGES)} for the next free id, or a source id such as P012 for its next card id")
+    def nxt(xs):
+        return max([int(x) for x in xs if str(x).isdigit()] + [int(g[len(kind):].lstrip("-")) for g in gone
+                    if g.startswith(kind) and re.fullmatch(r"\d+", g[len(kind):].lstrip("-"))] + [0]) + 1
+    if re.fullmatch(r"P\d{3}", kind): return f"{kind}-{nxt(c.id[5:] for c in m.cards.values() if c.fam == 'evidence' and c.id.startswith(kind + '-')):03d}"
+    if kind == "P": return f"P{nxt([pid[1:] for pid, _d in source_dirs(m.root)] + [c.id[1:] for c in m.cards.values() if c.fam == 'source']):03d}"  # folders renamed after their cards count too (issue #2)
+    if kind == "L": return f"L{nxt(l[1:] for l in m.lenses):03d}"
+    if kind in PAGES: return f"{kind}{nxt(c.id[1:] for c in m.pages(kind)):03d}"
+    if kind == "R": return f"R{nxt(c.id[1:] for c in m.cards.values() if c.fam == 'reference'):04d}"
+    return None
+
+
+def cmd_id(m, kind):
+    nid = next_id(m, kind)
+    if not nid: sys.exit(f"id: give P, L, R or one of {', '.join(PAGES)} for the next free id, or a source id such as P012 for its next card id")
+    print(nid)
 
 def fill_card(m, pid, content, defaults, did):
     """What `split` writes on an evidence card so that the agent need not (1.38.0). Each is a fact the card already
@@ -7540,7 +7551,7 @@ def cmd_cite(m, pid, update=False):
     def drop_line(c, n):  # take this source's citation of ref n off a card
         t = rd(c.path); t2 = re.sub(r"(?m)^- cited_by:: \[\[" + pid + r"(?:-[^\]|]*)?(?:\|[^\]]*)?\]\] ref " + str(n) + r"\b[^\n]*\n?", "", t)
         if t2 != t: wr(c.path, t2); c.raw = t2
-    nxt = max([int(c.id[1:]) for c in m.cards.values() if c.fam == "reference"] or [0]) + 1
+    nxt = int(next_id(m, "R")[1:])  # above removed ids too (issue #102)
     made, merged, fixed, retired, refused, placed = 0, 0, 0, 0, [], {}
     os.makedirs(J(m.root, "references"), exist_ok=True)
     for n, f in read_refs(path):
@@ -7890,8 +7901,7 @@ def work_meta(m, doi):
 
 def new_ref_card(m, f, status):
     """A reference card for a work no source in the brain cites (yet): the queue's own cards."""
-    nums = [int(c.id[1:]) for c in m.cards.values() if c.fam == "reference" and c.id[1:].isdigit()] + [int(g[1:]) for g in removed_ids(m.root) if re.fullmatch(r"R\d+", g)]
-    rid = f"R{max(nums + [0]) + 1:04d}"
+    rid = next_id(m, "R")
     f = dict(f); f.setdefault("kind", "article" if f.get("journal") else "misc")
     sur = ascii_fold(first_surname(f.get("authors"))).strip() or "anon"
     words = [w for w in re.findall(r"[a-z0-9]+", ascii_fold(f.get("title") or f.get("journal") or "").lower()) if w not in STOP][:4]
@@ -12277,10 +12287,7 @@ def exp_card(m, eid):
 
 
 def next_free(m, pre):
-    used = {c.id for c in m.cards.values() if c.id[:1] == pre}
-    n = 1
-    while f"{pre}{n:03d}" in used: n += 1
-    return f"{pre}{n:03d}"
+    return next_id(m, pre)  # never the lowest gap: a removed id stays retired (issue #102)
 
 
 def cmd_experiment(m, args):

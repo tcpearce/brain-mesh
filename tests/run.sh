@@ -3778,5 +3778,23 @@ K=$(grep -o -E "(LINK|PAGE|linked) K001 \[finding\]" nb.txt | wc -l); [ "$K" = 1
 python3 tools/mesh.py neighbours P001-004 > nb1.txt; ! grep -q "(above)" nb1.txt && grep -q "K001 \[finding\]" nb1.txt && pass "neighbours of a single card shows every title" || { cat nb1.txt; fail "neighbours one card"; }
 python3 tools/mesh.py help > hp.txt; grep -q "^split <batch.md> .*it writes the anchor links, the Source line, default conditions and the date" hp.txt && pass "help says what split fills in" || fail "help split"
 
+# 104. a PDF whose subset fonts carry no ToUnicode and no /Differences reads as glyph codes: fall back, never anchor that
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+# control characters are what an unmapped subset font yields; a sound page has none outside whitespace
+print("ciphered", mesh.unreadable_text_layer([["".join(chr(i) for i in range(1, 25))]]))
+print("sound", mesh.unreadable_text_layer([["Odds and Trends: Recent Developments in the Chemistry of Odorants", "Philip Kraft, Jerzy A. Bajgrowicz"]]))
+print("empty", mesh.unreadable_text_layer([[]]))
+print("whitespace", mesh.unreadable_text_layer([["a" + chr(9) + "b" + chr(10) + "c" + chr(13) + chr(10) + "d" + chr(12)]]))
+PY
+)
+echo "$OUT" | grep -q "^ciphered True$" && pass "a text layer of glyph codes is reported unreadable" || { echo "$OUT"; fail "ciphered layer"; }
+echo "$OUT" | grep -q "^sound False$" && pass "a readable text layer is left alone" || { echo "$OUT"; fail "sound layer"; }
+echo "$OUT" | grep -q "^empty False$" && pass "an empty text layer is not called unreadable" || { echo "$OUT"; fail "empty layer"; }
+echo "$OUT" | grep -q "^whitespace False$" && pass "whitespace controls do not count towards the cipher test" || { echo "$OUT"; fail "whitespace"; }
+grep -q "its subset fonts say nowhere what their codes stand for" "$MESH" && pass "the message when no extractor can read such a file names the cause, not a missing library" || fail "104 message"
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

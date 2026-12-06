@@ -608,6 +608,24 @@ python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors" build.txt && 
 grep -q "brain-mesh-access/SKILL.md" CLAUDE.md && pass "the vault has a CLAUDE.md for local agents" || fail "CLAUDE.md"
 echo "My own note for agents." >> CLAUDE.md; python3 "$MESH" upgrade . > /dev/null; grep -q "My own note for agents." CLAUDE.md && [ "$(grep -c 'brain-mesh:start' CLAUDE.md)" = 1 ] && pass "upgrade refreshes CLAUDE.md and keeps the user's own text" || fail "CLAUDE.md upgrade"
 python3 tools/mesh.py mentions P002 > men.txt; grep -q "^## Data sets" men.txt && grep -q "^## Code and software" men.txt && pass "mentions lists where a paper names data and code" || { cat men.txt; fail "mentions"; }
+# 112. the scan's word-stem rule never cuts a name below seven letters
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+class C:
+    def __init__(self, cid, title): self.id, self.title, self.fm = cid, title, {}
+    def get(self, k, d=None): return None
+rx = lambda cid, title: mesh.concept_rx(C(cid, title), deep=True)[0]
+b = rx("biophase", "Biophase")
+print("own plural", bool(b.search("two biophases were fitted")))
+print("other word", bool(b.search("Biophysical Journal 88, 507")))
+print("other word 2", bool(b.search("Department of Medical Biophysics")))
+g = rx("glomerulus", "Glomerulus")
+print("long name still stems", bool(g.search("the glomerular layer")))
+PY
+)
+echo "$OUT" | grep -q "^own plural True$" && echo "$OUT" | grep -q "^other word False$" && echo "$OUT" | grep -q "^other word 2 False$" && echo "$OUT" | grep -q "^long name still stems True$" && pass "scan: a word stem keeps seven letters, so biophase does not find Biophysical" || { echo "$OUT"; fail "scan stem floor"; }
 if command -v git > /dev/null; then
   git init -q --bare "$T/remote.git"; git init -q -b main . ; git config user.email t@t; git config user.name t; git remote add origin "$T/remote.git"
   git add -A > /dev/null; git commit -qm init; git push -q -u origin main 2> /dev/null

@@ -3771,7 +3771,7 @@ grep -q "^0 cards written" tk2.txt && grep -q "says '- when:: default', but the 
 python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py check P001 > tkc.txt || true
 grep -q "check: 0 errors" tkc.txt && ! grep -q "P001-01[236].*\(anchor\|loc phrase\|no link to the PDF\|updated\)" tkc.txt && pass "the cards split completed build and check clean" || { cat tkc.txt; fail "filled cards check"; }
 python3 tools/mesh.py neighbours P001 > nb.txt
-[ "$(grep -c "Calls: " nb.txt)" = 1 ] && head -1 nb.txt | grep -q "LINK = another source: link with a reason" && ! grep -q "OTHER SOURCE\|^ *-> " nb.txt && pass "neighbours says what each call asks once, at the top" || { head -5 nb.txt; fail "neighbours legend"; }
+[ "$(grep -c "Calls: " nb.txt)" = 1 ] && grep -q "^Each line: score, call, card, .*LINK = another source: link with a reason" nb.txt && ! grep -q "OTHER SOURCE\|^ *-> " nb.txt && pass "neighbours says what each call asks once, at the top" || { head -5 nb.txt; fail "neighbours legend"; }
 [ "$(grep -c -E "^   [0-9]\.[0-9]{2} (LINK|PAGE|DUP) " nb.txt)" = "$(tail -1 nb.txt | cut -d' ' -f1)" ] && grep -q -E "^   [0-9]\.[0-9]{2} (LINK|PAGE|linked) [A-Z][0-9]{3}(-[0-9]{3})? \[[a-z]+\] .* · [a-z]" nb.txt \
   && pass "one line for each candidate: score, call, card, shared concepts; the count at the end is the lines that ask for a judgement" || { tail -3 nb.txt; fail "neighbours lines"; }
 K=$(grep -o -E "(LINK|PAGE|linked) K001 \[finding\]" nb.txt | wc -l); [ "$K" = 1 ] && grep -q -E " K001 \(above\) · " nb.txt && pass "a candidate's title is printed the first time it is listed, then '(above)'" || { grep K001 nb.txt; fail "neighbours above"; }

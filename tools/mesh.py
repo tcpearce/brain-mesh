@@ -5119,12 +5119,20 @@ def handover_items(m, pid):
                 done_ = any(b in m.ids(v)[0] for v in m.cards[a].all(rel))
                 out.append((head, line, "applied" if done_ else "ready", dict(a=a, b=b, rel=rel, why=reason(line) or "")))
             else:
-                cards = [i for i in ids if i in m.cards and m.cards[i].fam != "concept"]
-                if len(cards) < 2: out.append((head, line, "unreadable", "needs two cards")); continue
+                # only a bullet that starts with its cards is a contradiction: '- [[A]] ~ [[B]] — <the clash>' ('against',
+                # 'contradicts', 'vs' also join them); prose that merely links cards is not (issue #101)
+                lead = re.match(r"-\s*((?:\[\[[^\]]+\]\])(?:\s*(?:~|<->|↔|,|and|against|contradicts|vs\.?|versus|clashes with)\s*\[\[[^\]]+\]\])+)", line)
+                sides = [m.resolve(t.strip()) or t.strip() for t, _a, _d in WIKI.findall(lead.group(1))] if lead else []
+                cards = [i for i in sides if i in m.cards and m.cards[i].fam != "concept"]
+                if len(cards) < 2: out.append((head, line, "unreadable", "not in the form '- [[A]] ~ [[B]] — <the clash>'")); continue
+                if re.search(r"\b(?:not (?:a |one |)(?:real )?contradiction|not (?:one )?to (?:be )?log|none (?:is|are) real|no (?:real )?contradiction|internal inconsistenc|false (?:pair|positive))", line, re.I):
+                    out.append((head, line, "unreadable", "says it is not a contradiction")); continue
+                if len({re.match(r"P\d{3}", i).group(0) if re.match(r"P\d{3}-", i) else i for i in cards}) < 2:
+                    out.append((head, line, "unreadable", "every card is from one source: an inconsistency inside a paper is an oddity card")); continue
                 against, _f = logged_pairs(m)
                 done_ = cards[1] in against.get(cards[0], ()) or cards[0] in against.get(cards[1], ())
-                last = list(WIKI.finditer(line))
-                clash = reason(line) or (re.sub(r"^[\s:;,.)\]*—-]+", "", line[last[-1].end():]).strip() if last else "")  # 'A against B: the clash' too
+                clash = reason(line) or re.sub(r"^[\s:;,.)\]*—-]+", "", line[lead.end():]).strip()  # 'A against B: the clash' too
+                if clash.startswith("("): out.append((head, line, "unreadable", "the clash is a fragment")); continue
                 out.append((head, line, "applied" if done_ else ("ready" if clash else "unreadable"), dict(a=cards[0], b=cards[1:], clash=clash)))
     return out
 

@@ -3816,5 +3816,25 @@ python3 tools/mesh.py experiment new "Does cooling reverse it?" > e2.txt 2>&1 ||
 if ls experiments/ | grep -q "^$E1-"; then ls experiments; fail "experiment new reused the removed id $E1"; fi
 ls experiments/ | grep -q "^$E2-" && pass "experiment new takes the number above a removed experiment, not the lowest gap" || { ls experiments; cat e2.txt; fail "experiment id"; }
 
+# 101. a handed-over contradiction is taken only from a bullet that starts with its cards and does not deny being one (issue #101)
+cp -r "$ROOT/demo-vault" "$T/hv"; cd "$T/hv"; cp "$MESH" tools/mesh.py
+P=$(ls -d sources/P001-*); E3=$(basename "$P"/P001-003-*.md .md); E4=$(basename "$P"/P001-004-*.md .md); Q=$(ls -d sources/P002-*); F3=$(basename "$Q"/P002-003-*.md .md)
+N0=$(ls contradictions/ 2>/dev/null | wc -l)
+cat > "$P/P001_progress.md" <<NOTE
+# P001 progress
+
+## Contradictions
+- \`contradictions P001\` lists 3 possible pairs and none is real.
+- Two **internal** inconsistencies of the paper are carded as oddities: [[$E3]] and [[$E4]] (one compound under two names).
+- One statement in the brain misreads this paper: [[$F3]] reads it loosely, and [[$E4]] now qualifies it. Not a contradiction to log, the review is loose.
+- [[$E3]] ~ [[$E4]] — the two temperatures of one paper disagree
+- [[$E4]] ~ [[$F3]] — not a contradiction: the solvents differ
+- [[$E4]] ~ [[$F3]] — Capacity collapses at 45 degrees in water but holds in acetonitrile
+NOTE
+python3 tools/mesh.py handover P001 --apply > hv.txt 2>&1 || { cat hv.txt; fail "handover with prose under Contradictions"; }
+[ "$(ls contradictions/ | wc -l)" = "$((N0 + 1))" ] && ls contradictions/ | grep -q "capacity-collapses" && pass "only the bullet in the form [[A]] ~ [[B]] — clash is logged as a contradiction" || { ls contradictions; cat hv.txt; fail "prose bullets logged as contradictions (issue #101)"; }
+grep -q "not in the form" hv.txt && grep -q "says it is not a contradiction" hv.txt && grep -q "every card is from one source" hv.txt && pass "prose, a denial and an inconsistency inside one paper are reported as unreadable, with why" || { cat hv.txt; fail "unreadable reasons"; }
+cd "$ROOT"
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

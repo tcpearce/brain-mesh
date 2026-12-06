@@ -3819,7 +3819,7 @@ ls experiments/ | grep -q "^$E2-" && pass "experiment new takes the number above
 # 101. a handed-over contradiction is taken only from a bullet that starts with its cards and does not deny being one (issue #101)
 cp -r "$ROOT/demo-vault" "$T/hv"; cd "$T/hv"; cp "$MESH" tools/mesh.py
 P=$(ls -d sources/P001-*); E3=$(basename "$P"/P001-003-*.md .md); E4=$(basename "$P"/P001-004-*.md .md); Q=$(ls -d sources/P002-*); F3=$(basename "$Q"/P002-003-*.md .md)
-N0=$(ls contradictions/ 2>/dev/null | wc -l)
+mkdir -p contradictions; N0=$(ls contradictions/ | wc -l)
 cat > "$P/P001_progress.md" <<NOTE
 # P001 progress
 

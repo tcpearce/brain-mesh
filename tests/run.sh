@@ -3778,6 +3778,64 @@ K=$(grep -o -E "(LINK|PAGE|linked) K001 \[finding\]" nb.txt | wc -l); [ "$K" = 1
 python3 tools/mesh.py neighbours P001-004 > nb1.txt; ! grep -q "(above)" nb1.txt && grep -q "K001 \[finding\]" nb1.txt && pass "neighbours of a single card shows every title" || { cat nb1.txt; fail "neighbours one card"; }
 python3 tools/mesh.py help > hp.txt; grep -q "^split <batch.md> .*it writes the anchor links, the Source line, default conditions and the date" hp.txt && pass "help says what split fills in" || fail "help split"
 
+# 102. a removed id is never handed out again: id, cite and experiment new allocate above ledger/removed.md (issue #102)
+cp -r "$ROOT/demo-vault" "$T/rid"; cd "$T/rid"; cp "$MESH" tools/mesh.py
+S1=$(ls -d sources/P001*); printf '# P001 reference list
+
+## 1
+- authors:: Novak, P.
+- year:: 2005
+- title:: Thermal response of imprinted films
+- journal:: Eur. Polym. J.
+- volume:: 41
+- pages:: 230--238
+- kind:: article
+- cited_at:: b0004
+
+## 2
+- authors:: Lee, K.; Park, J.
+- year:: 2015
+- title:: Swelling of hydrogel films in water
+- journal:: J. Appl. Polym. Sci.
+- volume:: 98
+- pages:: 101--109
+- kind:: article
+- cited_at:: b0004
+' > $S1/P001_refs.md
+python3 tools/mesh.py cite P001 > c0.txt 2>&1 || { cat c0.txt; fail "cite P001"; }
+TOP=$(ls references/ | grep -o "^R[0-9]*" | sort | tail -1); NEXT=$(printf "R%04d" $((10#${TOP#R} + 1)))
+python3 tools/mesh.py remove "$TOP" --force --why "made by mistake" > rm.txt 2>&1 || { cat rm.txt; fail "remove a reference card"; }
+[ "$(python3 tools/mesh.py id R)" = "$NEXT" ] && pass "id R gives the number above a removed reference card" || fail "id R reused a removed id"
+python3 tools/mesh.py cite P001 > c.txt 2>&1
+if ls references/ | grep -q "^$TOP-"; then cat c.txt; fail "cite reused the removed id $TOP (issue #102)"; fi
+ls references/ | grep -q "^$NEXT-" && pass "cite makes the card again above the removed id, never under it" || { ls references; cat c.txt; fail "cite after remove"; }
+python3 tools/mesh.py experiment new "Does heat swell the film?" > e1.txt 2>&1 || { cat e1.txt; fail "experiment new"; }
+E1=$(ls experiments/ | grep -o "^E[0-9]*" | sort | tail -1); E2=$(printf "E%03d" $((10#${E1#E} + 1)))
+python3 tools/mesh.py remove "$E1" --force --why "made by mistake" > /dev/null 2>&1
+python3 tools/mesh.py experiment new "Does cooling reverse it?" > e2.txt 2>&1 || { cat e2.txt; fail "experiment new after remove"; }
+if ls experiments/ | grep -q "^$E1-"; then ls experiments; fail "experiment new reused the removed id $E1"; fi
+ls experiments/ | grep -q "^$E2-" && pass "experiment new takes the number above a removed experiment, not the lowest gap" || { ls experiments; cat e2.txt; fail "experiment id"; }
+
+# 101. a handed-over contradiction is taken only from a bullet that starts with its cards and does not deny being one (issue #101)
+cp -r "$ROOT/demo-vault" "$T/hv"; cd "$T/hv"; cp "$MESH" tools/mesh.py
+P=$(ls -d sources/P001-*); E3=$(basename "$P"/P001-003-*.md .md); E4=$(basename "$P"/P001-004-*.md .md); Q=$(ls -d sources/P002-*); F3=$(basename "$Q"/P002-003-*.md .md)
+mkdir -p contradictions; N0=$(ls contradictions/ | wc -l)
+cat > "$P/P001_progress.md" <<NOTE
+# P001 progress
+
+## Contradictions
+- \`contradictions P001\` lists 3 possible pairs and none is real.
+- Two **internal** inconsistencies of the paper are carded as oddities: [[$E3]] and [[$E4]] (one compound under two names).
+- One statement in the brain misreads this paper: [[$F3]] reads it loosely, and [[$E4]] now qualifies it. Not a contradiction to log, the review is loose.
+- [[$E3]] ~ [[$E4]] — the two temperatures of one paper disagree
+- [[$E4]] ~ [[$F3]] — not a contradiction: the solvents differ
+- [[$E4]] ~ [[$F3]] — Capacity collapses at 45 degrees in water but holds in acetonitrile
+NOTE
+python3 tools/mesh.py handover P001 --apply > hv.txt 2>&1 || { cat hv.txt; fail "handover with prose under Contradictions"; }
+[ "$(ls contradictions/ | wc -l)" = "$((N0 + 1))" ] && ls contradictions/ | grep -q "capacity-collapses" && pass "only the bullet in the form [[A]] ~ [[B]] — clash is logged as a contradiction" || { ls contradictions; cat hv.txt; fail "prose bullets logged as contradictions (issue #101)"; }
+grep -q "not in the form" hv.txt && grep -q "says it is not a contradiction" hv.txt && grep -q "every card is from one source" hv.txt && pass "prose, a denial and an inconsistency inside one paper are reported as unreadable, with why" || { cat hv.txt; fail "unreadable reasons"; }
+cd "$ROOT"
+
 # 104. a PDF whose subset fonts carry no ToUnicode and no /Differences reads as glyph codes: fall back, never anchor that
 OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
 import os, sys

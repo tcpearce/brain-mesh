@@ -4345,6 +4345,7 @@ def cmd_merge(m, keep, drop):
     n = 0
     for path in [c.path for c in m.cards.values() if c.id != d.id] + [J(m.root, "MAP.md")]:
         txt = rd(path); new = re.sub(r"\[\[" + re.escape(d.name) + r"(?=[\]|#\\])", "[[" + k.name, txt)
+        new = re.sub(r"\[\[" + re.escape(d.id) + r"(?=[\]|#\\])", "[[" + k.name, new)  # and links by bare id, [[R0099]] or [[R0099|alias]] (issue #123)
         if new != txt: wr(path, new); n += 1
     if k.fam == "reference":  # the kept card takes over every citation of the dropped one
         kc = Card(k.path, k.fam, k.id)
@@ -6009,6 +6010,11 @@ def dependence(m):
         if d.get("retired") or d.get("role").strip().lower() == "lookup": continue  # a lookup resource (PubChem, a catalogue) groups nobody (issue #40)
         for v in d.all("used_by"): users[d.id] |= {t[:4] for t in m.ids(v)[0] if re.match(r"P\d{3}", t)}
         for v in d.all("derived_from"): parents[d.id] |= {t for t in m.ids(v)[0] if t[0] == "D"}
+    for c in m.evidence():  # an evidence card's uses_data:: makes its source a user, whether or not the data-set card lists it (issue #124)
+        for v in c.all("uses_data"):
+            for t in m.ids(v)[0]:
+                dc = m.cards.get(t)
+                if dc is not None and t[0] == "D" and not dc.get("retired") and dc.get("role").strip().lower() != "lookup": users[t].add(c.id[:4])
     for _round in range(2):  # the users of a derived data set also use what it was derived from
         for d, ps in parents.items():
             for p in ps:

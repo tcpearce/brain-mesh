@@ -608,6 +608,12 @@ python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors" build.txt && 
 grep -q "brain-mesh-access/SKILL.md" CLAUDE.md && pass "the vault has a CLAUDE.md for local agents" || fail "CLAUDE.md"
 echo "My own note for agents." >> CLAUDE.md; python3 "$MESH" upgrade . > /dev/null; grep -q "My own note for agents." CLAUDE.md && [ "$(grep -c 'brain-mesh:start' CLAUDE.md)" = 1 ] && pass "upgrade refreshes CLAUDE.md and keeps the user's own text" || fail "CLAUDE.md upgrade"
 python3 tools/mesh.py mentions P002 > men.txt; grep -q "^## Data sets" men.txt && grep -q "^## Code and software" men.txt && pass "mentions lists where a paper names data and code" || { cat men.txt; fail "mentions"; }
+# 116. an 'updated:' that is not a date is caught, not read as one
+u=$(ls sources/P002*/P002-0*.md | head -1)
+sed -i.bak 's/^updated: .*/updated: 2026-12-064/' "$u"
+(python3 tools/mesh.py check || true) | grep -q "'updated: 2026-12-064' is not a date" && pass "check sees an 'updated:' that is not a date" || { grep -n '^updated' "$u"; fail "updated date not checked"; }
+mv "$u.bak" "$u"
+(python3 tools/mesh.py check || true) | grep -q "is not a date" && fail "a well-formed date is reported as bad" || pass "a well-formed date is left alone"
 if command -v git > /dev/null; then
   git init -q --bare "$T/remote.git"; git init -q -b main . ; git config user.email t@t; git config user.name t; git remote add origin "$T/remote.git"
   git add -A > /dev/null; git commit -qm init; git push -q -u origin main 2> /dev/null

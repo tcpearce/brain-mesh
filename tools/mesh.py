@@ -195,13 +195,17 @@ def csv_cells(path):
         with open(path, newline="", encoding="utf-8", errors="replace") as f:
             return [c for row in csv.reader(f, delimiter="\t" if path.lower().endswith(".tsv") else ",") for c in row]
     except Exception: return rd(path).splitlines()
+# a number as it is written anywhere a value is checked against: a data file, a page, a card. The exponent part is
+# needed or "2.56E-08" in a cell is read as the two numbers 2.56 and 8, and the value that is there is reported missing
+# (issue #120)
+NUMBER_IN_TEXT = r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
 def file_numbers(path):
     """The numbers of a data file, sorted and kept between runs: a workbook's numeric cells, or every number in a .csv or .tsv."""
     return kept(path, "numbers", lambda: sorted(sheet_cells(path)[1] if path.lower().endswith((".xlsx", ".xlsm")) else csv_numbers(path)), floats=True)
 def csv_numbers(path):
     """The numbers of a deposited .csv or .tsv at full precision, read once per file and version (issue #30)."""
     key = (path, os.path.getmtime(path))
-    if key not in _CSVNUMS: _CSVNUMS[key] = [abs(float(x)) for c in csv_cells(path) for x in re.findall(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", strip_thousands(c))]
+    if key not in _CSVNUMS: _CSVNUMS[key] = [abs(float(x)) for c in csv_cells(path) for x in re.findall("-?" + NUMBER_IN_TEXT, strip_thousands(c))]
     return _CSVNUMS[key]
 def data_tables(path):
     """A data file as [(name, [header], [[cell …]])]: a .csv or .tsv, or every sheet of a .xlsx or .xlsm through
@@ -1062,10 +1066,10 @@ class Mesh:
         if key not in s._parts:
             text = lambda: s.blocks(key[1])[key[2]][1] if key[0] == "b" else sheet_text(key[1]) if key[0] == "x" else rd(key[1])
             sq = lambda t: [bool(t.strip()), squeeze(t)]
-            prose = lambda t: sorted(float(x) for x in re.findall(r"\d+(?:\.\d+)?", strip_thousands(t)))
+            prose = lambda t: sorted(float(x) for x in re.findall(NUMBER_IN_TEXT, strip_thousands(t)))
             # a delimited file is read cell by cell, or its field separator is taken for a thousands separator and two
             # fields join into one number: "pCI,3637.33,898.23" would hold 3637.33898 and not 3637.33 (issue #78)
-            nm = (lambda t: sorted(float(x) for c in csv_cells(key[1]) for x in re.findall(r"\d+(?:\.\d+)?", strip_thousands(c)))) if key[0] == "f" and key[1].lower().endswith((".csv", ".tsv")) else prose
+            nm = (lambda t: sorted(float(x) for c in csv_cells(key[1]) for x in re.findall(NUMBER_IN_TEXT, strip_thousands(c)))) if key[0] == "f" and key[1].lower().endswith((".csv", ".tsv")) else prose
             if key[0] == "b" or os.path.getsize(key[1]) < 200000: t = text(); s._parts[key] = sq(t) + [nm(t)]
             else: s._parts[key] = list(kept(key[1], "squeezed-" + key[0], lambda: sq(text()))) + [kept(key[1], "textnumbers-" + key[0], lambda: nm(text()), floats=True)]
         return s._parts[key]

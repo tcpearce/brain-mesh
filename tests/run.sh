@@ -608,6 +608,18 @@ python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors" build.txt && 
 grep -q "brain-mesh-access/SKILL.md" CLAUDE.md && pass "the vault has a CLAUDE.md for local agents" || fail "CLAUDE.md"
 echo "My own note for agents." >> CLAUDE.md; python3 "$MESH" upgrade . > /dev/null; grep -q "My own note for agents." CLAUDE.md && [ "$(grep -c 'brain-mesh:start' CLAUDE.md)" = 1 ] && pass "upgrade refreshes CLAUDE.md and keeps the user's own text" || fail "CLAUDE.md upgrade"
 python3 tools/mesh.py mentions P002 > men.txt; grep -q "^## Data sets" men.txt && grep -q "^## Code and software" men.txt && pass "mentions lists where a paper names data and code" || { cat men.txt; fail "mentions"; }
+# 114. an embedded figure's filename is not read for result numbers
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+print("embed alone", mesh.result_numbers("The cell fired. ![[P092-F3.webp]]"))
+print("embed beside a result", mesh.result_numbers("The cell fired at 42 Hz. ![[P092-F3.webp]]"))
+print("equation still dropped", mesh.result_numbers("Threshold was 2.5 ppb. $E = h\\nu$ ![[P012-F1.webp]]"))
+print("figure reference still dropped", mesh.result_numbers("Fig. 3 shows 17 of the 20 receptors."))
+PY
+)
+echo "$OUT" | grep -q "^embed alone \[\]$" && echo "$OUT" | grep -q "^embed beside a result \['42'\]$" && echo "$OUT" | grep -q "^equation still dropped \['2.5'\]$" && echo "$OUT" | grep -q "^figure reference still dropped \['17', '20'\]$" && pass "result numbers: an embedded figure's filename digits are not a result" || { echo "$OUT"; fail "figure embed in result_numbers"; }
 if command -v git > /dev/null; then
   git init -q --bare "$T/remote.git"; git init -q -b main . ; git config user.email t@t; git config user.name t; git remote add origin "$T/remote.git"
   git add -A > /dev/null; git commit -qm init; git push -q -u origin main 2> /dev/null

@@ -7581,11 +7581,25 @@ def cmd_cite(m, pid, update=False):
         if t2 != t: wr(c.path, t2); c.raw = t2
     nxt = int(next_id(m, "R")[1:])  # above removed ids too (issue #102)
     made, merged, fixed, retired, refused, placed = 0, 0, 0, 0, [], {}
+    claimed, notes = {}, []  # card id -> (entry number, fields) of the entry of this list that took it in this run (issue #127)
+    def clash(f, g):  # two entries that cannot be one work: different DOIs, or a different volume or first page (issue #127)
+        d1, d2 = [(x.get("doi") or "").lower().rstrip(".") for x in (f, g)]
+        if d1 and d2: return d1 != d2
+        p1, p2 = [re.match(r"[A-Za-z.]*(\d+)", x.get("pages") or "") for x in (f, g)]
+        return bool(f.get("volume") and g.get("volume") and p1 and p2) and (f["volume"].strip(), p1.group(1)) != (g["volume"].strip(), p2.group(1))
+    def now(c): return Card(c.path, c.fam, c.id).fields()  # a card's fields as this run has left them
     os.makedirs(J(m.root, "references"), exist_ok=True)
     for n, f in read_refs(path):
+        if (f.get("kind") or "").strip().lower() == "note":  # the authors' own note or a funding note, not a cited work (issue #128)
+            notes.append(n); old = byref.get((pid, n))
+            if update and old is not None:
+                drop_line(old, n)
+                if not ref_cites(Card(old.path, old.fam, old.id)) and not old.get("held") and old.status != "held" and not old.get("retired"):
+                    t = rd(old.path); wr(old.path, t.rstrip("\n") + f"\n- retired:: not a cited work: {pid}'s reference list entry {n} is a note (issue #128)\n"); retired += 1
+            continue
         line = f"- cited_by:: [[{pid}]] ref {n}" + (f" — {f['cited_at']}" if f.get("cited_at") else "")
         keys = ref_keys(f)
-        cands = [c for k in keys for c in index.get(k, [])]
+        cands = [c for k in keys for c in index.get(k, []) if not clash(f, now(c))]  # a title match with another DOI or page is another work (issue #127)
         keyhit = next((c for c in cands if not only_ours(c)), None) or (cands[0] if cands else None)
         old = byref.get((pid, n))
         selfish = (ownkeys & set(keys)) or (keyhit is not None and pid in (keyhit.get("held") or ""))
@@ -7594,14 +7608,17 @@ def cmd_cite(m, pid, update=False):
             if update and old is not None: drop_line(old, n)
             continue
         hit = keyhit or old
+        if hit is not None and hit.id in claimed and claimed[hit.id][0] != n and clash(f, claimed[hit.id][1]):
+            hit = None  # an earlier entry of this list took that card for another work: this one gets a card of its own (issue #127)
         if update and old is not None and hit is not old:  # the corrected entry is another card's work
             drop_line(old, n)
-            if not ref_cites(Card(old.path, old.fam, old.id)) and not old.get("held") and old.status != "held":
+            if hit is not None and not ref_cites(Card(old.path, old.fam, old.id)) and not old.get("held") and old.status != "held":
                 cmd_merge(m, hit.id, old.id); retired += 1
         held = next((srcs[k] for k in keys if k in srcs), None)
         if hit:
             mine = update and only_ours(Card(hit.path, hit.fam, hit.id))
-            raw = rd(hit.path); codes = [l for l in raw.split("\n## Codes", 1)[1].split("\n") if l.startswith(f"- cited_by:: [[{pid}") or l.startswith(f"- cited_by:: [[{pid}-")] if "\n## Codes" in raw else []
+            mine_n = re.compile(r"- cited_by:: \[\[" + pid + r"(?:-[^\]|]*)?(?:\|[^\]]*)?\]\] ref " + n + r"\b")  # this entry's own line only (issue #127)
+            raw = rd(hit.path); codes = [l for l in raw.split("\n## Codes", 1)[1].split("\n") if mine_n.match(l)] if "\n## Codes" in raw else []
             new = raw
             for l in codes: new = new.replace(l + "\n", "", 1)
             if mine:  # rewrite the card's fields and heading from the checked entry
@@ -7616,7 +7633,7 @@ def cmd_cite(m, pid, update=False):
                         new = new.replace("\n## Codes\n", f"\n## Codes\n- {k}:: {v}\n", 1)
             new = new.rstrip("\n") + "\n" + line + "\n"
             if new != raw: wr(hit.path, new); hit.raw = new
-            placed[n] = hit.name; merged += 1
+            placed[n] = hit.name; merged += 1; claimed[hit.id] = (n, f)
             continue
         rid = f"R{nxt:04d}"; nxt += 1
         sur = ascii_fold(first_surname(f.get("authors"))).strip() or "anon"
@@ -7629,7 +7646,7 @@ def cmd_cite(m, pid, update=False):
         wr(J(m.root, "references", name + ".md"), f"---\ntype: reference\nstatus: {status}\nupdated: {TODAY}\n---\n# {ref_title(f)}\n\n<!--AUTO:START-->\n<!--AUTO:END-->\n\n## Notes\n\n## Codes\n" + "\n".join(codes) + "\n")
         card = m.cards.setdefault(rid, Card(J(m.root, "references", name + ".md"), "reference", rid))
         for k in keys: index[k].append(card)
-        placed[n] = name; made += 1
+        placed[n] = name; made += 1; claimed[rid] = (n, f)
     conv, left = 0, 0
     for c in [c for c in m.cards.values() if c.id.startswith(pid + "-") and not c.get("retired")]:  # every card of the source, cited cards too: `- cites:: ref 12 — why` becomes a link to ref 12's card
         t = rd(c.path)
@@ -7637,7 +7654,8 @@ def cmd_cite(m, pid, update=False):
         left += len(re.findall(r"(?m)^- cites:: ref S?\d+\b", t2))
         if t2 != t: wr(c.path, t2); conv += k_ - len(re.findall(r"(?m)^- cites:: ref S?\d+\b", t2))
     print(f"{pid}: {made} new reference cards, {merged} references matched to existing cards"
-          + (f"; {fixed} cards rewritten from the checked list, {retired} duplicates merged into the card of the same work" if update else "")
+          + (f"; {fixed} cards rewritten from the checked list, {retired} duplicates merged into the card of the same work or retired" if update else "")
+          + (f"; {len(notes)} notes skipped (kind:: note, not cited works)" if notes else "")
           + (f"; {conv} 'cites:: ref N' lines linked" if conv else "") + ". Run `mesh.py build` to write the BibTeX and the reading queue.")
     if refused: print(f"cite: {pid} refs {', '.join(map(str, refused))} carry {pid}'s own identifiers (DOI or card), so they were not cited: most likely a page footer swallowed into the entry (issue #26). Correct {pid}_refs.md and run `cite {pid} --update`.")
     if left: print(f"cite: {left} 'cites:: ref N' lines in {pid}'s cards name references that have no card; check their numbers against {pid}_refs.md")
@@ -12849,7 +12867,7 @@ relevance [core|topical|tool|off-topic|unknown] [--apply]   how far each cited w
                               the concepts of its own abstract and of the cards that cite it; --apply sets the strays low
 sync ["<message>"]            pull from GitHub, build, commit and push: at the start and end of every session
 refs <P###> [--force]         extract a source's reference list into P###_refs.md, with where each reference is cited
-cite <P###> [--update]       turn the checked reference list into reference cards (references/R####), one per cited work; --update rewrites the cards only this source cites from the checked list
+cite <P###> [--update]       turn the checked reference list into reference cards (references/R####), one per cited work; --update rewrites the cards only this source cites from the checked list; an entry marked `kind:: note` (the authors' note, a funding note) is skipped
 place <P###|id> [--by-card]   where new evidence goes: findings, tensions, gaps and hypotheses each card bears on, and what each match calls for
 equations <P###> [--si]       displayed equations of a source, with boxes to crop (figure ... eq4) and transcribe into LaTeX
 latex <card id>               render a card's equation:: lines beside the cropped original, to check the transcription

@@ -3855,4 +3855,21 @@ echo "$OUT" | grep -q "^whitespace False$" && pass "whitespace controls do not c
 grep -q "its subset fonts say nowhere what their codes stand for" "$MESH" && pass "the message when no extractor can read such a file names the cause, not a missing library" || fail "104 message"
 
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
+# issues #127 and #128: two parts of one series in one list keep a card each; an entry marked kind:: note is not a cited work
+cp -r "$ROOT/demo-vault" "$T/sp"; cd "$T/sp"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+python3 - $S1/P001_refs.md <<'PY'
+import sys
+P2 = "- authors:: Spreitzer, H.; Pichler, A.\n- year:: 1999\n- title:: Synthesis and odor of chiral partial structures of vetivone, Part 2\n- journal:: Chirality\n- volume:: 11\n- pages:: 133--138\n- doi:: 10.1000/part.two\n- kind:: article\n"
+P1 = "- authors:: Spreitzer, H.; Pichler, A.\n- year:: 1999\n- title:: Synthesis and odor of chiral partial structures of vetivone. I.\n- journal:: Chirality\n- volume:: 11\n- pages:: 14--20\n- doi:: 10.1000/part.one\n- kind:: article\n"
+NOTE = "- raw:: Combinatorial olfactophores seem to us a logical consequence of the receptor code.\n- year:: 1999\n"
+open(sys.argv[1], "w", encoding="utf-8").write("# P001 reference list\n\n## 1\n- raw:: H. Spreitzer et al., Chirality 1999, 11, 133.\n- year:: 1999\n- kind:: misc\n- cited_at:: b0001\n\n## 2\n" + P2 + "- cited_at:: b0002\n\n## 3\n" + NOTE + "- kind:: misc\n- cited_at:: b0003\n")
+open(sys.argv[1] + ".fixed", "w", encoding="utf-8").write("# P001 reference list\n\n## 1\n" + P2 + "- cited_at:: b0001\n\n## 2\n" + P1 + "- cited_at:: b0002\n\n## 3\n" + NOTE + "- kind:: note\n- cited_at:: b0003\n")
+PY
+python3 tools/mesh.py cite P001 > /dev/null; mv $S1/P001_refs.md.fixed $S1/P001_refs.md; python3 tools/mesh.py cite P001 --update > c.txt 2>&1
+A=$(grep -l "^- doi:: 10.1000/part.two" references/R*.md); B=$(grep -l "^- doi:: 10.1000/part.one" references/R*.md)
+[ -n "$A" ] && [ -n "$B" ] && [ "$A" != "$B" ] && grep -q "^- cited_by:: \[\[P001\]\] ref 1 " $A && grep -q "^- cited_by:: \[\[P001\]\] ref 2 " $B && ! grep -q "ref 2 " $A && pass "cite --update keeps two parts of one series on a card each, each with its own citation (issue #127)" || { cat c.txt; grep -H "doi::\|cited_by::\|retired::" references/R*.md; fail "series parts"; }
+N=$(grep -l "Combinatorial olfactophores" references/R*.md); grep -q "^- retired:: not a cited work" $N && ! grep -q "^- cited_by::" $N && pass "an entry marked kind:: note is not a cited work, and a card made for it before is retired (issue #128)" || { cat c.txt; cat $N; fail "note entry"; }
+rm -f references/R*.md; python3 tools/mesh.py cite P001 > c.txt 2>&1
+[ "$(grep -l '^- doi:: 10.1000/part' references/R*.md | wc -l)" = 2 ] && ! grep -lq "Combinatorial olfactophores" references/R*.md && grep -q "1 notes skipped" c.txt && pass "a first cite gives each part of a series its own card and makes none for a note (issues #127, #128)" || { cat c.txt; ls references; fail "first cite parts"; }
+
 echo "ALL TESTS PASSED"

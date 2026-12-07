@@ -604,16 +604,22 @@ def ref_region(blocks):
         firsts = [k for k, b in enumerate(ids) if re.match(r"\s*1\.\s+[A-ZÀ-ɏ]", blocks[b][1]) and k > len(ids) * 0.4]
         starts = [firsts[0]] if firsts else []
     if not starts: return []
-    out, seen, done = [], set(), set()
+    out, seen, done, heads = [], set(), set(), set(starts)
     while starts:
         for start in starts:
             done.add(start)
-            for b in ids[start:]:
+            region = []
+            for j, b in enumerate(ids[start:], start):
                 if b in seen: continue
+                if j != start and j in heads: break  # the next reference heading starts its own region (issue #122)
                 t = soft(blocks[b][1])
                 if re.match(REF_STOP, t): break
                 if re.match(r"\s*(NATURE |©|ARTICLES\s*$|RESEARCH\s*\||Published online|\d{1,4}\s*$)", t): continue  # page furniture
-                seen.add(b); out.append((b, re.sub(REF_HEAD + r"\s+(?=\d{1,3}\.\s|" + AY_HEAD + ")", "", t, count=1)))
+                region.append((b, re.sub(REF_HEAD + r"\s+(?=\d{1,3}\.\s|" + AY_HEAD + ")", "", t, count=1)))
+            # A 'list' that runs over half the text up to a later reference heading is the paper's body, after the reference
+            # list of the preceding article bound into the same PDF (a scanned journal issue): it is not a reference list (issue #122)
+            if len(heads) > 1 and len(region) > len(ids) / 2: continue
+            for b, t in region: seen.add(b); out.append((b, t))
         # A numbered list the Methods interrupt with no second heading (Nature: '45. Staus, D. P. …' after the Methods)
         # resumes at the paragraph that starts with its next number (issue #52)
         out.sort(key=lambda r: r[0])

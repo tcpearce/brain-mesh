@@ -3855,4 +3855,38 @@ echo "$OUT" | grep -q "^whitespace False$" && pass "whitespace controls do not c
 grep -q "its subset fonts say nowhere what their codes stand for" "$MESH" && pass "the message when no extractor can read such a file names the cause, not a missing library" || fail "104 message"
 
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
+# issue #134: cite refuses a run-on entry heading; cite --update stops on a shifted list and never retires another work into an entry's card
+cp -r "$ROOT/demo-vault" "$T/sh"; cd "$T/sh"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+python3 - <<'PY'
+import glob
+rows = [("Adams, A.", 2001, "Alpha"), ("Baker, B.", 2002, "Beta"), ("Clark, C.", 2003, "Gamma"), ("Dixon, D.", 2004, "Delta"), ("Evans, E.", 2005, "Epsilon")]
+f = glob.glob("sources/P001*")[0] + "/P001_refs.md"
+open(f, "w", encoding="utf-8").write("# P001 reference list\n" + "".join(f"\n## {i}\n- raw:: {a} {t}. J. Test {i}, {i}0 ({y}).\n- authors:: {a}\n- year:: {y}\n- title:: {t}\n- journal:: J. Test\n- volume:: {i}\n- pages:: {i}0\n- kind:: article\n- cited_at:: b0001\n" for i, (a, y, t) in enumerate(rows, 1)))
+PY
+python3 tools/mesh.py cite P001 > c.txt 2>&1; [ "$(grep -l 'cited_by:: \[\[P001\]\] ref' references/*.md | wc -l)" = 5 ] && pass "setup: five reference cards for five entries" || { cat c.txt; fail "shift setup"; }
+cp $S1/P001_refs.md good.md; cp -r references refs0
+python3 - <<'PY'
+import glob
+f = glob.glob("sources/P001*")[0] + "/P001_refs.md"; t = open(f, encoding="utf-8").read()
+assert t.count("- cited_at:: b0001\n\n## 3\n") == 1
+open(f, "w", encoding="utf-8").write(t.replace("- cited_at:: b0001\n\n## 3\n", "- cited_at:: b0001## 3\n"))  # the heading run onto the line above
+PY
+python3 tools/mesh.py cite P001 --update > c.txt 2>&1 || true; grep -q "entry headings run onto the line before them" c.txt && diff -rq references refs0 > /dev/null && pass "cite refuses a list with an entry heading run onto the line before it, and writes nothing (issue #134)" || { cat c.txt; grep -n "##" $S1/P001_refs.md || true; diff -rq references refs0 || true; fail "run-on heading"; }
+python3 - <<'PY'
+import glob, re
+f = glob.glob("sources/P001*")[0] + "/P001_refs.md"; t = open("good.md", encoding="utf-8").read()
+t = t.replace("## 1\n", "## X\n", 1)
+for i in range(2, 6): t = t.replace(f"## {i}\n", f"## {i - 1}\n", 1)  # entries renumbered one too low
+t = t.replace("## X\n", "## 5\n", 1)
+open(f, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py cite P001 --update > c.txt 2>&1 || true; grep -q "the list is most likely shifted against the cards" c.txt && diff -rq references refs0 > /dev/null && pass "cite --update stops on a shifted list before writing anything (issue #134)" || { cat c.txt; diff -rq references refs0 || true; fail "shift stop"; }
+python3 tools/mesh.py cite P001 --update --force > c.txt 2>&1 || true; ! grep -q "^- retired::" references/*.md && grep -q "names another work, so it was kept, not merged" c.txt; R=$?
+for a in adams baker clark dixon evans; do grep -q "^- cited_by:: \[\[P001\]\] ref" references/R*-$a-*.md || R=1; done
+[ $R = 0 ] && pass "even with --force, cite --update never retires another work into an entry's card (issue #134)" || { cat c.txt; grep -H "retired\|cited_by" references/*.md || true; fail "no merge across works"; }
+cp good.md $S1/P001_refs.md; rm -rf references; cp -r refs0 references
+sed -i 's/^- authors:: Baker, B.$/- authors:: Baker, B.; Bell, C./' $S1/P001_refs.md; python3 tools/mesh.py cite P001 --update > c.txt 2>&1
+grep -q "^# Baker & Bell (2002) Beta$" references/R*-baker-*.md && ! grep -q "shifted" c.txt && pass "cite --update still rewrites a card from a corrected entry of the same work (issue #134)" || { cat c.txt; cat references/R*-baker-*.md || true; fail "ordinary update"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

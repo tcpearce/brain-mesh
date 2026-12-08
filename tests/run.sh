@@ -499,6 +499,11 @@ python3 tools/mesh.py build > build.txt; grep -q "R0001 is now a source in the b
 cp references/R0004-*.md references/R0099-devries-copy.md; sed -i 's/^- id:: R0004$/- id:: R0099/' references/R0099-devries-copy.md
 (python3 tools/mesh.py check || true) | grep -q "R0099 and R0004 look like the same work\|R0004 and R0099 look like the same work" && pass "check spots two reference cards for one work" || fail "reference dupes"
 python3 tools/mesh.py merge R0004 R0099 > /dev/null && grep -q "^- retired:: merged into" references/R0099-*.md && python3 tools/mesh.py build > build.txt && grep -q "check: 0 errors" build.txt && pass "merge retires a duplicate reference card" || { cat build.txt; fail "reference merge"; }
+cp references/R0004-*.md references/R0098-devries-again.md; sed -i 's/^- id:: R0004$/- id:: R0098/' references/R0098-devries-again.md
+f123=$(ls $S1/P001-0*.md | head -1); cp "$f123" ../f123.bak
+sed -i "0,/^- id:: \(P001-[0-9]*\)$/s//- id:: \1\n- cites:: [[R0098]] — the same work as [[R0098|De Vries]]/" "$f123"
+python3 tools/mesh.py merge R0004 R0098 > /dev/null && grep -q "^- cites:: \[\[R0004-[^]|]*\]\] — the same work as \[\[R0004-[^]|]*|De Vries\]\]$" "$f123" && pass "merge redirects links by bare id, with or without an alias (issue #123)" || { grep -n "R009" "$f123"; fail "merge bare ids"; }
+cp ../f123.bak "$f123"; rm references/R0098-*.md; python3 tools/mesh.py build > /dev/null
 # 10. claims cards, review of gaps and tensions, data sets and code, citations in cards, remove, sync, CLAUDE.md (1.6.0)
 cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py
 S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
@@ -608,6 +613,59 @@ python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors" build.txt && 
 grep -q "brain-mesh-access/SKILL.md" CLAUDE.md && pass "the vault has a CLAUDE.md for local agents" || fail "CLAUDE.md"
 echo "My own note for agents." >> CLAUDE.md; python3 "$MESH" upgrade . > /dev/null; grep -q "My own note for agents." CLAUDE.md && [ "$(grep -c 'brain-mesh:start' CLAUDE.md)" = 1 ] && pass "upgrade refreshes CLAUDE.md and keeps the user's own text" || fail "CLAUDE.md upgrade"
 python3 tools/mesh.py mentions P002 > men.txt; grep -q "^## Data sets" men.txt && grep -q "^## Code and software" men.txt && pass "mentions lists where a paper names data and code" || { cat men.txt; fail "mentions"; }
+# 108. mentions matches a name as whole words, so a one-letter alias no longer matches every paragraph
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+print("one letter", mesh.mention_name_rx("R"))
+print("acronym own case", bool(mesh.mention_name_rx("PAST").search("the analyses were run in PAST 3.0")))
+print("acronym other case", bool(mesh.mention_name_rx("PAST").search("as in the past, the curves were fitted by eye")))
+print("whole words", bool(mesh.mention_name_rx("Prism").search("plotted in Prismatic colours")))
+print("any case", bool(mesh.mention_name_rx("RStudio").search("run from rstudio on a laptop")))
+print("hyphen kept", bool(mesh.mention_name_rx("rebind-fit").search("fitted with rebind-fit, version 2")))
+PY
+)
+echo "$OUT" | grep -q "^one letter None$" && echo "$OUT" | grep -q "^acronym own case True$" && echo "$OUT" | grep -q "^acronym other case False$" && echo "$OUT" | grep -q "^whole words False$" && echo "$OUT" | grep -q "^any case True$" && echo "$OUT" | grep -q "^hyphen kept True$" && pass "mentions: a name matches as whole words, an acronym only in its own case, a one-letter alias not at all" || { echo "$OUT"; fail "mention_name_rx"; }
+sed -i '2i aliases: ["R", "PAST"]' code/C001-rebind-fit.md
+python3 tools/mesh.py mentions P002 > men2.txt; ! grep -q "already in the brain: C001" men2.txt && pass "mentions no longer answers every paragraph with the card whose alias is one letter" || { cat men2.txt; fail "mentions one-letter alias"; }
+sed -i '2d' code/C001-rebind-fit.md
+# 112. the scan's word-stem rule never cuts a name below seven letters
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+class C:
+    def __init__(self, cid, title): self.id, self.title, self.fm = cid, title, {}
+    def get(self, k, d=None): return None
+rx = lambda cid, title: mesh.concept_rx(C(cid, title), deep=True)[0]
+b = rx("biophase", "Biophase")
+print("own plural", bool(b.search("two biophases were fitted")))
+print("other word", bool(b.search("Biophysical Journal 88, 507")))
+print("other word 2", bool(b.search("Department of Medical Biophysics")))
+g = rx("glomerulus", "Glomerulus")
+print("long name still stems", bool(g.search("the glomerular layer")))
+PY
+)
+echo "$OUT" | grep -q "^own plural True$" && echo "$OUT" | grep -q "^other word False$" && echo "$OUT" | grep -q "^other word 2 False$" && echo "$OUT" | grep -q "^long name still stems True$" && pass "scan: a word stem keeps seven letters, so biophase does not find Biophysical" || { echo "$OUT"; fail "scan stem floor"; }
+# 114. an embedded figure's filename is not read for result numbers
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+print("embed alone", mesh.result_numbers("The cell fired. ![[P092-F3.webp]]"))
+print("embed beside a result", mesh.result_numbers("The cell fired at 42 Hz. ![[P092-F3.webp]]"))
+print("equation still dropped", mesh.result_numbers("Threshold was 2.5 ppb. $E = h\\nu$ ![[P012-F1.webp]]"))
+print("figure reference still dropped", mesh.result_numbers("Fig. 3 shows 17 of the 20 receptors."))
+PY
+)
+echo "$OUT" | grep -q "^embed alone \[\]$" && echo "$OUT" | grep -q "^embed beside a result \['42'\]$" && echo "$OUT" | grep -q "^equation still dropped \['2.5'\]$" && echo "$OUT" | grep -q "^figure reference still dropped \['17', '20'\]$" && pass "result numbers: an embedded figure's filename digits are not a result" || { echo "$OUT"; fail "figure embed in result_numbers"; }
+# 116. an 'updated:' that is not a date is caught, not read as one
+u=$(ls sources/P002*/P002-0*.md | head -1)
+sed -i.bak 's/^updated: .*/updated: 2026-12-064/' "$u"
+(python3 tools/mesh.py check || true) | grep -q "'updated: 2026-12-064' is not a date" && pass "check sees an 'updated:' that is not a date" || { grep -n '^updated' "$u"; fail "updated date not checked"; }
+mv "$u.bak" "$u"
+(python3 tools/mesh.py check || true) | grep -q "is not a date" && fail "a well-formed date is reported as bad" || pass "a well-formed date is left alone"
 if command -v git > /dev/null; then
   git init -q --bare "$T/remote.git"; git init -q -b main . ; git config user.email t@t; git config user.name t; git remote add origin "$T/remote.git"
   git add -A > /dev/null; git commit -qm init; git push -q -u origin main 2> /dev/null
@@ -628,7 +686,7 @@ python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" b
 g1=$(ls gaps/G001-*.md); g2=$(ls gaps/G002-*.md)
 grep -q "^priority: high$" $g1 && grep -q "^- prioritised:: .* high — converted from gap priority 1" $g1 && ! grep -q "^- priority::" $g1 && ! grep -q "^priority:" $g2 && grep -q "^- prioritised:: .* normal — converted from gap priority 2" $g2 && pass "gap priorities 1 and 2 become high and normal" || fail "gap migration"
 python3 tools/mesh.py priority P001 high > p.txt 2>&1 && fail "priority without a reason was accepted" || pass "priority needs a reason"
-python3 tools/mesh.py priority P001 high "the founding study of this brain" > p.txt && grep -q "^priority: high$" $S1/P001-smith-*.md && grep -q "^- prioritised:: .* high — the founding study of this brain" $S1/P001-smith-*.md && pass "priority sets the property and records why" || { cat p.txt; fail "priority set"; }
+python3 tools/mesh.py priority P001 high "the founding study of this brain" > p.txt && grep -q "^priority: high$" $S1/P001-smith-*.md && grep -q "^- prioritised:: .* high (you) — the founding study of this brain" $S1/P001-smith-*.md && pass "priority sets the property and records why" || { cat p.txt; fail "priority set"; }
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" build.txt && pass "a vault with priorities builds clean" || { cat build.txt; fail "build priority"; }
 grep -q "^P001-003	normal	elevated	P001$" index/priority.tsv && grep -q "^P001-claims	normal	elevated	P001$" index/priority.tsv && pass "a high paper lifts its own cards to elevated" || { cat index/priority.tsv; fail "elevated"; }
 grep -q "^\*\*Focus\*\* (high priority, set by you): .*P001" MAP.md && pass "MAP.md shows the focus" || fail "MAP focus"
@@ -654,14 +712,14 @@ q=ledger/reading-queue.md
 sed -n '/^### ◆ From high-priority sources/,/^### Cited where/p' $q | grep -q "R0001-lee-2015.* ◆ P001 (score" && pass "a high paper queues a work it cites in two paragraphs" || { cat $q; fail "queue high source"; }
 sed -n '/^### ◆ From high-priority sources/,/^### Cited where/p' $q | grep -q "R0002-novak" && fail "a work cited once in passing was queued from the high paper" || pass "a work cited once in passing is not lifted by the high paper"
 python3 tools/mesh.py priority R0002 high "the user wants this read first" > /dev/null && python3 tools/mesh.py build > /dev/null
-sed -n '/^### Marked high by you/,/^### ★/p' $q | grep -q "R0002-novak" && pass "a reference card marked high goes to the top of the queue" || { cat $q; fail "queue mine"; }
+sed -n '/^### Marked high by you/,/^### ★/p' $q | grep -q "R0002-novak.* · high by you: the user wants this read first" && pass "a reference card marked high goes to the top of the queue, with its reason" || { cat $q; fail "queue mine"; }
 python3 tools/mesh.py priority R0002 low "not relevant after all" > /dev/null && python3 tools/mesh.py build > /dev/null
 grep -q "R0002-novak" $q && fail "a low reference bearing on nothing high is still queued" || pass "a low reference that bears on nothing high leaves the queue"
 python3 tools/mesh.py priority swelling high "the mechanism the brain is about" > /dev/null; python3 tools/mesh.py build > build.txt
 grep -q "swelling: a high-priority hub cites no work in its text" build.txt && pass "a high hub must cite its key works" || { cat build.txt; fail "high hub"; }
 python3 tools/mesh.py gaps > gaps.txt; grep -q "^# High-priority concepts: swelling" gaps.txt && grep -q "Open questions on high-priority hubs" gaps.txt && pass "the gap scan reaches further for high concepts" || { cat gaps.txt | tail -20; fail "gaps high"; }
 python3 tools/mesh.py health > health.txt; grep -q "^## Focus: cards you set to high priority (3)" health.txt && pass "health opens with the focus list" || { head -20 health.txt; fail "health focus"; }
-sed -i 's/^\(- prioritised:: \)[0-9-]*\( high — the founding study\)/\12025-01-01\2/; s/^updated: .*/updated: 2025-01-01/' $S1/P001-smith-*.md
+sed -i 's/^\(- prioritised:: \)[0-9-]*\( high (you) — the founding study\)/\12025-01-01\2/; s/^updated: .*/updated: 2025-01-01/' $S1/P001-smith-*.md
 (python3 tools/mesh.py check || true) | grep -q "P001: high priority since 2025-01-01 with no change since" && pass "a long-unchanged high priority is flagged for review" || fail "priority hygiene"
 # 12. discovery: miners, theory, analogy and seed cards, stamps, rejections and rechecks (1.6.0)
 rm -rf "$T/d"; cp -r "$ROOT/demo-vault" "$T/d"; cd "$T/d"; python3 "$MESH" upgrade . > /dev/null; python3 tools/mesh.py build > /dev/null
@@ -1656,6 +1714,13 @@ card data-sets/D001-a-chemical-lookup-database.md dataset open "A public databas
 - used_by:: [[P001-smith-2021-temperature-binding-water]] — looked up the structure of analyte X
 - used_by:: [[P002-garcia-2023-binding-retained-acetonitrile]] — looked up the structure of analyte X"
 python3 tools/mesh.py independence P001 P002 | grep -q "^P001 + P002  (P001 and P002 both use the data set D001 (ChemLookup))$" && pass "two sources that share a data-set card count once" || { python3 tools/mesh.py independence P001 P002; fail "shared data set groups"; }
+card data-sets/D002-a-shared-panel-data-set.md dataset open "A panel data set" "**What it is.** Ratings one study collected and another reanalysed." "- id:: D002
+- name:: PanelSet
+- used_by:: [[P001-smith-2021-temperature-binding-water]] — collected the ratings"
+f124=$(ls sources/P003*/P003-0*.md | head -1); cp "$f124" ../f124.bak
+sed -i "0,/^- id:: \(P003-[0-9]*\)$/s//- id:: \1\n- uses_data:: [[D002-a-shared-panel-data-set]] — reanalysed the ratings/" "$f124"
+python3 tools/mesh.py independence P001 P003 | grep -q "^P001 + P003  (P001 and P003 both use the data set D002 (PanelSet))$" && pass "a source that links a data set by uses_data:: counts with its users, though the data-set card does not list it (issue #124)" || { python3 tools/mesh.py independence P001 P003; fail "uses_data groups"; }
+cp ../f124.bak "$f124"; rm data-sets/D002-*.md
 sed -i 's/^- name:: ChemLookup$/- name:: ChemLookup\n- role:: lookup/' data-sets/D001-*.md
 python3 tools/mesh.py independence P001 P002 > i40.txt; grep -q "^P001$" i40.txt && grep -q "^P002$" i40.txt && grep -q "^not counted, lookup resources: D001 (ChemLookup; used by P001, P002)$" i40.txt && pass "a data set marked as a lookup resource groups nobody, and independence names it (issue #40)" || { cat i40.txt; fail "lookup role"; }
 printf -- '- used_by:: [[P003-own-2026-heat-cool-cycle-results]] — looked up the structure of analyte X\n' >> data-sets/D001-*.md
@@ -2414,9 +2479,9 @@ grep -q "titles, and abstracts where indexed" bt.txt && pass "the cited section 
 sed -i 's/^- indexed:: .*$//' references/R090*.md; python3 tools/mesh.py beyond terms > bt2.txt 2>&1
 ! grep -q "cavity rigidity" bt2.txt && pass "with the cards unindexed the same term stays invisible: it comes from the abstracts" || { grep -i "cavity" bt2.txt; fail "term raised without the index"; }
 sed -i 's/^- concepts:: /- indexed:: 2026-11-23 — from the publisher\n- concepts:: /' references/R090*.md
-python3 tools/mesh.py priority R0901 high "the measurement every card here assumes and none rests on" > /dev/null 2>&1
+python3 tools/mesh.py priority R0901 high "the measurement every card here assumes and none rests on" --indexer > /dev/null 2>&1
 python3 tools/mesh.py build > b.txt 2>&1; python3 tools/mesh.py literature > lit.txt 2>&1
-grep -q "Cited works set high priority while indexing (1)" lit.txt && grep -q "R0901" lit.txt && grep -q "the measurement every card here assumes" lit.txt && pass "a cited work set high while indexing heads the reading list, with its reason" || { cat lit.txt; fail "high-priority reading list"; }
+grep -q "Cited works set high priority (1: 1 by the indexer)" lit.txt && grep -q "R0901 .*\[by the indexer\]" lit.txt && grep -q "the measurement every card here assumes" lit.txt && pass "a cited work set high while indexing heads the reading list, with its reason" || { cat lit.txt; fail "high-priority reading list"; }
 cat > references/R0904-ruiz-2018-a-gradient-optimiser.md <<'REF'
 ---
 type: reference
@@ -3854,5 +3919,224 @@ echo "$OUT" | grep -q "^empty False$" && pass "an empty text layer is not called
 echo "$OUT" | grep -q "^whitespace False$" && pass "whitespace controls do not count towards the cipher test" || { echo "$OUT"; fail "whitespace"; }
 grep -q "its subset fonts say nowhere what their codes stand for" "$MESH" && pass "the message when no extractor can read such a file names the cause, not a missing library" || fail "104 message"
 
+# 106. a text layer ciphered onto printable characters is weak, not unreadable: try the others, keep what reads better
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+# the Kraft 2000 case of issue #106: PyMuPDF returns printable junk, so #104s control-character test says nothing
+junk = ["  !  ( # )* !  : 5 # 4 :; <;-& = ! " * 40, "B C , D C 1 5 ? 4 C C E (F E! CG E ( 8 .0HH CG )9 ? * (#& " * 40]
+prose = ["Odds and Trends: Recent Developments in the Chemistry of Odorants, by Philip Kraft and Jerzy Bajgrowicz. " * 12,
+         "Fragrance chemistry is one of the few domains in which chemists can experience structure activity relations. " * 12]
+print("junk unreadable", mesh.unreadable_text_layer([junk]))
+print("junk weak", mesh.weak_text_layer([junk]))
+print("prose weak", mesh.weak_text_layer([prose]))
+print("short weak", mesh.weak_text_layer([["! ? # % & *"]]))
+print("better", mesh.letter_share([prose]) > mesh.letter_share([junk]))
+PY
+)
+echo "$OUT" | grep -q "^junk unreadable False$" && pass "a cipher onto printable characters is not caught by the control-character test" || { echo "$OUT"; fail "106 unreadable"; }
+echo "$OUT" | grep -q "^junk weak True$" && pass "a cipher onto printable characters is reported weak" || { echo "$OUT"; fail "106 weak"; }
+echo "$OUT" | grep -q "^prose weak False$" && pass "a page of prose is not reported weak" || { echo "$OUT"; fail "106 prose"; }
+echo "$OUT" | grep -q "^short weak False$" && pass "too little text to judge is not reported weak" || { echo "$OUT"; fail "106 short"; }
+echo "$OUT" | grep -q "^better True$" && pass "letter share ranks the readable text above the ciphered one" || { echo "$OUT"; fail "106 share"; }
+grep -q "weak = pages" "$MESH" && pass "pdf_pages keeps a weak layer and goes on to the other extractors" || fail "106 fallback"
+grep -q "the others were tried and read it no" "$MESH" && pass "the warning says the other extractors were tried" || fail "106 warning"
+
+# 120. a value in scientific notation is one number, in a data file and in prose (issue #120)
+cp -r "$ROOT/demo-vault" "$T/sci"; cd "$T/sci"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+printf 'mutant,alpha,pval\nF32A,5.9,2.56E-08\nK81A,2.9,1.4e-3\n' > "$S1/P001-ST9.csv"
+printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-12-07\n---\n# A p-value in scientific notation\n\nThe [[binding-capacity]] of the mutant, 2.56e-08. **Source:** Table S9.\n\n## Codes\n- id:: P001-120\n- value:: [[binding-capacity]] = 2.56e-08\n- when:: [[temperature]] = 25 degC\n- anchor:: SI-T9\n- loc:: "pval"\n- concepts:: [[binding-capacity]]\n- missing:: method — a test card with no method card\n' > "$S1/P001-120-a-value-in-scientific-notation.md"
+(python3 tools/mesh.py check || true) > sci.txt 2>&1
+! grep -q "P001-120: value" sci.txt && pass "a value written 2.56e-08 is found in a .csv cell written 2.56E-08 (issue #120)" || { grep "P001-120" sci.txt; fail "scientific notation in a data file"; }
+sed -i 's/= 2\.56e-08$/= 2.56e-09/' "$S1/P001-120-a-value-in-scientific-notation.md"
+(python3 tools/mesh.py check || true) > sci2.txt 2>&1
+grep -q "P001-120: value 2.56e-09 not found in the anchored source" sci2.txt && pass "a value in scientific notation that the file does not hold still warns" || { grep "P001-120" sci2.txt; fail "wrong value in scientific notation"; }
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'SCINUM'
+import os, re, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+print("prose", re.findall(mesh.NUMBER_IN_TEXT, "p = 2.56E-08, and 1.4e-3, at 25 degC"))
+print("article", re.findall(mesh.NUMBER_IN_TEXT, "Curr. Biol. 33, 1523-1534.e4"))
+SCINUM
+)
+echo "$OUT" | grep -q "^prose \['2.56E-08', '1.4e-3', '25'\]$" && pass "the same number pattern reads an exponent in prose, where a page's values are checked" || { echo "$OUT"; fail "prose exponent"; }
+echo "$OUT" | grep -q "^article \['33', '1523', '1534', '4'\]$" && pass "a Cell Press article number such as 1534.e4 is not read as an exponent" || { echo "$OUT"; fail "article number"; }
+cd "$ROOT"
+
+# 1.39.0: who set a priority. The user's word and the citation indexer's judgement are told apart on the card, in the
+# reading queue, in health, MAP and literature; and an index entry waits for its source's cards before health asks to clear it
+rm -rf "$T/ps"; cp -r "$ROOT/demo-vault" "$T/ps"; cd "$T/ps"; cp "$MESH" tools/mesh.py; mkdir -p references
+mkref() {  # id slug status title [one more Codes line]
+cat > "references/$1-$2.md" <<REF
+---
+type: reference
+status: $3
+updated: 2026-11-23
+---
+# Doe & Roe (2020) $4
+
+## Abstract
+
+$4, measured in water.
+
+## What it claims
+- $4 ([[binding-capacity]])
+
+## Notes
+
+## Codes
+- id:: $1
+- authors:: Doe, J.; Roe, R.
+- year:: 2020
+- title:: $4
+- journal:: J. Test
+- kind:: article
+- concepts:: [[binding-capacity]]
+- indexed:: 2026-11-23 — abstract from the publisher's page
+- cited_by:: [[P001-smith-2021-temperature-binding-water]] ref 1 — b0001
+${5:-}
+REF
+}
+mkref R0801 doe-2020-a-measured-isotherm not-held "A measured isotherm"
+mkref R0802 doe-2020-a-second-isotherm not-held "A second isotherm"
+mkref R0803 doe-2020-a-third-isotherm not-held "A third isotherm"
+mkref R0804 doe-2020-a-fourth-isotherm not-held "A fourth isotherm"
+python3 tools/mesh.py build > /dev/null 2>&1
+python3 tools/mesh.py priority R0801 high "the user wants this read first" > /dev/null
+python3 tools/mesh.py priority R0802 high "would test K001: the abstract reports a capacity at 45 degrees" --indexer > p.txt
+grep -q "^- prioritised:: [0-9-]* high (you) — the user wants this read first$" references/R0801-*.md && grep -q "^- prioritised:: [0-9-]* high (indexer) — would test K001" references/R0802-*.md && grep -q "the indexer's judgement" p.txt && pass "priority records who set it: (you) by default, (indexer) with --indexer" || { grep prioritised references/R080*.md; cat p.txt; fail "setter on the card"; }
+python3 tools/mesh.py priority P001 high "the founding study" --indexer > p.txt 2>&1 && fail "the indexer set a source's priority" || { grep -q "only a cited work's priority is the indexer's" p.txt && ! grep -q "^priority:" sources/P001-*/P001-smith-*.md && pass "--indexer is refused on anything but a cited work" || { cat p.txt; fail "indexer refusal"; }; }
+sed -i 's/^status: not-held$/status: not-held\npriority: high/' references/R0803-*.md references/R0804-*.md
+sed -i 's/^- id:: R0803$/- id:: R0803\n- prioritised:: 2026-11-30 high — a result others argue with/' references/R0803-*.md
+python3 tools/mesh.py build > b.txt 2>&1; q=ledger/reading-queue.md
+grep -q "^- prioritised:: .* high — set without a reason (in Obsidian or by hand)" references/R0804-*.md && pass "a priority set by hand in Obsidian is recorded, and is the user's" || fail "hand-set reference priority"
+mine=$(sed -n '/^### Marked high by you/,/^### /p' $q); judged=$(sed -n '/^### Set high, not recorded as yours/,/^### ★/p' $q)
+echo "$mine" | grep -q "R0801-" && echo "$mine" | grep -q "R0804-" && ! echo "$mine" | grep -q "R0802-\|R0803-" && pass "the 'Marked high by you' tier holds only what the user set" || { cat $q; fail "mine tier"; }
+echo "$judged" | grep -q "R0802-.* · high by the indexer: would test K001" && echo "$judged" | grep -q "R0803-.* · high setter not recorded: a result others argue with" && pass "the indexer's highs have their own tier, each with its reason; an older line is not called the user's" || { cat $q; fail "judged tier"; }
+echo "$judged" | grep -q "^_1 of these were set before 1.39.0, which did not record who set a priority, so any of them may be yours" && [ "$(echo "$judged" | grep -n 'R0802-' | cut -d: -f1)" -lt "$(echo "$judged" | grep -n 'R0803-' | cut -d: -f1)" ] && pass "the tier counts the older lines, and lists a recorded judgement first" || { echo "$judged"; fail "judged heading"; }
+python3 tools/mesh.py literature > lit.txt 2>&1
+grep -q "Cited works set high priority (4: 2 by you, 1 by the indexer, 1 setter not recorded)" lit.txt && grep -q "R0802 .*\[by the indexer\]" lit.txt && pass "literature says who set each high work" || { grep -A12 "set high" lit.txt; fail "literature setters"; }
+python3 tools/mesh.py health > hl.txt
+sed -n '/^## Focus/,/^## Priority hygiene/p' hl.txt > fo.txt
+grep -q "R0801" fo.txt && ! grep -q "R0802\|R0803" fo.txt && grep -q "Not recorded as yours: 2 set high (1 by the citation indexer; 1 before 1.39.0 recorded who sets a priority)" fo.txt && pass "health's focus is the user's; the indexer's highs are counted apart" || { cat fo.txt; fail "health focus"; }
+grep "^\*\*Focus\*\*" MAP.md | grep -q "R0801" && ! grep "^\*\*Focus\*\*" MAP.md | grep -q "R0802" && grep -q "Set high but not recorded as yours: 2 cited works" MAP.md && pass "MAP's focus names only what the user set" || { grep "Focus" MAP.md; fail "MAP focus"; }
+sed -i 's/^type: concept$/type: concept\npriority: high/' concepts/swelling.md && sed -i 's/^- kind:: /- prioritised:: 2026-12-01 high (indexer) — the indexer thought so\n- kind:: /' concepts/swelling.md
+(python3 tools/mesh.py check || true) | grep -q "swelling: its last 'prioritised::' line says the indexer set it, but only a cited work's priority is the indexer's" && pass "check flags an indexer's priority on a card that is the user's to rank" || { grep prioritised concepts/swelling.md; fail "indexer off a reference"; }
+mkdir -p sources/P004-doe-2020-a-registered-paper
+cat > sources/P004-doe-2020-a-registered-paper/P004-doe-2020-a-registered-paper.md <<'SRC'
+---
+type: source
+status: registered
+updated: 2026-11-23
+---
+# Doe & Roe (2020) A registered paper
+
+**Citation.** J. Doe, R. Roe. *J. Test* 1, 1–2 (2020).
+
+## Codes
+- id:: P004
+SRC
+mkref R0805 doe-2020-a-paper-read-in-full held "A paper read in full" "- held:: [[P002-garcia-2023-binding-retained-acetonitrile]]"
+mkref R0806 doe-2020-a-paper-only-registered held "A paper only registered" "- held:: [[P004-doe-2020-a-registered-paper]]"
+python3 tools/mesh.py health > hl.txt 2>&1
+sed -n '/^## Citation-index entries whose work has since been read/,/^$/p' hl.txt > ci.txt
+grep -q "R0805 .*read as P002" ci.txt && ! grep -q "R0806" ci.txt && grep -q "Not yet: 1 more are held by sources with no evidence cards (P004); keep their index" ci.txt && pass "health asks to clear an index only once a source holding the work has cards" || { cat ci.txt; fail "index entry waiting for cards"; }
+cd "$ROOT"
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
+
+# issue #122: a reference list bound in from the preceding article, before the paper's text, is not the paper's reference list
+cp -r "$ROOT/demo-vault" "$T/pa"; cd "$T/pa"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+python3 - $S1/P001_text.md <<'PY'
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read(); i = s.index("## Page 1") + len("## Page 1") + 2
+pre = "References and Notes ^b0290\n\n1. A. Author, J. Organomet. Chem. 12, 34 (1973). 2. B. Writer, Inorg. Chem. 5, 6 (1972). ^b0291\n\n"
+open(p, "w", encoding="utf-8").write(s[:i] + pre + s[i:])
+PY
+printf '\nReferences and Notes ^b0300\n\n1. Lee, K. & Park, J. Hydrogel swelling scales with temperature. J. Appl. Polym. Sci. 98, 101-109 (2015). ^b0301\n' >> $S1/P001_text.md
+python3 tools/mesh.py scan P001 > s.txt 2>&1
+grep -q "^P001: 9 concepts named in the text" s.txt && pass "the scan reads a paper whose PDF opens with the preceding article's reference list (issue #122)" || { head -3 s.txt; fail "a bound-in reference list hid the paper from the scan"; }
+# issues #127 and #128: two parts of one series in one list keep a card each; an entry marked kind:: note is not a cited work
+cp -r "$ROOT/demo-vault" "$T/sp"; cd "$T/sp"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+python3 - $S1/P001_refs.md <<'PY'
+import sys
+P2 = "- authors:: Spreitzer, H.; Pichler, A.\n- year:: 1999\n- title:: Synthesis and odor of chiral partial structures of vetivone, Part 2\n- journal:: Chirality\n- volume:: 11\n- pages:: 133--138\n- doi:: 10.1000/part.two\n- kind:: article\n"
+P1 = "- authors:: Spreitzer, H.; Pichler, A.\n- year:: 1999\n- title:: Synthesis and odor of chiral partial structures of vetivone. I.\n- journal:: Chirality\n- volume:: 11\n- pages:: 14--20\n- doi:: 10.1000/part.one\n- kind:: article\n"
+NOTE = "- raw:: Combinatorial olfactophores seem to us a logical consequence of the receptor code.\n- year:: 1999\n"
+open(sys.argv[1], "w", encoding="utf-8").write("# P001 reference list\n\n## 1\n- raw:: H. Spreitzer et al., Chirality 1999, 11, 133.\n- year:: 1999\n- kind:: misc\n- cited_at:: b0001\n\n## 2\n" + P2 + "- cited_at:: b0002\n\n## 3\n" + NOTE + "- kind:: misc\n- cited_at:: b0003\n")
+open(sys.argv[1] + ".fixed", "w", encoding="utf-8").write("# P001 reference list\n\n## 1\n" + P2 + "- cited_at:: b0001\n\n## 2\n" + P1 + "- cited_at:: b0002\n\n## 3\n" + NOTE + "- kind:: note\n- cited_at:: b0003\n")
+PY
+python3 tools/mesh.py cite P001 > /dev/null; mv $S1/P001_refs.md.fixed $S1/P001_refs.md; python3 tools/mesh.py cite P001 --update > c.txt 2>&1
+A=$(grep -l "^- doi:: 10.1000/part.two" references/R*.md); B=$(grep -l "^- doi:: 10.1000/part.one" references/R*.md)
+[ -n "$A" ] && [ -n "$B" ] && [ "$A" != "$B" ] && grep -q "^- cited_by:: \[\[P001\]\] ref 1 " $A && grep -q "^- cited_by:: \[\[P001\]\] ref 2 " $B && ! grep -q "ref 2 " $A && pass "cite --update keeps two parts of one series on a card each, each with its own citation (issue #127)" || { cat c.txt; grep -H "doi::\|cited_by::\|retired::" references/R*.md; fail "series parts"; }
+N=$(grep -l "Combinatorial olfactophores" references/R*.md); grep -q "^- retired:: not a cited work" $N && ! grep -q "^- cited_by::" $N && pass "an entry marked kind:: note is not a cited work, and a card made for it before is retired (issue #128)" || { cat c.txt; cat $N; fail "note entry"; }
+rm -f references/R*.md; python3 tools/mesh.py cite P001 > c.txt 2>&1
+[ "$(grep -l '^- doi:: 10.1000/part' references/R*.md | wc -l)" = 2 ] && ! grep -lq "Combinatorial olfactophores" references/R*.md && grep -q "1 notes skipped" c.txt && pass "a first cite gives each part of a series its own card and makes none for a note (issues #127, #128)" || { cat c.txt; ls references; fail "first cite parts"; }
+
+# issues #130 and #131: a hub fact that names its cards inside the fact writes plain cites:: reasons; a contradiction's clash stops before a later sentence about other cards
+cp -r "$ROOT/demo-vault" "$T/hx"; cd "$T/hx"; cp "$MESH" tools/mesh.py
+printf -- '# P001 reference list
+
+## 1
+- raw:: K. Lee, J. Park, J. Appl. Polym. Sci. 98, 101-109 (2015).
+- authors:: Lee, K.; Park, J.
+- year:: 2015
+- title:: Hydrogel swelling scales with temperature
+- kind:: article
+- cited_at:: b0001
+' > $(ls -d sources/P001*)/P001_refs.md
+python3 tools/mesh.py cite P001 > /dev/null 2>&1; R1=$(basename $(grep -l "cited_by:: \[\[P001" references/R*.md | head -1) .md)
+P=$(ls -d sources/P001-*); E5=$(basename "$P"/P001-005-*.md .md); E3=$(basename "$P"/P001-003-*.md .md); E4=$(basename "$P"/P001-004-*.md .md); Q=$(ls -d sources/P002-*); F3=$(basename "$Q"/P002-003-*.md .md)
+sed -i "s/^- id:: P001-005$/- id:: P001-005\\n- cites:: [[$R1]] — the work behind it/" "$P/$E5.md"
+mkdir -p contradictions
+cat > "$P/P001_progress.md" <<NOTE
+# P001 progress
+
+## Hub facts
+- [[swelling]]: films thicken by 18 percent in water at 45 degrees ([[$E5]]); see ![[P001-F1.webp]]
+
+## Contradictions
+- [[$E4]] contradicts [[$F3]]: Capacity collapses at 45 degrees in water but holds in acetonitrile. Across sources, [[$E3]] also qualifies [[$F3]] (a looser reading); the merge may judge.
+NOTE
+python3 tools/mesh.py handover P001 --apply > hx.txt 2>&1
+grep -q "^- cites:: \[\[${R1:0:5}\]\] — Films thicken by 18 percent in water at 45 degrees (P001-005); see$" concepts/swelling.md && ! grep "^- cites::" concepts/swelling.md | grep -q "\[\[P001-005" && pass "a cites:: reason handover writes on a hub links nothing but its target (issue #130)" || { cat hx.txt; grep -n "cites::" concepts/swelling.md; fail "hub cites reason"; }
+python3 tools/mesh.py check > hk.txt 2>&1; ! grep -q "'cites::' links a reference card" hk.txt && pass "check passes the hub once handover has written it (issue #130)" || { grep "cites::" hk.txt | head -3; fail "check after handover"; }
+V=$(ls contradictions/*capacity-collapses*.md); grep -q "^# Capacity collapses at 45 degrees in water but holds in acetonitrile.$" $V && ! grep -q "merge may judge" $V && ! grep -q "^- sides:: \[\[P001-003" $V && pass "a contradiction's clash stops before a later sentence about other cards (issue #131)" || { cat hx.txt; cat $V; fail "clash cut"; }
+cd "$ROOT"
+
+# issue #134: cite refuses a run-on entry heading; cite --update stops on a shifted list and never retires another work into an entry's card
+cp -r "$ROOT/demo-vault" "$T/sh"; cd "$T/sh"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+python3 - <<'PY'
+import glob
+rows = [("Adams, A.", 2001, "Alpha"), ("Baker, B.", 2002, "Beta"), ("Clark, C.", 2003, "Gamma"), ("Dixon, D.", 2004, "Delta"), ("Evans, E.", 2005, "Epsilon")]
+f = glob.glob("sources/P001*")[0] + "/P001_refs.md"
+open(f, "w", encoding="utf-8").write("# P001 reference list\n" + "".join(f"\n## {i}\n- raw:: {a} {t}. J. Test {i}, {i}0 ({y}).\n- authors:: {a}\n- year:: {y}\n- title:: {t}\n- journal:: J. Test\n- volume:: {i}\n- pages:: {i}0\n- kind:: article\n- cited_at:: b0001\n" for i, (a, y, t) in enumerate(rows, 1)))
+PY
+python3 tools/mesh.py cite P001 > c.txt 2>&1; [ "$(grep -l 'cited_by:: \[\[P001\]\] ref' references/*.md | wc -l)" = 5 ] && pass "setup: five reference cards for five entries" || { cat c.txt; fail "shift setup"; }
+cp $S1/P001_refs.md good.md; cp -r references refs0
+python3 - <<'PY'
+import glob
+f = glob.glob("sources/P001*")[0] + "/P001_refs.md"; t = open(f, encoding="utf-8").read()
+assert t.count("- cited_at:: b0001\n\n## 3\n") == 1
+open(f, "w", encoding="utf-8").write(t.replace("- cited_at:: b0001\n\n## 3\n", "- cited_at:: b0001## 3\n"))  # the heading run onto the line above
+PY
+python3 tools/mesh.py cite P001 --update > c.txt 2>&1 || true; grep -q "entry headings run onto the line before them" c.txt && diff -rq references refs0 > /dev/null && pass "cite refuses a list with an entry heading run onto the line before it, and writes nothing (issue #134)" || { cat c.txt; grep -n "##" $S1/P001_refs.md || true; diff -rq references refs0 || true; fail "run-on heading"; }
+python3 - <<'PY'
+import glob, re
+f = glob.glob("sources/P001*")[0] + "/P001_refs.md"; t = open("good.md", encoding="utf-8").read()
+t = t.replace("## 1\n", "## X\n", 1)
+for i in range(2, 6): t = t.replace(f"## {i}\n", f"## {i - 1}\n", 1)  # entries renumbered one too low
+t = t.replace("## X\n", "## 5\n", 1)
+open(f, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py cite P001 --update > c.txt 2>&1 || true; grep -q "the list is most likely shifted against the cards" c.txt && diff -rq references refs0 > /dev/null && pass "cite --update stops on a shifted list before writing anything (issue #134)" || { cat c.txt; diff -rq references refs0 || true; fail "shift stop"; }
+python3 tools/mesh.py cite P001 --update --force > c.txt 2>&1 || true; ! grep -q "^- retired::" references/*.md && grep -q "names another work, so it was kept, not merged" c.txt; R=$?
+for a in adams baker clark dixon evans; do grep -q "^- cited_by:: \[\[P001\]\] ref" references/R*-$a-*.md || R=1; done
+[ $R = 0 ] && pass "even with --force, cite --update never retires another work into an entry's card (issue #134)" || { cat c.txt; grep -H "retired\|cited_by" references/*.md || true; fail "no merge across works"; }
+cp good.md $S1/P001_refs.md; rm -rf references; cp -r refs0 references
+sed -i 's/^- authors:: Baker, B.$/- authors:: Baker, B.; Bell, C./' $S1/P001_refs.md; python3 tools/mesh.py cite P001 --update > c.txt 2>&1
+grep -q "^# Baker & Bell (2002) Beta$" references/R*-baker-*.md && ! grep -q "shifted" c.txt && pass "cite --update still rewrites a card from a corrected entry of the same work (issue #134)" || { cat c.txt; cat references/R*-baker-*.md || true; fail "ordinary update"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

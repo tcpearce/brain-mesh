@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.38.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -20,6 +20,22 @@ MISSING = ["method", "basis", "data", "statistics", "sample-size", "definition"]
 EVIDENCE_RELS = ["obtained_by", "based_on", "qualifies", "underlies", "supports", "contradicts", "replicates", "extends", "superseded_by", "uses_data", "uses_code"]
 ACCESS = ["open", "on-request", "restricted", "unavailable", "unknown"]
 PRIORITY = ["high", "normal", "low"]  # attention, never evidence: front matter `priority:`, absent = normal
+SETTER_NAMES = {"you": "by you", "indexer": "by the indexer", "unrecorded": "setter not recorded"}
+
+
+def prio_setter(c):
+    """Who set a card's priority, from its last `prioritised::` line (1.39.0): 'you', 'indexer' or 'unrecorded'.
+    Priority is the user's statement, except on a cited work, where the citation indexer may judge it with its reason
+    (brain-mesh-citation-index 4a). From 1.39.0 `priority` writes the setter after the level, '(you)' or '(indexer)'.
+    A line without one is the user's on any card the indexer may not touch, and a priority set by hand in Obsidian
+    (build's 'set without a reason' line) is the user's anywhere. On a reference card an older line that names no
+    setter could be either, and before 1.39.0 it was mostly the indexer's, so it is 'unrecorded', never 'you'."""
+    pl = c.all("prioritised")
+    last = pl[-1] if pl else ""
+    mo = re.match(r"\s*\S+\s+(?:high|normal|low)\s+\((you|indexer)\)", last)
+    if mo: return mo.group(1)
+    if c.fam != "reference" or "set without a reason" in last: return "you"
+    return "unrecorded"
 FOCUS_W = {"high": 2.0, "elevated": 1.5, "normal": 1.0, "low": 0.5}  # weight of a page a work bears on, by its effective priority
 SRC_W = {"high": 2.0, "elevated": 1.5, "normal": 1.0, "low": 0.25}  # weight of a citing source, by its effective priority
 REVIEW_THR = {"high": 0.25, "elevated": 0.3, "normal": 0.35, "low": 0.5}  # relevance at which a paper owes a gap or tension a decision
@@ -195,13 +211,17 @@ def csv_cells(path):
         with open(path, newline="", encoding="utf-8", errors="replace") as f:
             return [c for row in csv.reader(f, delimiter="\t" if path.lower().endswith(".tsv") else ",") for c in row]
     except Exception: return rd(path).splitlines()
+# a number as it is written anywhere a value is checked against: a data file, a page, a card. The exponent part is
+# needed or "2.56E-08" in a cell is read as the two numbers 2.56 and 8, and the value that is there is reported missing
+# (issue #120)
+NUMBER_IN_TEXT = r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
 def file_numbers(path):
     """The numbers of a data file, sorted and kept between runs: a workbook's numeric cells, or every number in a .csv or .tsv."""
     return kept(path, "numbers", lambda: sorted(sheet_cells(path)[1] if path.lower().endswith((".xlsx", ".xlsm")) else csv_numbers(path)), floats=True)
 def csv_numbers(path):
     """The numbers of a deposited .csv or .tsv at full precision, read once per file and version (issue #30)."""
     key = (path, os.path.getmtime(path))
-    if key not in _CSVNUMS: _CSVNUMS[key] = [abs(float(x)) for c in csv_cells(path) for x in re.findall(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", strip_thousands(c))]
+    if key not in _CSVNUMS: _CSVNUMS[key] = [abs(float(x)) for c in csv_cells(path) for x in re.findall("-?" + NUMBER_IN_TEXT, strip_thousands(c))]
     return _CSVNUMS[key]
 def data_tables(path):
     """A data file as [(name, [header], [[cell …]])]: a .csv or .tsv, or every sheet of a .xlsx or .xlsm through
@@ -520,8 +540,9 @@ NUMWORD = re.compile(r"(?<![\w.\-−])[-−]?\d+(?:[.,]\d+)*(?![\w\-])")
 def result_numbers(text):
     """Numbers in a card's prose that state a result: figure, table, page and reference numbers, years and card ids
     are left out, and so are digits inside names (C8, Ca2+, 2-deoxyglucose)."""
-    t = re.sub(r"\*\*(Source|Basis|Data|Citation):\*\*.*", " ", plain(text))
-    t = re.sub(r"\$\$.*?\$\$|\$[^$\n]+\$|!\[\[[^\]]*\]\]", " ", t, flags=re.S)  # equations and embedded images
+    t = re.sub(r"!\[\[[^\]]*\]\]", " ", text)  # embedded images, before plain() flattens the link away (issue #114)
+    t = re.sub(r"\*\*(Source|Basis|Data|Citation):\*\*.*", " ", plain(t))
+    t = re.sub(r"\$\$.*?\$\$|\$[^$\n]+\$", " ", t, flags=re.S)  # equations
     t = re.sub(r"\b(?:Supplementary\s+)?(?:Fig(?:ure)?s?|Tables?|refs?|Eqs?|pp?)\.?\s*S?\d+[A-Za-z]?(?:\s*(?:,|and|to|–|-)\s*S?\d*[A-Za-z]?)*", " ", t, flags=re.I)
     t = re.sub(r"\b(?:19|20)\d{2}\b|\b[PL" + PG + r"]\d{3}(?:-\d{3})?\b", " ", t)
     return NUMWORD.findall(t)
@@ -604,16 +625,22 @@ def ref_region(blocks):
         firsts = [k for k, b in enumerate(ids) if re.match(r"\s*1\.\s+[A-ZÀ-ɏ]", blocks[b][1]) and k > len(ids) * 0.4]
         starts = [firsts[0]] if firsts else []
     if not starts: return []
-    out, seen, done = [], set(), set()
+    out, seen, done, heads = [], set(), set(), set(starts)
     while starts:
         for start in starts:
             done.add(start)
-            for b in ids[start:]:
+            region = []
+            for j, b in enumerate(ids[start:], start):
                 if b in seen: continue
+                if j != start and j in heads: break  # the next reference heading starts its own region (issue #122)
                 t = soft(blocks[b][1])
                 if re.match(REF_STOP, t): break
                 if re.match(r"\s*(NATURE |©|ARTICLES\s*$|RESEARCH\s*\||Published online|\d{1,4}\s*$)", t): continue  # page furniture
-                seen.add(b); out.append((b, re.sub(REF_HEAD + r"\s+(?=\d{1,3}\.\s|" + AY_HEAD + ")", "", t, count=1)))
+                region.append((b, re.sub(REF_HEAD + r"\s+(?=\d{1,3}\.\s|" + AY_HEAD + ")", "", t, count=1)))
+            # A 'list' that runs over half the text up to a later reference heading is the paper's body, after the reference
+            # list of the preceding article bound into the same PDF (a scanned journal issue): it is not a reference list (issue #122)
+            if len(heads) > 1 and len(region) > len(ids) / 2: continue
+            for b, t in region: seen.add(b); out.append((b, t))
         # A numbered list the Methods interrupt with no second heading (Nature: '45. Staus, D. P. …' after the Methods)
         # resumes at the paragraph that starts with its next number (issue #52)
         out.sort(key=lambda r: r[0])
@@ -1062,10 +1089,10 @@ class Mesh:
         if key not in s._parts:
             text = lambda: s.blocks(key[1])[key[2]][1] if key[0] == "b" else sheet_text(key[1]) if key[0] == "x" else rd(key[1])
             sq = lambda t: [bool(t.strip()), squeeze(t)]
-            prose = lambda t: sorted(float(x) for x in re.findall(r"\d+(?:\.\d+)?", strip_thousands(t)))
+            prose = lambda t: sorted(float(x) for x in re.findall(NUMBER_IN_TEXT, strip_thousands(t)))
             # a delimited file is read cell by cell, or its field separator is taken for a thousands separator and two
             # fields join into one number: "pCI,3637.33,898.23" would hold 3637.33898 and not 3637.33 (issue #78)
-            nm = (lambda t: sorted(float(x) for c in csv_cells(key[1]) for x in re.findall(r"\d+(?:\.\d+)?", strip_thousands(c)))) if key[0] == "f" and key[1].lower().endswith((".csv", ".tsv")) else prose
+            nm = (lambda t: sorted(float(x) for c in csv_cells(key[1]) for x in re.findall(NUMBER_IN_TEXT, strip_thousands(c)))) if key[0] == "f" and key[1].lower().endswith((".csv", ".tsv")) else prose
             if key[0] == "b" or os.path.getsize(key[1]) < 200000: t = text(); s._parts[key] = sq(t) + [nm(t)]
             else: s._parts[key] = list(kept(key[1], "squeezed-" + key[0], lambda: sq(text()))) + [kept(key[1], "textnumbers-" + key[0], lambda: nm(text()), floats=True)]
         return s._parts[key]
@@ -1186,6 +1213,7 @@ class Mesh:
                 last = re.match(r"\s*(\d{4}-\d\d-\d\d)\s+(high|normal|low)\b", pl[-1])
                 if not last: W.append(f"{i}: 'prioritised::' lines read '<date> <high|normal|low> — <why>'")
                 elif last.group(2) != c.priority: W.append(f"{i}: priority is {c.priority} but its last 'prioritised::' line says {last.group(2)}; `build` records the change")
+                elif "(indexer)" in pl[-1].split(" — ", 1)[0] and c.fam != "reference": W.append(f"{i}: its last 'prioritised::' line says the indexer set it, but only a cited work's priority is the indexer's to judge; this card's is the user's: ask them, then `mesh.py priority {i} {c.priority} \"<their reason>\"`")
                 elif "set without a reason" in pl[-1] or len(reason(pl[-1]).split()) < 2: W.append(f"{i}: priority {c.priority} needs a reason: edit the last 'prioritised::' line, or run `mesh.py priority {i} {c.priority} \"<why>\"`")
                 elif c.priority == "high" and days_since(last.group(1)) > 90 and days_since(c.fm.get("updated")) > 90: W.append(f"{i}: high priority since {last.group(1)} with no change since; confirm it is still high, or set it back to normal")
             elif c.priority != "normal": W.append(f"{i}: priority {c.priority} has no 'prioritised::' line; `build` adds one")
@@ -1209,6 +1237,9 @@ class Mesh:
                 rep = sorted(t_ for t_ in {link_target(x) for x in items if x} if sum(1 for x in items if x and link_target(x) == t_) > 1) if items else []
                 if rep: W.append(f"{i}: '{k}::' repeats {', '.join(f'[[{t_}]]' for t_ in rep)}; `mesh.py tidy {pid if c.fam in ('evidence', 'source', 'claims') else i}` keeps each link once")
                 if k in LINK_KEYS and not s.ids(v)[0] and v and not (k == "cites" and re.match(r"none\b", v, re.I)) and not any(t.strip() in s.proposed() for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: '{k}::' has no card link")
+            # a date that is not a date is still read as one by the reports that sort on it (issue #116)
+            if c.fm.get("updated") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(c.fm["updated"]).strip()):
+                W.append(f"{i}: 'updated: {c.fm['updated']}' is not a date (YYYY-MM-DD)")
             prose_terms = {r for t, _a, _d in WIKI.findall(authored(c.human)) for r in [s.resolve(t)] if r and s.cards[r].fam == "concept"}
             if c.fam in ("evidence", "page") and prose_terms - s.terms(c): W.append(f"{i}: concepts linked in the prose but absent from Codes: {' '.join(sorted(prose_terms - s.terms(c)))}")
             if c.fam in ("evidence", "page") and not s.terms(c) and not any(t.strip() in s.proposed() for _k, v in c.codes for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: Codes link no concept card (add '- concepts:: [[...]]')")
@@ -2070,19 +2101,39 @@ def unreadable_text_layer(pages):
     bad = sum(1 for c in text if ord(c) < 32 and c not in "\n\r\t\f")
     return bad > len(text) // 20  # over 5 per cent
 
+def letter_share(pages):
+    """The share of an extracted text's non-space characters that are letters."""
+    tight = [c for pg in pages for b in pg for c in b if not c.isspace()]
+    return (sum(c.isalpha() for c in tight) / len(tight)) if tight else 1.0
+
+def weak_text_layer(pages):
+    """True when a text layer is long enough to judge and reads as a substitution cipher: a font encoding the
+    extractor could not resolve, which maps the codes onto printable characters rather than onto the control
+    characters of issue #104, so `unreadable_text_layer` says nothing (issue #106). It is the same 55 per cent
+    rule that `anchor` warns by, kept in one place: a page of prose is about 80 per cent letters, a ciphered one
+    well under half."""
+    tight = sum(len([c for c in b if not c.isspace()]) for pg in pages for b in pg)
+    return tight > 500 and letter_share(pages) < 0.55
+
 def pdf_pages(pdf):
-    ciphered = False
+    ciphered, weak = False, None
     try:
         try: import pymupdf as fitz
         except ImportError: import fitz
         doc = fitz.open(pdf); gmaps = glyph_cipher_maps(doc)
         pages = [page_blocks(pg, gmaps) for pg in doc]
-        if not unreadable_text_layer(pages): return pages, "PyMuPDF"
-        ciphered = True  # try another extractor: poppler reads such fonts where PyMuPDF cannot
+        if not unreadable_text_layer(pages):
+            if not weak_text_layer(pages): return pages, "PyMuPDF"
+            weak = pages  # a cipher onto printable characters (issue #106): kept, in case nothing reads better
+        else: ciphered = True  # try another extractor: poppler reads such fonts where PyMuPDF cannot
     except ImportError: pass
+    def better(pages):  # replace a weak layer only with one that reads more like letters
+        return weak is None or letter_share(pages) > letter_share(weak)
     if shutil.which("pdftotext"):
         r = subprocess.run(["pdftotext", pdf, "-"], capture_output=True, text=True)
-        if r.returncode == 0 and r.stdout.strip(): return [re.split(r"\n\s*\n", pg) for pg in r.stdout.rstrip("\f\n ").split("\f")], "pdftotext"
+        if r.returncode == 0 and r.stdout.strip():
+            pages = [re.split(r"\n\s*\n", pg) for pg in r.stdout.rstrip("\f\n ").split("\f")]
+            if better(pages): return pages, "pdftotext"
     def paras(t):  # no layout information: break after a short line that ends a sentence
         lines = [l.rstrip() for l in (t or "").splitlines()]
         full = sorted(len(l) for l in lines if l)
@@ -2094,13 +2145,14 @@ def pdf_pages(pdf):
     try:
         import pdfplumber
         with pdfplumber.open(pdf) as d: pages = [paras(pg.extract_text()) for pg in d.pages]
-        if not (ciphered and unreadable_text_layer(pages)): return pages, "pdfplumber"
+        if not (ciphered and unreadable_text_layer(pages)) and better(pages): return pages, "pdfplumber"
     except ImportError: pass
     try:
         from pypdf import PdfReader
         pages = [paras(pg.extract_text()) for pg in PdfReader(pdf).pages]
-        if not (ciphered and unreadable_text_layer(pages)): return pages, "pypdf"
+        if not (ciphered and unreadable_text_layer(pages)) and better(pages): return pages, "pypdf"
     except ImportError: pass
+    if weak is not None: return weak, "PyMuPDF"  # nothing read it better; the warning then fires on what is written
     if ciphered: sys.exit(f"{os.path.basename(pdf)}: its subset fonts say nowhere what their codes stand for, so every "
                           "extractor here reads the text as glyph codes (issue #104). Install poppler, whose pdftotext "
                           "reads such fonts, or supply the paper as a PDF with a sound text layer.")
@@ -2189,8 +2241,9 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
     tight = [ch for ch in body if not ch.isspace()]
     if chars > 500 and tight and sum(ch.isalpha() for ch in tight) < 0.55 * len(tight):
         print("warn: fewer than 55% of the characters are letters, so this text may be a substitution cipher from a font"
-              "\n      encoding the extractor could not resolve (issue #75). Read a page of the PDF against the text before"
-              "\n      carding it; paragraph ids come from the page geometry, so `anchor --force` after a fix keeps them.")
+              "\n      encoding no extractor here could resolve (issues #75, #106); the others were tried and read it no"
+              "\n      better. Read a page of the PDF against the text before carding it; paragraph ids come from the page"
+              "\n      geometry, so `anchor --force` after a fix keeps them.")
 
 
 NUMLABEL = re.compile(r"[-−–]?\d+(?:\.\d+)?%?")
@@ -3481,7 +3534,9 @@ def cmd_build(root):
     concepts = [c for c in m.cards.values() if c.fam == "concept"]
     wr(J(ix, "stats.json"), json.dumps({"sources": len(srcs), "evidence": len(ev), "by_type": types, "concepts": len(concepts), "pages": Counter(c.id[0] for c in m.pages(PG)), "errors": len(m.err), "warnings": len(m.warn)}, indent=1) + "\n")
     fo = m.focus(); highs = sorted((c for c in m.cards.values() if c.priority == "high" and not c.get("retired")), key=lambda c: c.id)
+    judged_ = [c for c in highs if prio_setter(c) != "you"]; highs = [c for c in highs if prio_setter(c) == "you"]  # 1.39.0: the focus is the user's word only
     focus_line = ["**Focus** (high priority, set by you): " + (" · ".join(f"[[{c.name}|{c.id}]]" for c in highs) if highs else "none yet; `mesh.py priority <id> high \"<why>\"` sets one")
+                  + (f". Set high but not recorded as yours: {len(judged_)} cited works ([[reading-queue]])" if judged_ else "")
                   + f". Elevated: {sum(1 for v in fo.values() if v[0] == 'elevated')} cards; low: {sum(1 for c in m.cards.values() if c.priority == 'low')}."
                   + f" Last forward search: {last_forward(m) or 'never'} (`mesh.py forward`; [[reading-queue]]).", ""]
     L = focus_line + [f"**Counts:** {len(srcs)} sources · {len(ev)} evidence cards ({', '.join(f'{k} {v}' for k, v in ranked(types))}) · {len(concepts)} concepts · " + " · ".join(f"{k} {len(m.pages(k))}" for k in PAGES if k in "KXGHE" or m.pages(k)), ""]
@@ -4274,7 +4329,9 @@ def cmd_health(m):
             for t in m.terms(c): use[t].append(c)
     con = sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: (PRANK[m.level(c.id)], c.id))
     f = m.focus(); lifted = Counter(cause for lvl, cause in f.values() if lvl == "elevated")
-    sec("Focus: cards you set to high priority", [f"{row(c)} [{c.fam}; lifts {lifted[c.id]} cards]" for c in sorted(m.cards.values(), key=lambda c: c.id) if c.priority == "high"], 40)
+    sec("Focus: cards you set to high priority", [f"{row(c)} [{c.fam}; lifts {lifted[c.id]} cards]" for c in sorted(m.cards.values(), key=lambda c: c.id) if c.priority == "high" and prio_setter(c) == "you"], 40)
+    jx = Counter(prio_setter(c) for c in m.cards.values() if c.priority == "high" and not c.get("retired") and prio_setter(c) != "you")  # 1.39.0
+    if jx: print(f"  Not recorded as yours: {sum(jx.values())} set high (" + "; ".join(x for x in (f"{jx['indexer']} by the citation indexer" if jx["indexer"] else "", f"{jx['unrecorded']} before 1.39.0 recorded who sets a priority" if jx["unrecorded"] else "") if x) + "); the reading queue lists them with their reasons")
     sec("Priority hygiene: high for over 90 days with no change (confirm, or set back to normal)", [f"{row(c)} [{c.all('prioritised')[-1] if c.all('prioritised') else ''}]" for c in m.cards.values() if c.priority == "high" and c.all("prioritised") and days(re.match(r"\s*(\S+)", c.all("prioritised")[-1]).group(1)) > 90 and days(c.fm.get("updated")) > 90])
     hotc = {c.id for c in con if c.priority == "high"}
     if hotc:
@@ -4323,9 +4380,14 @@ def cmd_health(m):
                 if d is not None and d.id[0] in "DC" and str(d.fm.get("updated", ""))[:10] > reg[1]:
                     moved.append(f"{row(e)} [sealed {reg[1]}; {d.id} changed {str(d.fm.get('updated', ''))[:10]}]")
     sec("Studies whose data or code card changed after they were sealed (check the study still runs on what it registered)", moved)
+    held_ix = [r for r in m.cards.values() if r.fam == "reference" and r.get("indexed") and not r.get("retired") and r.status == "held"]
+    carded = lambda r: [x for v in r.all("held") for x in m.ids(v)[0] if x in m.cards and m.cards[x].fam == "source" and m.evidence(x)]
     sec("Citation-index entries whose work has since been read (remove the index from the reference card; a read source supersedes an abstract)",
-        [f"{r.id} {one(plain(r.title or r.id), 80)} [indexed {str(r.get('indexed'))[:10]}; now {r.status}]"
-         for r in m.cards.values() if r.fam == "reference" and r.get("indexed") and not r.get("retired") and r.status == "held"])
+        [f"{r.id} {one(plain(r.title or r.id), 80)} [indexed {str(r.get('indexed'))[:10]}; read as {', '.join(carded(r))}]" for r in held_ix if carded(r)])
+    waiting = [r for r in held_ix if not carded(r)]  # 1.39.0: held by a source with no cards yet, so nothing has replaced the abstract
+    if waiting:
+        holders = sorted({x for r in waiting for v in r.all("held") for x in m.ids(v)[0]})
+        print(f"  Not yet: {len(waiting)} more are held by sources with no evidence cards ({', '.join(holders[:8])}{' …' if len(holders) > 8 else ''}); keep their index until the source is extracted, or the abstract's links to the hubs go with nothing in their place.")
     rj = judged(m)
     if rj: print(f"\nRejected signals on record: {len(rj)} (ledger/signals.md); `discover --recheck` lists any that new sources re-open.")
     print(f"\nRetired cards kept as pointers: {sum(1 for c in m.cards.values() if c.get('retired'))}. Run `check` for errors and duplicate warnings, `gaps` for research signals.")
@@ -4345,6 +4407,7 @@ def cmd_merge(m, keep, drop):
     n = 0
     for path in [c.path for c in m.cards.values() if c.id != d.id] + [J(m.root, "MAP.md")]:
         txt = rd(path); new = re.sub(r"\[\[" + re.escape(d.name) + r"(?=[\]|#\\])", "[[" + k.name, txt)
+        new = re.sub(r"\[\[" + re.escape(d.id) + r"(?=[\]|#\\])", "[[" + k.name, new)  # and links by bare id, [[R0099]] or [[R0099|alias]] (issue #123)
         if new != txt: wr(path, new); n += 1
     if k.fam == "reference":  # the kept card takes over every citation of the dropped one
         kc = Card(k.path, k.fam, k.id)
@@ -4631,7 +4694,7 @@ def concept_rx(con, deep=False):
         s_ = re.sub(r"(?<=[a-z]{2})([iy])[sz](?=(?:e|ed|es|ing|ation|ations|er|ers)$)", lambda mo: mo.group(1) + "\x01", w)
         s_ = s_.replace("our", "\x02").replace("or", "\x02")
         suf = ""
-        if deep and len(w) >= 7: s_, suf = s_[:max(5, len(s_) - 3)], "[a-z]*"
+        if deep and len(w) >= 7: s_, suf = s_[:max(7, len(s_) - 3)], "[a-z]*"  # never below seven letters: bioph[a-z]* finds Biophysical (issue #112)
         elif last: s_, suf = (s_[:-1], "(?:y|ies)") if s_.endswith("y") else (s_, "(?:es)?" if s_.endswith("s") else "(?:s|es)?")
         return s_.replace("\x01", "[sz]").replace("\x02", "ou?r") + suf
     acro = lambda p: re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9\-]{1,9}", p) and sum(ch.isupper() for ch in p) >= 2
@@ -5152,6 +5215,10 @@ def handover_items(m, pid):
                 against, _f = logged_pairs(m)
                 done_ = cards[1] in against.get(cards[0], ()) or cards[0] in against.get(cards[1], ())
                 clash = reason(line) or re.sub(r"^[\s:;,.)\]*—-]+", "", line[lead.end():]).strip()  # 'A against B: the clash' too
+                extra = next((mo for mo in WIKI.finditer(clash) if (m.resolve(mo.group(1).strip()) or mo.group(1).strip()) not in cards), None)
+                if extra:  # a later sentence about other cards is not part of the clash (issue #131)
+                    cut = clash.rfind(". ", 0, extra.start())
+                    clash = clash[:cut + 1].strip() if cut >= 0 else clash[:extra.start()].rstrip(" ,;:(")
                 if clash.startswith("("): out.append((head, line, "unreadable", "the clash is a fragment")); continue
                 out.append((head, line, "applied" if done_ else ("ready" if clash else "unreadable"), dict(a=cards[0], b=cards[1:], clash=clash)))
     return out
@@ -5160,6 +5227,16 @@ def handover_items(m, pid):
 def section_text(raw, head):
     mo = re.search(r"(?m)^## " + re.escape(head) + r"\s*$(.*?)(?=^## |\Z)", raw, re.S)
     return mo.group(1) if mo else ""
+
+
+def link_text(s):
+    # text with its links made plain: an embedded image dropped, a link replaced by its alias, else by a card's bare id,
+    # else by its target; a reason written on a cites:: line must link nothing but the line's own target (issue #130)
+    def one_link(mo):
+        if mo.group(3): return mo.group(3)[1:]
+        t = mo.group(1).strip(); i = re.match(r"(?:P\d{3}-\d{3}|[A-Z]\d{3,4})(?![\d])", t)
+        return i.group(0) if i else t
+    return WIKI.sub(one_link, re.sub(r"!\[\[[^\]]*\]\]", "", s))
 
 
 def handover_fact(line):
@@ -5204,7 +5281,7 @@ def handover_apply(m, pid):
                 raw = insert_in_section(raw, "Key equations and figures", f"- **{one(cap, 140)}** ({cite})\n  ![[{d['fig']}|400]]", before=("How it is measured", "Where it appears", "Codes"))
             have = {t for v in hub.all("cites") for t in m.ids(v)[0]}
             for w in works.values():
-                if w.id not in have: raw = add_code_line(raw, "cites", f"- cites:: [[{w.id}]] — {one(d['fact'] or d.get('fig', ''), 90)}"); have.add(w.id)
+                if w.id not in have: raw = add_code_line(raw, "cites", f"- cites:: [[{w.id}]] — {one(link_text(d['fact'] or d.get('fig', '')), 90)}"); have.add(w.id)  # the fact's links made plain (issue #130)
             wr(hub.path, set_fm(raw, "updated", TODAY)); done[head] += 1
         elif head == "Links to papers in this batch":
             c = Mesh(root).cards[d["a"]] if done else m.cards[d["a"]]
@@ -6009,6 +6086,11 @@ def dependence(m):
         if d.get("retired") or d.get("role").strip().lower() == "lookup": continue  # a lookup resource (PubChem, a catalogue) groups nobody (issue #40)
         for v in d.all("used_by"): users[d.id] |= {t[:4] for t in m.ids(v)[0] if re.match(r"P\d{3}", t)}
         for v in d.all("derived_from"): parents[d.id] |= {t for t in m.ids(v)[0] if t[0] == "D"}
+    for c in m.evidence():  # an evidence card's uses_data:: makes its source a user, whether or not the data-set card lists it (issue #124)
+        for v in c.all("uses_data"):
+            for t in m.ids(v)[0]:
+                dc = m.cards.get(t)
+                if dc is not None and t[0] == "D" and not dc.get("retired") and dc.get("role").strip().lower() != "lookup": users[t].add(c.id[:4])
     for _round in range(2):  # the users of a derived data set also use what it was derived from
         for d, ps in parents.items():
             for p in ps:
@@ -6375,11 +6457,13 @@ def cmd_literature(m, args):
     hot = sorted((r for r in m.cards.values() if r.fam == "reference" and not r.get("retired") and r.status != "held" and r.priority == "high"),
                  key=lambda r: (-len(r.all("cited_by")), r.id))
     if hot:
-        print(f"\nCited works set high priority while indexing ({len(hot)}): read these first")
+        who = Counter(prio_setter(r) for r in hot)  # 1.39.0: the user's word and the indexer's judgement are told apart
+        hot.sort(key=lambda r: (prio_setter(r) != "you", -len(r.all("cited_by")), r.id))
+        print(f"\nCited works set high priority ({len(hot)}: " + ", ".join(f"{who[k]} {v}" for k, v in SETTER_NAMES.items() if who[k]) + "): read these first")
         for r in hot[:15]:
             why = (r.all("prioritised") or [""])[-1]
             tail = one(why.split("—", 1)[-1].strip(), 110) if "—" in why else ""
-            print(f"  {r.id} {one(r.title, 76)}" + (f"\n      {tail}" if tail else ""))
+            print(f"  {r.id} {one(r.title, 76)} [{SETTER_NAMES[prio_setter(r)]}]" + (f"\n      {tail}" if tail else ""))
     if "--gaps" in args:
         covered = {x for g in m.pages("G") if not g.get("retired") for x in m.terms(g)}
         gmin, grat = int(m.cfg.get("literature_gap_min", 8)), float(m.cfg.get("literature_gap_ratio", 3))
@@ -7549,6 +7633,17 @@ def read_refs(path):
     return out
 
 
+def ref_conflict(a, b):
+    """True when two reference field sets plainly name different works: different DOIs, or first surnames or years that
+    both are given and differ (issue #134). Missing or garbled fields never conflict: a registration card made from a
+    mangled entry may lack them."""
+    doi = lambda x: re.sub(r"^(https?://(dx\.)?doi\.org/|doi:)", "", (x.get("doi") or "").strip().lower())
+    if doi(a) and doi(b): return doi(a) != doi(b)
+    sur = lambda x: re.sub(r"[^a-z]", "", re.sub(r"^(von|van|de|der|den|del|della|di|da|le|la|du) +", "", ascii_fold(first_surname(x.get("authors"))).strip().lower()))[:4]
+    yr = lambda x: (re.match(r"\s*(\d{4})", x.get("year") or "") or [None, ""])[1]
+    return bool(sur(a) and sur(b) and sur(a) != sur(b)) or bool(yr(a) and yr(b) and yr(a) != yr(b))
+
+
 def ref_title(f):
     """The heading of a reference card: 'Surname et al. (year) Title'."""
     sur = ascii_fold(first_surname(f.get("authors"))).strip() or "anon"
@@ -7557,7 +7652,7 @@ def ref_title(f):
     return f"{who} ({f.get('year') or 'n.d.'}) " + (f.get("title") or (("in " + f["booktitle"]) if f.get("booktitle") else "") or " ".join(x for x in (f.get("journal"), f.get("volume"), (f.get("pages") or "").split("--")[0]) if x) or f.get("raw", "")[:80])
 
 
-def cmd_cite(m, pid, update=False):
+def cmd_cite(m, pid, update=False, force=False):
     """Turn a source's checked reference list into reference cards: one card per cited work, shared by every source
     that cites it, matched by DOI, arXiv id, first author + year + volume + page, or first author + year + title.
     Without --update, fields a card already has are never overwritten. With --update (after the list has been checked,
@@ -7568,6 +7663,11 @@ def cmd_cite(m, pid, update=False):
     ...`, written where the cards came before the reference cards) are linked to the cards."""
     path = J(SRC(m.root, pid), pid + "_refs.md")
     if not os.path.exists(path): sys.exit(f"cite: no {pid}_refs.md; run `mesh.py refs {pid}` first")
+    runon = re.findall(r"(?m)^(.*\S)(## S?\d+)[ \t]*$", rd(path))  # an entry heading run onto the line before it (issue #134)
+    if runon: sys.exit(f"cite: {pid}_refs.md has {len(runon)} entry headings run onto the line before them, so those entries are read as one with the entry above: " + "; ".join(f"'{a[-30:]}{h}'" for a, h in runon[:5]) + ("; ..." if len(runon) > 5 else "") + ". Put each '## N' on a line of its own, after a blank line, and run cite again.")
+    entries = read_refs(path); nums = [n for n, _f in entries]
+    twice = sorted({n for n in nums if nums.count(n) > 1}, key=lambda n: (n[0] == "S", int(n.lstrip("S"))))
+    if twice: sys.exit(f"cite: {pid}_refs.md numbers {', '.join(twice)} more than once; give each entry the number it has in the printed list and run cite again (issue #134)")
     index, byref = defaultdict(list), {}
     for r in [c for c in m.cards.values() if c.fam == "reference" and not c.get("retired")]:
         for k in ref_keys(r.fields()): index[k].append(r)
@@ -7579,13 +7679,33 @@ def cmd_cite(m, pid, update=False):
     def drop_line(c, n):  # take this source's citation of ref n off a card
         t = rd(c.path); t2 = re.sub(r"(?m)^- cited_by:: \[\[" + pid + r"(?:-[^\]|]*)?(?:\|[^\]]*)?\]\] ref " + str(n) + r"\b[^\n]*\n?", "", t)
         if t2 != t: wr(c.path, t2); c.raw = t2
+    if update:  # a checked list whose entries plainly disagree with the cards holding their numbers is most likely shifted (issue #134)
+        shifted = [(n, f, byref[(pid, n)]) for n, f in entries if (pid, n) in byref and ref_conflict(f, byref[(pid, n)].fields())]
+        if len(shifted) > 2 and not force:
+            sys.exit(f"cite: {len(shifted)} entries of {pid}_refs.md name another work than the card that holds their number, so the list is most likely shifted against the cards (an entry split, joined or renumbered), and nothing was written:\n"
+                     + "\n".join(f"  ref {n}: {ref_title(f)[:60]} | on {c.id} {c.title[:60]}" for n, f, c in shifted[:12]) + ("\n  ..." if len(shifted) > 12 else "")
+                     + f"\nCheck the numbering against the printed list. If every entry is right and the cards were wrong, run `cite {pid} --update --force`.")
     nxt = int(next_id(m, "R")[1:])  # above removed ids too (issue #102)
-    made, merged, fixed, retired, refused, placed = 0, 0, 0, 0, [], {}
+    made, merged, fixed, retired, refused, placed, kept = 0, 0, 0, 0, [], {}, []
+    claimed, notes = {}, []  # card id -> (entry number, fields) of the entry of this list that took it in this run (issue #127)
+    def clash(f, g):  # two entries that cannot be one work: different DOIs, or a different volume or first page (issue #127)
+        d1, d2 = [(x.get("doi") or "").lower().rstrip(".") for x in (f, g)]
+        if d1 and d2: return d1 != d2
+        p1, p2 = [re.match(r"[A-Za-z.]*(\d+)", x.get("pages") or "") for x in (f, g)]
+        return bool(f.get("volume") and g.get("volume") and p1 and p2) and (f["volume"].strip(), p1.group(1)) != (g["volume"].strip(), p2.group(1))
+    def now(c): return Card(c.path, c.fam, c.id).fields()  # a card's fields as this run has left them
     os.makedirs(J(m.root, "references"), exist_ok=True)
-    for n, f in read_refs(path):
+    for n, f in entries:
+        if (f.get("kind") or "").strip().lower() == "note":  # the authors' own note or a funding note, not a cited work (issue #128)
+            notes.append(n); old = byref.get((pid, n))
+            if update and old is not None:
+                drop_line(old, n)
+                if not ref_cites(Card(old.path, old.fam, old.id)) and not old.get("held") and old.status != "held" and not old.get("retired"):
+                    t = rd(old.path); wr(old.path, t.rstrip("\n") + f"\n- retired:: not a cited work: {pid}'s reference list entry {n} is a note (issue #128)\n"); retired += 1
+            continue
         line = f"- cited_by:: [[{pid}]] ref {n}" + (f" — {f['cited_at']}" if f.get("cited_at") else "")
         keys = ref_keys(f)
-        cands = [c for k in keys for c in index.get(k, [])]
+        cands = [c for k in keys for c in index.get(k, []) if not clash(f, now(c))]  # a title match with another DOI or page is another work (issue #127)
         keyhit = next((c for c in cands if not only_ours(c)), None) or (cands[0] if cands else None)
         old = byref.get((pid, n))
         selfish = (ownkeys & set(keys)) or (keyhit is not None and pid in (keyhit.get("held") or ""))
@@ -7594,14 +7714,18 @@ def cmd_cite(m, pid, update=False):
             if update and old is not None: drop_line(old, n)
             continue
         hit = keyhit or old
+        if hit is not None and hit.id in claimed and claimed[hit.id][0] != n and clash(f, claimed[hit.id][1]):
+            hit = None  # an earlier entry of this list took that card for another work: this one gets a card of its own (issue #127)
         if update and old is not None and hit is not old:  # the corrected entry is another card's work
             drop_line(old, n)
-            if not ref_cites(Card(old.path, old.fam, old.id)) and not old.get("held") and old.status != "held":
-                cmd_merge(m, hit.id, old.id); retired += 1
+            if hit is not None and not ref_cites(Card(old.path, old.fam, old.id)) and not old.get("held") and old.status != "held":
+                if ref_conflict(old.fields(), hit.fields()): kept.append((n, old, hit))  # another work: never retire it into this one (issue #134)
+                else: cmd_merge(m, hit.id, old.id); retired += 1
         held = next((srcs[k] for k in keys if k in srcs), None)
         if hit:
             mine = update and only_ours(Card(hit.path, hit.fam, hit.id))
-            raw = rd(hit.path); codes = [l for l in raw.split("\n## Codes", 1)[1].split("\n") if l.startswith(f"- cited_by:: [[{pid}") or l.startswith(f"- cited_by:: [[{pid}-")] if "\n## Codes" in raw else []
+            mine_n = re.compile(r"- cited_by:: \[\[" + pid + r"(?:-[^\]|]*)?(?:\|[^\]]*)?\]\] ref " + n + r"\b")  # this entry's own line only (issue #127)
+            raw = rd(hit.path); codes = [l for l in raw.split("\n## Codes", 1)[1].split("\n") if mine_n.match(l)] if "\n## Codes" in raw else []
             new = raw
             for l in codes: new = new.replace(l + "\n", "", 1)
             if mine:  # rewrite the card's fields and heading from the checked entry
@@ -7616,7 +7740,7 @@ def cmd_cite(m, pid, update=False):
                         new = new.replace("\n## Codes\n", f"\n## Codes\n- {k}:: {v}\n", 1)
             new = new.rstrip("\n") + "\n" + line + "\n"
             if new != raw: wr(hit.path, new); hit.raw = new
-            placed[n] = hit.name; merged += 1
+            placed[n] = hit.name; merged += 1; claimed[hit.id] = (n, f)
             continue
         rid = f"R{nxt:04d}"; nxt += 1
         sur = ascii_fold(first_surname(f.get("authors"))).strip() or "anon"
@@ -7629,7 +7753,7 @@ def cmd_cite(m, pid, update=False):
         wr(J(m.root, "references", name + ".md"), f"---\ntype: reference\nstatus: {status}\nupdated: {TODAY}\n---\n# {ref_title(f)}\n\n<!--AUTO:START-->\n<!--AUTO:END-->\n\n## Notes\n\n## Codes\n" + "\n".join(codes) + "\n")
         card = m.cards.setdefault(rid, Card(J(m.root, "references", name + ".md"), "reference", rid))
         for k in keys: index[k].append(card)
-        placed[n] = name; made += 1
+        placed[n] = name; made += 1; claimed[rid] = (n, f)
     conv, left = 0, 0
     for c in [c for c in m.cards.values() if c.id.startswith(pid + "-") and not c.get("retired")]:  # every card of the source, cited cards too: `- cites:: ref 12 — why` becomes a link to ref 12's card
         t = rd(c.path)
@@ -7637,10 +7761,12 @@ def cmd_cite(m, pid, update=False):
         left += len(re.findall(r"(?m)^- cites:: ref S?\d+\b", t2))
         if t2 != t: wr(c.path, t2); conv += k_ - len(re.findall(r"(?m)^- cites:: ref S?\d+\b", t2))
     print(f"{pid}: {made} new reference cards, {merged} references matched to existing cards"
-          + (f"; {fixed} cards rewritten from the checked list, {retired} duplicates merged into the card of the same work" if update else "")
+          + (f"; {fixed} cards rewritten from the checked list, {retired} duplicates merged into the card of the same work or retired" if update else "")
+          + (f"; {len(notes)} notes skipped (kind:: note, not cited works)" if notes else "")
           + (f"; {conv} 'cites:: ref N' lines linked" if conv else "") + ". Run `mesh.py build` to write the BibTeX and the reading queue.")
     if refused: print(f"cite: {pid} refs {', '.join(map(str, refused))} carry {pid}'s own identifiers (DOI or card), so they were not cited: most likely a page footer swallowed into the entry (issue #26). Correct {pid}_refs.md and run `cite {pid} --update`.")
     if left: print(f"cite: {left} 'cites:: ref N' lines in {pid}'s cards name references that have no card; check their numbers against {pid}_refs.md")
+    for n, old, hit in kept: print(f"cite: ref {n} moved from {old.id} ({old.title[:50]}) to {hit.id} ({hit.title[:50]}); {old.id} names another work, so it was kept, not merged, and now nothing cites it: retire it by hand if it is not wanted (issue #134)")
 
 
 def concept_refs(m, con, at, top=6):
@@ -7693,7 +7819,7 @@ def reading_queue(m):
         if lv(d.id) in ("high", "elevated"):
             for v in d.all("cites"):
                 for t in m.ids(v)[0]: dc_cites[t].append(d)
-    tiers = {k: [] for k in ("mine", "star", "high", "direct", "near", "multi", "classic")}
+    tiers = {k: [] for k in ("mine", "judged", "star", "high", "direct", "near", "multi", "classic")}
     for r in refs:
         if r.status in ("held", "skip") or r.id in shown_ids: continue
         cites = ref_cites(r)
@@ -7734,7 +7860,10 @@ def reading_queue(m):
         tail = (" ⌛ foundational" if found and age > half else "") + (f" ◆ {' '.join(marks)}" if marks else "") + f" (score {score:.1f})"
         key = (-score, r.id)
         line_ = lambda pre, extra: f"{box}{pre}{label} — cited by {by}" + (f"; {extra}" if extra else "") + tail
-        if r.priority == "high": tiers["mine"].append((key, line_("", why(hits))))
+        if r.priority == "high":  # 1.39.0: the user's highs and the indexer's in their own tiers, each line saying who and why
+            st_ = prio_setter(r); said = reason((r.all("prioritised") or [""])[-1])
+            said = f" · high {SETTER_NAMES[st_]}" + (f": {one(plain(said), 160)}" if said else "")
+            tiers["mine" if st_ == "you" else "judged"].append(((st_ != "indexer", *key), line_("", why(hits)) + said))
         elif star: tiers["star"].append((key, line_("★ ", "bears on " + why(star + direct))))
         elif classic: tiers["classic"].append((key, line_("", ("bears on " + why(direct + near)) if hits else "")))
         elif why_high: tiers["high"].append((key, line_("", ("bears on " + why(direct + near)) if hits else "")))
@@ -7762,7 +7891,9 @@ def reading_queue(m):
     if not fr: L.append("None yet. `mesh.py forward` asks OpenAlex for the works citing each source." if not last else "None that the brain neither holds nor has decided on.")
     L += ["", "## Backward: what the brain's sources cite", "",
           f"_`2×` means cited in two paragraphs; ◆ names the high-priority cards that lift a work; each list is sorted by score. `priority: high` on a reference card puts it at the top. Recent work comes first: a score halves with every {half:g} years of age unless the work is foundational, marked ⌛ when it is older than that (cited by two or more sources, in two or more paragraphs where one source's methods or results rest on it, marked high, or carrying `foundational::` or a `cited_count::` of {fcites} or more). A work foundational only by the counts keeps half its score once older than {2 * half:g} years, and is listed with the classics._", ""]
+    nj = Counter(prio_setter(r) for r in refs if r.priority == "high" and r.status not in ("held", "skip") and r.id not in shown_ids)
     for k, title, cap in (("mine", "Marked high by you: read these first", 50),
+                          ("judged", "Set high, not recorded as yours: the citation indexer's judgement, each with its reason", 50),
                           ("star", "★ Bearing on research gaps (gaps/RESEARCH-GAPS.md)", 50),
                           ("high", "◆ From high-priority sources: cited in two or more paragraphs, or in their methods or results", 50),
                           ("direct", "Cited where the brain's open gaps, tensions and high-priority findings rest", 50),
@@ -7770,8 +7901,10 @@ def reading_queue(m):
                           ("multi", "Cited by more than one source in the brain", 50),
                           ("classic", "⌛ Classics the brain cites but has not read (top 15)", 15)):
         rows = [x[-1] for x in sorted(tiers[k])]
-        if k == "mine" and not rows: continue
-        L += [f"### {title} ({len(rows)})"] + (rows[:cap] or ["None yet."]) + ([f"…and {len(rows) - cap} more"] if len(rows) > cap else []) + [""]
+        if k in ("mine", "judged") and not rows: continue
+        note = ([f"_{nj['unrecorded']} of these were set before 1.39.0, which did not record who set a priority, so any of them may be yours: `mesh.py priority <R id> high \"<why>\"` records one as yours._", ""]
+                if k == "judged" and nj["unrecorded"] else [])
+        L += [f"### {title} ({len(rows)})"] + note + (rows[:cap] or ["None yet."]) + ([f"…and {len(rows) - cap} more"] if len(rows) > cap else []) + [""]
     L += [f"Already in the brain: {held} cited works. Research gaps are gap cards with status confirmed or planned; open gaps become research gaps once a literature search finds no answer."]
     return L
 
@@ -8331,13 +8464,15 @@ def cmd_priority(m, args):
                 print(f"  {c.id} {one(c.title, 80)}" + (f" — lifts {lifted[c.id]} cards" if lvl == "high" else "") + (f"\n      {pl[-1]}" if pl else ""))
         print(f"elevated (one link from a high card): {sum(1 for v in f.values() if v[0] == 'elevated')} cards")
         return
-    if len(args) < 2 or args[1] not in PRIORITY: sys.exit('priority: give <id> <high|normal|low> "<why>" [--sync], or nothing to list')
-    c = need(m, args[0]); lvl = args[1]; why = " ".join(a for a in args[2:] if a != "--sync").strip()
+    if len(args) < 2 or args[1] not in PRIORITY: sys.exit('priority: give <id> <high|normal|low> "<why>" [--indexer] [--sync], or nothing to list')
+    c = need(m, args[0]); lvl = args[1]; why = " ".join(a for a in args[2:] if a not in ("--sync", "--indexer")).strip()
+    ix = "--indexer" in args
+    if ix and c.fam != "reference": sys.exit(f"priority --indexer: only a cited work's priority is the indexer's to judge (brain-mesh-citation-index, section 4a); {c.id}'s is the user's")
     if len(why.split()) < 2: sys.exit("priority: say why, in a few words; the reason is kept on the card")
     raw = set_fm(c.raw, "priority", None if lvl == "normal" else lvl)
-    raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} {lvl} — {why}")
+    raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} {lvl} ({'indexer' if ix else 'you'}) — {why}")  # 1.39.0: who set it
     wr(c.path, raw)
-    print(f"{c.id}: priority {c.priority} -> {lvl}")
+    print(f"{c.id}: priority {c.priority} -> {lvl}" + (" (the indexer's judgement)" if ix else ""))
     if "--sync" in args: cmd_sync(m.root, f"priority {c.id} {lvl}: {why}")
     else: print("Run `mesh.py sync` to send it to GitHub.")
 
@@ -8433,7 +8568,7 @@ def cmd_relevance(m, args):
         c, v = m.cards[i], rel[i]
         raw = set_fm(c.raw, "priority", "low")
         raw = add_code_line(raw, "relevance", f"- relevance:: {TODAY} {v['band']} — {relevance_reason(v)}")
-        raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} low — {relevance_reason(v)}")
+        raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} low (indexer) — {relevance_reason(v)}")
         wr(c.path, raw); n += 1
     print(f"\nset low, with the reason on the card: {n}. Nothing was deleted: a reference card records that one of "
           f"the brain's sources cited that work, and `cite` would make it again.")
@@ -8503,12 +8638,30 @@ MENTION_DATA = re.compile(r"\b(data ?sets?|databases?|corpus|corpora|benchmarks?
 MENTION_CODE = re.compile(r"\b(github|gitlab|bitbucket|sourceforge|code (?:is |are )?(?:available|can be obtained|deposited)|source code|software|package|library|toolkit|python|matlab|R package|scikit-learn|sklearn|pytorch|tensorflow|jax|keras|rdkit|dragon|openbabel|open babel|gaussian|cran|pypi|conda|docker|jupyter|vizier)\b", re.I)
 
 
+def mention_name_rx(name):
+    """The pattern `mentions` looks for a data set's or code base's name by: the whole name, on word boundaries, and
+    case-sensitively when the name is an acronym, so that PAST does not match "past" (issue #108). A name shorter than
+    three characters is left out altogether, because a one-letter alias such as R matches every paragraph there is."""
+    name = name.strip()
+    if len(name) < 3: return None
+    acronym = name == name.upper() and re.search(r"[A-Z]", name)
+    return re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", 0 if acronym else re.I)
+
+
+def mention_match(c):
+    """What `mentions` matches a data-set or code card on: its identifiers, found anywhere in a paragraph, and its name
+    and aliases, found as whole words (issue #108)."""
+    ids = [str(x).lower() for x in (c.get("url"), c.get("doi"), c.get("repo"), c.get("accession")) if x]
+    rxs = [r for r in (mention_name_rx(str(n_)) for n_ in [c.get("name")] + aliases(c) if n_) if r]
+    return ids, rxs
+
+
 def cmd_mentions(m, pid):
     """Where a source names data sets and code: the paragraphs that do, the links and accessions in them, the works it
     cites that look like databases or software, and the data-set and code cards already in the brain that match."""
     bl = m.blocks(pid)
     if not bl: sys.exit(f"mentions: {pid} has no anchored text")
-    known = [(c, [x for x in [c.get("name"), c.get("url"), c.get("doi"), c.get("repo"), c.get("accession")] + [str(a) for a in aliases(c)] if x]) for c in m.pages("DC")]
+    known = [(c,) + mention_match(c) for c in m.pages("DC")]
     for title, rx in (("Data sets", MENTION_DATA), ("Code and software", MENTION_CODE)):
         hits = [(b, t) for b, (_pg, t) in bl.items() if rx.search(t)]
         print(f"\n## {title}: {len(hits)} paragraphs")
@@ -8516,8 +8669,9 @@ def cmd_mentions(m, pid):
             mo = rx.search(t); a = max(0, mo.start() - 90)
             links = re.findall(r"(https?://\S+|10\.\d{4,9}/\S+|\bG[SP][EM]\d+|\bPRJ[NE]A\d+)", t)
             print(f"  {b}: …{' '.join(t[a:mo.end() + 110].split())}…" + (f"\n      links: {' '.join(dict.fromkeys(x.rstrip('.,;)') for x in links))}" if links else ""))
-            for c, names in known:
-                if any(n_ and n_.lower() in t.lower() for n_ in names): print(f"      already in the brain: {c.id} {c.get('name') or one(c.title, 60)}")
+            for c, ids, rxs in known:
+                if any(i_ in t.lower() for i_ in ids) or any(r.search(t) for r in rxs):
+                    print(f"      already in the brain: {c.id} {c.get('name') or one(c.title, 60)}")
     refs = [r for r in m.cards.values() if r.fam == "reference" and any(pid == x for x, _n, _b in ref_cites(r))]
     looks = [r for r in refs if r.get("url") or re.search(r"\b(database|data ?set|atlas|information system|repository|software|package|toolkit|library|laboratory)\b", (r.get("title") or "") + " " + (r.get("journal") or ""), re.I)]
     if looks:
@@ -12844,12 +12998,12 @@ claims <P###>                 list a source's claim cards and start its claims c
 mentions <P###>               paragraphs naming data sets and code, with links, accessions and matching cards
 repoinfo <github-url>         description, language, licence and README of a repository, for a code card
 remove <id> [--force] [--why "<reason>"]  delete a card for good (retiring is the usual way); --force unlinks it everywhere
-priority [<id> <high|normal|low> "<why>" [--sync]]  set a card's priority with its reason, or list high and low cards
+priority [<id> <high|normal|low> "<why>" [--indexer] [--sync]]  set a card's priority with its reason (--indexer: the citation indexer's judgement, cited works only), or list high and low cards
 relevance [core|topical|tool|off-topic|unknown] [--apply]   how far each cited work overlaps this brain's subject, by
                               the concepts of its own abstract and of the cards that cite it; --apply sets the strays low
 sync ["<message>"]            pull from GitHub, build, commit and push: at the start and end of every session
 refs <P###> [--force]         extract a source's reference list into P###_refs.md, with where each reference is cited
-cite <P###> [--update]       turn the checked reference list into reference cards (references/R####), one per cited work; --update rewrites the cards only this source cites from the checked list
+cite <P###> [--update] [--force]  turn the checked reference list into reference cards (references/R####), one per cited work; --update rewrites the cards only this source cites from the checked list, and stops if the list looks shifted against the cards (--force to go on); an entry marked `kind:: note` (the authors' note, a funding note) is skipped
 place <P###|id> [--by-card]   where new evidence goes: findings, tensions, gaps and hypotheses each card bears on, and what each match calls for
 equations <P###> [--si]       displayed equations of a source, with boxes to crop (figure ... eq4) and transcribe into LaTeX
 latex <card id>               render a card's equation:: lines beside the cropped original, to check the transcription
@@ -12922,7 +13076,7 @@ def main():
     elif c == "relevance": cmd_relevance(m, a)
     elif c == "mentions": cmd_mentions(m, a[0])
     elif c == "remove": cmd_remove(m, a[0], "--force" in a, a[a.index("--why") + 1] if "--why" in a else "")
-    elif c == "cite": cmd_cite(m, a[0], "--update" in a)
+    elif c == "cite": cmd_cite(m, a[0], "--update" in a, "--force" in a)
     elif c == "equations": cmd_equations(m, a[0], "_SI" if "--si" in a else "")
     elif c == "latex": cmd_latex(m, a[0])
     elif c == "staged": cmd_staged(m)

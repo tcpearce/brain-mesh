@@ -2070,19 +2070,39 @@ def unreadable_text_layer(pages):
     bad = sum(1 for c in text if ord(c) < 32 and c not in "\n\r\t\f")
     return bad > len(text) // 20  # over 5 per cent
 
+def letter_share(pages):
+    """The share of an extracted text's non-space characters that are letters."""
+    tight = [c for pg in pages for b in pg for c in b if not c.isspace()]
+    return (sum(c.isalpha() for c in tight) / len(tight)) if tight else 1.0
+
+def weak_text_layer(pages):
+    """True when a text layer is long enough to judge and reads as a substitution cipher: a font encoding the
+    extractor could not resolve, which maps the codes onto printable characters rather than onto the control
+    characters of issue #104, so `unreadable_text_layer` says nothing (issue #106). It is the same 55 per cent
+    rule that `anchor` warns by, kept in one place: a page of prose is about 80 per cent letters, a ciphered one
+    well under half."""
+    tight = sum(len([c for c in b if not c.isspace()]) for pg in pages for b in pg)
+    return tight > 500 and letter_share(pages) < 0.55
+
 def pdf_pages(pdf):
-    ciphered = False
+    ciphered, weak = False, None
     try:
         try: import pymupdf as fitz
         except ImportError: import fitz
         doc = fitz.open(pdf); gmaps = glyph_cipher_maps(doc)
         pages = [page_blocks(pg, gmaps) for pg in doc]
-        if not unreadable_text_layer(pages): return pages, "PyMuPDF"
-        ciphered = True  # try another extractor: poppler reads such fonts where PyMuPDF cannot
+        if not unreadable_text_layer(pages):
+            if not weak_text_layer(pages): return pages, "PyMuPDF"
+            weak = pages  # a cipher onto printable characters (issue #106): kept, in case nothing reads better
+        else: ciphered = True  # try another extractor: poppler reads such fonts where PyMuPDF cannot
     except ImportError: pass
+    def better(pages):  # replace a weak layer only with one that reads more like letters
+        return weak is None or letter_share(pages) > letter_share(weak)
     if shutil.which("pdftotext"):
         r = subprocess.run(["pdftotext", pdf, "-"], capture_output=True, text=True)
-        if r.returncode == 0 and r.stdout.strip(): return [re.split(r"\n\s*\n", pg) for pg in r.stdout.rstrip("\f\n ").split("\f")], "pdftotext"
+        if r.returncode == 0 and r.stdout.strip():
+            pages = [re.split(r"\n\s*\n", pg) for pg in r.stdout.rstrip("\f\n ").split("\f")]
+            if better(pages): return pages, "pdftotext"
     def paras(t):  # no layout information: break after a short line that ends a sentence
         lines = [l.rstrip() for l in (t or "").splitlines()]
         full = sorted(len(l) for l in lines if l)
@@ -2094,13 +2114,14 @@ def pdf_pages(pdf):
     try:
         import pdfplumber
         with pdfplumber.open(pdf) as d: pages = [paras(pg.extract_text()) for pg in d.pages]
-        if not (ciphered and unreadable_text_layer(pages)): return pages, "pdfplumber"
+        if not (ciphered and unreadable_text_layer(pages)) and better(pages): return pages, "pdfplumber"
     except ImportError: pass
     try:
         from pypdf import PdfReader
         pages = [paras(pg.extract_text()) for pg in PdfReader(pdf).pages]
-        if not (ciphered and unreadable_text_layer(pages)): return pages, "pypdf"
+        if not (ciphered and unreadable_text_layer(pages)) and better(pages): return pages, "pypdf"
     except ImportError: pass
+    if weak is not None: return weak, "PyMuPDF"  # nothing read it better; the warning then fires on what is written
     if ciphered: sys.exit(f"{os.path.basename(pdf)}: its subset fonts say nowhere what their codes stand for, so every "
                           "extractor here reads the text as glyph codes (issue #104). Install poppler, whose pdftotext "
                           "reads such fonts, or supply the paper as a PDF with a sound text layer.")
@@ -2189,8 +2210,9 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
     tight = [ch for ch in body if not ch.isspace()]
     if chars > 500 and tight and sum(ch.isalpha() for ch in tight) < 0.55 * len(tight):
         print("warn: fewer than 55% of the characters are letters, so this text may be a substitution cipher from a font"
-              "\n      encoding the extractor could not resolve (issue #75). Read a page of the PDF against the text before"
-              "\n      carding it; paragraph ids come from the page geometry, so `anchor --force` after a fix keeps them.")
+              "\n      encoding no extractor here could resolve (issues #75, #106); the others were tried and read it no"
+              "\n      better. Read a page of the PDF against the text before carding it; paragraph ids come from the page"
+              "\n      geometry, so `anchor --force` after a fix keeps them.")
 
 
 NUMLABEL = re.compile(r"[-−–]?\d+(?:\.\d+)?%?")

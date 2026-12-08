@@ -3854,5 +3854,29 @@ echo "$OUT" | grep -q "^empty False$" && pass "an empty text layer is not called
 echo "$OUT" | grep -q "^whitespace False$" && pass "whitespace controls do not count towards the cipher test" || { echo "$OUT"; fail "whitespace"; }
 grep -q "its subset fonts say nowhere what their codes stand for" "$MESH" && pass "the message when no extractor can read such a file names the cause, not a missing library" || fail "104 message"
 
+# 106. a text layer ciphered onto printable characters is weak, not unreadable: try the others, keep what reads better
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+# the Kraft 2000 case of issue #106: PyMuPDF returns printable junk, so #104s control-character test says nothing
+junk = ["  !  ( # )* !  : 5 # 4 :; <;-& = ! " * 40, "B C , D C 1 5 ? 4 C C E (F E! CG E ( 8 .0HH CG )9 ? * (#& " * 40]
+prose = ["Odds and Trends: Recent Developments in the Chemistry of Odorants, by Philip Kraft and Jerzy Bajgrowicz. " * 12,
+         "Fragrance chemistry is one of the few domains in which chemists can experience structure activity relations. " * 12]
+print("junk unreadable", mesh.unreadable_text_layer([junk]))
+print("junk weak", mesh.weak_text_layer([junk]))
+print("prose weak", mesh.weak_text_layer([prose]))
+print("short weak", mesh.weak_text_layer([["! ? # % & *"]]))
+print("better", mesh.letter_share([prose]) > mesh.letter_share([junk]))
+PY
+)
+echo "$OUT" | grep -q "^junk unreadable False$" && pass "a cipher onto printable characters is not caught by the control-character test" || { echo "$OUT"; fail "106 unreadable"; }
+echo "$OUT" | grep -q "^junk weak True$" && pass "a cipher onto printable characters is reported weak" || { echo "$OUT"; fail "106 weak"; }
+echo "$OUT" | grep -q "^prose weak False$" && pass "a page of prose is not reported weak" || { echo "$OUT"; fail "106 prose"; }
+echo "$OUT" | grep -q "^short weak False$" && pass "too little text to judge is not reported weak" || { echo "$OUT"; fail "106 short"; }
+echo "$OUT" | grep -q "^better True$" && pass "letter share ranks the readable text above the ciphered one" || { echo "$OUT"; fail "106 share"; }
+grep -q "weak = pages" "$MESH" && pass "pdf_pages keeps a weak layer and goes on to the other extractors" || fail "106 fallback"
+grep -q "the others were tried and read it no" "$MESH" && pass "the warning says the other extractors were tried" || fail "106 warning"
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

@@ -499,6 +499,11 @@ python3 tools/mesh.py build > build.txt; grep -q "R0001 is now a source in the b
 cp references/R0004-*.md references/R0099-devries-copy.md; sed -i 's/^- id:: R0004$/- id:: R0099/' references/R0099-devries-copy.md
 (python3 tools/mesh.py check || true) | grep -q "R0099 and R0004 look like the same work\|R0004 and R0099 look like the same work" && pass "check spots two reference cards for one work" || fail "reference dupes"
 python3 tools/mesh.py merge R0004 R0099 > /dev/null && grep -q "^- retired:: merged into" references/R0099-*.md && python3 tools/mesh.py build > build.txt && grep -q "check: 0 errors" build.txt && pass "merge retires a duplicate reference card" || { cat build.txt; fail "reference merge"; }
+cp references/R0004-*.md references/R0098-devries-again.md; sed -i 's/^- id:: R0004$/- id:: R0098/' references/R0098-devries-again.md
+f123=$(ls $S1/P001-0*.md | head -1); cp "$f123" ../f123.bak
+sed -i "0,/^- id:: \(P001-[0-9]*\)$/s//- id:: \1\n- cites:: [[R0098]] — the same work as [[R0098|De Vries]]/" "$f123"
+python3 tools/mesh.py merge R0004 R0098 > /dev/null && grep -q "^- cites:: \[\[R0004-[^]|]*\]\] — the same work as \[\[R0004-[^]|]*|De Vries\]\]$" "$f123" && pass "merge redirects links by bare id, with or without an alias (issue #123)" || { grep -n "R009" "$f123"; fail "merge bare ids"; }
+cp ../f123.bak "$f123"; rm references/R0098-*.md; python3 tools/mesh.py build > /dev/null
 # 10. claims cards, review of gaps and tensions, data sets and code, citations in cards, remove, sync, CLAUDE.md (1.6.0)
 cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py
 S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
@@ -1709,6 +1714,13 @@ card data-sets/D001-a-chemical-lookup-database.md dataset open "A public databas
 - used_by:: [[P001-smith-2021-temperature-binding-water]] — looked up the structure of analyte X
 - used_by:: [[P002-garcia-2023-binding-retained-acetonitrile]] — looked up the structure of analyte X"
 python3 tools/mesh.py independence P001 P002 | grep -q "^P001 + P002  (P001 and P002 both use the data set D001 (ChemLookup))$" && pass "two sources that share a data-set card count once" || { python3 tools/mesh.py independence P001 P002; fail "shared data set groups"; }
+card data-sets/D002-a-shared-panel-data-set.md dataset open "A panel data set" "**What it is.** Ratings one study collected and another reanalysed." "- id:: D002
+- name:: PanelSet
+- used_by:: [[P001-smith-2021-temperature-binding-water]] — collected the ratings"
+f124=$(ls sources/P003*/P003-0*.md | head -1); cp "$f124" ../f124.bak
+sed -i "0,/^- id:: \(P003-[0-9]*\)$/s//- id:: \1\n- uses_data:: [[D002-a-shared-panel-data-set]] — reanalysed the ratings/" "$f124"
+python3 tools/mesh.py independence P001 P003 | grep -q "^P001 + P003  (P001 and P003 both use the data set D002 (PanelSet))$" && pass "a source that links a data set by uses_data:: counts with its users, though the data-set card does not list it (issue #124)" || { python3 tools/mesh.py independence P001 P003; fail "uses_data groups"; }
+cp ../f124.bak "$f124"; rm data-sets/D002-*.md
 sed -i 's/^- name:: ChemLookup$/- name:: ChemLookup\n- role:: lookup/' data-sets/D001-*.md
 python3 tools/mesh.py independence P001 P002 > i40.txt; grep -q "^P001$" i40.txt && grep -q "^P002$" i40.txt && grep -q "^not counted, lookup resources: D001 (ChemLookup; used by P001, P002)$" i40.txt && pass "a data set marked as a lookup resource groups nobody, and independence names it (issue #40)" || { cat i40.txt; fail "lookup role"; }
 printf -- '- used_by:: [[P003-own-2026-heat-cool-cycle-results]] — looked up the structure of analyte X\n' >> data-sets/D001-*.md

@@ -625,6 +625,24 @@ echo "$OUT" | grep -q "^one letter None$" && echo "$OUT" | grep -q "^acronym own
 sed -i '2i aliases: ["R", "PAST"]' code/C001-rebind-fit.md
 python3 tools/mesh.py mentions P002 > men2.txt; ! grep -q "already in the brain: C001" men2.txt && pass "mentions no longer answers every paragraph with the card whose alias is one letter" || { cat men2.txt; fail "mentions one-letter alias"; }
 sed -i '2d' code/C001-rebind-fit.md
+# 112. the scan's word-stem rule never cuts a name below seven letters
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+class C:
+    def __init__(self, cid, title): self.id, self.title, self.fm = cid, title, {}
+    def get(self, k, d=None): return None
+rx = lambda cid, title: mesh.concept_rx(C(cid, title), deep=True)[0]
+b = rx("biophase", "Biophase")
+print("own plural", bool(b.search("two biophases were fitted")))
+print("other word", bool(b.search("Biophysical Journal 88, 507")))
+print("other word 2", bool(b.search("Department of Medical Biophysics")))
+g = rx("glomerulus", "Glomerulus")
+print("long name still stems", bool(g.search("the glomerular layer")))
+PY
+)
+echo "$OUT" | grep -q "^own plural True$" && echo "$OUT" | grep -q "^other word False$" && echo "$OUT" | grep -q "^other word 2 False$" && echo "$OUT" | grep -q "^long name still stems True$" && pass "scan: a word stem keeps seven letters, so biophase does not find Biophysical" || { echo "$OUT"; fail "scan stem floor"; }
 if command -v git > /dev/null; then
   git init -q --bare "$T/remote.git"; git init -q -b main . ; git config user.email t@t; git config user.name t; git remote add origin "$T/remote.git"
   git add -A > /dev/null; git commit -qm init; git push -q -u origin main 2> /dev/null

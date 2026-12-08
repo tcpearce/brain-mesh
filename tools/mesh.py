@@ -4653,7 +4653,7 @@ def concept_rx(con, deep=False):
         s_ = re.sub(r"(?<=[a-z]{2})([iy])[sz](?=(?:e|ed|es|ing|ation|ations|er|ers)$)", lambda mo: mo.group(1) + "\x01", w)
         s_ = s_.replace("our", "\x02").replace("or", "\x02")
         suf = ""
-        if deep and len(w) >= 7: s_, suf = s_[:max(5, len(s_) - 3)], "[a-z]*"
+        if deep and len(w) >= 7: s_, suf = s_[:max(7, len(s_) - 3)], "[a-z]*"  # never below seven letters: bioph[a-z]* finds Biophysical (issue #112)
         elif last: s_, suf = (s_[:-1], "(?:y|ies)") if s_.endswith("y") else (s_, "(?:es)?" if s_.endswith("s") else "(?:s|es)?")
         return s_.replace("\x01", "[sz]").replace("\x02", "ou?r") + suf
     acro = lambda p: re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9\-]{1,9}", p) and sum(ch.isupper() for ch in p) >= 2

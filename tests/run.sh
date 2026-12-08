@@ -608,6 +608,23 @@ python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors" build.txt && 
 grep -q "brain-mesh-access/SKILL.md" CLAUDE.md && pass "the vault has a CLAUDE.md for local agents" || fail "CLAUDE.md"
 echo "My own note for agents." >> CLAUDE.md; python3 "$MESH" upgrade . > /dev/null; grep -q "My own note for agents." CLAUDE.md && [ "$(grep -c 'brain-mesh:start' CLAUDE.md)" = 1 ] && pass "upgrade refreshes CLAUDE.md and keeps the user's own text" || fail "CLAUDE.md upgrade"
 python3 tools/mesh.py mentions P002 > men.txt; grep -q "^## Data sets" men.txt && grep -q "^## Code and software" men.txt && pass "mentions lists where a paper names data and code" || { cat men.txt; fail "mentions"; }
+# 108. mentions matches a name as whole words, so a one-letter alias no longer matches every paragraph
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+print("one letter", mesh.mention_name_rx("R"))
+print("acronym own case", bool(mesh.mention_name_rx("PAST").search("the analyses were run in PAST 3.0")))
+print("acronym other case", bool(mesh.mention_name_rx("PAST").search("as in the past, the curves were fitted by eye")))
+print("whole words", bool(mesh.mention_name_rx("Prism").search("plotted in Prismatic colours")))
+print("any case", bool(mesh.mention_name_rx("RStudio").search("run from rstudio on a laptop")))
+print("hyphen kept", bool(mesh.mention_name_rx("rebind-fit").search("fitted with rebind-fit, version 2")))
+PY
+)
+echo "$OUT" | grep -q "^one letter None$" && echo "$OUT" | grep -q "^acronym own case True$" && echo "$OUT" | grep -q "^acronym other case False$" && echo "$OUT" | grep -q "^whole words False$" && echo "$OUT" | grep -q "^any case True$" && echo "$OUT" | grep -q "^hyphen kept True$" && pass "mentions: a name matches as whole words, an acronym only in its own case, a one-letter alias not at all" || { echo "$OUT"; fail "mention_name_rx"; }
+sed -i '2i aliases: ["R", "PAST"]' code/C001-rebind-fit.md
+python3 tools/mesh.py mentions P002 > men2.txt; ! grep -q "already in the brain: C001" men2.txt && pass "mentions no longer answers every paragraph with the card whose alias is one letter" || { cat men2.txt; fail "mentions one-letter alias"; }
+sed -i '2d' code/C001-rebind-fit.md
 if command -v git > /dev/null; then
   git init -q --bare "$T/remote.git"; git init -q -b main . ; git config user.email t@t; git config user.name t; git remote add origin "$T/remote.git"
   git add -A > /dev/null; git commit -qm init; git push -q -u origin main 2> /dev/null

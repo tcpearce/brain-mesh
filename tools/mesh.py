@@ -8525,12 +8525,30 @@ MENTION_DATA = re.compile(r"\b(data ?sets?|databases?|corpus|corpora|benchmarks?
 MENTION_CODE = re.compile(r"\b(github|gitlab|bitbucket|sourceforge|code (?:is |are )?(?:available|can be obtained|deposited)|source code|software|package|library|toolkit|python|matlab|R package|scikit-learn|sklearn|pytorch|tensorflow|jax|keras|rdkit|dragon|openbabel|open babel|gaussian|cran|pypi|conda|docker|jupyter|vizier)\b", re.I)
 
 
+def mention_name_rx(name):
+    """The pattern `mentions` looks for a data set's or code base's name by: the whole name, on word boundaries, and
+    case-sensitively when the name is an acronym, so that PAST does not match "past" (issue #108). A name shorter than
+    three characters is left out altogether, because a one-letter alias such as R matches every paragraph there is."""
+    name = name.strip()
+    if len(name) < 3: return None
+    acronym = name == name.upper() and re.search(r"[A-Z]", name)
+    return re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", 0 if acronym else re.I)
+
+
+def mention_match(c):
+    """What `mentions` matches a data-set or code card on: its identifiers, found anywhere in a paragraph, and its name
+    and aliases, found as whole words (issue #108)."""
+    ids = [str(x).lower() for x in (c.get("url"), c.get("doi"), c.get("repo"), c.get("accession")) if x]
+    rxs = [r for r in (mention_name_rx(str(n_)) for n_ in [c.get("name")] + aliases(c) if n_) if r]
+    return ids, rxs
+
+
 def cmd_mentions(m, pid):
     """Where a source names data sets and code: the paragraphs that do, the links and accessions in them, the works it
     cites that look like databases or software, and the data-set and code cards already in the brain that match."""
     bl = m.blocks(pid)
     if not bl: sys.exit(f"mentions: {pid} has no anchored text")
-    known = [(c, [x for x in [c.get("name"), c.get("url"), c.get("doi"), c.get("repo"), c.get("accession")] + [str(a) for a in aliases(c)] if x]) for c in m.pages("DC")]
+    known = [(c,) + mention_match(c) for c in m.pages("DC")]
     for title, rx in (("Data sets", MENTION_DATA), ("Code and software", MENTION_CODE)):
         hits = [(b, t) for b, (_pg, t) in bl.items() if rx.search(t)]
         print(f"\n## {title}: {len(hits)} paragraphs")
@@ -8538,8 +8556,9 @@ def cmd_mentions(m, pid):
             mo = rx.search(t); a = max(0, mo.start() - 90)
             links = re.findall(r"(https?://\S+|10\.\d{4,9}/\S+|\bG[SP][EM]\d+|\bPRJ[NE]A\d+)", t)
             print(f"  {b}: …{' '.join(t[a:mo.end() + 110].split())}…" + (f"\n      links: {' '.join(dict.fromkeys(x.rstrip('.,;)') for x in links))}" if links else ""))
-            for c, names in known:
-                if any(n_ and n_.lower() in t.lower() for n_ in names): print(f"      already in the brain: {c.id} {c.get('name') or one(c.title, 60)}")
+            for c, ids, rxs in known:
+                if any(i_ in t.lower() for i_ in ids) or any(r.search(t) for r in rxs):
+                    print(f"      already in the brain: {c.id} {c.get('name') or one(c.title, 60)}")
     refs = [r for r in m.cards.values() if r.fam == "reference" and any(pid == x for x, _n, _b in ref_cites(r))]
     looks = [r for r in refs if r.get("url") or re.search(r"\b(database|data ?set|atlas|information system|repository|software|package|toolkit|library|laboratory)\b", (r.get("title") or "") + " " + (r.get("journal") or ""), re.I)]
     if looks:

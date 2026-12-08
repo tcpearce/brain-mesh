@@ -83,6 +83,7 @@ INVERSE = {"obtained_by": "used_to_obtain", "based_on": "basis_for", "qualifies"
            "uses_data": "data_for", "uses_code": "code_for", "used_by": "uses", "derived_from": "source_of", "depends_on": "dependency_of",
            "cites": "cited_in", "see_also": "see_also", "main_claim": "main_claim_of", "sub_claim": "sub_claim_of",
            "resolved_by": "resolves", "explained_by": "explains_tension", "tension": "includes_contradiction"}
+BACK_RELS = {INVERSE[r]: r for r in EVIDENCE_RELS if r in INVERSE}  # the generated inverse of an evidence relation -> the forward name; never a key to write by hand (issue #138)
 BACKLABELS = set(INVERSE.values()) | {"mentioned_in", "in_source", "used_in_source", "cited_in_its_paragraph", "key_reference_for", "listed_in", "cited_as", "declared_independent_in"}
 is_backlabel = lambda k: k in BACKLABELS or k.endswith("_of")  # labels of generated back-links; any other '- key::' line below '## Linked from' was written by hand
 STOP = set("a an the of in on at to for by with and or is are was were be as it its this that from into than not no does do did between about".split())
@@ -1255,6 +1256,8 @@ class Mesh:
                     if ws: W.append(f"{i}: its passage cites {', '.join(f'{r.id} {short_cite(r)}' for r in ws[:5])}{' …' if len(ws) > 5 else ''}; add '- cites:: [[R…]] — what it supports' for each work the statement rests on, or '- cites:: none — <why>' (`mesh.py scan {pid}` shows the works cited in its own sentence)")
                 for k, _v in c.codes:
                     if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
+                    # an inverse name is what build writes under '## Linked from'; by hand in ## Codes it links nothing at all (issue #138)
+                    elif k in BACK_RELS: E.append(f"{i}: '{k}::' is the generated inverse of '{BACK_RELS[k]}::', not a link: write '- {BACK_RELS[k]}:: [[{i}]] — <why>' on the other card instead")
                 bl, parts, has_block, an, dfiles = s.blocks(pid), [], False, s.anchors(c), []  # parts: the pieces of anchored material, in anchor order
                 if not an: E.append(f"{i}: no '- anchor::' code")
                 for a in an:
@@ -1666,14 +1669,20 @@ class Mesh:
         files = [f for a in figs for f in glob.glob(J(SRC(s.root, pid), f"{pid}-{'S' if a.startswith('SI') else ''}{a.split('-')[-1]}*.csv"))]
         if figs and not files: W.append(f"{i}: values read from {', '.join(figs)} but there is no figure data file; read the panel with `mesh.py figure {pid} <page>`"); return
         rows = []
+        # a cell is read only when it is a number: '[\d.]+' admitted '3..3' and '[\d.eE+-]+' admitted '+-', and float() then raised (issue #137)
+        cell = lambda t: (t or "").strip().replace("\u2212", "-")
+        num = lambda t: float(cell(t)) if re.fullmatch(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", cell(t)) else None
         for f in files:
             lines = [l for l in rd(f).splitlines() if l.strip() and not l.startswith("#")]
             head = lines[0].split(",") if lines else []
-            for l in lines[1:]:
+            for n, l in enumerate(lines[1:], 1):
                 r = dict(zip(head, l.split(",")))
-                err = float(r.get("read_error") or 0) if re.fullmatch(r"[\d.eE+-]+", r.get("read_error") or "") else 0
+                err = num(r.get("read_error"))
+                if err is None and cell(r.get("read_error")): W.append(f"{i}: {os.path.basename(f)} data row {n}, column read_error, holds '" + cell(r.get("read_error")) + "', which is not a number: the row was read without a reading error")
                 for k in ("y", "y_low", "y_high", "x"):
-                    if re.fullmatch(r"-?[\d.]+(?:[eE][-+]?\d+)?", r.get(k) or ""): rows.append((float(r[k]), err))
+                    v_ = num(r.get(k))
+                    if v_ is not None: rows.append((v_, err or 0))
+                    elif cell(r.get(k)): W.append(f"{i}: {os.path.basename(f)} data row {n}, column {k}, holds '" + cell(r.get(k)) + "', which is not a number: the reading was skipped")
         for _v, rest in vals:
             mo = re.search(r"[-+−]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", plain(rest.split("±")[0]))
             if mo and rows:
@@ -5196,10 +5205,15 @@ def handover_items(m, pid):
                     if not figs: out.append((head, line, "unreadable", "no figure file named")); continue
                     out.append((head, line, "applied" if figs[0] in hub.raw else "ready", dict(concept=cons[0], fig=figs[0], evs=evs, refs=refs, fact=handover_fact(line))))
             elif head == "Links to papers in this batch":
-                rel = next((r_ for r_ in EVIDENCE_RELS if re.search(r"\b" + r_.replace("_", "[_ ]") + r"\b", line)), None)
+                # an inverse name is read and turned round: 'A qualified_by B' is 'B qualifies A' (issue #138). Longest
+                # name first, so 'superseded_by' is not read as the inverse 'supersedes' and swapped.
+                names = sorted(list(EVIDENCE_RELS) + list(BACK_RELS), key=len, reverse=True)
+                rel = next((r_ for r_ in names if re.search(r"\b" + r_.replace("_", "[_ ]") + r"\b", line)), None)
                 if len(evs) < 2 or not rel: out.append((head, line, "unreadable", "needs two evidence cards and a relation (" + ", ".join(EVIDENCE_RELS[2:9]) + ")")); continue
-                a, b = evs[0], evs[1]
-                done_ = any(b in m.ids(v)[0] for v in m.cards[a].all(rel))
+                a, b = (evs[1], evs[0]) if rel in BACK_RELS else (evs[0], evs[1])
+                rel = BACK_RELS.get(rel, rel)
+                # already written either way round: the forward line on a, or the inverse build generates for it on b
+                done_ = any(b in m.ids(v)[0] for v in m.cards[a].all(rel)) or (b in m.cards and any(a in m.ids(v)[0] for v in m.cards[b].all(INVERSE.get(rel, rel))))
                 out.append((head, line, "applied" if done_ else "ready", dict(a=a, b=b, rel=rel, why=reason(line) or "")))
             else:
                 # only a bullet that starts with its cards is a contradiction: '- [[A]] ~ [[B]] — <the clash>' ('against',

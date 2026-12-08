@@ -5152,6 +5152,10 @@ def handover_items(m, pid):
                 against, _f = logged_pairs(m)
                 done_ = cards[1] in against.get(cards[0], ()) or cards[0] in against.get(cards[1], ())
                 clash = reason(line) or re.sub(r"^[\s:;,.)\]*—-]+", "", line[lead.end():]).strip()  # 'A against B: the clash' too
+                extra = next((mo for mo in WIKI.finditer(clash) if (m.resolve(mo.group(1).strip()) or mo.group(1).strip()) not in cards), None)
+                if extra:  # a later sentence about other cards is not part of the clash (issue #131)
+                    cut = clash.rfind(". ", 0, extra.start())
+                    clash = clash[:cut + 1].strip() if cut >= 0 else clash[:extra.start()].rstrip(" ,;:(")
                 if clash.startswith("("): out.append((head, line, "unreadable", "the clash is a fragment")); continue
                 out.append((head, line, "applied" if done_ else ("ready" if clash else "unreadable"), dict(a=cards[0], b=cards[1:], clash=clash)))
     return out
@@ -5160,6 +5164,16 @@ def handover_items(m, pid):
 def section_text(raw, head):
     mo = re.search(r"(?m)^## " + re.escape(head) + r"\s*$(.*?)(?=^## |\Z)", raw, re.S)
     return mo.group(1) if mo else ""
+
+
+def link_text(s):
+    # text with its links made plain: an embedded image dropped, a link replaced by its alias, else by a card's bare id,
+    # else by its target; a reason written on a cites:: line must link nothing but the line's own target (issue #130)
+    def one_link(mo):
+        if mo.group(3): return mo.group(3)[1:]
+        t = mo.group(1).strip(); i = re.match(r"(?:P\d{3}-\d{3}|[A-Z]\d{3,4})(?![\d])", t)
+        return i.group(0) if i else t
+    return WIKI.sub(one_link, re.sub(r"!\[\[[^\]]*\]\]", "", s))
 
 
 def handover_fact(line):
@@ -5204,7 +5218,7 @@ def handover_apply(m, pid):
                 raw = insert_in_section(raw, "Key equations and figures", f"- **{one(cap, 140)}** ({cite})\n  ![[{d['fig']}|400]]", before=("How it is measured", "Where it appears", "Codes"))
             have = {t for v in hub.all("cites") for t in m.ids(v)[0]}
             for w in works.values():
-                if w.id not in have: raw = add_code_line(raw, "cites", f"- cites:: [[{w.id}]] — {one(d['fact'] or d.get('fig', ''), 90)}"); have.add(w.id)
+                if w.id not in have: raw = add_code_line(raw, "cites", f"- cites:: [[{w.id}]] — {one(link_text(d['fact'] or d.get('fig', '')), 90)}"); have.add(w.id)  # the fact's links made plain (issue #130)
             wr(hub.path, set_fm(raw, "updated", TODAY)); done[head] += 1
         elif head == "Links to papers in this batch":
             c = Mesh(root).cards[d["a"]] if done else m.cards[d["a"]]

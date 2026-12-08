@@ -3855,4 +3855,35 @@ echo "$OUT" | grep -q "^whitespace False$" && pass "whitespace controls do not c
 grep -q "its subset fonts say nowhere what their codes stand for" "$MESH" && pass "the message when no extractor can read such a file names the cause, not a missing library" || fail "104 message"
 
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
+# issues #130 and #131: a hub fact that names its cards inside the fact writes plain cites:: reasons; a contradiction's clash stops before a later sentence about other cards
+cp -r "$ROOT/demo-vault" "$T/hx"; cd "$T/hx"; cp "$MESH" tools/mesh.py
+printf -- '# P001 reference list
+
+## 1
+- raw:: K. Lee, J. Park, J. Appl. Polym. Sci. 98, 101-109 (2015).
+- authors:: Lee, K.; Park, J.
+- year:: 2015
+- title:: Hydrogel swelling scales with temperature
+- kind:: article
+- cited_at:: b0001
+' > $(ls -d sources/P001*)/P001_refs.md
+python3 tools/mesh.py cite P001 > /dev/null 2>&1; R1=$(basename $(grep -l "cited_by:: \[\[P001" references/R*.md | head -1) .md)
+P=$(ls -d sources/P001-*); E5=$(basename "$P"/P001-005-*.md .md); E3=$(basename "$P"/P001-003-*.md .md); E4=$(basename "$P"/P001-004-*.md .md); Q=$(ls -d sources/P002-*); F3=$(basename "$Q"/P002-003-*.md .md)
+sed -i "s/^- id:: P001-005$/- id:: P001-005\\n- cites:: [[$R1]] — the work behind it/" "$P/$E5.md"
+mkdir -p contradictions
+cat > "$P/P001_progress.md" <<NOTE
+# P001 progress
+
+## Hub facts
+- [[swelling]]: films thicken by 18 percent in water at 45 degrees ([[$E5]]); see ![[P001-F1.webp]]
+
+## Contradictions
+- [[$E4]] contradicts [[$F3]]: Capacity collapses at 45 degrees in water but holds in acetonitrile. Across sources, [[$E3]] also qualifies [[$F3]] (a looser reading); the merge may judge.
+NOTE
+python3 tools/mesh.py handover P001 --apply > hx.txt 2>&1
+grep -q "^- cites:: \[\[${R1:0:5}\]\] — Films thicken by 18 percent in water at 45 degrees (P001-005); see$" concepts/swelling.md && ! grep "^- cites::" concepts/swelling.md | grep -q "\[\[P001-005" && pass "a cites:: reason handover writes on a hub links nothing but its target (issue #130)" || { cat hx.txt; grep -n "cites::" concepts/swelling.md; fail "hub cites reason"; }
+python3 tools/mesh.py check > hk.txt 2>&1; ! grep -q "'cites::' links a reference card" hk.txt && pass "check passes the hub once handover has written it (issue #130)" || { grep "cites::" hk.txt | head -3; fail "check after handover"; }
+V=$(ls contradictions/*capacity-collapses*.md); grep -q "^# Capacity collapses at 45 degrees in water but holds in acetonitrile.$" $V && ! grep -q "merge may judge" $V && ! grep -q "^- sides:: \[\[P001-003" $V && pass "a contradiction's clash stops before a later sentence about other cards (issue #131)" || { cat hx.txt; cat $V; fail "clash cut"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

@@ -3931,5 +3931,26 @@ echo "$OUT" | grep -q "^better True$" && pass "letter share ranks the readable t
 grep -q "weak = pages" "$MESH" && pass "pdf_pages keeps a weak layer and goes on to the other extractors" || fail "106 fallback"
 grep -q "the others were tried and read it no" "$MESH" && pass "the warning says the other extractors were tried" || fail "106 warning"
 
+# 120. a value in scientific notation is one number, in a data file and in prose (issue #120)
+cp -r "$ROOT/demo-vault" "$T/sci"; cd "$T/sci"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+printf 'mutant,alpha,pval\nF32A,5.9,2.56E-08\nK81A,2.9,1.4e-3\n' > "$S1/P001-ST9.csv"
+printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-12-07\n---\n# A p-value in scientific notation\n\nThe [[binding-capacity]] of the mutant, 2.56e-08. **Source:** Table S9.\n\n## Codes\n- id:: P001-120\n- value:: [[binding-capacity]] = 2.56e-08\n- when:: [[temperature]] = 25 degC\n- anchor:: SI-T9\n- loc:: "pval"\n- concepts:: [[binding-capacity]]\n- missing:: method — a test card with no method card\n' > "$S1/P001-120-a-value-in-scientific-notation.md"
+(python3 tools/mesh.py check || true) > sci.txt 2>&1
+! grep -q "P001-120: value" sci.txt && pass "a value written 2.56e-08 is found in a .csv cell written 2.56E-08 (issue #120)" || { grep "P001-120" sci.txt; fail "scientific notation in a data file"; }
+sed -i 's/= 2\.56e-08$/= 2.56e-09/' "$S1/P001-120-a-value-in-scientific-notation.md"
+(python3 tools/mesh.py check || true) > sci2.txt 2>&1
+grep -q "P001-120: value 2.56e-09 not found in the anchored source" sci2.txt && pass "a value in scientific notation that the file does not hold still warns" || { grep "P001-120" sci2.txt; fail "wrong value in scientific notation"; }
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'SCINUM'
+import os, re, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+print("prose", re.findall(mesh.NUMBER_IN_TEXT, "p = 2.56E-08, and 1.4e-3, at 25 degC"))
+print("article", re.findall(mesh.NUMBER_IN_TEXT, "Curr. Biol. 33, 1523-1534.e4"))
+SCINUM
+)
+echo "$OUT" | grep -q "^prose \['2.56E-08', '1.4e-3', '25'\]$" && pass "the same number pattern reads an exponent in prose, where a page's values are checked" || { echo "$OUT"; fail "prose exponent"; }
+echo "$OUT" | grep -q "^article \['33', '1523', '1534', '4'\]$" && pass "a Cell Press article number such as 1534.e4 is not read as an exponent" || { echo "$OUT"; fail "article number"; }
+cd "$ROOT"
+
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
 echo "ALL TESTS PASSED"

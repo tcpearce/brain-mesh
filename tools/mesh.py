@@ -7633,6 +7633,17 @@ def read_refs(path):
     return out
 
 
+def ref_conflict(a, b):
+    """True when two reference field sets plainly name different works: different DOIs, or first surnames or years that
+    both are given and differ (issue #134). Missing or garbled fields never conflict: a registration card made from a
+    mangled entry may lack them."""
+    doi = lambda x: re.sub(r"^(https?://(dx\.)?doi\.org/|doi:)", "", (x.get("doi") or "").strip().lower())
+    if doi(a) and doi(b): return doi(a) != doi(b)
+    sur = lambda x: re.sub(r"[^a-z]", "", re.sub(r"^(von|van|de|der|den|del|della|di|da|le|la|du) +", "", ascii_fold(first_surname(x.get("authors"))).strip().lower()))[:4]
+    yr = lambda x: (re.match(r"\s*(\d{4})", x.get("year") or "") or [None, ""])[1]
+    return bool(sur(a) and sur(b) and sur(a) != sur(b)) or bool(yr(a) and yr(b) and yr(a) != yr(b))
+
+
 def ref_title(f):
     """The heading of a reference card: 'Surname et al. (year) Title'."""
     sur = ascii_fold(first_surname(f.get("authors"))).strip() or "anon"
@@ -7641,7 +7652,7 @@ def ref_title(f):
     return f"{who} ({f.get('year') or 'n.d.'}) " + (f.get("title") or (("in " + f["booktitle"]) if f.get("booktitle") else "") or " ".join(x for x in (f.get("journal"), f.get("volume"), (f.get("pages") or "").split("--")[0]) if x) or f.get("raw", "")[:80])
 
 
-def cmd_cite(m, pid, update=False):
+def cmd_cite(m, pid, update=False, force=False):
     """Turn a source's checked reference list into reference cards: one card per cited work, shared by every source
     that cites it, matched by DOI, arXiv id, first author + year + volume + page, or first author + year + title.
     Without --update, fields a card already has are never overwritten. With --update (after the list has been checked,
@@ -7652,6 +7663,11 @@ def cmd_cite(m, pid, update=False):
     ...`, written where the cards came before the reference cards) are linked to the cards."""
     path = J(SRC(m.root, pid), pid + "_refs.md")
     if not os.path.exists(path): sys.exit(f"cite: no {pid}_refs.md; run `mesh.py refs {pid}` first")
+    runon = re.findall(r"(?m)^(.*\S)(## S?\d+)[ \t]*$", rd(path))  # an entry heading run onto the line before it (issue #134)
+    if runon: sys.exit(f"cite: {pid}_refs.md has {len(runon)} entry headings run onto the line before them, so those entries are read as one with the entry above: " + "; ".join(f"'{a[-30:]}{h}'" for a, h in runon[:5]) + ("; ..." if len(runon) > 5 else "") + ". Put each '## N' on a line of its own, after a blank line, and run cite again.")
+    entries = read_refs(path); nums = [n for n, _f in entries]
+    twice = sorted({n for n in nums if nums.count(n) > 1}, key=lambda n: (n[0] == "S", int(n.lstrip("S"))))
+    if twice: sys.exit(f"cite: {pid}_refs.md numbers {', '.join(twice)} more than once; give each entry the number it has in the printed list and run cite again (issue #134)")
     index, byref = defaultdict(list), {}
     for r in [c for c in m.cards.values() if c.fam == "reference" and not c.get("retired")]:
         for k in ref_keys(r.fields()): index[k].append(r)
@@ -7663,8 +7679,14 @@ def cmd_cite(m, pid, update=False):
     def drop_line(c, n):  # take this source's citation of ref n off a card
         t = rd(c.path); t2 = re.sub(r"(?m)^- cited_by:: \[\[" + pid + r"(?:-[^\]|]*)?(?:\|[^\]]*)?\]\] ref " + str(n) + r"\b[^\n]*\n?", "", t)
         if t2 != t: wr(c.path, t2); c.raw = t2
+    if update:  # a checked list whose entries plainly disagree with the cards holding their numbers is most likely shifted (issue #134)
+        shifted = [(n, f, byref[(pid, n)]) for n, f in entries if (pid, n) in byref and ref_conflict(f, byref[(pid, n)].fields())]
+        if len(shifted) > 2 and not force:
+            sys.exit(f"cite: {len(shifted)} entries of {pid}_refs.md name another work than the card that holds their number, so the list is most likely shifted against the cards (an entry split, joined or renumbered), and nothing was written:\n"
+                     + "\n".join(f"  ref {n}: {ref_title(f)[:60]} | on {c.id} {c.title[:60]}" for n, f, c in shifted[:12]) + ("\n  ..." if len(shifted) > 12 else "")
+                     + f"\nCheck the numbering against the printed list. If every entry is right and the cards were wrong, run `cite {pid} --update --force`.")
     nxt = int(next_id(m, "R")[1:])  # above removed ids too (issue #102)
-    made, merged, fixed, retired, refused, placed = 0, 0, 0, 0, [], {}
+    made, merged, fixed, retired, refused, placed, kept = 0, 0, 0, 0, [], {}, []
     claimed, notes = {}, []  # card id -> (entry number, fields) of the entry of this list that took it in this run (issue #127)
     def clash(f, g):  # two entries that cannot be one work: different DOIs, or a different volume or first page (issue #127)
         d1, d2 = [(x.get("doi") or "").lower().rstrip(".") for x in (f, g)]
@@ -7673,7 +7695,7 @@ def cmd_cite(m, pid, update=False):
         return bool(f.get("volume") and g.get("volume") and p1 and p2) and (f["volume"].strip(), p1.group(1)) != (g["volume"].strip(), p2.group(1))
     def now(c): return Card(c.path, c.fam, c.id).fields()  # a card's fields as this run has left them
     os.makedirs(J(m.root, "references"), exist_ok=True)
-    for n, f in read_refs(path):
+    for n, f in entries:
         if (f.get("kind") or "").strip().lower() == "note":  # the authors' own note or a funding note, not a cited work (issue #128)
             notes.append(n); old = byref.get((pid, n))
             if update and old is not None:
@@ -7697,7 +7719,8 @@ def cmd_cite(m, pid, update=False):
         if update and old is not None and hit is not old:  # the corrected entry is another card's work
             drop_line(old, n)
             if hit is not None and not ref_cites(Card(old.path, old.fam, old.id)) and not old.get("held") and old.status != "held":
-                cmd_merge(m, hit.id, old.id); retired += 1
+                if ref_conflict(old.fields(), hit.fields()): kept.append((n, old, hit))  # another work: never retire it into this one (issue #134)
+                else: cmd_merge(m, hit.id, old.id); retired += 1
         held = next((srcs[k] for k in keys if k in srcs), None)
         if hit:
             mine = update and only_ours(Card(hit.path, hit.fam, hit.id))
@@ -7743,6 +7766,7 @@ def cmd_cite(m, pid, update=False):
           + (f"; {conv} 'cites:: ref N' lines linked" if conv else "") + ". Run `mesh.py build` to write the BibTeX and the reading queue.")
     if refused: print(f"cite: {pid} refs {', '.join(map(str, refused))} carry {pid}'s own identifiers (DOI or card), so they were not cited: most likely a page footer swallowed into the entry (issue #26). Correct {pid}_refs.md and run `cite {pid} --update`.")
     if left: print(f"cite: {left} 'cites:: ref N' lines in {pid}'s cards name references that have no card; check their numbers against {pid}_refs.md")
+    for n, old, hit in kept: print(f"cite: ref {n} moved from {old.id} ({old.title[:50]}) to {hit.id} ({hit.title[:50]}); {old.id} names another work, so it was kept, not merged, and now nothing cites it: retire it by hand if it is not wanted (issue #134)")
 
 
 def concept_refs(m, con, at, top=6):
@@ -12979,7 +13003,7 @@ relevance [core|topical|tool|off-topic|unknown] [--apply]   how far each cited w
                               the concepts of its own abstract and of the cards that cite it; --apply sets the strays low
 sync ["<message>"]            pull from GitHub, build, commit and push: at the start and end of every session
 refs <P###> [--force]         extract a source's reference list into P###_refs.md, with where each reference is cited
-cite <P###> [--update]       turn the checked reference list into reference cards (references/R####), one per cited work; --update rewrites the cards only this source cites from the checked list; an entry marked `kind:: note` (the authors' note, a funding note) is skipped
+cite <P###> [--update] [--force]  turn the checked reference list into reference cards (references/R####), one per cited work; --update rewrites the cards only this source cites from the checked list, and stops if the list looks shifted against the cards (--force to go on); an entry marked `kind:: note` (the authors' note, a funding note) is skipped
 place <P###|id> [--by-card]   where new evidence goes: findings, tensions, gaps and hypotheses each card bears on, and what each match calls for
 equations <P###> [--si]       displayed equations of a source, with boxes to crop (figure ... eq4) and transcribe into LaTeX
 latex <card id>               render a card's equation:: lines beside the cropped original, to check the transcription
@@ -13052,7 +13076,7 @@ def main():
     elif c == "relevance": cmd_relevance(m, a)
     elif c == "mentions": cmd_mentions(m, a[0])
     elif c == "remove": cmd_remove(m, a[0], "--force" in a, a[a.index("--why") + 1] if "--why" in a else "")
-    elif c == "cite": cmd_cite(m, a[0], "--update" in a)
+    elif c == "cite": cmd_cite(m, a[0], "--update" in a, "--force" in a)
     elif c == "equations": cmd_equations(m, a[0], "_SI" if "--si" in a else "")
     elif c == "latex": cmd_latex(m, a[0])
     elif c == "staged": cmd_staged(m)

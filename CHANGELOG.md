@@ -2,6 +2,21 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.39.0 (2026-12-08)
+
+**Who set a priority is recorded, so the reading queue's "Marked high by you" and the Focus hold only the user's word; and `health` asks to clear an index entry only once a source with cards has replaced it.**
+
+Priority is the user's statement, with one exception: the citation indexer judges a cited work's priority and gives its reason (`brain-mesh-citation-index` 4a). Both wrote the same `prioritised::` line, so nothing could tell them apart, and every output that reads priority took the indexer's calls for the user's.
+
+- **The drift it catches.** Weekly maintenance on a vault of about a hundred sources found 101 reference cards set high, every one with a reason written by an agent while indexing, and none known to be the user's. The reading queue listed 30 of them under "Marked high by you: read these first", `health`'s "Focus: cards you set to high priority" counted them among its 116, `MAP.md`'s Focus line (which every session is told to steer by) named them, and `literature` called the same cards "set high priority while indexing". Two outputs disagreed about who decided, and the user's own path ("read these first") could be empty without anyone seeing it. A high priority also exempts a work from recency decay and adds to its score, so the indexer's judgement steered the queue under the user's name.
+- **`priority … --indexer`** writes `- prioritised:: <date> <level> (indexer) — <why>`; without it `priority` now writes `(you)`. `--indexer` is refused on anything but a reference card, and `check` warns where a card that is the user's to rank carries an indexer's line. `relevance --apply` marks the lows it sets as the indexer's.
+- **Older lines.** A line with no setter is the user's on any card but a reference card, and a priority set by hand in Obsidian (`build`'s "set without a reason" line) is the user's anywhere. On a reference card an older line is shown as "setter not recorded": it could be either, and most were the indexer's. Nothing is rewritten; `priority R#### high "<why>"` records one as the user's.
+- **Reading queue.** "Marked high by you: read these first" lists only the user's; a new tier below it, "Set high, not recorded as yours", lists the indexer's judgements and the older lines, recorded judgements first, with a note counting the older ones. Every line in both tiers ends with who set it and the reason given. Scores and decay are unchanged.
+- **`health`, `MAP.md`, `literature`.** The Focus lists only the user's highs, followed by a count of the rest ("Not recorded as yours: …"). `literature` heads its list with the counts by setter and tags each work.
+- **Index entries whose work has been read.** `health` counted a work as read once a source held it, even a source only registered, with no evidence cards. Its advice, remove the index, would then take the abstract's concept links off the hubs with nothing in their place. It now lists only works held by a source with evidence cards, says which (`read as P###`), and counts the rest under "Not yet". On the vault above, 12 of 54 entries were of that kind. Housekeeping item 22 says the same.
+- Skills: `brain-mesh-citation-index` 4a (always `--indexer`), `brain-mesh-access` section 5, `FORMATS.md` (Priority, The citation index), `brain-mesh-housekeeping` item 22.
+- Tests: 11 checks in a new section, and two older checks updated to the new wording.
+
 ## 1.38.0 (2026-12-03)
 
 **Fewer tokens for each paper, with the same cards: `split` writes what a card already settles, and `neighbours` says each thing once (issue #89).**

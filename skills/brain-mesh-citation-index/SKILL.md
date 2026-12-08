@@ -87,11 +87,13 @@ The reason is required. `check` then leaves the card alone and it reaches no hub
 
 ## 4a. Set its priority: this one is yours to judge
 
-A concept is the user's call, but **the priority of a cited work is the indexer's**. Set it as you index, with the reason on the card:
+A concept is the user's call, but **the priority of a cited work is the indexer's**. Set it as you index, with the reason on the card, and always with `--indexer`:
 
 ```
-python3 tools/mesh.py priority R0266 high "3,000 mouse sensory neurons against 125 odorants: the measurement the brain's combinatorial-code cards assume but do not rest on"
+python3 tools/mesh.py priority R0266 high "3,000 mouse sensory neurons against 125 odorants: the measurement the brain's combinatorial-code cards assume but do not rest on" --indexer
 ```
+
+`--indexer` writes `(indexer)` after the level on the card's `prioritised::` line. That is how the reading queue, `health`, `MAP.md` and `literature` tell your judgement from the user's word: the top tier of the queue, **Marked high by you**, and the **Focus** hold only what the user set, and your calls go in the tier below it, **Set high, not recorded as yours**, with your reason on each line. Without the flag the command records the user's word, which is right only when the user asked for that priority. `--indexer` is refused on anything but a reference card.
 
 - **high** — the work is significant in its field (a first measurement, a method everything else uses, a result others argue with), **or** central to what this vault is about, **or** it would fill a hole the brain plainly has: a concept carried by many cited works and few read sources, an open gap, a contradiction that turns on it, a finding stuck at single-source.
 - **low** — the brain cites it only for a method, a reagent or a passing fact, and reading it would change nothing.

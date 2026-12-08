@@ -139,7 +139,8 @@ Priority (`brain-mesh`) is the user's statement of interest, so only the user se
 
 - **In Obsidian:** the `priority` property of the card (high, normal or low). With Obsidian Git's auto commit-and-sync on, the change reaches GitHub by itself; otherwise the next `sync` from any session commits it.
 - **At a terminal:** `python3 tools/mesh.py priority <id> <level> "<why>" --sync`.
-- **Through an agent:** the user asks ("make P002 high, it is the reference metric"); the agent runs the command with the user's reason, in the user's words, and syncs.
+- **Through an agent:** the user asks ("make P002 high, it is the reference metric"); the agent runs the command with the user's reason, in the user's words, and syncs. The line it writes says `(you)`.
+- **The citation indexer** sets a cited work's priority with `--indexer`, which writes `(indexer)` on the line, so the reading queue and the **Focus** never present its judgement as the user's.
 - **Never on your own initiative.** You may suggest a change, with a reason, in your report. A card set without a reason gets a "set without a reason" history line from `build`; ask the user for the reason and write it in.
 
 ## 6. Removing a card

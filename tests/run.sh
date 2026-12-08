@@ -686,7 +686,7 @@ python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" b
 g1=$(ls gaps/G001-*.md); g2=$(ls gaps/G002-*.md)
 grep -q "^priority: high$" $g1 && grep -q "^- prioritised:: .* high — converted from gap priority 1" $g1 && ! grep -q "^- priority::" $g1 && ! grep -q "^priority:" $g2 && grep -q "^- prioritised:: .* normal — converted from gap priority 2" $g2 && pass "gap priorities 1 and 2 become high and normal" || fail "gap migration"
 python3 tools/mesh.py priority P001 high > p.txt 2>&1 && fail "priority without a reason was accepted" || pass "priority needs a reason"
-python3 tools/mesh.py priority P001 high "the founding study of this brain" > p.txt && grep -q "^priority: high$" $S1/P001-smith-*.md && grep -q "^- prioritised:: .* high — the founding study of this brain" $S1/P001-smith-*.md && pass "priority sets the property and records why" || { cat p.txt; fail "priority set"; }
+python3 tools/mesh.py priority P001 high "the founding study of this brain" > p.txt && grep -q "^priority: high$" $S1/P001-smith-*.md && grep -q "^- prioritised:: .* high (you) — the founding study of this brain" $S1/P001-smith-*.md && pass "priority sets the property and records why" || { cat p.txt; fail "priority set"; }
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" build.txt && pass "a vault with priorities builds clean" || { cat build.txt; fail "build priority"; }
 grep -q "^P001-003	normal	elevated	P001$" index/priority.tsv && grep -q "^P001-claims	normal	elevated	P001$" index/priority.tsv && pass "a high paper lifts its own cards to elevated" || { cat index/priority.tsv; fail "elevated"; }
 grep -q "^\*\*Focus\*\* (high priority, set by you): .*P001" MAP.md && pass "MAP.md shows the focus" || fail "MAP focus"
@@ -712,14 +712,14 @@ q=ledger/reading-queue.md
 sed -n '/^### ◆ From high-priority sources/,/^### Cited where/p' $q | grep -q "R0001-lee-2015.* ◆ P001 (score" && pass "a high paper queues a work it cites in two paragraphs" || { cat $q; fail "queue high source"; }
 sed -n '/^### ◆ From high-priority sources/,/^### Cited where/p' $q | grep -q "R0002-novak" && fail "a work cited once in passing was queued from the high paper" || pass "a work cited once in passing is not lifted by the high paper"
 python3 tools/mesh.py priority R0002 high "the user wants this read first" > /dev/null && python3 tools/mesh.py build > /dev/null
-sed -n '/^### Marked high by you/,/^### ★/p' $q | grep -q "R0002-novak" && pass "a reference card marked high goes to the top of the queue" || { cat $q; fail "queue mine"; }
+sed -n '/^### Marked high by you/,/^### ★/p' $q | grep -q "R0002-novak.* · high by you: the user wants this read first" && pass "a reference card marked high goes to the top of the queue, with its reason" || { cat $q; fail "queue mine"; }
 python3 tools/mesh.py priority R0002 low "not relevant after all" > /dev/null && python3 tools/mesh.py build > /dev/null
 grep -q "R0002-novak" $q && fail "a low reference bearing on nothing high is still queued" || pass "a low reference that bears on nothing high leaves the queue"
 python3 tools/mesh.py priority swelling high "the mechanism the brain is about" > /dev/null; python3 tools/mesh.py build > build.txt
 grep -q "swelling: a high-priority hub cites no work in its text" build.txt && pass "a high hub must cite its key works" || { cat build.txt; fail "high hub"; }
 python3 tools/mesh.py gaps > gaps.txt; grep -q "^# High-priority concepts: swelling" gaps.txt && grep -q "Open questions on high-priority hubs" gaps.txt && pass "the gap scan reaches further for high concepts" || { cat gaps.txt | tail -20; fail "gaps high"; }
 python3 tools/mesh.py health > health.txt; grep -q "^## Focus: cards you set to high priority (3)" health.txt && pass "health opens with the focus list" || { head -20 health.txt; fail "health focus"; }
-sed -i 's/^\(- prioritised:: \)[0-9-]*\( high — the founding study\)/\12025-01-01\2/; s/^updated: .*/updated: 2025-01-01/' $S1/P001-smith-*.md
+sed -i 's/^\(- prioritised:: \)[0-9-]*\( high (you) — the founding study\)/\12025-01-01\2/; s/^updated: .*/updated: 2025-01-01/' $S1/P001-smith-*.md
 (python3 tools/mesh.py check || true) | grep -q "P001: high priority since 2025-01-01 with no change since" && pass "a long-unchanged high priority is flagged for review" || fail "priority hygiene"
 # 12. discovery: miners, theory, analogy and seed cards, stamps, rejections and rechecks (1.6.0)
 rm -rf "$T/d"; cp -r "$ROOT/demo-vault" "$T/d"; cd "$T/d"; python3 "$MESH" upgrade . > /dev/null; python3 tools/mesh.py build > /dev/null
@@ -2479,9 +2479,9 @@ grep -q "titles, and abstracts where indexed" bt.txt && pass "the cited section 
 sed -i 's/^- indexed:: .*$//' references/R090*.md; python3 tools/mesh.py beyond terms > bt2.txt 2>&1
 ! grep -q "cavity rigidity" bt2.txt && pass "with the cards unindexed the same term stays invisible: it comes from the abstracts" || { grep -i "cavity" bt2.txt; fail "term raised without the index"; }
 sed -i 's/^- concepts:: /- indexed:: 2026-11-23 — from the publisher\n- concepts:: /' references/R090*.md
-python3 tools/mesh.py priority R0901 high "the measurement every card here assumes and none rests on" > /dev/null 2>&1
+python3 tools/mesh.py priority R0901 high "the measurement every card here assumes and none rests on" --indexer > /dev/null 2>&1
 python3 tools/mesh.py build > b.txt 2>&1; python3 tools/mesh.py literature > lit.txt 2>&1
-grep -q "Cited works set high priority while indexing (1)" lit.txt && grep -q "R0901" lit.txt && grep -q "the measurement every card here assumes" lit.txt && pass "a cited work set high while indexing heads the reading list, with its reason" || { cat lit.txt; fail "high-priority reading list"; }
+grep -q "Cited works set high priority (1: 1 by the indexer)" lit.txt && grep -q "R0901 .*\[by the indexer\]" lit.txt && grep -q "the measurement every card here assumes" lit.txt && pass "a cited work set high while indexing heads the reading list, with its reason" || { cat lit.txt; fail "high-priority reading list"; }
 cat > references/R0904-ruiz-2018-a-gradient-optimiser.md <<'REF'
 ---
 type: reference
@@ -3962,6 +3962,86 @@ SCINUM
 )
 echo "$OUT" | grep -q "^prose \['2.56E-08', '1.4e-3', '25'\]$" && pass "the same number pattern reads an exponent in prose, where a page's values are checked" || { echo "$OUT"; fail "prose exponent"; }
 echo "$OUT" | grep -q "^article \['33', '1523', '1534', '4'\]$" && pass "a Cell Press article number such as 1534.e4 is not read as an exponent" || { echo "$OUT"; fail "article number"; }
+cd "$ROOT"
+
+# 1.39.0: who set a priority. The user's word and the citation indexer's judgement are told apart on the card, in the
+# reading queue, in health, MAP and literature; and an index entry waits for its source's cards before health asks to clear it
+rm -rf "$T/ps"; cp -r "$ROOT/demo-vault" "$T/ps"; cd "$T/ps"; cp "$MESH" tools/mesh.py; mkdir -p references
+mkref() {  # id slug status title [one more Codes line]
+cat > "references/$1-$2.md" <<REF
+---
+type: reference
+status: $3
+updated: 2026-11-23
+---
+# Doe & Roe (2020) $4
+
+## Abstract
+
+$4, measured in water.
+
+## What it claims
+- $4 ([[binding-capacity]])
+
+## Notes
+
+## Codes
+- id:: $1
+- authors:: Doe, J.; Roe, R.
+- year:: 2020
+- title:: $4
+- journal:: J. Test
+- kind:: article
+- concepts:: [[binding-capacity]]
+- indexed:: 2026-11-23 — abstract from the publisher's page
+- cited_by:: [[P001-smith-2021-temperature-binding-water]] ref 1 — b0001
+${5:-}
+REF
+}
+mkref R0801 doe-2020-a-measured-isotherm not-held "A measured isotherm"
+mkref R0802 doe-2020-a-second-isotherm not-held "A second isotherm"
+mkref R0803 doe-2020-a-third-isotherm not-held "A third isotherm"
+mkref R0804 doe-2020-a-fourth-isotherm not-held "A fourth isotherm"
+python3 tools/mesh.py build > /dev/null 2>&1
+python3 tools/mesh.py priority R0801 high "the user wants this read first" > /dev/null
+python3 tools/mesh.py priority R0802 high "would test K001: the abstract reports a capacity at 45 degrees" --indexer > p.txt
+grep -q "^- prioritised:: [0-9-]* high (you) — the user wants this read first$" references/R0801-*.md && grep -q "^- prioritised:: [0-9-]* high (indexer) — would test K001" references/R0802-*.md && grep -q "the indexer's judgement" p.txt && pass "priority records who set it: (you) by default, (indexer) with --indexer" || { grep prioritised references/R080*.md; cat p.txt; fail "setter on the card"; }
+python3 tools/mesh.py priority P001 high "the founding study" --indexer > p.txt 2>&1 && fail "the indexer set a source's priority" || { grep -q "only a cited work's priority is the indexer's" p.txt && ! grep -q "^priority:" sources/P001-*/P001-smith-*.md && pass "--indexer is refused on anything but a cited work" || { cat p.txt; fail "indexer refusal"; }; }
+sed -i 's/^status: not-held$/status: not-held\npriority: high/' references/R0803-*.md references/R0804-*.md
+sed -i 's/^- id:: R0803$/- id:: R0803\n- prioritised:: 2026-11-30 high — a result others argue with/' references/R0803-*.md
+python3 tools/mesh.py build > b.txt 2>&1; q=ledger/reading-queue.md
+grep -q "^- prioritised:: .* high — set without a reason (in Obsidian or by hand)" references/R0804-*.md && pass "a priority set by hand in Obsidian is recorded, and is the user's" || fail "hand-set reference priority"
+mine=$(sed -n '/^### Marked high by you/,/^### /p' $q); judged=$(sed -n '/^### Set high, not recorded as yours/,/^### ★/p' $q)
+echo "$mine" | grep -q "R0801-" && echo "$mine" | grep -q "R0804-" && ! echo "$mine" | grep -q "R0802-\|R0803-" && pass "the 'Marked high by you' tier holds only what the user set" || { cat $q; fail "mine tier"; }
+echo "$judged" | grep -q "R0802-.* · high by the indexer: would test K001" && echo "$judged" | grep -q "R0803-.* · high setter not recorded: a result others argue with" && pass "the indexer's highs have their own tier, each with its reason; an older line is not called the user's" || { cat $q; fail "judged tier"; }
+echo "$judged" | grep -q "^_1 of these were set before 1.39.0, which did not record who set a priority, so any of them may be yours" && [ "$(echo "$judged" | grep -n 'R0802-' | cut -d: -f1)" -lt "$(echo "$judged" | grep -n 'R0803-' | cut -d: -f1)" ] && pass "the tier counts the older lines, and lists a recorded judgement first" || { echo "$judged"; fail "judged heading"; }
+python3 tools/mesh.py literature > lit.txt 2>&1
+grep -q "Cited works set high priority (4: 2 by you, 1 by the indexer, 1 setter not recorded)" lit.txt && grep -q "R0802 .*\[by the indexer\]" lit.txt && pass "literature says who set each high work" || { grep -A12 "set high" lit.txt; fail "literature setters"; }
+python3 tools/mesh.py health > hl.txt
+sed -n '/^## Focus/,/^## Priority hygiene/p' hl.txt > fo.txt
+grep -q "R0801" fo.txt && ! grep -q "R0802\|R0803" fo.txt && grep -q "Not recorded as yours: 2 set high (1 by the citation indexer; 1 before 1.39.0 recorded who sets a priority)" fo.txt && pass "health's focus is the user's; the indexer's highs are counted apart" || { cat fo.txt; fail "health focus"; }
+grep "^\*\*Focus\*\*" MAP.md | grep -q "R0801" && ! grep "^\*\*Focus\*\*" MAP.md | grep -q "R0802" && grep -q "Set high but not recorded as yours: 2 cited works" MAP.md && pass "MAP's focus names only what the user set" || { grep "Focus" MAP.md; fail "MAP focus"; }
+sed -i 's/^type: concept$/type: concept\npriority: high/' concepts/swelling.md && sed -i 's/^- kind:: /- prioritised:: 2026-12-01 high (indexer) — the indexer thought so\n- kind:: /' concepts/swelling.md
+(python3 tools/mesh.py check || true) | grep -q "swelling: its last 'prioritised::' line says the indexer set it, but only a cited work's priority is the indexer's" && pass "check flags an indexer's priority on a card that is the user's to rank" || { grep prioritised concepts/swelling.md; fail "indexer off a reference"; }
+mkdir -p sources/P004-doe-2020-a-registered-paper
+cat > sources/P004-doe-2020-a-registered-paper/P004-doe-2020-a-registered-paper.md <<'SRC'
+---
+type: source
+status: registered
+updated: 2026-11-23
+---
+# Doe & Roe (2020) A registered paper
+
+**Citation.** J. Doe, R. Roe. *J. Test* 1, 1–2 (2020).
+
+## Codes
+- id:: P004
+SRC
+mkref R0805 doe-2020-a-paper-read-in-full held "A paper read in full" "- held:: [[P002-garcia-2023-binding-retained-acetonitrile]]"
+mkref R0806 doe-2020-a-paper-only-registered held "A paper only registered" "- held:: [[P004-doe-2020-a-registered-paper]]"
+python3 tools/mesh.py health > hl.txt 2>&1
+sed -n '/^## Citation-index entries whose work has since been read/,/^$/p' hl.txt > ci.txt
+grep -q "R0805 .*read as P002" ci.txt && ! grep -q "R0806" ci.txt && grep -q "Not yet: 1 more are held by sources with no evidence cards (P004); keep their index" ci.txt && pass "health asks to clear an index only once a source holding the work has cards" || { cat ci.txt; fail "index entry waiting for cards"; }
 cd "$ROOT"
 
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK

@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.38.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -20,6 +20,22 @@ MISSING = ["method", "basis", "data", "statistics", "sample-size", "definition"]
 EVIDENCE_RELS = ["obtained_by", "based_on", "qualifies", "underlies", "supports", "contradicts", "replicates", "extends", "superseded_by", "uses_data", "uses_code"]
 ACCESS = ["open", "on-request", "restricted", "unavailable", "unknown"]
 PRIORITY = ["high", "normal", "low"]  # attention, never evidence: front matter `priority:`, absent = normal
+SETTER_NAMES = {"you": "by you", "indexer": "by the indexer", "unrecorded": "setter not recorded"}
+
+
+def prio_setter(c):
+    """Who set a card's priority, from its last `prioritised::` line (1.39.0): 'you', 'indexer' or 'unrecorded'.
+    Priority is the user's statement, except on a cited work, where the citation indexer may judge it with its reason
+    (brain-mesh-citation-index 4a). From 1.39.0 `priority` writes the setter after the level, '(you)' or '(indexer)'.
+    A line without one is the user's on any card the indexer may not touch, and a priority set by hand in Obsidian
+    (build's 'set without a reason' line) is the user's anywhere. On a reference card an older line that names no
+    setter could be either, and before 1.39.0 it was mostly the indexer's, so it is 'unrecorded', never 'you'."""
+    pl = c.all("prioritised")
+    last = pl[-1] if pl else ""
+    mo = re.match(r"\s*\S+\s+(?:high|normal|low)\s+\((you|indexer)\)", last)
+    if mo: return mo.group(1)
+    if c.fam != "reference" or "set without a reason" in last: return "you"
+    return "unrecorded"
 FOCUS_W = {"high": 2.0, "elevated": 1.5, "normal": 1.0, "low": 0.5}  # weight of a page a work bears on, by its effective priority
 SRC_W = {"high": 2.0, "elevated": 1.5, "normal": 1.0, "low": 0.25}  # weight of a citing source, by its effective priority
 REVIEW_THR = {"high": 0.25, "elevated": 0.3, "normal": 0.35, "low": 0.5}  # relevance at which a paper owes a gap or tension a decision
@@ -1197,6 +1213,7 @@ class Mesh:
                 last = re.match(r"\s*(\d{4}-\d\d-\d\d)\s+(high|normal|low)\b", pl[-1])
                 if not last: W.append(f"{i}: 'prioritised::' lines read '<date> <high|normal|low> — <why>'")
                 elif last.group(2) != c.priority: W.append(f"{i}: priority is {c.priority} but its last 'prioritised::' line says {last.group(2)}; `build` records the change")
+                elif "(indexer)" in pl[-1].split(" — ", 1)[0] and c.fam != "reference": W.append(f"{i}: its last 'prioritised::' line says the indexer set it, but only a cited work's priority is the indexer's to judge; this card's is the user's: ask them, then `mesh.py priority {i} {c.priority} \"<their reason>\"`")
                 elif "set without a reason" in pl[-1] or len(reason(pl[-1]).split()) < 2: W.append(f"{i}: priority {c.priority} needs a reason: edit the last 'prioritised::' line, or run `mesh.py priority {i} {c.priority} \"<why>\"`")
                 elif c.priority == "high" and days_since(last.group(1)) > 90 and days_since(c.fm.get("updated")) > 90: W.append(f"{i}: high priority since {last.group(1)} with no change since; confirm it is still high, or set it back to normal")
             elif c.priority != "normal": W.append(f"{i}: priority {c.priority} has no 'prioritised::' line; `build` adds one")
@@ -3517,7 +3534,9 @@ def cmd_build(root):
     concepts = [c for c in m.cards.values() if c.fam == "concept"]
     wr(J(ix, "stats.json"), json.dumps({"sources": len(srcs), "evidence": len(ev), "by_type": types, "concepts": len(concepts), "pages": Counter(c.id[0] for c in m.pages(PG)), "errors": len(m.err), "warnings": len(m.warn)}, indent=1) + "\n")
     fo = m.focus(); highs = sorted((c for c in m.cards.values() if c.priority == "high" and not c.get("retired")), key=lambda c: c.id)
+    judged_ = [c for c in highs if prio_setter(c) != "you"]; highs = [c for c in highs if prio_setter(c) == "you"]  # 1.39.0: the focus is the user's word only
     focus_line = ["**Focus** (high priority, set by you): " + (" · ".join(f"[[{c.name}|{c.id}]]" for c in highs) if highs else "none yet; `mesh.py priority <id> high \"<why>\"` sets one")
+                  + (f". Set high but not recorded as yours: {len(judged_)} cited works ([[reading-queue]])" if judged_ else "")
                   + f". Elevated: {sum(1 for v in fo.values() if v[0] == 'elevated')} cards; low: {sum(1 for c in m.cards.values() if c.priority == 'low')}."
                   + f" Last forward search: {last_forward(m) or 'never'} (`mesh.py forward`; [[reading-queue]]).", ""]
     L = focus_line + [f"**Counts:** {len(srcs)} sources · {len(ev)} evidence cards ({', '.join(f'{k} {v}' for k, v in ranked(types))}) · {len(concepts)} concepts · " + " · ".join(f"{k} {len(m.pages(k))}" for k in PAGES if k in "KXGHE" or m.pages(k)), ""]
@@ -4310,7 +4329,9 @@ def cmd_health(m):
             for t in m.terms(c): use[t].append(c)
     con = sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: (PRANK[m.level(c.id)], c.id))
     f = m.focus(); lifted = Counter(cause for lvl, cause in f.values() if lvl == "elevated")
-    sec("Focus: cards you set to high priority", [f"{row(c)} [{c.fam}; lifts {lifted[c.id]} cards]" for c in sorted(m.cards.values(), key=lambda c: c.id) if c.priority == "high"], 40)
+    sec("Focus: cards you set to high priority", [f"{row(c)} [{c.fam}; lifts {lifted[c.id]} cards]" for c in sorted(m.cards.values(), key=lambda c: c.id) if c.priority == "high" and prio_setter(c) == "you"], 40)
+    jx = Counter(prio_setter(c) for c in m.cards.values() if c.priority == "high" and not c.get("retired") and prio_setter(c) != "you")  # 1.39.0
+    if jx: print(f"  Not recorded as yours: {sum(jx.values())} set high (" + "; ".join(x for x in (f"{jx['indexer']} by the citation indexer" if jx["indexer"] else "", f"{jx['unrecorded']} before 1.39.0 recorded who sets a priority" if jx["unrecorded"] else "") if x) + "); the reading queue lists them with their reasons")
     sec("Priority hygiene: high for over 90 days with no change (confirm, or set back to normal)", [f"{row(c)} [{c.all('prioritised')[-1] if c.all('prioritised') else ''}]" for c in m.cards.values() if c.priority == "high" and c.all("prioritised") and days(re.match(r"\s*(\S+)", c.all("prioritised")[-1]).group(1)) > 90 and days(c.fm.get("updated")) > 90])
     hotc = {c.id for c in con if c.priority == "high"}
     if hotc:
@@ -4359,9 +4380,14 @@ def cmd_health(m):
                 if d is not None and d.id[0] in "DC" and str(d.fm.get("updated", ""))[:10] > reg[1]:
                     moved.append(f"{row(e)} [sealed {reg[1]}; {d.id} changed {str(d.fm.get('updated', ''))[:10]}]")
     sec("Studies whose data or code card changed after they were sealed (check the study still runs on what it registered)", moved)
+    held_ix = [r for r in m.cards.values() if r.fam == "reference" and r.get("indexed") and not r.get("retired") and r.status == "held"]
+    carded = lambda r: [x for v in r.all("held") for x in m.ids(v)[0] if x in m.cards and m.cards[x].fam == "source" and m.evidence(x)]
     sec("Citation-index entries whose work has since been read (remove the index from the reference card; a read source supersedes an abstract)",
-        [f"{r.id} {one(plain(r.title or r.id), 80)} [indexed {str(r.get('indexed'))[:10]}; now {r.status}]"
-         for r in m.cards.values() if r.fam == "reference" and r.get("indexed") and not r.get("retired") and r.status == "held"])
+        [f"{r.id} {one(plain(r.title or r.id), 80)} [indexed {str(r.get('indexed'))[:10]}; read as {', '.join(carded(r))}]" for r in held_ix if carded(r)])
+    waiting = [r for r in held_ix if not carded(r)]  # 1.39.0: held by a source with no cards yet, so nothing has replaced the abstract
+    if waiting:
+        holders = sorted({x for r in waiting for v in r.all("held") for x in m.ids(v)[0]})
+        print(f"  Not yet: {len(waiting)} more are held by sources with no evidence cards ({', '.join(holders[:8])}{' …' if len(holders) > 8 else ''}); keep their index until the source is extracted, or the abstract's links to the hubs go with nothing in their place.")
     rj = judged(m)
     if rj: print(f"\nRejected signals on record: {len(rj)} (ledger/signals.md); `discover --recheck` lists any that new sources re-open.")
     print(f"\nRetired cards kept as pointers: {sum(1 for c in m.cards.values() if c.get('retired'))}. Run `check` for errors and duplicate warnings, `gaps` for research signals.")
@@ -6431,11 +6457,13 @@ def cmd_literature(m, args):
     hot = sorted((r for r in m.cards.values() if r.fam == "reference" and not r.get("retired") and r.status != "held" and r.priority == "high"),
                  key=lambda r: (-len(r.all("cited_by")), r.id))
     if hot:
-        print(f"\nCited works set high priority while indexing ({len(hot)}): read these first")
+        who = Counter(prio_setter(r) for r in hot)  # 1.39.0: the user's word and the indexer's judgement are told apart
+        hot.sort(key=lambda r: (prio_setter(r) != "you", -len(r.all("cited_by")), r.id))
+        print(f"\nCited works set high priority ({len(hot)}: " + ", ".join(f"{who[k]} {v}" for k, v in SETTER_NAMES.items() if who[k]) + "): read these first")
         for r in hot[:15]:
             why = (r.all("prioritised") or [""])[-1]
             tail = one(why.split("—", 1)[-1].strip(), 110) if "—" in why else ""
-            print(f"  {r.id} {one(r.title, 76)}" + (f"\n      {tail}" if tail else ""))
+            print(f"  {r.id} {one(r.title, 76)} [{SETTER_NAMES[prio_setter(r)]}]" + (f"\n      {tail}" if tail else ""))
     if "--gaps" in args:
         covered = {x for g in m.pages("G") if not g.get("retired") for x in m.terms(g)}
         gmin, grat = int(m.cfg.get("literature_gap_min", 8)), float(m.cfg.get("literature_gap_ratio", 3))
@@ -7767,7 +7795,7 @@ def reading_queue(m):
         if lv(d.id) in ("high", "elevated"):
             for v in d.all("cites"):
                 for t in m.ids(v)[0]: dc_cites[t].append(d)
-    tiers = {k: [] for k in ("mine", "star", "high", "direct", "near", "multi", "classic")}
+    tiers = {k: [] for k in ("mine", "judged", "star", "high", "direct", "near", "multi", "classic")}
     for r in refs:
         if r.status in ("held", "skip") or r.id in shown_ids: continue
         cites = ref_cites(r)
@@ -7808,7 +7836,10 @@ def reading_queue(m):
         tail = (" ⌛ foundational" if found and age > half else "") + (f" ◆ {' '.join(marks)}" if marks else "") + f" (score {score:.1f})"
         key = (-score, r.id)
         line_ = lambda pre, extra: f"{box}{pre}{label} — cited by {by}" + (f"; {extra}" if extra else "") + tail
-        if r.priority == "high": tiers["mine"].append((key, line_("", why(hits))))
+        if r.priority == "high":  # 1.39.0: the user's highs and the indexer's in their own tiers, each line saying who and why
+            st_ = prio_setter(r); said = reason((r.all("prioritised") or [""])[-1])
+            said = f" · high {SETTER_NAMES[st_]}" + (f": {one(plain(said), 160)}" if said else "")
+            tiers["mine" if st_ == "you" else "judged"].append(((st_ != "indexer", *key), line_("", why(hits)) + said))
         elif star: tiers["star"].append((key, line_("★ ", "bears on " + why(star + direct))))
         elif classic: tiers["classic"].append((key, line_("", ("bears on " + why(direct + near)) if hits else "")))
         elif why_high: tiers["high"].append((key, line_("", ("bears on " + why(direct + near)) if hits else "")))
@@ -7836,7 +7867,9 @@ def reading_queue(m):
     if not fr: L.append("None yet. `mesh.py forward` asks OpenAlex for the works citing each source." if not last else "None that the brain neither holds nor has decided on.")
     L += ["", "## Backward: what the brain's sources cite", "",
           f"_`2×` means cited in two paragraphs; ◆ names the high-priority cards that lift a work; each list is sorted by score. `priority: high` on a reference card puts it at the top. Recent work comes first: a score halves with every {half:g} years of age unless the work is foundational, marked ⌛ when it is older than that (cited by two or more sources, in two or more paragraphs where one source's methods or results rest on it, marked high, or carrying `foundational::` or a `cited_count::` of {fcites} or more). A work foundational only by the counts keeps half its score once older than {2 * half:g} years, and is listed with the classics._", ""]
+    nj = Counter(prio_setter(r) for r in refs if r.priority == "high" and r.status not in ("held", "skip") and r.id not in shown_ids)
     for k, title, cap in (("mine", "Marked high by you: read these first", 50),
+                          ("judged", "Set high, not recorded as yours: the citation indexer's judgement, each with its reason", 50),
                           ("star", "★ Bearing on research gaps (gaps/RESEARCH-GAPS.md)", 50),
                           ("high", "◆ From high-priority sources: cited in two or more paragraphs, or in their methods or results", 50),
                           ("direct", "Cited where the brain's open gaps, tensions and high-priority findings rest", 50),
@@ -7844,8 +7877,10 @@ def reading_queue(m):
                           ("multi", "Cited by more than one source in the brain", 50),
                           ("classic", "⌛ Classics the brain cites but has not read (top 15)", 15)):
         rows = [x[-1] for x in sorted(tiers[k])]
-        if k == "mine" and not rows: continue
-        L += [f"### {title} ({len(rows)})"] + (rows[:cap] or ["None yet."]) + ([f"…and {len(rows) - cap} more"] if len(rows) > cap else []) + [""]
+        if k in ("mine", "judged") and not rows: continue
+        note = ([f"_{nj['unrecorded']} of these were set before 1.39.0, which did not record who set a priority, so any of them may be yours: `mesh.py priority <R id> high \"<why>\"` records one as yours._", ""]
+                if k == "judged" and nj["unrecorded"] else [])
+        L += [f"### {title} ({len(rows)})"] + note + (rows[:cap] or ["None yet."]) + ([f"…and {len(rows) - cap} more"] if len(rows) > cap else []) + [""]
     L += [f"Already in the brain: {held} cited works. Research gaps are gap cards with status confirmed or planned; open gaps become research gaps once a literature search finds no answer."]
     return L
 
@@ -8405,13 +8440,15 @@ def cmd_priority(m, args):
                 print(f"  {c.id} {one(c.title, 80)}" + (f" — lifts {lifted[c.id]} cards" if lvl == "high" else "") + (f"\n      {pl[-1]}" if pl else ""))
         print(f"elevated (one link from a high card): {sum(1 for v in f.values() if v[0] == 'elevated')} cards")
         return
-    if len(args) < 2 or args[1] not in PRIORITY: sys.exit('priority: give <id> <high|normal|low> "<why>" [--sync], or nothing to list')
-    c = need(m, args[0]); lvl = args[1]; why = " ".join(a for a in args[2:] if a != "--sync").strip()
+    if len(args) < 2 or args[1] not in PRIORITY: sys.exit('priority: give <id> <high|normal|low> "<why>" [--indexer] [--sync], or nothing to list')
+    c = need(m, args[0]); lvl = args[1]; why = " ".join(a for a in args[2:] if a not in ("--sync", "--indexer")).strip()
+    ix = "--indexer" in args
+    if ix and c.fam != "reference": sys.exit(f"priority --indexer: only a cited work's priority is the indexer's to judge (brain-mesh-citation-index, section 4a); {c.id}'s is the user's")
     if len(why.split()) < 2: sys.exit("priority: say why, in a few words; the reason is kept on the card")
     raw = set_fm(c.raw, "priority", None if lvl == "normal" else lvl)
-    raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} {lvl} — {why}")
+    raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} {lvl} ({'indexer' if ix else 'you'}) — {why}")  # 1.39.0: who set it
     wr(c.path, raw)
-    print(f"{c.id}: priority {c.priority} -> {lvl}")
+    print(f"{c.id}: priority {c.priority} -> {lvl}" + (" (the indexer's judgement)" if ix else ""))
     if "--sync" in args: cmd_sync(m.root, f"priority {c.id} {lvl}: {why}")
     else: print("Run `mesh.py sync` to send it to GitHub.")
 
@@ -8507,7 +8544,7 @@ def cmd_relevance(m, args):
         c, v = m.cards[i], rel[i]
         raw = set_fm(c.raw, "priority", "low")
         raw = add_code_line(raw, "relevance", f"- relevance:: {TODAY} {v['band']} — {relevance_reason(v)}")
-        raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} low — {relevance_reason(v)}")
+        raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} low (indexer) — {relevance_reason(v)}")
         wr(c.path, raw); n += 1
     print(f"\nset low, with the reason on the card: {n}. Nothing was deleted: a reference card records that one of "
           f"the brain's sources cited that work, and `cite` would make it again.")
@@ -12937,7 +12974,7 @@ claims <P###>                 list a source's claim cards and start its claims c
 mentions <P###>               paragraphs naming data sets and code, with links, accessions and matching cards
 repoinfo <github-url>         description, language, licence and README of a repository, for a code card
 remove <id> [--force] [--why "<reason>"]  delete a card for good (retiring is the usual way); --force unlinks it everywhere
-priority [<id> <high|normal|low> "<why>" [--sync]]  set a card's priority with its reason, or list high and low cards
+priority [<id> <high|normal|low> "<why>" [--indexer] [--sync]]  set a card's priority with its reason (--indexer: the citation indexer's judgement, cited works only), or list high and low cards
 relevance [core|topical|tool|off-topic|unknown] [--apply]   how far each cited work overlaps this brain's subject, by
                               the concepts of its own abstract and of the cards that cite it; --apply sets the strays low
 sync ["<message>"]            pull from GitHub, build, commit and push: at the start and end of every session

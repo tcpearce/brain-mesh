@@ -3965,4 +3965,16 @@ echo "$OUT" | grep -q "^article \['33', '1523', '1534', '4'\]$" && pass "a Cell 
 cd "$ROOT"
 
 unset BRAIN_MESH_FIXTURES BRAIN_MESH_NO_MARK
+
+# issue #122: a reference list bound in from the preceding article, before the paper's text, is not the paper's reference list
+cp -r "$ROOT/demo-vault" "$T/pa"; cd "$T/pa"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+python3 - $S1/P001_text.md <<'PY'
+import sys
+p = sys.argv[1]; s = open(p, encoding="utf-8").read(); i = s.index("## Page 1") + len("## Page 1") + 2
+pre = "References and Notes ^b0290\n\n1. A. Author, J. Organomet. Chem. 12, 34 (1973). 2. B. Writer, Inorg. Chem. 5, 6 (1972). ^b0291\n\n"
+open(p, "w", encoding="utf-8").write(s[:i] + pre + s[i:])
+PY
+printf '\nReferences and Notes ^b0300\n\n1. Lee, K. & Park, J. Hydrogel swelling scales with temperature. J. Appl. Polym. Sci. 98, 101-109 (2015). ^b0301\n' >> $S1/P001_text.md
+python3 tools/mesh.py scan P001 > s.txt 2>&1
+grep -q "^P001: 9 concepts named in the text" s.txt && pass "the scan reads a paper whose PDF opens with the preceding article's reference list (issue #122)" || { head -3 s.txt; fail "a bound-in reference list hid the paper from the scan"; }
 echo "ALL TESTS PASSED"

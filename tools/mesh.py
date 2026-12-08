@@ -520,8 +520,9 @@ NUMWORD = re.compile(r"(?<![\w.\-−])[-−]?\d+(?:[.,]\d+)*(?![\w\-])")
 def result_numbers(text):
     """Numbers in a card's prose that state a result: figure, table, page and reference numbers, years and card ids
     are left out, and so are digits inside names (C8, Ca2+, 2-deoxyglucose)."""
-    t = re.sub(r"\*\*(Source|Basis|Data|Citation):\*\*.*", " ", plain(text))
-    t = re.sub(r"\$\$.*?\$\$|\$[^$\n]+\$|!\[\[[^\]]*\]\]", " ", t, flags=re.S)  # equations and embedded images
+    t = re.sub(r"!\[\[[^\]]*\]\]", " ", text)  # embedded images, before plain() flattens the link away (issue #114)
+    t = re.sub(r"\*\*(Source|Basis|Data|Citation):\*\*.*", " ", plain(t))
+    t = re.sub(r"\$\$.*?\$\$|\$[^$\n]+\$", " ", t, flags=re.S)  # equations
     t = re.sub(r"\b(?:Supplementary\s+)?(?:Fig(?:ure)?s?|Tables?|refs?|Eqs?|pp?)\.?\s*S?\d+[A-Za-z]?(?:\s*(?:,|and|to|–|-)\s*S?\d*[A-Za-z]?)*", " ", t, flags=re.I)
     t = re.sub(r"\b(?:19|20)\d{2}\b|\b[PL" + PG + r"]\d{3}(?:-\d{3})?\b", " ", t)
     return NUMWORD.findall(t)

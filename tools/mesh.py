@@ -1210,6 +1210,9 @@ class Mesh:
                 rep = sorted(t_ for t_ in {link_target(x) for x in items if x} if sum(1 for x in items if x and link_target(x) == t_) > 1) if items else []
                 if rep: W.append(f"{i}: '{k}::' repeats {', '.join(f'[[{t_}]]' for t_ in rep)}; `mesh.py tidy {pid if c.fam in ('evidence', 'source', 'claims') else i}` keeps each link once")
                 if k in LINK_KEYS and not s.ids(v)[0] and v and not (k == "cites" and re.match(r"none\b", v, re.I)) and not any(t.strip() in s.proposed() for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: '{k}::' has no card link")
+            # a date that is not a date is still read as one by the reports that sort on it (issue #116)
+            if c.fm.get("updated") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(c.fm["updated"]).strip()):
+                W.append(f"{i}: 'updated: {c.fm['updated']}' is not a date (YYYY-MM-DD)")
             prose_terms = {r for t, _a, _d in WIKI.findall(authored(c.human)) for r in [s.resolve(t)] if r and s.cards[r].fam == "concept"}
             if c.fam in ("evidence", "page") and prose_terms - s.terms(c): W.append(f"{i}: concepts linked in the prose but absent from Codes: {' '.join(sorted(prose_terms - s.terms(c)))}")
             if c.fam in ("evidence", "page") and not s.terms(c) and not any(t.strip() in s.proposed() for _k, v in c.codes for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: Codes link no concept card (add '- concepts:: [[...]]')")

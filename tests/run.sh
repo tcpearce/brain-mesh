@@ -655,6 +655,12 @@ print("figure reference still dropped", mesh.result_numbers("Fig. 3 shows 17 of 
 PY
 )
 echo "$OUT" | grep -q "^embed alone \[\]$" && echo "$OUT" | grep -q "^embed beside a result \['42'\]$" && echo "$OUT" | grep -q "^equation still dropped \['2.5'\]$" && echo "$OUT" | grep -q "^figure reference still dropped \['17', '20'\]$" && pass "result numbers: an embedded figure's filename digits are not a result" || { echo "$OUT"; fail "figure embed in result_numbers"; }
+# 116. an 'updated:' that is not a date is caught, not read as one
+u=$(ls sources/P002*/P002-0*.md | head -1)
+sed -i.bak 's/^updated: .*/updated: 2026-12-064/' "$u"
+(python3 tools/mesh.py check || true) | grep -q "'updated: 2026-12-064' is not a date" && pass "check sees an 'updated:' that is not a date" || { grep -n '^updated' "$u"; fail "updated date not checked"; }
+mv "$u.bak" "$u"
+(python3 tools/mesh.py check || true) | grep -q "is not a date" && fail "a well-formed date is reported as bad" || pass "a well-formed date is left alone"
 if command -v git > /dev/null; then
   git init -q --bare "$T/remote.git"; git init -q -b main . ; git config user.email t@t; git config user.name t; git remote add origin "$T/remote.git"
   git add -A > /dev/null; git commit -qm init; git push -q -u origin main 2> /dev/null

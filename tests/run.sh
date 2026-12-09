@@ -504,6 +504,13 @@ f123=$(ls $S1/P001-0*.md | head -1); cp "$f123" ../f123.bak
 sed -i "0,/^- id:: \(P001-[0-9]*\)$/s//- id:: \1\n- cites:: [[R0098]] — the same work as [[R0098|De Vries]]/" "$f123"
 python3 tools/mesh.py merge R0004 R0098 > /dev/null && grep -q "^- cites:: \[\[R0004-[^]|]*\]\] — the same work as \[\[R0004-[^]|]*|De Vries\]\]$" "$f123" && pass "merge redirects links by bare id, with or without an alias (issue #123)" || { grep -n "R009" "$f123"; fail "merge bare ids"; }
 cp ../f123.bak "$f123"; rm references/R0098-*.md; python3 tools/mesh.py build > /dev/null
+cp references/R0004-*.md references/R0097-devries-late.md; sed -i 's/^- id:: R0004$/- id:: R0097/' references/R0097-devries-late.md
+python3 tools/mesh.py merge R0004 R0097 > /dev/null; cp "$f123" ../f140.bak
+sed -i "0,/^- id:: \(P001-[0-9]*\)$/s//- id:: \1\n- cites:: [[R0097-devries-late]] — written after the merge/" "$f123"
+(python3 tools/mesh.py check || true) | grep -q "links R0097, a reference card retired by merge into R0004" && pass "check warns about a link to a reference card that merge retired (issue #140)" || fail "check: link to a merged-away reference"
+python3 tools/mesh.py build > build.txt; grep -q "^- cites:: \[\[R0004-[^]|]*\]\] — written after the merge$" "$f123" && ! grep -q "R0097" "$f123" && grep -q "^1 links to 1 reference cards retired by merge redirected" build.txt && pass "build redirects a link written after a merge to the kept reference card (issue #140)" || { grep -n "R00" "$f123"; head build.txt; fail "build: redirect a merged-away reference"; }
+(python3 tools/mesh.py check || true) | grep -q "links R0097" && fail "check still warns after the redirect" || pass "after the redirect, check no longer warns (issue #140)"
+cp ../f140.bak "$f123"; rm references/R0097-*.md; python3 tools/mesh.py build > /dev/null
 # 10. claims cards, review of gaps and tensions, data sets and code, citations in cards, remove, sync, CLAUDE.md (1.6.0)
 cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py
 S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)

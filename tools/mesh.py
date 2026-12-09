@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.39.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.40.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -3422,6 +3422,8 @@ def cmd_build(root):
             if yrs:
                 newest = max(ev, key=lambda c: pub_year(m, c.id) or 0)
                 L.append(f"Evidence published {yrs[0]}" + (f" to {yrs[-1]}" if yrs[-1] != yrs[0] else "") + f"; newest: {lk(m.cards[newest.id[:4]]) if newest.id[:4] in m.cards else newest.id[:4]} ({yrs[-1]}). `mesh.py chronology {con.id}` checks what has a shelf life.")
+                for extra in (timeline_line(m, con.id, ev), superseded_line(m, ev)):  # the concept's history at a glance (issue #146)
+                    if extra: L.append(extra)
             ev.sort(key=lambda c: (rank.index(c.type) if c.type in rank else 99, c.id))
             rx = m.retracted()
             ctail = lambda c: (" · cites " + ", ".join(f"[[{w.name}|{short_cite(w)}]]" for w in works_cited(m, c)[:3]) + (" …" if len(works_cited(m, c)) > 3 else "")) if works_cited(m, c) else ""
@@ -3460,7 +3462,10 @@ def cmd_build(root):
     refs = sorted((c for c in m.cards.values() if c.fam == "reference" and not c.get("retired")), key=lambda c: c.id)
     srckeys = {k: c for c in m.cards.values() if c.fam == "source" for k in ref_keys(source_fields(c))}
     for k_, r in enumerate(refs):  # a cited, suggested or queued work that has since become a source in the brain is marked held
-        h = (next((srckeys[x] for x in ref_keys(r.fields()) if x in srckeys), None) or find_work(m, r.fields(), sources_only=True)) if r.status in ("not-held", "suggested", "queued") else None
+        if r.status not in ("not-held", "suggested", "queued"): continue
+        citing = {t for v in r.all("cited_by") for t in m.ids(v)[0]}  # a source cannot be a work it cites: a data paper citing its own deposit (issue #147)
+        h = next((srckeys[x] for x in ref_keys(r.fields()) if x in srckeys and srckeys[x].id not in citing), None) or find_work(m, r.fields(), sources_only=True)
+        if h and h.id in citing: h = None
         if h:
             wr(r.path, re.sub(r"^status: .*$", "status: held", r.raw, count=1, flags=re.M).replace("\n## Codes\n", f"\n## Codes\n- held:: [[{h.name}]]\n", 1))
             refs[k_] = m.cards[r.id] = Card(r.path, "reference", r.id); print(f"{r.id} is now a source in the brain ({h.id}): marked held")
@@ -4341,6 +4346,7 @@ def cmd_health(m):
     sec("Concept hubs older than the newest card that uses them (refresh 'What is known' and 'Relationships')", [f"{c.id} (hub {c.fm.get('updated', '?')}, newest card {max(str(u.fm.get('updated', '')) for u in use[c.id])})" for c in con if use[c.id] and str(c.fm.get("updated", "")) < max(str(u.fm.get("updated", "")) for u in use[c.id])])
     sec("Concept hubs that have grown long (split into narrower concepts)", [f"{c.id} ({len(c.prose().splitlines())} lines, {len(use[c.id])} cards)" for c in con if len(c.prose().splitlines()) > 120 or len(use[c.id]) > 300])
     sec("Concepts used by at most one card (merge into a broader concept, or wait for more sources)", [f"{c.id} ({len(use[c.id])})" for c in con if len(use[c.id]) <= 1])
+    sec("Concept hubs whose 'What is known' is not oldest first (`mesh.py tidy --facts` puts them in order)", [f"{cid}: {k} of {n_} facts out of place" for cid, k, n_ in hubs_out_of_order(m)])
     regrade = []
     for k in m.pages("K"):
         n = len({t[:4] for v in k.all("support") for t in m.ids(v)[0]}); a = len([t for v in k.all("against") for t in m.ids(v)[0]])
@@ -4530,7 +4536,9 @@ def relink(m, old, new):
 
 def cmd_tidy(m, args):
     """Keep each link once and drop empty items on the link lists in Codes ('- concepts:: [[a]], [[a]], , [[b]]'),
-    for one card, a source's cards, or every card (issue #53). Nothing else on a card changes."""
+    for one card, a source's cards, or every card (issue #53). Nothing else on a card changes. `tidy --facts [concept ...]`
+    puts each hub's 'What is known' oldest first instead (issue #146)."""
+    if "--facts" in args: return tidy_facts(m, [a for a in args if not a.startswith("--")])
     scope, n = (args[0] if args else None), 0
     for c in sorted(m.cards.values(), key=lambda c: c.id):
         if scope and c.id != scope and not (re.fullmatch(r"P\d{3}", scope) and c.id[:4] == scope and c.fam in ("evidence", "source", "claims")): continue
@@ -5275,7 +5283,7 @@ def handover_apply(m, pid):
             if works: cite += "; " + ", ".join(f"[[{w.name}|{short_cite(w).replace(' (', ' ').rstrip(')')}]]" for w in works.values())
             raw = hub.raw
             if head == "Hub facts":
-                raw = insert_in_section(raw, "What is known", f"- {d['fact'].rstrip('.')} ({cite})")
+                raw = insert_fact(m, raw, f"- {d['fact'].rstrip('.')} ({cite})")  # at its year, so the section stays oldest first (issue #146)
             else:
                 cap = d["fact"] or (one(ev[0].title, 120) if ev else d["fig"])
                 raw = insert_in_section(raw, "Key equations and figures", f"- **{one(cap, 140)}** ({cite})\n  ![[{d['fig']}|400]]", before=("How it is measured", "Where it appears", "Codes"))
@@ -6226,6 +6234,10 @@ def cmd_chronology(m, args):
     lists those claims oldest first, with the sources added since that bear on the same concepts: the candidates that
     may already have answered them. Settle each with '- superseded_by:: [[card]] - <what changed>', which says the claim
     was right when written and later work overtook it, not that anyone was wrong."""
+    if "--arc" in args or "--brain" in args:  # one concept's history, by the field's years or by the brain's dates (issue #146)
+        cid = next((concept_arg(m, a) for a in args if not a.startswith("--") and concept_arg(m, a)), None)
+        if not cid: sys.exit("chronology --arc: name a concept, e.g. `chronology odour-intensity --arc` (add --brain for when the brain learnt it)")
+        print("\n".join(concept_arc(m, m.cards[cid], brain="--brain" in args))); return
     stale = int(m.cfg.get("chronology_stale_years", 8))
     now = int(TODAY[:4])
     only = [a for a in args if not a.startswith("--")]
@@ -6288,7 +6300,270 @@ def cmd_chronology(m, args):
         for mine_, p, newer in sorted(behind, key=lambda r: (r[0], r[1].id))[:15]:
             print(f"  {p.id} [{p.status}] newest evidence {mine_} — {one(p.title, 66)}")
             print(f"      read since: {', '.join(f'{s} ({y})' for y, s in newer[:5])}" + (" …" if len(newer) > 5 else ""))
-    print("\nA claim with a shelf life is not a fault: it is knowledge with a date. What is a fault is asserting it as if it had none.")
+    oo = [] if only else hubs_out_of_order(m)
+    if oo:
+        print(f"\n## Concept hubs whose 'What is known' is not oldest first ({len(oo)}): `mesh.py tidy --facts` puts them in order")
+        for cid, k, n_ in sorted(oo, key=lambda r: -r[1])[:12]: print(f"  {cid}: {k} of {n_} facts out of place")
+    print("\nOne concept's history year by year: `mesh.py chronology <concept> --arc`; when the brain learnt it: `--brain`; the whole brain in time: `mesh.py report chronology`.")
+    print("A claim with a shelf life is not a fault: it is knowledge with a date. What is a fault is asserting it as if it had none.")
+
+
+def fact_year(m, text):
+    """The year a hub fact entered the field: the earliest claim year (`pub_year`: the source's year, or `asof::`) of
+    the evidence cards it links, else of the cited works or sources it links; None when it links none (issue #146)."""
+    ids = [i for i in m.ids(text)[0] if m.cards.get(i) is not None]
+    for fams in (("evidence",), ("reference", "source")):
+        ys = [y for y in (pub_year(m, i) for i in ids if m.cards[i].fam in fams) if y]
+        if ys: return min(ys)
+    ys = [y for i in ids if m.cards[i].fam == "page" for y in page_years(m, m.cards[i])[:1]]  # a fact resting on a finding: when its evidence begins
+    return min(ys) if ys else None
+
+
+def fact_blocks(body):
+    """A section's lines as blocks, [is_fact, text]: a top-level bullet and the indented lines under it are one fact;
+    any other line (blank, prose, an image) is a block of its own and keeps its place."""
+    blocks = []
+    for ln in body.split("\n"):
+        if ln.startswith("- "): blocks.append([True, ln])
+        elif blocks and blocks[-1][0] and ln[:1] in (" ", "\t") and ln.strip(): blocks[-1][1] += "\n" + ln
+        else: blocks.append([False, ln])
+    return blocks
+
+
+def order_facts(m, body):
+    """A section's facts put oldest first by `fact_year`, run by run: prose and blank lines stay where they are, a fact
+    with no dated link stays after the fact before it, and facts of one year keep their order (issue #146)."""
+    out, run = [], []
+    def flush():
+        if not run: return
+        ys = [fact_year(m, t) for t in run]
+        last, keys = min([y for y in ys if y] or [0]), []
+        for y in ys:
+            last = y or last; keys.append(last)
+        out.extend(t for _k, _i, t in sorted(zip(keys, range(len(run)), run)))
+        run.clear()
+    for is_fact, t in fact_blocks(body):
+        if is_fact: run.append(t)
+        else: flush(); out.append(t)
+    flush()
+    return "\n".join(out)
+
+
+def facts_out_of_order(m, raw, head="What is known"):
+    """(facts `order_facts` would move, facts in the section) for one hub."""
+    body = section_text(raw, head)
+    a = [t for f, t in fact_blocks(body) if f]
+    if len(a) < 2: return 0, len(a)
+    b = [t for f, t in fact_blocks(order_facts(m, body)) if f]
+    return sum(1 for x, y in zip(a, b) if x != y), len(a)
+
+
+def insert_fact(m, raw, text, head="What is known"):
+    """Put a hub fact in its section at its year, before the first fact of a later year, so the section stays oldest
+    first (FORMATS.md, Knowledge has a date; issue #146). A fact with no dated link, or later than all, goes last."""
+    y = fact_year(m, text)
+    mo = re.search(r"(?m)^## " + re.escape(head) + r"\s*$(.*?)(?=^## |\Z)", raw, re.S)
+    if y is not None and mo:
+        blocks = fact_blocks(mo.group(1))
+        for k, (is_fact, t) in enumerate(blocks):
+            ty = fact_year(m, t) if is_fact else None
+            if ty is not None and ty > y:
+                blocks.insert(k, [True, text])
+                return raw[:mo.start(1)] + "\n".join(t for _f, t in blocks) + raw[mo.end(1):]
+    return insert_in_section(raw, head, text)
+
+
+def hubs_out_of_order(m):
+    """[(concept id, facts out of place, facts)] for the hubs whose 'What is known' is not oldest first."""
+    rows = []
+    for c in sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: c.id):
+        k, n = facts_out_of_order(m, rd(c.path))
+        if k: rows.append((c.id, k, n))
+    return rows
+
+
+def tidy_facts(m, want):
+    """`tidy --facts [concept ...]`: put each hub's 'What is known' oldest first (issue #146). Only the order changes:
+    no fact is added, dropped or reworded."""
+    n = 0
+    for c in sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: c.id):
+        if want and c.id not in want: continue
+        raw = rd(c.path)
+        mo = re.search(r"(?m)^## What is known\s*$(.*?)(?=^## |\Z)", raw, re.S)
+        if not mo: continue
+        new = order_facts(m, mo.group(1))
+        if new == mo.group(1): continue
+        k, tot = facts_out_of_order(m, raw)
+        wr(c.path, raw[:mo.start(1)] + new + raw[mo.end(1):]); n += 1
+        print(f"ordered {c.id}: {k} of {tot} facts moved")
+    print(f"tidy --facts: {n} hub{'s' * (n != 1)} put oldest first" + (". Run `mesh.py build`." if n else ""))
+
+
+def timeline_line(m, con_id, ev, cap=6):
+    """A hub's evidence as a timeline, for its generated block: the sources by decade of publication, oldest first,
+    each with its year and its number of cards on the concept."""
+    n = Counter(c.id[:4] for c in ev)
+    yr = {s: pub_year(m, s) for s in n}
+    dec = defaultdict(list)
+    for s in sorted(n, key=lambda s: (yr[s] or 0, s)):
+        if yr[s]: dec[yr[s] // 10 * 10].append(s)
+    if not dec: return ""
+    lab = lambda s: (f"[[{m.cards[s].name}|{s}]]" if s in m.cards else s) + f" {yr[s]} ({n[s]})"
+    return ("**Timeline:** " + " · ".join(f"{d}s: " + ", ".join(lab(s) for s in ss[:cap]) + (f" and {len(ss) - cap} more" if len(ss) > cap else "") for d, ss in sorted(dec.items()))
+            + f". `mesh.py chronology {con_id} --arc` tells it year by year.")
+
+
+def superseded_line(m, ev, cap=5):
+    """A hub's claims that later work overtook, oldest first: '<card> (year) by <card> (year)'."""
+    rows = []
+    for c in sorted((c for c in ev if c.all("superseded_by")), key=lambda c: (pub_year(m, c.id) or 0, c.id)):
+        by = [x for v in c.all("superseded_by") for x in m.ids(v)[0] if x in m.cards]
+        if by: rows.append(f"[[{c.name}|{c.id}]] ({pub_year(m, c.id) or '?'}) by " + ", ".join(f"[[{m.cards[x].name}|{x}]] ({pub_year(m, x) or '?'})" for x in by))
+    return ("**Superseded:** " + " · ".join(rows[:cap]) + (f" and {len(rows) - cap} more" if len(rows) > cap else "")) if rows else ""
+
+
+def page_years(m, p):
+    """The claim years of the evidence a finding, tension, gap, hypothesis or contradiction rests on."""
+    ids = {x for k in ("support", "against", "sides", "from", "cites") for v in p.all(k) for x in m.ids(v)[0]}
+    return sorted(y for y in (pub_year(m, x) for x in ids if m.cards.get(x) is not None and m.cards[x].fam == "evidence") if y)
+
+
+def concept_arc(m, con, brain=False, links=False):
+    """A concept's history, as lines. By year of publication (the field's time): each source as it arrives, the hub's
+    facts at their year, claims of their day (absence, firsts, limits of the time), claims later overtaken (at the year
+    of the work that overtook them), and contradictions (at the year of their later side); then the findings, tensions,
+    gaps and hypotheses on it with their grades over time. With brain=True, by the dates the brain recorded, which say
+    when the brain learnt each thing: registrations, reading passes, grades and review decisions. With links=True each
+    card is a wiki link and a fact keeps its links, for a report."""
+    lk = (lambda i: f"[[{m.cards[i].name}|{i}]]" if i in m.cards else i) if links else (lambda i: i)
+    use = [c for c in m.cards.values() if c.fam in ("evidence", "page") and not c.get("retired") and con.id in m.terms(c)]
+    ev = [c for c in use if c.fam == "evidence"]
+    pages = sorted((c for c in use if c.fam == "page" and c.id[0] in "KXGHV"), key=lambda c: c.id)
+    n = Counter(c.id[:4] for c in ev)
+    srcs = sorted(n, key=lambda s: (pub_year(m, s) or 0, s))
+    title = con.title or con.id
+    datev = lambda v: (re.match(r"\s*(\d{4}-\d\d-\d\d)", str(v)) or [None, ""])[1]
+    grade_of = lambda v: (re.match(r"\s*\S+\s+([a-z-]+)", v) or [None, "?"])[1]
+    if brain:
+        evs = []
+        for s in srcs:
+            c = m.cards.get(s)
+            if c is None: continue
+            if datev(c.get("registered")): evs.append((datev(c.get("registered")), "registered", f"{lk(s)} {one(plain(c.title), 110)}"))
+            for v in c.all("pass"):
+                if datev(v): evs.append((datev(v), "read", f"{lk(s)} {short_cite(c)}: " + ", ".join(x.strip() for x in v.split("|")[1:3] if x.strip()) + " (a reading pass)"))
+        for p in pages:
+            for v in p.all("graded"):
+                if datev(v): evs.append((datev(v), "graded", f"{lk(p.id)} " + one(plain(v[len(datev(v)):].strip()), 160)))
+            for v in p.all("reviewed"):
+                if datev(v): evs.append((datev(v), "reviewed", f"{lk(p.id)} " + one(plain(v[len(datev(v)):].strip()), 160)))
+        L = [f"# {title}: what the brain learnt, and when", "",
+             f"By the dates the brain recorded: {len(srcs)} sources registered and read, and the grades and review decisions of {len(pages)} findings, tensions, gaps, hypotheses and contradictions on it.", ""]
+        for d in sorted({e[0] for e in evs}):
+            L.append(d)
+            rank = {"registered": 0, "read": 1, "graded": 2, "reviewed": 3}
+            L += [f"  {k.ljust(10)} {t}" for dd, k, t in sorted(evs, key=lambda e: (rank[e[1]], e[2])) if dd == d]
+        return L if evs else L + ["Nothing dated yet."]
+    by = defaultdict(list)
+    for s in srcs:
+        y = pub_year(m, s); c = m.cards.get(s)
+        if y and c is not None: by[y].append(("source", f"{lk(s)} {one(plain(c.title), 110)} ({n[s]} card{'s' * (n[s] != 1)} on it)"))
+    for t in [t for f, t in fact_blocks(section_text(rd(con.path), "What is known")) if f]:
+        y = fact_year(m, t)
+        if y: by[y].append(("fact", t[2:].replace("\n", " ") if links else one(plain(t[2:]), 220)))
+    evset = {c.id for c in ev}
+    for yr, kind, c, _later in perishable_claims(m):
+        if c.id in evset: by[yr].append(("of its day", f"{lk(c.id)} ({kind}): {one(plain(c.title), 160)}"))
+    for c in ev:
+        for v in c.all("superseded_by"):
+            for x in m.ids(v)[0]:
+                if x in m.cards: by[pub_year(m, x) or pub_year(m, c.id) or 0].append(("overtook", f"{lk(x)} ({pub_year(m, x) or '?'}) overtook {lk(c.id)} ({pub_year(m, c.id) or '?'}): {one(plain(reason(v)), 140)}"))
+    for v in [p for p in pages if p.id[0] == "V"]:
+        ys = sorted({(pub_year(m, x) or 0, x) for key in ("sides", "from") for val in v.all(key) for x in m.ids(val)[0]})
+        ys = [p for p in ys if p[0]]
+        if ys: by[ys[-1][0]].append(("clash", f"{lk(v.id)} [{v.status}]: " + " against ".join(f"{lk(x)} ({y})" for y, x in ys) + f" — {one(plain(v.title), 110)}"))
+    yrs = sorted(y for y in by if y)
+    L = [f"# {title}: how knowledge developed, by year of publication", "",
+         (f"{len(srcs)} sources from {yrs[0]} to {yrs[-1]}. " if yrs else "") + "A claim's year is its source's, or its `asof::` where a review reports an older state of play. "
+         "'Of its day' marks a claim with a shelf life (`mesh.py chronology`); 'overtook' a later result that superseded one; 'clash' a contradiction, at the year of its later side.", ""]
+    for y in yrs:
+        L.append(str(y))
+        order = {"source": 0, "fact": 1, "of its day": 2, "overtook": 3, "clash": 4}
+        L += [f"  {k.ljust(10)} {t}" for k, t in sorted(by[y], key=lambda r: order[r[0]])]
+    kx = [p for p in pages if p.id[0] in "KXGH"]
+    if kx:
+        L += ["", f"## Findings, tensions, gaps and hypotheses on it ({len(kx)})"]
+        for p in kx:
+            ys = page_years(m, p)
+            L.append(f"  {lk(p.id)} [{p.status}]" + (f" evidence {ys[0]}" + (f" to {ys[-1]}" if ys[-1] != ys[0] else "") if ys else "") + f" — {one(plain(p.title), 110)}")
+            gl = [f"{datev(v)} {grade_of(v)}" for v in p.all("graded") if datev(v)]
+            if gl: L.append("      grades: " + " → ".join(gl))
+    return L
+
+
+def report_chronology(m, focus=None, top=25):
+    """The chronology report: with --focus, one concept's history both ways (`concept_arc`); without, the brain's
+    knowledge laid out in time: sources by decade, claims overtaken, contradictions spanning years, each concept's span
+    of evidence, concepts gone quiet, hubs not yet oldest first, and when the brain learnt what."""
+    if focus:
+        con = m.cards[focus]
+        kinds = ("of its day", "source", "fact", "overtook", "clash", "registered", "read", "graded", "reviewed")
+        def md(lines):  # the arc's plain-text layout as markdown: a heading per year or date, a bullet per event
+            out = []
+            for ln in lines:
+                s = ln.strip()
+                if re.fullmatch(r"\d{4}(-\d\d-\d\d)?", s): out += ["", f"### {s}"]
+                elif ln.startswith("      "): out.append(f"  - {s}")
+                elif ln.startswith("  "):
+                    k = next((k for k in kinds if s.startswith(k + " ")), None)
+                    out.append(f"- **{k}** {s[len(k):].strip()}" if k else f"- {s}")
+                else: out.append(ln)
+            return out
+        field, brain = concept_arc(m, con, links=True), concept_arc(m, con, brain=True, links=True)
+        return con.id, ["## By year of publication"] + md(field[1:]) + ["", "## " + brain[0][2:]] + md(brain[1:]), con.title or con.id
+    stale, now = int(m.cfg.get("chronology_stale_years", 8)), int(TODAY[:4])
+    srcs = sorted((c for c in m.cards.values() if c.fam == "source" and not c.get("retired") and pub_year(m, c.id)), key=lambda c: (pub_year(m, c.id), c.id))
+    L = ["## Sources by decade of publication", ""]
+    dec = defaultdict(list)
+    for c in srcs: dec[pub_year(m, c.id) // 10 * 10].append(c)
+    L += [f"- **{d}s ({len(cs)}):** " + ", ".join(f"{rl(c)} {pub_year(m, c.id)}" for c in cs) for d, cs in sorted(dec.items())] + [""]
+    sup = sorted(((pub_year(m, c.id) or 0, c) for c in m.evidence() if c.all("superseded_by") and not c.get("retired")), key=lambda r: (r[0], r[1].id))
+    L += [f"## Claims later work overtook ({len(sup)})", ""] + ([f"- {rl(c)} ({y}) {one(plain(c.title), 100)}: by " + ", ".join(f"{rl(m.cards[x])} ({pub_year(m, x) or '?'})" for v in c.all('superseded_by') for x in m.ids(v)[0] if x in m.cards) for y, c in sup] or ["None recorded yet."]) + [""]
+    span = []
+    for v in m.pages("V"):
+        if v.get("retired"): continue
+        ys = [pub_year(m, x) or 0 for key in ("sides", "from") for val in v.all(key) for x in m.ids(val)[0]]
+        ys = [y for y in ys if y]
+        if len(ys) > 1 and max(ys) - min(ys) >= stale: span.append((max(ys) - min(ys), v, min(ys), max(ys)))
+    L += [f"## Contradictions whose sides are {stale} years apart or more ({len(span)}): progress, or a real clash?", ""] + [f"- {rl(v)} [{v.status}] {lo} against {hi}: {one(plain(v.title), 110)}" for _g, v, lo, hi in sorted(span, key=lambda r: (-r[0], r[1].id))[:top]] + (["None."] if not span else []) + [""]
+    use = defaultdict(list)
+    for c in m.evidence():
+        if not c.get("retired"):
+            for t in m.terms(c): use[t].append(c)
+    cons = sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired") and use.get(c.id)), key=lambda c: (-len({e.id[:4] for e in use[c.id]}), c.id))
+    L += [f"## How far back each concept's evidence reaches (the {min(top, len(cons))} with the most sources)", ""]
+    for c in cons[:top]:
+        ys = sorted(y for y in (pub_year(m, e.id) for e in use[c.id]) if y)
+        if not ys: continue
+        d = Counter(pub_year(m, s) // 10 * 10 for s in {e.id[:4] for e in use[c.id]} if pub_year(m, s))
+        L.append(f"- {rl(c)}: {ys[0]} to {ys[-1]}; sources by decade " + ", ".join(f"{k}s {v}" for k, v in sorted(d.items())))
+    quiet = sorted(((max(y for y in (pub_year(m, e.id) for e in use[c.id]) if y), c) for c in cons if any(pub_year(m, e.id) for e in use[c.id])), key=lambda r: (r[0], r[1].id))
+    quiet = [(y, c) for y, c in quiet if now - y >= stale]
+    L += ["", f"## Concepts whose evidence stops {stale} years ago or more ({len(quiet)})", ""] + [f"- {rl(c)}: newest evidence {y}" for y, c in quiet[:top]] + (["None."] if not quiet else []) + [""]
+    oo = hubs_out_of_order(m)
+    L += [f"## Hubs whose 'What is known' is not oldest first ({len(oo)})", "", ("`mesh.py tidy --facts` puts them in order. " if oo else "None.") + ", ".join(f"{rl(m.cards[cid])} ({k} of {n_})" for cid, k, n_ in oo[:40]) + (" …" if len(oo) > 40 else ""), ""]
+    datev = lambda v: (re.match(r"\s*(\d{4}-\d\d)", str(v)) or [None, ""])[1]
+    mon = defaultdict(Counter)
+    for c in srcs:
+        for v in c.all("pass")[:1]:
+            if datev(v): mon[datev(v)]["sources read"] += 1
+    for p in m.pages("KXGHV"):
+        for v in p.all("graded"):
+            if datev(v): mon[datev(v)]["grades set"] += 1
+        for v in p.all("reviewed"):
+            if datev(v): mon[datev(v)]["review decisions"] += 1
+    L += ["## When the brain learnt it, by month", ""] + [f"- {k}: " + ", ".join(f"{v} {w}" for w, v in sorted(mon[k].items())) for k in sorted(mon)] + [""]
+    return "", L, ""
 
 
 SYNTH = "KXGVH"  # the synthesis layer: findings, tensions, gaps, contradictions, hypotheses
@@ -6837,6 +7112,7 @@ REPORT_KINDS = {
     "robustness": ("Robustness audit", "What do we believe on thin evidence?"),
     "methods": ("Methods and data landscape", "What could be done with what already exists?"),
     "novelty": ("Novelty check", "Is this idea new?"),
+    "chronology": ("Chronology", "How did knowledge of each concept develop, and what has moved on?"),
     "changes": ("What-changed digest", "What moved in the brain?"),
 }
 BASIS_RANK = {"tested": 0, "data": 1, "correlational": 2, "proposed": 3, "inferred": 4, "unstated": 5}
@@ -7387,7 +7663,7 @@ def report_changes(m, since=None):
 def cmd_report(m, args):
     """Assemble a dated report from the cards into reports/: `report <kind> [target] [--focus concept] [--since date|P###]
     [--top n]`. Kinds: frontier, contradictions [V001 X001 ...], theories, causal, robustness, methods,
-    novelty "<idea>"|<S001|H001> [--concepts a b], changes. `report all` writes every kind that needs no argument;
+    novelty "<idea>"|<S001|H001> [--concepts a b], chronology [concept], changes. `report all` writes every kind that needs no argument;
     `report` alone lists the kinds and the reports already written."""
     o, rest, k = {"focus": None, "since": None, "top": "25"}, [], 0
     while k < len(args):
@@ -7405,7 +7681,7 @@ def cmd_report(m, args):
         focus = concept_arg(m, o["focus"])
         if not focus: sys.exit(f"report: --focus '{o['focus']}' is not a concept")
     if kind == "all":
-        for kd in ("changes", "frontier", "contradictions", "theories", "causal", "robustness", "methods"): cmd_report(Mesh(m.root), [kd] + (["--since", o["since"]] if o["since"] and kd == "changes" else []))
+        for kd in ("changes", "frontier", "contradictions", "theories", "causal", "robustness", "methods", "chronology"): cmd_report(Mesh(m.root), [kd] + (["--since", o["since"]] if o["since"] and kd == "changes" else []))
         return
     if kind not in REPORT_KINDS: sys.exit(f"report: kind '{kind}' is not one of {', '.join(REPORT_KINDS)} (or all)")
     if kind == "frontier": slug, L, subj = report_frontier(m, focus, int(o["top"]))
@@ -7415,6 +7691,7 @@ def cmd_report(m, args):
     elif kind == "robustness": slug, L, subj = report_robustness(m)
     elif kind == "methods": slug, L, subj = report_methods(m)
     elif kind == "novelty": slug, L, subj = report_novelty(m, rest)
+    elif kind == "chronology": slug, L, subj = report_chronology(m, focus or (concept_arg(m, rest[0]) if rest else None), int(o["top"]))
     else: slug, L, subj = report_changes(m, o["since"])
     write_report(m, kind, slug, L, subj)
 
@@ -12984,6 +13261,7 @@ table <concept ...|K###|X###|V###|G###> [evidence|relations|definitions] [--type
                               evidence table (one row per card: study, design, sample, result, conditions, limits, page); the relations a concept has, with basis; how each source defines and measures it
 independence [K###|P### P### ...]  the independent groups of sources behind each finding (shared data sets or authors count once)
 chronology [<concept>|<P###>|<card> ...]   what the brain asserts that has a shelf life: claims of absence, of being first, or of what was then possible, oldest first, with the sources read since that bear on them
+chronology <concept> --arc [--brain]   one concept's history year by year (sources, hub facts, claims of their day, what overtook what, clashes, grades); --brain: by the dates the brain learnt each thing
 queue [add <doi|R id|"author year title"> --why "<what it would fill>" --from <skill or card> [--high] [--title ..] [--authors ..] [--year ..]
       | mark <R id|doi> queued|skip|suggested ["<why>"]]   the reading queue: the one route onto it for every skill, and the user's decisions
 forward [P### ...] [--since YEAR] [--max N] [--all]   the works citing the sources, from OpenAlex, for the queue's Forward section; stamps each search
@@ -13041,10 +13319,11 @@ experiment run <E###> --from <folder> [--log <file>] [--as P###]   seal a finish
 discover [miner ...] [--top n] [--focus concept] [--all] [--full]   mine the ontology for candidate cards (no miner named: an overview; --full: every miner in full): """ + ", ".join(MINERS) + """
 discover --recheck            after new sources: what changed for stamped cards and rejected signals
 report [<kind> [target]] [--focus concept] [--since date|P###] [--top n]   assemble a dated report in reports/: frontier, contradictions [V001 ...], theories, causal,
-                              robustness, methods, novelty "<idea>"|<S001> [--concepts a b], changes; `report all`; `report` alone lists them
+                              robustness, methods, novelty "<idea>"|<S001> [--concepts a b], chronology [concept], changes; `report all`; `report` alone lists them
 dismiss <signal key> <reason> record that the user rejected a signal (ledger/signals.md)
 theories                      the theory × finding matrix
 tidy [P###|<id>]              keep each link once and drop empty items on the link lists in Codes (a fold or a hand edit can leave them)
+tidy --facts [<concept> ...]  put each hub's 'What is known' oldest first, by the year of the evidence each fact links (issue #146)
 log <message>                 append a dated changelog line          schema   print the enforced sets"""
 
 def main():

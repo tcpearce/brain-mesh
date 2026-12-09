@@ -2,6 +2,23 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.40.0 (2026-12-09)
+
+**A concept's knowledge in time: hub facts stay oldest first, and the brain can tell a concept's history year by year, both as the field learnt it and as the brain did (fixes #146).**
+
+`chronology` found claims with a shelf life, and each hub gave the span of years its evidence covers, but nothing put a concept's knowledge in order or told how it developed. FORMATS.md asks for hub facts oldest first, yet `handover --apply` added each fact at the end of **What is known**, so a hub read in merge order. On a vault of about a hundred sources, 233 of 317 hubs were out of year order.
+
+- **A fact's year.** The earliest claim year (`pub_year`: the source's year, or `asof::`) of the evidence cards a fact links; else of the works or sources it links; else the year a linked finding's evidence begins. A fact that links nothing dated keeps its place after the fact before it.
+- **`handover --apply` puts each hub fact in at its year**, before the first fact of a later year, so a hub stays oldest first as papers arrive. A fact with no dated link, or later than all, still goes last.
+- **`tidy --facts [concept ...]`** puts the hubs already written in order. Only the order changes: no fact is added, dropped or reworded; prose and blank lines keep their place; facts of one year keep theirs. Run again, it changes nothing.
+- **`health` and `chronology`** name the hubs whose **What is known** is not oldest first, with how many facts are out of place. Not `check`: on an existing vault it would be hundreds of warnings at every build until `tidy --facts` is run once.
+- **`chronology <concept> --arc`** tells one concept's history by year of publication: each source as it arrives with its cards on the concept, the hub's facts at their year, claims of their day, what overtook what (at the year of the later work), contradictions (at the year of their later side), then the findings, tensions, gaps and hypotheses on it with the years of their evidence and their grades over time. **`--brain`** tells it instead by the dates the brain recorded: registrations, reading passes, grades and review decisions, which say when the brain learnt each thing.
+- **The hub's generated block** gains a **Timeline** line (its sources by decade, each with its year and cards on the concept) and a **Superseded** line (claims on it that later work overtook, with both years).
+- **`report chronology`**, a new report kind: the sources by decade, the claims later work overtook, contradictions whose sides are `chronology_stale_years` or more apart, how far back each concept's evidence reaches, concepts whose evidence stops long ago, hubs not oldest first, and when the brain learnt what by month. **`report chronology <concept>`** writes the concept's history both ways, links kept. `report all` now writes eight reports.
+- Skills: FORMATS.md (Knowledge has a date), `brain-mesh-access` section 2, `brain-mesh-report`, `brain-mesh-housekeeping`, `brain-mesh-batch` step 4.
+- **`build` no longer marks a reference card held as the source that cites it** (fixes #147). Its held pass matched by author, year and title, so a data paper citing its own deposit (another DOI, the same title) had the deposit marked held as itself; `check` then warned, and the next build undid the correction. A source that cites a card is now never taken for it.
+- Tests: 16 checks in two new sections.
+
 ## 1.39.0 (2026-12-08)
 
 **Who set a priority is recorded, so the reading queue's "Marked high by you" and the Focus hold only the user's word; and `health` asks to clear an index entry only once a source with cards has replaced it.**

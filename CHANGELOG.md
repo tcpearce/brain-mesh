@@ -2,6 +2,42 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.41.0 (2026-12-09)
+
+**Why a concept went quiet: `quiet` tells a brain gap from a settled question, an abandoned one, one out of reach then or within reach now, a renamed line of work and one paper's term, cross-referenced with the abstract base and the field's trend, and spending tokens only where a judgement is due (fixes #149).**
+
+`report chronology` (1.40.0) listed concepts whose evidence stops long ago: 47 on a vault of about a hundred sources, leaving out concepts set low. Quiet has several causes, and each calls for something different. An old concept nobody followed up can be the best place for a new hypothesis, but only once a brain gap and a settled question are ruled out.
+
+- **`quiet <concept>`, a dossier.** It covers:
+  - sources the brain holds that name it since it went quiet (uncovered, not yet extracted, or named only in passing);
+  - the abstract base: indexed abstracts naming it, by decade, and those newer than its last evidence, with the sources that cite them;
+  - forward works naming it, and how many still cite its sources;
+  - the field (below);
+  - what is open on it: gaps, tensions, contradictions, hypotheses, and claims of absence or of the day's limits not superseded, each with the later sources and newer abstracts that may answer it;
+  - signs it is settled;
+  - its neighbourhood: active neighbours as possible successors, and techniques used on it since as possible enabling methods.
+
+  It ends with the causes its signals support, with reasons and the next step for each.
+- **The causes**:
+  - **extraction-gap**: card what the brain holds.
+  - **brain-gap**: the field went on and the brain has not read it; a reading list, never a research gap.
+  - **settled**: needs a positive sign, never silence alone.
+  - **renamed**: only once the citing works' abstracts were read.
+  - **abandoned**, **inaccessible** and **accessible-now**: research-gap candidates, after `prior-art`.
+  - **niche**: a term of one or two papers.
+- **Influence cuts both ways.** A source's times cited measure how far it set the agenda. An abandoned concept whose source is among the brain's most cited is flagged **left behind** and ranked first. One whose sources are among the least cited is flagged **overlooked**.
+- **`quiet --fetch`** asks OpenAlex for four things: the papers per year naming the concept within olfaction (its share of the field, ten years before its last evidence against since); the citations a year to its sources; every source's times cited; and which works citing the brain's sources name it in their abstracts. It spends network calls only, no tokens, waits out rate limits, and keeps the results in `ledger/quiet.json` for 180 days. Only concept names and OpenAlex ids leave the machine, and the results are leads, never evidence.
+- **Cost.** The tooling spends no tokens; Claude's reading and judging do.
+  - `quiet` lists only what is due: never judged; judged, but its signals changed; or judged over a year ago. It ranks them with left-behind and accessible-now first and caps the list (`--top 10`; `--all` for every one).
+  - Causes whose next step is a command need no judgement, and concepts without a field trend wait for the fetch.
+  - **`quiet judge <concept> <verdict> "<why>"`** writes `ledger/quiet.md` with the signals the verdict rests on, and it stands until they change.
+- **Where it shows.**
+  - The hub's generated block says "Quiet since <year>: judged … / not yet judged".
+  - `gaps` lists quiet concepts with questions open as research-gap candidates, and those the field went on with as brain gaps.
+  - `report chronology` gives each quiet concept its judgement or its signals; its concept spans now leave out concepts set low, and it marks a superseded claim that one source tells as its own history.
+- Skills: `brain-mesh-gaps` (Concepts gone quiet: the causes, influence, when to run it and what it costs), FORMATS.md, `brain-mesh-access`, `brain-mesh-housekeeping` item 24.
+- Tests: 16 checks in a new section, the network replaced by fixtures.
+
 ## 1.40.0 (2026-12-09)
 
 **A concept's knowledge in time: hub facts stay oldest first, and the brain can tell a concept's history year by year, both as the field learnt it and as the brain did (fixes #146).**

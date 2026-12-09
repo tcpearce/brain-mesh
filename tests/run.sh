@@ -4212,4 +4212,62 @@ python3 tools/mesh.py build > b147.txt 2>&1; Z=references/R0001-smith-2021-depos
 ! grep -q "^status: held" $Z && ! grep -q "^- held::" $Z && ! grep -q "which cites it, so it cannot be that source" b147.txt && grep -q "check: 0 errors" b147.txt && pass "build does not mark a work held as the source that cites it, though author, year and title match (issue #147)" || { sed -n 1,5p $Z; grep -E "held|ERROR" b147.txt | head -4; fail "self-held"; }
 cd "$ROOT"
 
+# issue #149: why a concept went quiet. quiet diagnoses each concept whose evidence stops long ago from the brain, the
+# abstract base, the forward works and the field's trend; judge records it; a judgement stands until its signals change
+cp -r "$ROOT/demo-vault" "$T/qt"; cd "$T/qt"; cp "$MESH" tools/mesh.py
+python3 - <<'PY'
+import json
+c = json.load(open("MESH.json", encoding="utf-8")); c["chronology_stale_years"] = 3
+json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
+PY
+python3 tools/mesh.py build > b.txt 2>&1
+python3 tools/mesh.py quiet --all > q1.txt 2>&1; python3 tools/mesh.py quiet > q0.txt 2>&1
+grep -q "^## abandoned (1)" q1.txt && grep -q "^  film-thickness (quiet since 2023; 2 sources, 2 cards): 1 open card on it (G002)" q1.txt && pass "quiet names a concept gone quiet with a question open on it as abandoned, with its reasons" || { cat q1.txt; fail "quiet list"; }
+grep -A3 "^## No judgement needed" q0.txt | grep -q "equilibration-time: niche" && ! grep -q "^## settled" q1.txt && pass "a term of one paper needs no judgement, and silence alone is never called settled" || { cat q0.txt; fail "niche or settled"; }
+grep -A1 "^## Fetch first (1)" q0.txt | grep -q "^  film-thickness$" && grep -q "^0 need a judgement" q0.txt && pass "a concept whose field trend is unknown waits for the fetch (no tokens) before it comes up for judgement" || { cat q0.txt; fail "fetch first"; }
+python3 tools/mesh.py quiet film-thickness > q2.txt 2>&1
+grep -q "^## 2. The abstract base" q2.txt && grep -q "^## 5. What is open on it" q2.txt && grep -q "^  G002 \[confirmed\]" q2.txt && grep -q "^  abandoned: " q2.txt && pass "quiet <concept> gives the dossier: sources held, abstract base, forward works, field, what is open, the diagnosis" || { cat q2.txt; fail "dossier"; }
+python3 tools/mesh.py quiet judge film-thickness settledish "no" > j0.txt 2>&1 && fail "judge took an unknown verdict" || pass "quiet judge refuses a verdict it does not know"
+python3 tools/mesh.py quiet judge film-thickness abandoned "one thickness tested, never in acetonitrile" > j1.txt 2>&1
+grep -q "^- 20[0-9-]* | film-thickness | abandoned | one thickness tested, never in acetonitrile | s2 h0 a0 f0 o2 t-$" ledger/quiet.md && pass "judge records the verdict with the signals it rests on" || { cat ledger/quiet.md j1.txt; fail "judge"; }
+python3 tools/mesh.py quiet > q3.txt 2>&1; grep -q "^0 need a judgement.*1 judged and standing" q3.txt && pass "a judged concept is not shown again while its signals hold, so it costs nothing to rerun" || { head -4 q3.txt; fail "standing"; }
+python3 tools/mesh.py build > b2.txt 2>&1; grep -q "^\*\*Quiet since 2023:\*\* judged abandoned on" concepts/film-thickness.md && grep -q "^\*\*Quiet since 2023:\*\* not yet judged" concepts/quartz-crystal-microbalance.md && pass "the hub says how long it has been quiet and whether that is judged" || { grep -n "Quiet" concepts/film-thickness.md concepts/quartz-crystal-microbalance.md; fail "hub quiet line"; }
+python3 tools/mesh.py gaps > g.txt 2>&1; grep -A1 "Concepts gone quiet with questions still open" g.txt | grep -q "film-thickness \[quiet since 2023; judged\]" && pass "gaps lists it as a research-gap candidate" || { grep -A2 "gone quiet" g.txt; fail "gaps quiet"; }
+# the field kept going: a work citing P002 since 2023 names film thickness in its abstract, and the field's share is steady
+python3 - <<'PY'
+import json, urllib.parse
+q = lambda s: urllib.parse.quote(s, safe="")
+fw = {"openalex": {"P001": "W1", "P002": "W2"}, "searched": {"P002": {"date": "2026-12-01", "found": 1, "total": 1}},
+      "works": {"W900": {"title": "Swelling of imprinted films in organic solvents", "authors": "Roe, R.", "year": "2025", "doi": "10.9999/roe.2025", "cites": ["P002"], "about": [], "found": "2026-12-01"}}}
+json.dump(fw, open("ledger/forward.json", "w", encoding="utf-8"))
+base = {str(y): 1000 for y in range(2010, 2027)}
+conc = {str(y): 10 for y in range(2010, 2027)}
+fx = {"search:%28olfactory": {"group_by": [{"key": k, "count": v} for k, v in base.items()]},
+      "search:%28%22film%20thickness": {"group_by": [{"key": k, "count": v} for k, v in conc.items()]},
+      "search:%28%22": {"group_by": []},
+      "select=id,counts_by_year": {"results": [{"id": "https://openalex.org/W2", "counts_by_year": [{"year": 2025, "cited_by_count": 4}]}]},
+      "select=id,cited_by_count": {"results": [{"id": "https://openalex.org/W1", "cited_by_count": 10}, {"id": "https://openalex.org/W2", "cited_by_count": 5000}]},
+      "select=id,abstract_inverted_index": {"results": [{"id": "https://openalex.org/W900", "abstract_inverted_index": {"We": [0], "measured": [1], "film": [2], "thickness": [3], "in": [4], "acetonitrile": [5]}}]}}
+json.dump(fx, open("../qfx.json", "w", encoding="utf-8"))
+PY
+BRAIN_MESH_FIXTURES="$T/qfx.json" python3 tools/mesh.py quiet --fetch film-thickness > f1.txt 2>&1
+grep -q '"film-thickness"' ledger/quiet.json && grep -q '"fwd_named": \["W900"\]' ledger/quiet.json && pass "quiet --fetch keeps the field's trend and the forward abstracts that name it in ledger/quiet.json" || { cat f1.txt; head -5 ledger/quiet.json; fail "fetch"; }
+python3 tools/mesh.py quiet film-thickness > q4.txt 2>&1
+grep -q "^  brain-gap: " q4.txt && grep -q "^  W900 (2025) Swelling of imprinted films" q4.txt && grep -q "share of olfaction papers naming it: 1.000% in the ten years to 2023, 1.000% since (20 papers): steady" q4.txt && pass "once the field is known to have gone on, the dossier calls it a brain gap and names the work to read" || { cat q4.txt; fail "brain gap after fetch"; }
+grep -q "due again: signals changed since" q4.txt && pass "and the judgement is due again, because its signals changed" || { head -2 q4.txt; fail "due again"; }
+BRAIN_MESH_FIXTURES="$T/qfx.json" python3 tools/mesh.py quiet --fetch film-thickness > f2.txt 2>&1; grep -q "0 of 1 concept fetched (1 fetched within 180 days, kept" f2.txt && pass "a fetch within 180 days is kept, not repeated" || { cat f2.txt; fail "fetch kept"; }
+# influence cuts both ways: the field stopped naming it, yet its source is the brain's most cited: a thread left behind
+python3 - <<'PY'
+import json
+fx = json.load(open("../qfx.json", encoding="utf-8"))
+fx["search:%28%22film%20thickness"] = {"group_by": [{"key": str(y), "count": 10 if y <= 2023 else 1} for y in range(2010, 2027)]}
+fx["select=id,abstract_inverted_index"] = {"results": [{"id": "https://openalex.org/W900", "abstract_inverted_index": {"Swelling": [0], "only": [1]}}]}
+json.dump(fx, open("../qfx2.json", "w", encoding="utf-8"))
+PY
+BRAIN_MESH_FIXTURES="$T/qfx2.json" python3 tools/mesh.py quiet --fetch film-thickness --again > f3.txt 2>&1; python3 tools/mesh.py quiet film-thickness > q5.txt 2>&1
+grep -q "^  abandoned: .*left behind: P002 set the agenda (5,000 citations" q5.txt && grep -q "influence of its sources.*P002 5,000 (100%), P001 10 (0%)" q5.txt && pass "a question left open in the brain's most cited source, which the field stopped naming, is flagged as left behind" || { cat q5.txt; fail "left behind"; }
+python3 tools/mesh.py report chronology > r.txt 2>&1; grep -q "^- \[\[film-thickness|Film thickness\]\]: quiet since 2023; judged abandoned" reports/*-chronology.md && pass "report chronology gives each quiet concept its judgement or its signals" || { grep -A6 "Concepts whose evidence stops" reports/*-chronology.md; fail "report quiet"; }
+python3 tools/mesh.py build > b3.txt 2>&1; grep -q "check: 0 errors" b3.txt && pass "the vault builds clean with ledger/quiet.md and ledger/quiet.json" || { grep -E "^ERROR" b3.txt | head -3; fail "build quiet"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

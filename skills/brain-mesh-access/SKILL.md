@@ -69,6 +69,7 @@ Tools:
 | See a concept | `show <concept>`: its prose and Codes, and the 15 cards that use it most; `concept <name>` finds it by any of its names |
 | Lay the evidence on a concept or finding side by side | `table <concept or K001>`: one row per card with the study, its design and sample, the result, its conditions, how it was obtained, what limits it and the page. It shows the 25 most relevant rows, taken from each source in turn; `--limit 0` for every row. `table <concept> relations` for the relations it has and their basis; `table <concept> definitions` for how each source defines and measures it. `--out notes/tables/<name>.md` saves every row with links. |
 | What a proposal must respect | `facts <concepts>` |
+| Why a concept went quiet: a brain gap, settled, abandoned, out of reach then or within reach now, renamed | `quiet` (what is due), `quiet <concept>` (its dossier), `quiet --fetch` (the field's trend; network only) |
 | How knowledge of a concept developed, and when the brain learnt it | `chronology <concept> --arc` (by year of publication), `--brain` (by the brain's own dates); `report chronology` for the whole brain in time |
 | See how many independent groups of sources stand behind a finding | `independence K001` |
 | Everything that rests on a card or source | `impact <id>` |

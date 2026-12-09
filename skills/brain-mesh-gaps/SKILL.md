@@ -23,6 +23,31 @@ Read `brain-mesh` first, and its FORMATS.md before writing or changing a card, a
 
 Skipping a rung is the main way this goes wrong: proposing an experiment that page 7 of a paper already in the vault has answered. For one idea, `python3 tools/mesh.py report novelty "<the idea>"` lays the rungs out: passages in held papers that no card covers, unread works cited on its concepts, and a starting query (`brain-mesh-report`).
 
+## Concepts gone quiet
+
+A concept whose newest evidence in the brain is old (`chronology_stale_years`, 8 by default) is a question before it is a gap: why did it go quiet? `python3 tools/mesh.py quiet` answers from the brain's cards, the sources held, the abstract base (the indexed abstracts), the forward works (`ledger/forward.json`) and, once fetched, the field's trend in OpenAlex. Each cause sends it somewhere different:
+
+| cause | what it means | where it goes |
+|---|---|---|
+| extraction-gap | sources the brain holds name it later, and no card covers them | rung 1: `scan`, `sweep`, extraction |
+| brain-gap | the field kept working on it; the brain has not read that work | rung 2: the reading queue, never a research gap |
+| settled | answered, nothing open on it, and the field moved on | nothing to propose; say so |
+| renamed | its sources are still cited, but the work goes on under other names | link it to its successors (the user's call) |
+| abandoned | questions still open, and the field stopped | a research-gap candidate, after `prior-art` |
+| inaccessible | open questions the methods of their day could not reach | a gap of kind `method` |
+| accessible-now | the same, and the brain now holds methods that might reach them | a hypothesis or experiment: an update on old science |
+| niche | a term of one or two papers | nothing |
+
+An old concept nobody followed up can be the best place for a new hypothesis, but only once the brain gap and the settled question are ruled out. **Influence cuts both ways.** A highly cited source set the field's agenda: what it opened, the field followed, and what it opened that nobody followed was left behind by fashion, not for want of readers. `quiet` flags an abandoned concept whose source is among the brain's most cited as **left behind** and ranks it first; one whose sources are among the least cited as **overlooked**, a question the field may never have seen. Both are good places to look for a hypothesis. The citation counts come with `quiet --fetch`. Silence alone is never "settled": it needs a positive sign (a firm finding, a claim overtaken, newer sources naming it only in passing, or a field trend that fell away).
+
+**When to run it, and what it costs.** The tooling spends no tokens; Claude's reading and judging do. So:
+
+- `quiet --fetch` first: network only, no tokens. It asks OpenAlex for each quiet concept's papers per year within olfaction, the citations to its sources, and which works citing the brain's sources name it in their abstracts, and keeps them in `ledger/quiet.json` for 180 days. Only concept names and OpenAlex ids leave the machine. What comes back is a lead, never evidence.
+- `quiet` shows only what is due: concepts never judged, judged but whose signals have changed since, or judged over a year ago, ranked with the likeliest sources of a new hypothesis first and capped (`--top 10`). Causes whose next step is a command (extraction gaps, brain gaps with named works, one-paper terms) are listed with that command and need no judgement. Concepts without a field trend wait for the fetch.
+- `quiet judge <concept> <verdict> "<why>"` records a judgement in `ledger/quiet.md` with the signals it rests on. It stands until those change, so running `quiet` again costs a few lines.
+- Run it after a batch is integrated (the batch may change a few concepts' signals), in monthly housekeeping (fetch, then the top ten), and before a gap, hypothesis or experiment on one concept (`quiet <concept>`, its dossier). Never judge every quiet concept in one sitting.
+- Judge from the dossier. Spend a literature search only where the verdict leads to a card: abandoned, inaccessible or accessible-now go up the ladder with `prior-art` before any gap card.
+
 ## 1. Scan for candidates
 
 `python3 tools/mesh.py gaps` prints signals, grouped, the first eight of each group (`gaps --all` prints every row). They are prompts for judgement, not a list of gaps. `python3 tools/mesh.py discover recognised` adds the open questions and limits that two or more independent groups state themselves, the strongest sign that the field already counts something a gap, and `routes --route fill-gap` shows each open gap with what it still lacks and whether closing it is within the research profile.

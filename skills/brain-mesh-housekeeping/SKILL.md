@@ -8,7 +8,8 @@ description: "Keep a brain mesh healthy as it grows: health report, stale concep
 > Part of every health check: `mesh.py chronology`. It lists the claims the brain asserts that have a shelf life —
 > absences, firsts, limits of the day, counts of the day — oldest first, with the sources read since that bear on
 > them. Settle what has moved on with `- superseded_by:: [[card]] — <what changed>`; that is progress, not a
-> contradiction, and must not go on the contradictions register.
+> contradiction, and must not go on the contradictions register. It also names the hubs whose **What is known** is
+> not oldest first; `mesh.py tidy --facts` puts them in order. `chronology <concept> --arc` tells one concept's history.
 
 Read `brain-mesh` first, its FORMATS.md before writing or changing a card, and `brain-mesh-access` for syncing. Find the vault.
 
@@ -51,6 +52,7 @@ Work through the results in this order. Fix what is clear. Bring to the user any
 21. **Studies whose data or code moved after they were sealed.** The analysis plan is sealed; its inputs are not. Check that the study still runs on what it registered: if the data-set or code card changed in a way that matters, write it under `## Amendments` on the experiment card before the run, or re-register.
 22. **Citation-index entries whose work has since been read.** `health` lists a work here once a source that holds it has evidence cards; a work held only by a registered source, with no cards yet, is counted under **Not yet** and keeps its index until then, since nothing would take the abstract's place on the hubs. Remove the index from the reference card (its `## Abstract`, `## What it claims`, `- concepts::` and `- indexed::`), as add-paper step 8 says: an abstract is the authors' summary of themselves, and nothing should rest on it once the text is in the brain and carded. Do not retire the reference card itself: it carries the work's `cited_by::` lines and the links of every card that cites it.
 23. **Concepts not yet meshed everywhere.** `ledger/concept-coverage.md` lists every concept still to look for in a source or an indexed abstract. Run `python3 tools/mesh.py scan --abstracts --apply`, judge the mentions it leaves (link, or `concept_decided::` on the reference card), and work the sources by the sweep in `brain-mesh-concept-scan`. A concept that floods the list with passing mentions needs a narrower alias or `abstract_scan:: title`, not hundreds of decisions. The aim is an empty **Still to mesh** section.
+24. **Concepts gone quiet.** Monthly: `python3 tools/mesh.py quiet --fetch` (network only), then `python3 tools/mesh.py quiet --top 10`, and judge what is due (`brain-mesh-gaps`, Concepts gone quiet). A judgement stands until its signals change, so this stays short.
 
 Finish with `build`, then `python3 tools/mesh.py log "housekeeping: <what was done>"`.
 

@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.39.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.2"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -4599,12 +4599,22 @@ def alias_warnings(m, cid, names):
     return out
 
 def cmd_adopt(m, args):
-    """Settle a proposed concept. `adopt <name>` makes it a concept card from the fullest proposal, with every
-    proposing paper's names as aliases; an agent runs it only on the user's word, or where a vault rule tells it to.
+    """Settle a proposed concept. `adopt <name> --broader <concept>` (or `--part-of`) makes it a concept card from the
+    fullest proposal, with every proposing paper's names as aliases and its parent link; an agent runs it only on the
+    user's word, or where a vault rule tells it to. Every adoption gets a parent (1.39.2): one recorded on the proposal
+    serves, and `--top "<why>"` is the user's word that the brain holds none. `--low "<why>"` adopts at low priority.
     `adopt <name> into <concept>` folds it into an existing concept, or into another proposal (which stays a
-    proposal), adding its names as aliases and pointing every link at the target. `adopt --all` makes a card of each
-    proposal that has no twin and resembles no existing concept, and lists the rest for a decision."""
-    if not args: sys.exit("adopt: give <proposed name> [into <concept or proposal>], or --all")
+    proposal), adding its names as aliases and pointing every link at the target; refused when it would leave values
+    on something that is not that quantity, or join two kinds of thing without `--synonym`. `adopt --all` makes a
+    card of each proposal that has a parent, no twin and no look-alike among the concepts, and lists the rest."""
+    if not args: sys.exit("adopt: give <proposed name> --broader <concept> (or --part-of <concept>, or --top \"<why it has no parent>\"), or <name> into <concept or proposal>, or --all")
+    opt, pos, k = {}, [], 0
+    while k < len(args):  # 1.39.2: the parent every adoption carries, a low priority, and the user's word that a fold joins one thing
+        if args[k] in ("--broader", "--part-of", "--top", "--low", "--kind", "--unit") and k + 1 < len(args): opt[args[k][2:]] = args[k + 1]; k += 2
+        elif args[k] == "--synonym": opt["synonym"] = True; k += 1
+        else: pos.append(args[k]); k += 1
+    args, tail_opts = pos, [x for key in ("broader", "part-of", "top", "low") if key in opt for x in ("--" + key, opt[key])]
+    if not args: sys.exit("adopt: give a proposed name")
     st = staged_blocks(m)
     if args[0] == "--all":
         if not st: print("adopt: no proposals"); return
@@ -4614,7 +4624,10 @@ def cmd_adopt(m, args):
             like = list(dict.fromkeys(m.alias[a] for a in m.alias if (len(a) > 3 and (k in a or a in k)) or difflib.SequenceMatcher(None, a, k).ratio() > 0.8))
             twins = mt[nm][1]
             if like or twins: left.append(f"{nm}: " + "; ".join(x for x in ((f"resembles {', '.join(like)}" if like else ""), (f"twin of {', '.join(twins)}" if twins else "")) if x)); continue
-            cmd_adopt(Mesh(m.root), [nm])
+            body_ = max(st[nm], key=lambda x: (len(x[2]), x[0]))[2]
+            if not (block_code(body_, "broader") or block_code(body_, "part_of") or tail_opts): left.append(f"{nm}: no parent recorded (`staged parent {nm} <concept>`; every adoption gets a parent link)"); continue
+            if values_on_non_variable(m, nm, block_code(body_, "kind").split()[0] if block_code(body_, "kind") else "concept"): left.append(f"{nm}: value or condition lines use it, and it is not proposed as a variable (`mesh.py staged` says what to do)"); continue
+            cmd_adopt(Mesh(m.root), [nm] + tail_opts)
         if left: print("left for a decision (`adopt <name>`, `adopt <name> into <concept>` or `reject <name> \"<why>\"`):\n  " + "\n  ".join(left))
         return
     name, target = args[0], (args[2] if len(args) > 2 and args[1] == "into" else None)
@@ -4624,6 +4637,9 @@ def cmd_adopt(m, args):
     if target:
         tid = m.resolve(target) or m.alias.get(" ".join(target.lower().split()))
         if (not tid or m.cards[tid].fam != "concept") and target in st and target != name:
+            tb = max(st[target], key=lambda x: (len(x[2]), x[0]))[2]
+            no = fold_refusal(m, st, name, block_code(tb, "kind").split()[0] if block_code(tb, "kind") else "concept", block_code(tb, "unit"), f"the proposal '{target}'", opt.get("synonym"))
+            if no: sys.exit("adopt: " + no)
             f = max(st[target], key=lambda x: (len(x[2]), x[0]))[1]
             edit_block(f, target, lambda body: add_aliases(body, names))
             n = relink(m, name, target)
@@ -4632,6 +4648,9 @@ def cmd_adopt(m, args):
             return
         if not tid or m.cards[tid].fam != "concept": sys.exit(f"adopt: '{target}' is neither a concept nor another proposal")
         tc = m.cards[tid]
+        no = fold_refusal(m, st, name, tc.get("kind") or "concept", tc.get("unit") or "", f"[[{tid}]]", opt.get("synonym"))
+        if no: sys.exit("adopt: " + no)
+        if proposal_var_lines(m, {name})[name]: print(f"warn  adopt: the values recorded on '{name}' will now be read as values of [[{tid}]]: right only if they are the same quantity")
         for w_ in alias_warnings(m, tid, [x for x in names if " ".join(x.lower().split()) != name.replace("-", " ")]): print("warn  adopt: " + w_)
         wr(tc.path, add_aliases(rd(tc.path), names))
         n = relink(m, name, tc.name)
@@ -4641,12 +4660,37 @@ def cmd_adopt(m, args):
     if name in m.cards: sys.exit(f"adopt: a concept '{name}' already exists; use `adopt {name} into {name}` to fold the proposal into it")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or re.fullmatch(r"[pkxghelcdrtasv]\d{3}.*", name): sys.exit(f"adopt: '{name}' is not a valid concept slug")
     best = max(props, key=lambda x: (len(x[2]), x[0]))[2]
+    # 1.39.2, rule 1: what numbers or conditions hang on is a variable, and is adopted as one
+    kind_ = opt.get("kind") or (block_code(best, "kind").split()[0] if block_code(best, "kind") else "concept")
+    unit_ = opt.get("unit") or block_code(best, "unit")
+    if kind_ not in CONCEPT_KINDS: sys.exit(f"adopt: kind '{kind_}' not in {CONCEPT_KINDS}")
+    if kind_ == "variable" and not unit_: sys.exit("adopt: a variable needs --unit (a unit, 1, or categorical)")
+    no = values_on_non_variable(m, name, kind_)
+    if no: sys.exit(f"adopt: '{name}' cannot be adopted as {a_kind(kind_)}: " + no)
+    if opt.get("kind") or opt.get("unit"):
+        keep = [l for l in best.split("\n") if not re.match(r"- (?:kind|unit)::", l)]
+        at = next((k_ for k_, l in enumerate(keep) if l.strip() == "## Codes"), None)
+        if at is None: keep += ["", "## Codes"]; at = len(keep) - 1
+        keep[at + 1:at + 1] = [f"- kind:: {kind_}"] + ([f"- unit:: {unit_}"] if unit_ else [])
+        best = "\n".join(keep)
+    # 1.39.2, rule 4: every adoption carries a parent link, so a new concept never lands as one more island
+    rel = "broader" if "broader" in opt else "part_of" if "part-of" in opt else "broader" if block_code(best, "broader") else "part_of" if block_code(best, "part_of") else ""
+    want_parent = opt.get("broader") or opt.get("part-of") or (re.search(r"\[\[([^\]|#]+)", block_code(best, rel)) or [None, ""])[1].strip() if rel else ""
+    if not want_parent and not opt.get("top"):
+        sys.exit(f"adopt: every adoption gets a parent link, and '{name}' has none. Say what it is a kind of or part of: `mesh.py adopt {name} --broader <concept>` or `--part-of <concept>`. "
+                 f"If it sits with a concept but needs no card of its own, `mesh.py under {name} <concept>`. If it truly has no parent in this brain, `--top \"<why>\"`.")
+    pid_ = (m.resolve(want_parent) or m.alias.get(" ".join(want_parent.lower().split()))) if want_parent else None
+    if want_parent and (not pid_ or m.cards[pid_].fam != "concept"): sys.exit(f"adopt: the parent '{want_parent}' is not a concept in the brain; adopt it first, or name another")
+    best = "\n".join(l for l in best.split("\n") if not re.match(r"- (?:broader|part_of)::", l)) if pid_ else best
     raw = best if best.startswith("---") else f"---\ntype: concept\nupdated: {TODAY}\n---\n" + best
     if not re.search(r"^type:\s*concept\s*$", raw.split("\n---\n", 1)[0], re.M): raw = set_fm(raw, "type", "concept")
     raw = add_aliases(raw, [t for _p, _f, _b, t, _a in props if t.lower() != name.replace("-", " ").lower()] + [a for _p, _f, _b, _t, al in props for a in al])  # not the slug's own words again (issue #54)
     for w_ in alias_warnings(m, name, [t for _p, _f, _b, t, _a in props] + [a for _p, _f, _b, _t, al in props for a in al]): print("warn  adopt: " + w_)
     if "\n## Codes" not in raw: raw = raw.rstrip("\n") + "\n\n## Codes\n"
     if not re.search(r"^- id::", raw, re.M): raw = raw.replace("\n## Codes\n", f"\n## Codes\n- id:: {name}\n", 1)
+    if pid_: raw = raw.rstrip("\n") + f"\n- {rel}:: [[{pid_}]]\n"
+    else: raw = raw.rstrip("\n") + f"\n- no_parent:: {TODAY} — {opt['top']}\n"
+    if opt.get("low") and not re.search(r"^priority:\s*low", raw, re.M): raw = set_fm(raw, "priority", "low").rstrip("\n") + f"\n- prioritised:: {TODAY} low (you) — {opt['low']}\n"
     raw = raw.rstrip("\n") + f"\n- adopted:: {TODAY}\n"
     wr(J(m.root, "concepts", name + ".md"), raw)
     for _pid, f, _b, _t, _a in props: drop_proposal(f, name)
@@ -4717,6 +4761,111 @@ def proposals_line(m):
     return line
 
 
+class ProposedConcept:
+    """A proposal as the concept scan sees a concept (its slug, title and aliases), so that the same names are looked
+    for in the sources' text as will be once it is a card."""
+    def __init__(s, name, titles, aliases): s.id, s.title, s.fm = name, (titles[0] if titles else name.replace("-", " ")), {"aliases": list(titles[1:]) + list(aliases)}
+    def get(s, k, d=None): return d
+
+
+def source_wholes(m):
+    """{source: its anchored text with the reference lists left out}, read once."""
+    if getattr(m, "_wholes", None) is None:
+        m._wholes = {}
+        for c in m.cards.values():
+            if c.fam == "source" and not c.get("retired"):
+                blocks = m.blocks(c.id)
+                if not blocks: continue
+                skip = {b for part in "bsc" for b in ref_paras({k: v for k, v in blocks.items() if k[0] == part})}
+                m._wholes[c.id] = "\n".join(t for b, (_pg, t) in blocks.items() if b not in skip)
+    return m._wholes
+
+
+def block_code(body, key):
+    mo = re.search(r"^- " + re.escape(key) + r"::\s*(.+)$", body, re.M)
+    return mo.group(1).strip() if mo else ""
+
+
+def proposal_var_lines(m, names):
+    """{proposal: how many value:: and when:: lines have it as their variable}. A number or a condition hangs on such
+    a name, so it must stay a variable (rule 1 of 1.39.2)."""
+    out = Counter()
+    for c in m.cards.values():
+        for k, v in c.codes:
+            if k in ("value", "when"):
+                mo = re.match(r"\s*\[\[([^\]|#\\]+)", v)
+                if mo and mo.group(1).strip() in names: out[mo.group(1).strip()] += 1
+    return out
+
+
+def proposal_var_cards(m, name):
+    """The cards whose value:: or when:: lines have this proposal as their variable."""
+    return sorted(c.id for c in m.cards.values() if any(k in ("value", "when") and (re.match(r"\s*\[\[([^\]|#\\]+)", v) or [None, ""])[1].strip() == name for k, v in c.codes))
+
+
+def values_on_non_variable(m, name, kind, n=None):
+    """Why a proposal that value or condition lines use cannot be settled as anything but a variable (rule 1), with
+    the two ways on; '' when it is a variable or no such line uses it."""
+    nvar = proposal_var_lines(m, {name})[name]
+    if not nvar or kind in ("variable", "count"): return ""
+    ids = proposal_var_cards(m, name)
+    return (f"{nvar} value or condition line{'s' * (nvar != 1)} use{'s' * (nvar == 1)} it as the variable (on {', '.join(ids[:4])}{' …' if len(ids) > 4 else ''}), but it is proposed as {a_kind(kind)}, and a number cannot hang on that. "
+            f"If it is a quantity, adopt it as one: `mesh.py adopt {n or name} --kind variable --unit <unit> --broader <concept>` (or `--part-of`). "
+            "If it is not, those lines name the wrong variable: correct them on their cards, and `mesh.py staged` sorts it again")
+
+
+def proposal_facts(m, st):
+    """What a decision on each proposal rests on (1.39.2): {name: dict(kind, unit, low, definition, cards, sources,
+    var, named, parent, rel, parent_from)}. `var` is the value and condition lines that use it as their variable;
+    `named` the sources whose own text names it, by the names the scan would look for; `parent` the concept recorded
+    as its parent on the proposal (`propose --broader`, `staged parent`), else the concept its name ends with."""
+    use, var, wholes = proposal_links(m), proposal_var_lines(m, set(st)), source_wholes(m)
+    con = {c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired")}
+    out = {}
+    for nm, props in st.items():
+        body = max(props, key=lambda x: (len(x[2]), x[0]))[2]
+        titles = list(dict.fromkeys(t for _p, _f, _b, t, _a in props)); aliases = list(dict.fromkeys(a for _p, _f, _b, _t, al in props for a in al))
+        rx, _keys = concept_rx(ProposedConcept(nm, titles, aliases))
+        d = re.search(r"^\*\*Definition\.\*\*\s*(.+)$", body, re.M)
+        cards = use.get(nm, set())
+        rel = "broader" if block_code(body, "broader") else "part_of" if block_code(body, "part_of") else ""
+        pm = re.search(r"\[\[([^\]|#]+)", block_code(body, rel)) if rel else None
+        parent, pfrom = (pm.group(1).strip(), "recorded on the proposal") if pm else (None, "")
+        if not parent:
+            sfx = max((cid for cid in con if nm.endswith("-" + cid)), key=len, default=None)
+            if sfx: parent, rel, pfrom = sfx, "broader", "its name ends with it"
+        out[nm] = dict(kind=block_code(body, "kind").split()[0] if block_code(body, "kind") else "concept", unit=block_code(body, "unit"),
+                       low=bool(re.search(r"^priority:\s*low\s*$", body, re.M)), definition=one(plain(d.group(1)), 240) if d else "(no definition given)",
+                       cards=len(cards), sources=sorted({i[:4] for i in cards if re.match(r"P\d{3}-", i)}), var=var[nm],
+                       named=sorted(pid for pid, t in wholes.items() if rx and rx.search(t)), parent=parent, rel=rel or "broader", parent_from=pfrom,
+                       proposers=sorted({x[0] for x in props}))
+    return out
+
+
+def a_kind(kind):
+    """'an entity', 'a variable': the kind of a concept with its article."""
+    return ("an " if str(kind)[:1] in "aeiou" else "a ") + str(kind)
+
+
+def fold_refusal(m, st, name, tkind, tunit, tlabel, synonym=False):
+    """Why making proposal `name` another name of the target would be wrong, or '' (1.39.2). A fold says the two are
+    one thing. A name that numbers or conditions hang on can be one thing only with a variable of the same unit; and
+    a technique is never another name for a phenomenon, nor a variable for a method."""
+    body = max(st[name], key=lambda x: (len(x[2]), x[0]))[2]
+    kind = block_code(body, "kind").split()[0] if block_code(body, "kind") else "concept"
+    unit, nvar = block_code(body, "unit"), proposal_var_lines(m, {name})[name]
+    same_unit = " ".join(str(unit or "").lower().split()) == " ".join(str(tunit or "").lower().split())
+    if nvar and (tkind not in ("variable", "count") or not same_unit):
+        return (f"'{name}' is the variable of {nvar} value or condition line{'s' * (nvar != 1)}, and {tlabel} is " + (f"{a_kind(tkind)}, not a variable" if tkind not in ("variable", "count") else f"measured in '{tunit}', not '{unit}'")
+                + f": folding would leave numbers on something that is not that quantity. Keep it a variable: `mesh.py adopt {name} --part-of <concept>` (or `--broader`), "
+                  "or fold it into a variable of the same quantity and unit")
+    if kind != tkind and not synonym:
+        return (f"'{name}' is proposed as {a_kind(kind)} and {tlabel} is {a_kind(tkind)}: a fold makes one a name of the other, and every mention of the one would count as the other. "
+                f"If the cards should simply sit with that concept, `mesh.py under {name} <concept>` links them to it with no new concept and no alias; "
+                f"if it is its own thing, `mesh.py adopt {name} --broader <concept>`; if the user says they are truly one thing, add `--synonym`")
+    return ""
+
+
 def _pnorm(s):
     """A name as the review compares it: lower case, spaces for hyphens, one spelling, singular words."""
     s = re.sub(r"[-_\s]+", " ", str(s).lower()).strip().replace("odour", "odor").replace("colour", "color").replace("isation", "ization").replace("ising", "izing")
@@ -4739,94 +4888,99 @@ def review_record(m):
     except ValueError: return {}
 
 
-def rec_key(r): return "fold:" + r["target"] if r["verb"] == "fold" else r["verb"]
 
 
 def proposal_review(m):
-    """The review list (1.39.1): one entry for each proposed concept with what a decision on it needs, and a
-    recommendation. [dict(n, name, kind, low, definition, cards, sources, proposers, near, verb, target, why)], in the
-    order printed: folds, adoptions, then what is left as the user's call.
+    """The review list (1.39.1; by the four rules from 1.39.2): one entry for each proposed concept with what a
+    decision on it rests on, and the outcome the rules give.
 
-    A recommendation is worked out from names and counts alone, so it is a starting point for the user, never a
-    verdict: fold where the name is an existing concept's but for spelling or number; the user's call where it looks
-    like another proposal, belongs to a family of four or more proposals ending in one word (one variable with those
-    values may serve better than that many concepts), or is linked by fewer than three cards of a single paper;
-    adopt otherwise."""
+    1. A proposal that value:: or when:: lines use as their variable stays a variable: it is adopted (at low priority
+       when a single paper uses it), or merged only into a variable of the same unit that bears its name.
+    2. One that three or more sources name in their own text is adopted.
+    3. Any other gets no card: its cards are filed under a parent concept and the word stays in their prose.
+    4. Every adoption carries a parent link (broader or part_of). An entry with no parent recorded is not ready:
+       `staged parent <n> <concept>` records one, and `staged accept` leaves it until then.
+    Merging (a fold) is recommended only where the name is an existing concept's but for spelling or number, and the
+    two are the same kind of thing. [dict(n, name, verb, target, parent, rel, ready, low, why, note, ...)]"""
     st = staged_blocks(m)
     if not st: return []
-    use = proposal_links(m)
-    con = {c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired")}
+    facts = proposal_facts(m, st)
+    con = {c.id: c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")}
     ex = {}
-    for a, cid in m.alias.items():
-        if cid in con: ex.setdefault(_pnorm(a), cid)
+    for a_, cid in m.alias.items():
+        if cid in con: ex.setdefault(_pnorm(a_), cid)
     for cid in sorted(con): ex.setdefault(_pnorm(cid), cid)
-    ctok = {cid: set(_pnorm(cid).split()) for cid in con}
-    df = Counter(w for ws in ctok.values() for w in ws)
     last = lambda nm: nm.rsplit("-", 1)[-1] if "-" in nm else ""
     tail = Counter(last(nm) for nm in st if last(nm))
     rows = []
     for nm, props in st.items():
-        body = max(props, key=lambda x: (len(x[2]), x[0]))[2]
-        d = re.search(r"^\*\*Definition\.\*\*\s*(.+)$", body, re.M)
-        cards = use.get(nm, set())
-        names = {_pnorm(nm)} | {_pnorm(t) for _p, _f, _b, t, _a in props} | {_pnorm(a.lstrip("=")) for _p, _f, _b, _t, al in props for a in al}
+        f = facts[nm]
+        names = {_pnorm(nm)} | {_pnorm(t) for _p, _f, _b, t, _a in props} | {_pnorm(a_.lstrip("=")) for _p, _f, _b, _t, al in props for a_ in al}
         twin = next((ex[k] for k in sorted(names) if k in ex), None)
-        parent = max((cid for cid in con if nm.endswith("-" + cid)), key=len, default=None)
         like = sorted(o for o in st if o != nm and (_pnorm(o) == _pnorm(nm) or difflib.SequenceMatcher(None, o, nm).ratio() > 0.75))
         fam = sorted(o for o in st if last(o) == last(nm)) if last(nm) and tail[last(nm)] >= 4 and last(nm) not in con else []
-        srcs = sorted({i[:4] for i in cards if re.match(r"P\d{3}-", i)})
-        held = any(m.alias.get(" ".join(str(x).lower().replace("-", " ").split())) == twin for x in [nm] + [t for _p, _f, _b, t, _a in props] + [a.lstrip("=") for _p, _f, _b, _t, al in props for a in al]) if twin else False
-        near = (twin, "already one of its names" if held else "the same name but for spelling or number") if twin else (parent, "its name ends with it") if parent else None
-        if not near:
-            rare = {w for w in _pnorm(nm).split() if len(w) >= 4 and w not in STOP and df[w] <= 6}
-            sc = sorted(((len(rare & ws) / len(rare), cid) for cid, ws in ctok.items() if rare & ws), key=lambda r: (-r[0], r[1])) if rare else []
-            if sc and (sc[0][0] == 1.0 or len(rare & ctok[sc[0][1]]) >= 2): near = (sc[0][1], "shares '" + "', '".join(sorted(rare & ctok[sc[0][1]])) + "'")  # one shared word of several says little
-            else:
-                cm = difflib.get_close_matches(_pnorm(nm), list(ex), n=1, cutoff=0.8)
-                if cm: near = (ex[cm[0]], "a similar name")
-        if twin: verb, why = "fold", ""
-        elif like: verb, why = "call", ("like", like)
-        elif fam: verb, why = "call", ("family", fam)
-        elif len(cards) < 3 and len(srcs) <= 1: verb, why = "call", ("thin", None)
-        else: verb, why = "adopt", ""
-        rows.append(dict(name=nm, kind=(re.search(r"^- kind::\s*(\S+)", body, re.M) or [None, "concept"])[1], low=bool(re.search(r"^priority:\s*low\s*$", body, re.M)),
-                         definition=one(plain(d.group(1)), 240) if d else "(no definition given)", cards=len(cards), sources=srcs,
-                         proposers=sorted({x[0] for x in props}), near=near, parent=parent, verb=verb, target=twin, why=why))
-    rank = {"fold": 0, "adopt": 1, "call": 2}
+        single = len(set(f["sources"]) | set(f["named"])) <= 1
+        verb, target, why, low_new = "", None, "", False
+        if twin:
+            no = fold_refusal(m, st, nm, con[twin].get("kind") or "concept", con[twin].get("unit") or "", f"[[{twin}]]")
+            if no: verb, why = "call", f"its name is already a name of [[{twin}]], but they are not the same kind of thing: rename the proposal or correct one of them"
+            else: verb, target = "fold", twin
+        elif f["var"] and f["kind"] not in ("variable", "count"): verb, why = "call", "values on a non-variable"  # worded once its number is known
+        elif f["var"]: verb, low_new = "adopt", single and not f["low"]
+        elif len(f["named"]) >= 3: verb = "adopt"
+        else: verb = "under"
+        r = dict(f, name=nm, verb=verb, target=target, why=why, low_new=low_new, like=like, fam=fam, group=("fold" if verb == "fold" else "call" if verb == "call" else "variable" if verb == "adopt" and f["var"] else verb))
+        r["ready"] = verb == "fold" or (verb in ("adopt", "under") and bool(f["parent"]) and f["parent"] in con)
+        rows.append(r)
+    rank = {"fold": 0, "variable": 1, "adopt": 2, "under": 3, "call": 4}
     of, nxt = review_numbers(m)
-    for r in sorted(rows, key=lambda r: (rank[r["verb"]], -r["cards"], r["name"])):
+    for r in sorted(rows, key=lambda r: (rank[r["group"]], -r["cards"], r["name"])):
         if r["name"] not in of: of[r["name"]] = nxt; nxt += 1
         r["n"] = of[r["name"]]
-    for r in rows:  # the reasons name other entries by number, so they are worded once every number is known
-        k, v = r["why"] if r["why"] else ("", None)
-        if k == "like": r["why"] = "looks like " + ", ".join(f"no. {of[o]} `{o}`" for o in v[:4]) + ": one idea under two names? If so, fold one into the other"
-        elif k == "family": r["why"] = (f"one of {len(v)} proposals ending in '{last(r['name'])}' (nos. " + ", ".join(str(of[o]) for o in sorted(v, key=lambda o: of[o])) +
-                                        f"): {len(v)} concepts, or one variable with these as its values?")
-        elif k == "thin": r["why"] = (f"linked by {r['cards']} card{'s' * (r['cards'] != 1)} of one paper" if r["cards"] else "linked by no card") + ": reject it unless it will recur"
-    rows.sort(key=lambda r: (rank[r["verb"]], r["n"]))
+    for r in rows:
+        if r["why"] == "values on a non-variable": r["why"] = values_on_non_variable(m, r["name"], r["kind"], r["n"])
+        notes = []
+        if r["like"]: notes.append("looks like " + ", ".join(f"no. {of[o]} `{o}`" for o in r["like"][:4]) + ": one idea under two names?")
+        if r["fam"]: notes.append(f"one of {len(r['fam'])} proposals ending in '{last(r['name'])}' (nos. " + ", ".join(str(of[o]) for o in sorted(r["fam"], key=lambda o: of[o])) + "): decide them together.")
+        r["note"] = " ".join(notes)
+    rows.sort(key=lambda r: (rank[r["group"]], r["n"]))
     return rows
+
+
+def rec_key(r):
+    """The outcome the list shows for an entry, as `staged accept` compares it: what it would do, to what, and whether it is ready."""
+    return ":".join([r["verb"], r["target"] or (r["parent"] if r["verb"] in ("adopt", "under") else "") or "", r["rel"] if r["verb"] == "adopt" else "", "low" if r.get("low_new") else "", "ready" if r["ready"] else "wait"])
 
 
 def review_lines(m, rows):
     """The review list as text: what `staged` prints and writes to ledger/proposals.md."""
-    n = Counter(r["verb"] for r in rows)
+    n = Counter(r["group"] for r in rows); wait = sum(1 for r in rows if not r["ready"] and r["verb"] in ("adopt", "under"))
     L = [f"# Proposed concepts waiting for you: {len(rows)} (review list of {TODAY})", "",
-         f"Recommended: adopt {n['adopt']}, fold {n['fold']} into a concept the brain has, your call {n['call']}. A recommendation comes from names and counts alone: it is where to start, not a verdict.", "",
-         "Answer by number. `mesh.py staged accept all` carries out every recommendation to adopt or fold; `--except 3,7` leaves some out; `staged accept 4-20` takes a range. "
-         "One at a time: `adopt 12`, `adopt 12 into <concept>`, `reject 15 \"<why>\"`. An entry marked your call is never settled by `accept`. A number stays with its proposal until it is settled."]
-    heads = {"fold": "Fold into a concept the brain already has", "adopt": "Adopt", "call": "Your call"}
-    for verb in ("fold", "adopt", "call"):
-        sel = [r for r in rows if r["verb"] == verb]
+         f"By the rules: merge {n['fold']} into a concept the brain has, adopt {n['variable']} as variables and {n['adopt']} that three or more papers name, file {n['under']} under a parent with no new concept, your call {n['call']}."
+         + (f" {wait} of the entries to adopt or file have no parent yet: every adoption gets a parent link, so they wait until one is recorded (`mesh.py staged parent <n> <concept>`)." if wait else ""), "",
+         "Answer by number. `mesh.py staged accept all` carries out every entry that is ready; `--except 3,7` leaves some out; `staged accept 4-20` takes a range. One at a time: "
+         "`adopt 12 --broader <concept>` (or `--part-of`), `adopt 12 into <concept>` (the same thing under another name), `under 12 <concept>` (no new concept: the cards link the parent, the word stays in the prose), "
+         "`reject 15 \"<why>\"`. A number stays with its proposal until it is settled."]
+    heads = {"fold": "Merge: the same thing under another name", "variable": "Adopt as a variable: numbers or conditions hang on it", "adopt": "Adopt: three or more papers name it",
+             "under": "No new concept: file its cards under a parent", "call": "Your call"}
+    relword = {"broader": "a kind of", "part_of": "part of"}
+    for g in ("fold", "variable", "adopt", "under", "call"):
+        sel = [r for r in rows if r["group"] == g]
         if not sel: continue
-        L += ["", f"## {heads[verb]} ({len(sel)})", ""]
+        L += ["", f"## {heads[g]} ({len(sel)})", ""]
         for r in sel:
             where = (f"{r['cards']} card{'s' * (r['cards'] != 1)} in {len(r['sources'])} source{'s' * (len(r['sources']) != 1)} ({', '.join(r['sources'][:6])}{' …' if len(r['sources']) > 6 else ''})"
                      if r["cards"] else f"no card links it yet (proposed by {', '.join(r['proposers'])})")
-            near = f"nearest: [[{r['near'][0]}]] ({r['near'][1]})" if r["near"] else "nearest: none close"
-            rec = (f"Recommend: fold into [[{r['target']}]], {r['near'][1]}." if verb == "fold" else
-                   "Recommend: adopt" + (f", narrower than [[{r['parent']}]]" if r["parent"] else "") + (", at low priority as proposed" if r["low"] else "") + "." if verb == "adopt" else
-                   f"Your call: {r['why']}" + ("" if r["why"].endswith("?") else "."))
-            L += [f"{r['n']}. `{r['name']}` · {r['kind']} · {where} · {near}", f"   {rec} Definition: {r['definition']}"]
+            ev = f"value or condition lines: {r['var']} · named in the text of {len(r['named'])} source{'s' * (len(r['named']) != 1)}"
+            par = (f"{relword[r['rel']]} [[{r['parent']}]] ({r['parent_from']})" if r["parent"] else "")
+            need = f" NEEDS A PARENT: `mesh.py staged parent {r['n']} <concept>`."
+            if g == "fold": rec = f"Merge into [[{r['target']}]] as another of its names."
+            elif g == "call": rec = f"Your call: {r['why']}."
+            elif r["verb"] == "adopt":
+                rec = ("Adopt as a variable" if r["var"] else "Adopt") + (f", {par}" if par else "") + (", at low priority as proposed" if r["low"] else ", at low priority: one paper uses it" if r["low_new"] else "") + "." + ("" if r["ready"] else need)
+            else: rec = "No new concept: file its cards under " + (f"[[{r['parent']}]] ({r['parent_from']})." if r["ready"] else "a parent." + need)
+            L += [f"{r['n']}. `{r['name']}` · {r['kind']}" + (f" ({r['unit']})" if r["unit"] else "") + f" · {where} · {ev}",
+                  f"   {rec}" + (f" Note: {r['note']}" if r["note"] else "") + f" Definition: {r['definition']}"]
     return L
 
 
@@ -4876,10 +5030,25 @@ def after_adopt(root, before):
 
 def cmd_staged(m, args=()):
     """`staged`: the numbered review list of proposed concepts, printed and written to ledger/proposals.md: for each
-    its kind, definition, the cards and sources that link it, the nearest existing concept and a recommendation.
-    `staged accept <numbers|all> [--except <numbers>]` carries out the recommendations to adopt or fold for those
-    numbers; an agent runs it only on the user's word, as with `adopt`. Entries left as the user's call are untouched."""
+    its kind, the cards and sources that link it, the value lines that use it, the sources that name it, its parent,
+    the outcome the rules give and its definition.
+    `staged parent <n|name> <concept> [--part-of]` records the parent a proposal would be adopted or filed under.
+    `staged accept <numbers|all> [--except <numbers>]` carries out the entries that are ready, as the list showed
+    them; an agent runs it only on the user's word, as with `adopt`."""
     args = list(args)
+    if args and args[0] == "parent":
+        if len(args) < 3: sys.exit("staged parent: give <number or name> <concept> [--part-of]")
+        name = proposal_ref(m, args[1], "staged parent"); st = staged_blocks(m)
+        if name not in st: sys.exit(f"staged parent: no proposal named '{name}' (see `mesh.py staged`)")
+        tid = m.resolve(args[2]) or m.alias.get(" ".join(args[2].lower().split()))
+        if not tid or m.cards[tid].fam != "concept": sys.exit(f"staged parent: '{args[2]}' is not a concept in the brain; a parent must exist before anything is put under it")
+        rel = "part_of" if "--part-of" in args else "broader"
+        def put(body):
+            body = "\n".join(l for l in body.split("\n") if not re.match(r"- (?:broader|part_of)::", l))
+            return add_code_line(body, rel, f"- {rel}:: [[{tid}]]")
+        for _pid, f, _b, _t, _a in st[name]: edit_block(f, name, put)
+        print(f"staged parent: '{name}' would be {'part of' if rel == 'part_of' else 'a kind of'} [[{tid}]]; `mesh.py staged` prints the list again for the user")
+        return
     rows = proposal_review(m)
     if not args:
         write_review(m, rows)
@@ -4888,7 +5057,7 @@ def cmd_staged(m, args=()):
         cap, due = proposal_ceiling(m), len(proposals_due(m))
         print(f"\n{len(rows)} proposed concepts; the list is kept in ledger/{PROPOSALS_REVIEW}." + (f" Over the ceiling of {cap}: no new paper can be started until the user has answered." if cap and due > cap else ""))
         return
-    if args[0] != "accept": sys.exit("staged: `staged` prints the review list; `staged accept <numbers|all> [--except <numbers>]` carries out its recommendations")
+    if args[0] != "accept": sys.exit("staged: `staged` prints the review list; `staged parent <n> <concept>` records a parent; `staged accept <numbers|all> [--except <numbers>]` carries out the entries that are ready")
     rest = args[1:]
     exc = set(number_spec(rest[rest.index("--except") + 1:], "staged accept")) if "--except" in rest else set()
     take = rest[:rest.index("--except")] if "--except" in rest else rest
@@ -4902,18 +5071,51 @@ def cmd_staged(m, args=()):
     todo = [byn[n] for n in want if n in byn and n not in exc]
     moved = [r for r in todo if shown[r["name"]] != rec_key(r)]  # the brain changed since the list was printed: left for a fresh list
     todo = [r for r in todo if shown[r["name"]] == rec_key(r)]
-    folds, adopts, left = [r for r in todo if r["verb"] == "fold"], [r for r in todo if r["verb"] == "adopt"], [r for r in todo if r["verb"] == "call"]
+    left = [r for r in todo if r["verb"] == "call"]
+    wait = [r for r in todo if r["verb"] in ("adopt", "under") and not r["ready"]]
+    do = [r for r in todo if r["ready"]]
     before = {k for k, v in m.cards.items() if v.fam == "concept"}
-    for r in folds: cmd_adopt(m, [r["name"], "into", r["target"]])
-    for r in adopts: cmd_adopt(m, [r["name"]])
-    made = after_adopt(m.root, before) if adopts else []
-    print(f"staged accept: {len(made)} adopted, {len(folds)} folded" + (f"; left as your call: {', '.join(str(r['n']) for r in left)}" if left else "")
-          + (f"; recommendation changed since the list was printed, so left: {', '.join(str(r['n']) for r in moved)}" if moved else "")
+    done, failed = Counter(), []
+    for r in sorted(do, key=lambda r: {"fold": 0, "under": 1, "adopt": 2}[r["verb"]]):
+        try:
+            if r["verb"] == "fold": cmd_adopt(m, [r["name"], "into", r["target"]])
+            elif r["verb"] == "under": cmd_under(m, [r["name"], r["parent"], "the review list: not a variable, and fewer than three sources name it"])
+            else: cmd_adopt(m, [r["name"], "--part-of" if r["rel"] == "part_of" else "--broader", r["parent"]] + (["--low", "a variable one paper uses: kept so its values stay comparable"] if r["low_new"] else []))
+            done[r["verb"]] += 1
+        except SystemExit as e: failed.append(f"{r['n']} ({e})")
+    made = after_adopt(m.root, before) if done["adopt"] else []
+    print(f"staged accept: {len(made)} adopted, {done['fold']} merged, {done['under']} filed under a parent" + (f"; left as your call: {', '.join(str(r['n']) for r in left)}" if left else "")
+          + (f"; waiting for a parent (`staged parent <n> <concept>`): {', '.join(str(r['n']) for r in wait)}" if wait else "")
+          + (f"; changed since the list was printed, so left: {', '.join(str(r['n']) for r in moved)}" if moved else "")
+          + (f"; refused: {'; '.join(failed)}" if failed else "")
           + (f"; not in the list or settled already: {', '.join(map(str, gone))}" if gone else "") + "."
-          + (" Now run `mesh.py build` (or `sync`): it writes the handed-over hub facts and figures that waited on these names." if made or folds else "")
+          + (" Now run `mesh.py build` (or `sync`): it writes the handed-over hub facts and figures that waited on these names." if sum(done.values()) else "")
           + (f" {len(unseen)} proposal{'s have' if len(unseen) != 1 else ' has'} arrived since the list was printed ({', '.join(unseen[:5])}{' …' if len(unseen) > 5 else ''}): `mesh.py staged` lists them." if unseen else ""))
     m2 = Mesh(m.root); write_review(m2, [r for r in proposal_review(m2) if r["name"] in shown])  # what is left of the list as shown; a newer proposal waits for the next `staged`
     print(proposals_line(m2))
+
+
+def cmd_under(m, args):
+    """`under <name|n> <concept> ["<why>"]` (1.39.2): the third outcome for a proposal. No concept card is made and the
+    name does not become an alias: every card that linked the proposal links the parent concept instead, keeping the
+    reader's words in the prose, and the name is recorded so it is not proposed again. For a term one or two papers
+    use, which a card of its own would leave as a hub nothing fills. Refused for a name that value:: or when:: lines
+    use as their variable: that one must stay a variable."""
+    if len(args) < 2: sys.exit('under: give <proposed name or number> <concept> ["<why>"]')
+    name, why = args[0], " ".join(args[2:]).strip()
+    st = staged_blocks(m)
+    if name not in st: sys.exit(f"under: no proposal named '{name}' (see `mesh.py staged`)")
+    tid = m.resolve(args[1]) or m.alias.get(" ".join(args[1].lower().split()))
+    if not tid or m.cards[tid].fam != "concept": sys.exit(f"under: '{args[1]}' is not a concept in the brain")
+    nvar = proposal_var_lines(m, {name})[name]
+    if nvar: sys.exit(f"under: '{name}' is the variable of {nvar} value or condition line{'s' * (nvar != 1)} (on {', '.join(proposal_var_cards(m, name)[:4])}); it must stay a variable: `mesh.py adopt {name} --part-of {tid}` (or `--broader`). "
+                      "If those lines name the wrong variable, correct them on their cards first")
+    n = relink(m, name, m.cards[tid].name)
+    for _pid, f, _b, _t, _a in st[name]: drop_proposal(f, name)
+    p = J(m.root, "ledger", "rejected-concepts.md")
+    old = rd(p) if os.path.exists(p) else "# Concepts the user turned down\n\nProposals rejected with `mesh.py reject`; `propose` refuses these names.\n\n"
+    wr(p, old.rstrip("\n") + f"\n- {name} — {TODAY}: filed under [[{tid}]], with no card of its own" + (f": {why}" if why else "") + "\n")
+    print(f"under: '{name}' (proposed by {', '.join(sorted({x[0] for x in st[name]}))}) has no card of its own; {n} file{'s' * (n != 1)} now link [[{tid}]] and keep the word in their prose; recorded in ledger/rejected-concepts.md")
 
 
 # ---- 1.11.0: concept scan, proposals, hand-made concepts, citations behind facts ----
@@ -5864,10 +6066,10 @@ def cmd_propose(m, args):
     """Propose a concept card for the user to adopt: `propose <name> "<definition>" [--from P012] [--kind k]
     [--unit u] [--title "T"] [--alias "a; b"] [--low "<why>"]`. Written to the source's P###_concepts.md, or to
     ledger/concept-proposals.md without --from."""
-    if len(args) < 2: sys.exit('propose: give <name> "<one-sentence definition>" [--from P012] [--kind entity|variable|count|technique|concept] [--unit u] [--title "T"] [--alias "a; b"] [--low "<why>"]')
+    if len(args) < 2: sys.exit('propose: give <name> "<one-sentence definition>" [--from P012] [--kind entity|variable|count|technique|concept] [--unit u] [--broader <concept> | --part-of <concept>] [--title "T"] [--alias "a; b"] [--low "<why>"]')
     name, definition, rest, o, aliases, k = args[0], args[1], args[2:], {}, [], 0
     while k < len(rest):
-        if rest[k] in ("--from", "--kind", "--unit", "--low", "--title") and k + 1 < len(rest): o[rest[k][2:]] = rest[k + 1]; k += 2
+        if rest[k] in ("--from", "--kind", "--unit", "--low", "--title", "--broader", "--part-of") and k + 1 < len(rest): o[rest[k][2:]] = rest[k + 1]; k += 2
         elif rest[k] == "--alias" and k + 1 < len(rest): aliases += [a.strip() for a in rest[k + 1].split(";") if a.strip()]; k += 2
         else: sys.exit(f"propose: unknown option '{rest[k]}'")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or re.fullmatch(r"[pkxghelcdrtasv]\d{3}.*", name): sys.exit(f"propose: '{name}' is not a concept slug (lower case, hyphens, not like an id)")
@@ -5887,7 +6089,11 @@ def cmd_propose(m, args):
     path = J(SRC(m.root, pid), pid + "_concepts.md") if pid else J(m.root, "ledger", "concept-proposals.md")
     title_alias = title.lower() != name.replace("-", " ").lower() and title.lower() not in {a.lower().lstrip("=").strip() for a in aliases}  # only the names given, and a title in other words than the slug (issue #54)
     fm = ["---", "type: concept"] + (["priority: low"] if o.get("low") else []) + ["aliases: " + json.dumps(([title] if title_alias else []) + aliases, ensure_ascii=False), f"updated: {TODAY}", "---"]
-    codes = [f"- kind:: {kind}"] + ([f"- unit:: {o['unit']}"] if o.get("unit") else []) + ([f"- prioritised:: {TODAY} low — {o['low']}"] if o.get("low") else []) + [f"- proposed:: {pid or 'ledger'} {TODAY}"]
+    par = o.get("broader") or o.get("part-of")
+    if par:  # the concept it would be a kind of, or part of: the proposer knows, and every adoption needs one (1.39.2)
+        ptid = m.resolve(par) or m.alias.get(" ".join(par.lower().split()))
+        if not ptid or m.cards[ptid].fam != "concept": sys.exit(f"propose: the parent '{par}' is not a concept in the brain")
+    codes = [f"- kind:: {kind}"] + ([f"- unit:: {o['unit']}"] if o.get("unit") else []) + ([f"- {'broader' if o.get('broader') else 'part_of'}:: [[{ptid}]]"] if par else []) + ([f"- prioritised:: {TODAY} low — {o['low']}"] if o.get("low") else []) + [f"- proposed:: {pid or 'ledger'} {TODAY}"]
     block = [f"=== {name}"] + fm + [f"# {title}", "", f"**Definition.** {definition.strip()}", "", "## Where it appears", "<!--AUTO:START-->", "<!--AUTO:END-->", "", "## Codes"] + codes
     os.makedirs(os.path.dirname(path), exist_ok=True)
     old = rd(path).rstrip("\n") + "\n\n" if os.path.exists(path) else ""
@@ -9164,7 +9370,10 @@ own files for that session to make.
 it by hand as a note in `concepts/`, which `build` turns into a card. An agent makes a concept card itself only on the
 user's word, or where a vault rule below tells it to. Proposals must not pile up: when `sync` or `health` says
 **Proposals waiting for the user**, show the user the numbered review list (`python3 tools/mesh.py staged`) and act on
-the numbers they give, before any other work. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
+the numbers they give, before any other work. The list applies four rules and the commands enforce them: a proposal
+that numbers or conditions hang on stays a variable; one that three or more papers name is adopted; any other gets no
+card, and its cards are filed under a parent concept (`under`); and every adoption carries a parent link (`--broader`
+or `--part-of`). Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
 tooling starts no new paper; only the user changes that number. After a new concept, `python3 tools/mesh.py scan <concept>`
 finds it in the papers already in the brain.
 
@@ -13267,9 +13476,11 @@ cite <P###> [--update] [--force]  turn the checked reference list into reference
 place <P###|id> [--by-card]   where new evidence goes: findings, tensions, gaps and hypotheses each card bears on, and what each match calls for
 equations <P###> [--si]       displayed equations of a source, with boxes to crop (figure ... eq4) and transcribe into LaTeX
 latex <card id>               render a card's equation:: lines beside the cropped original, to check the transcription
-staged [accept <numbers|all> [--except <numbers>]]   the numbered review list of proposed concepts (kind, definition, cards and sources linking each, nearest concept, a recommendation; kept in ledger/proposals.md); accept carries out the recommendations for those numbers, on the user's word
-propose <slug> "<definition>" [--from P###] [--kind k] [--unit u] [--alias "a; b"] [--low "<why>"]  propose a concept card (agents never create concepts themselves)
-adopt <name|n> [into <concept>] | --all  make a proposed concept a card (the user's call), or fold it into a concept or another proposal and rewrite every link; n is its number in the review list
+staged [parent <n> <concept> [--part-of] | accept <numbers|all> [--except <numbers>]]   the numbered review list of proposed concepts: for each the cards and sources linking it, the value lines that use it, the sources that name it, its parent and the outcome the rules give (kept in ledger/proposals.md); parent records the concept it would go under; accept carries out the entries that are ready, on the user's word
+propose <slug> "<definition>" [--from P###] [--kind k] [--unit u] [--broader <concept> | --part-of <concept>] [--alias "a; b"] [--low "<why>"]  propose a concept card, with the existing concept it would go under (agents never create concepts themselves)
+adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low "<why>"] [--kind k --unit u]   make a proposed concept a card (the user's call), with the parent link every adoption carries; n is its number in the review list; refused while value lines use it and it is not a variable
+adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
+under <name|n> <concept> ["<why>"]   no new concept and no alias: the cards that linked the proposal link the parent, the word stays in their prose, and the name is not proposed again
 reject <name|n> "<why>"         turn a proposed concept down: links become plain words, and the name is not proposed again
 contradictions [P###|<concept>] | add <key>|<card> <card> "<clash>" | dismiss <key> "<why>"  the contradictions register: list, log, dismiss
 facts <concept> [<concept> ...]  what a proposal about these concepts must respect: hub facts, effects, null results, findings, evidence, logged contradictions
@@ -13356,6 +13567,7 @@ def main():
     elif c == "independence": cmd_independence(m, a)
     elif c == "draft": cmd_draft(m, a)
     elif c == "reject": cmd_reject(m, [proposal_ref(m, a[0], "reject")] + a[1:] if a else a)
+    elif c == "under": cmd_under(m, [proposal_ref(m, a[0], "under")] + a[1:] if a else a)
     elif c == "scan" and "--abstracts" in a: cmd_scan_abstracts(m, [x for x in a if x != "--abstracts"])
     elif c == "handover": cmd_handover(m, a)
     elif c == "resolve": cmd_resolve(m, a)

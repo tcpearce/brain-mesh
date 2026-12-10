@@ -63,7 +63,7 @@ Under `## What it claims`, two to eight lines, each one statement the abstract m
 - **The authors' claim, in your words, not theirs.** Compress; do not copy sentences out of the abstract.
 - **Only what the abstract actually says.** No inference, no filling in from what the brain already believes, no "this probably means".
 - **A number is worth more than an adjective.** "r = 0.8 across 150 molecules" beats "strongly predicts".
-- **Link only concepts that exist.** `python3 tools/mesh.py concept <name>` checks. If a work needs a concept the vault lacks, propose it (`propose <slug> "<definition>" --from <the citing source>`) and link the proposed name; the user decides. Propose rarely: the index is for cross-reference, not for growing the vocabulary.
+- **Link only concepts that exist.** `python3 tools/mesh.py concept <name>` checks. If a work needs a concept the vault lacks, propose it with its parent (`propose <slug> "<definition>" --from <the citing source> --broader <concept>`) and link the proposed name; the user decides. Propose rarely: the index is for cross-reference, not for growing the vocabulary.
 - **Respect the vault's rules.** A rule that bars a kind of concept (generic machine-learning or statistics terms, say) applies here too.
 
 ## 4. Codes

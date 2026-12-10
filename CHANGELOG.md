@@ -2,6 +2,23 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.39.2 (2026-12-10)
+
+Proposed concepts are settled by four rules, which the tool applies and enforces.
+
+1.39.1 made waiting proposals visible. It did not say how to decide them, and a list of names invites a decision by name. On the working vault a session sorted 109 proposals that way: 68 adoptions, none with a parent link, and 41 folds, 13 of them between different kinds of thing, which together would have left 57 value and condition lines on concepts that are not variables. The ontology there was already flat (344 of 478 concepts link to no other concept), and the plan made it flatter. Three things were missing in the tool: no way to adopt with a parent link, no way to put cards under a parent without making the term its alias, and nothing to stop a fold that moves numbers onto a non-variable.
+
+- **The four rules.** (1) A proposal that is the variable of a `value::` or `when::` line stays a variable: adopted as one, at low priority when a single paper uses it, and folded only into an existing variable of the same quantity and unit. (2) A proposal that three or more sources name in their text is adopted, and folded only into a true synonym. (3) Any other proposal gets no concept: its cards are linked to a parent concept and the word stays in the prose. (4) Every adoption gets a parent link.
+- **`adopt` needs a parent.** `adopt <name|n> --broader <concept>` or `--part-of <concept>` writes the link on the new card. With no parent it is refused. A parent recorded on the proposal serves. `--top "<why>"` is the user's word that the brain holds no parent, kept on the card as `- no_parent::`. `--low "<why>"` adopts at low priority. `adopt --all` leaves every proposal with no parent.
+- **`under <name|n> <concept> ["<why>"]`, the third outcome.** No card and no alias: every card that linked the proposal links the parent, the prose keeps the word, and the name is recorded in `ledger/rejected-concepts.md` so it is not proposed again. Refused for a proposal that value or condition lines use.
+- **Folds are guarded.** `adopt <name> into <concept>` is refused when value or condition lines use the proposal and the target is not a variable, or is a variable of another unit; and when the two are different kinds of thing, unless `--synonym` gives the user's word that they are one. A fold between two variables of one unit goes through with a warning to check they are the same quantity.
+- **No value line is left on a non-variable by adoption either.** A proposal that value or condition lines use, but that was proposed as a concept, entity or technique, is the user's call in the list, with the cards that carry the lines: it is a quantity and is adopted as one (`adopt <n> --kind variable --unit <unit> --broader <concept>`), or the lines name the wrong variable and are corrected. `adopt` refuses it otherwise. On the working vault this is 5 of the 109.
+- **The review list applies the rules and shows what each rests on.** For every proposal: the cards and sources that link it, the value and condition lines that use it as their variable, and the sources that name it in their text. Headings: merge (the same thing under another name), adopt as a variable, adopt (three or more papers name it), no new concept (file its cards under a parent), your call. An entry with no parent says NEEDS A PARENT.
+- **`staged parent <n> <concept> [--part-of]`** records the parent on the proposal, for the session to do before it shows the list. `propose` takes `--broader <concept>` or `--part-of <concept>`, so the agent that read the passage says where the thing belongs.
+- **`staged accept` carries out all three outcomes** (merge, adopt under the parent, file under the parent) for the numbers given, and leaves every entry that has no parent or has changed since the list was printed.
+- Skills: `brain-mesh-access` states the four rules and what the commands refuse; `brain-mesh-add-paper`, `brain-mesh-batch`, `brain-mesh-concept-scan`, `brain-mesh-citation-index`, `brain-mesh-beyond`, `brain-mesh-housekeeping`, `FORMATS.md`, the README and the vault's `CLAUDE.md` follow them. An agent no longer proposes a term that only its paper uses and no value line needs.
+- Concepts already in a vault are not changed. Proposals already waiting are sorted by the rules at the next `staged`; most will need a parent recorded before they can be accepted.
+
 ## 1.39.1 (2026-12-10)
 
 Proposed concepts can no longer pile up unseen.

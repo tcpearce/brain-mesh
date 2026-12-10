@@ -2,6 +2,20 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.39.1 (2026-12-10)
+
+Proposed concepts can no longer pile up unseen.
+
+New concepts are the user's call, and nothing made the call happen. On a 116-source vault, 27 papers added one at a time over four days left 109 proposals unanswered: 1,456 cards linked names that reached no hub and no miner, and 93 handed-over hub facts waited on them. Each paper's report had asked about its own few. `check` warned and never refused, `sync` and `health` said nothing, the only limit was per paper, and `staged` printed names beside whatever shared a word with them.
+
+- **The standing line.** `sync` ends, and `health` opens, with `Proposals waiting for the user`: how many proposals, the cards and sources that link them, the handed-over items that wait on them, and whether they are over the ceiling.
+- **The ceiling.** With more proposals waiting than `proposal_ceiling` in `MESH.json` (30 unless set; 0 turns it off), no new paper is started: `id P`, `anchor` of a new source, the first `split` of a paper's cards and `progress` on a paper with none all stop, naming the review list. Only proposals of papers already extracted or integrated, and those in the ledger, count, so a batch of agents is never stopped half way. There is no flag to pass it: the user answers, or the user changes the number.
+- **The review list.** `staged` now prints a numbered list and keeps it in `ledger/proposals.md`: each proposal's kind and definition, the cards and sources that link it, the nearest existing concept and why it is the nearest, and a recommendation. Fold where the name is an existing concept's but for spelling or number; the user's call where it looks like another proposal, belongs to four or more proposals ending in one word (one variable with those values may serve better), or is linked by fewer than three cards of one paper; adopt otherwise. Recommendations come from names and counts alone.
+- **Answered by number.** `adopt <n>`, `adopt <n> into <concept>` and `reject <n> "<why>"` take a proposal's number, and `staged accept <numbers|all> [--except <numbers>]` carries out the recommendations to adopt or fold, leaving every entry that is the user's call. A proposal keeps its number until it is settled, so an answer to an earlier printing still holds. `accept` settles only what the list showed, as it showed it: a proposal made since, or one whose recommendation has changed, is left and named. Many adoptions made together load the vault once, not once each (part of issue #83).
+- Skills: access (the session that sees the line shows the list; never change the ceiling or work round the stop), add-paper (steps 1 and 10), batch (register; merge step 1), housekeeping (item 14), FORMATS (`ledger/proposals.md`, `proposal_ceiling`), README, and the vault's `CLAUDE.md`.
+- The version is 1.39.1 because 1.40.0 and 1.41.0 are taken by pull requests still open.
+- Tests: 29 checks in a new section at the end of `tests/run.sh`; two older checks of `staged` read the new format.
+
 ## 1.39.0 (2026-12-08)
 
 **Who set a priority is recorded, so the reading queue's "Marked high by you" and the Focus hold only the user's word; and `health` asks to clear an index entry only once a source with cards has replaced it.**

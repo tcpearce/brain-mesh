@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.39.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -2190,7 +2190,9 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
     """Register a source file (or, with --si, its supplementary files) and write the paragraph-anchored text."""
     if not re.fullmatch(r"P\d{3}", pid): sys.exit("anchor: first argument is a source id such as P012")
     if correction: return anchor_correction(m, pid, srcs)
-    d = SRC(m.root, pid); os.makedirs(d, exist_ok=True)
+    d = SRC(m.root, pid)
+    if not si and not os.path.exists(J(d, pid + "_text.md")): proposal_gate(m, f"anchor {pid}")  # a new paper (1.39.1)
+    os.makedirs(d, exist_ok=True)
     part, letter = ("_SI", "s") if si else ("", "b")
     out = J(d, pid + part + "_text.md")
     if os.path.exists(out) and not force: sys.exit(f"{os.path.basename(out)} exists and anchors are permanent. --force only if no card cites it yet.")
@@ -2876,6 +2878,8 @@ def cmd_split(m, batch, update=False):
     On an evidence card `split` also writes what the card already settles (`fill_card`)."""
     parts, made, skipped, fresh = re.split(r"^=== *(\S+?)(?:\.md)? *$", rd(batch), flags=re.M), 0, [], []
     defaults, did = [l.rstrip() for l in parts[0].split("\n") if re.match(r"- when::\s*\S", l) and not re.fullmatch(r"- when::\s*default\s*", l)], Counter()
+    starts = sorted({mo.group(1) for nm in parts[1::2] for mo in [re.fullmatch(r"(P\d{3})-\d{3}-[a-z0-9-]+", nm)] if mo and not m.evidence(mo.group(1))})
+    if starts and not update: proposal_gate(m, f"split (the first cards of {', '.join(starts)})")  # a paper's extraction begins here (1.39.1)
     for name, content in zip(parts[1::2], parts[2::2]):
         ev, pg, cl = re.fullmatch(r"(P\d{3})(-\d{3})?-[a-z0-9-]+", name), re.fullmatch(r"([" + PG + r"])\d{3}-[a-z0-9-]+", name), re.fullmatch(r"(P\d{3})-claims", name)
         if cl: ev = None
@@ -4317,6 +4321,7 @@ def cmd_neighbours(m, target, top=5, floor=0.2):
 def cmd_health(m):
     """Housekeeping report: queues to work through, not errors."""
     regs = registrations(m.root)
+    print(proposals_line(m))  # first, because every paper added while proposals wait is linked to names no hub holds (1.39.1)
     def sec(title, rows, cap=20):
         print(f"\n## {title} ({len(rows)})")
         for r in rows[:cap]: print("  " + r)
@@ -4458,6 +4463,7 @@ def cmd_progress(m, pid):
     """Where the extraction of one source stands, computed from the vault, so a stopped or new session can resume."""
     if pid not in m.cards: print(f"{pid}: no source card yet (step 1 of brain-mesh-add-paper)"); return
     src, ev = m.cards[pid], m.evidence(pid)
+    if not ev: proposal_gate(m, f"progress {pid}")  # asked before a paper is read, so the stop costs no reading (1.39.1)
     bl = m.blocks(pid); used = {a for c in ev for a in m.anchors(c)}
     m.err, m.warn = [], []; m.check(pid)
     print(f"{pid} [{src.status}] {one(src.title, 90)}")
@@ -4648,15 +4654,266 @@ def cmd_adopt(m, args):
           + (" (proposed as low priority; `build` records it)" if re.search(r"^priority:\s*low", raw, re.M) else "") + f". Look for it in the sources already in the brain: `mesh.py scan {name}`")
 
 
-def cmd_staged(m):
-    """Proposed concepts: which sources propose each, the existing concepts they resemble and their likely twins."""
+PROPOSAL_CEILING = 30  # MESH.json `proposal_ceiling`: with more proposals than this waiting from papers already in the brain, no new paper is started; 0 turns the pause off (1.39.1)
+PROPOSALS_REVIEW = "proposals.md"  # ledger/: the numbered review list `staged` writes; a proposal keeps its number until it is settled
+
+
+def proposal_links(m):
+    """{proposed name: ids of the cards whose text links it}: what `check` reports one proposal at a time."""
+    out = {n: set() for n in m.staged()}
+    if out:
+        for c in m.cards.values():
+            if "[[" in c.raw:
+                for t in {x.strip() for x in re.findall(r"\[\[([^\]|#\\]+)", c.raw)} & out.keys(): out[t].add(c.id)
+    return out
+
+
+def proposals_due(m):
+    """The proposals that count towards the ceiling: those of a paper already extracted or integrated, and those in
+    the ledger. A paper still being extracted does not count, so a batch of agents is never stopped half way."""
+    done = lambda p: p == "ledger" or (p in m.cards and m.cards[p].status in ("extracted", "integrated"))
+    return sorted(nm for nm, pids in m.staged().items() if any(done(p) for p in pids))
+
+
+def proposal_ceiling(m):
+    try: return max(0, int(m.cfg.get("proposal_ceiling", PROPOSAL_CEILING)))
+    except (TypeError, ValueError): return PROPOSAL_CEILING
+
+
+def proposal_gate(m, what):
+    """Refuse to start a new paper while more proposed concepts wait for the user than the ceiling allows (1.39.1).
+    New concepts are the user's call, so nothing but their answer clears the list; without a stop, four days of
+    papers left 109 proposals on 1,456 cards that reached no hub. There is no flag: only `proposal_ceiling` moves it."""
+    cap = proposal_ceiling(m)
+    due = proposals_due(m) if cap else []
+    if cap and len(due) > cap:
+        sys.exit(f"{what}: stopped. {len(due)} proposed concepts from papers already in the brain are waiting for the user, over the ceiling of {cap} "
+                 "(`proposal_ceiling` in MESH.json). No new paper is started until they are answered: show the user the numbered review list "
+                 "(`mesh.py staged`) and act on the numbers they give (`mesh.py staged accept <numbers|all> [--except <numbers>]`, `adopt <n>`, "
+                 "`adopt <n> into <concept>`, `reject <n> \"<why>\"`). Only the user changes the ceiling.")
+
+
+def handover_waiting(m):
+    """How many handed-over hub facts, figures, links and contradictions wait on a concept still proposed."""
+    n = 0
+    for c in m.cards.values():
+        if c.fam == "source":
+            try: n += sum(1 for x in handover_items(m, c.id) if x[2] == "waiting")
+            except Exception: pass  # a progress note the handover cannot read is `handover`'s to report, not this line's
+    return n
+
+
+def proposals_line(m):
+    """Said at the end of every sync and at the top of `health` (1.39.1), so proposals cannot pile up unseen."""
     st = m.staged()
-    if not st: print("no proposed concepts"); return
-    names = sorted(st); mt = proposal_matches(m, names)
-    for nm in names:
-        like, twins = mt[nm]
-        print(f"{nm}  (from {', '.join(st[nm])})" + (f"\n   existing: {', '.join(like)}" if like else "") + (f"\n   staged twins: {', '.join(twins)}" if twins else ""))
-    print(f"{len(names)} proposed concepts. Fold a twin or a near match with `adopt <name> into <concept or other proposal>` (rewrites every link); the user makes the rest cards with `adopt <name>` (or `adopt --all` for those with no match), or turns one down with `reject <name> \"<why>\"`.")
+    if not st: return "Proposals: no proposed concept is waiting for the user."
+    use = proposal_links(m); cards = set().union(*use.values())
+    srcs = {i[:4] for i in cards if re.match(r"P\d{3}-", i)}
+    hw, cap, due = handover_waiting(m), proposal_ceiling(m), len(proposals_due(m))
+    line = (f"Proposals waiting for the user: {len(st)} proposed concept{'s' * (len(st) != 1)}, linked by {len(cards)} card{'s' * (len(cards) != 1)} in {len(srcs)} source{'s' * (len(srcs) != 1)}"
+            + (f"; {hw} handed-over item{'s' * (hw != 1)} (hub facts, figures) wait{'s' * (hw == 1)} on them" if hw else "")
+            + ". Show the user the numbered review list (`mesh.py staged`, kept in ledger/" + PROPOSALS_REVIEW + ") and act on the numbers they give.")
+    if cap and due > cap: line += f" OVER THE CEILING of {cap} (`proposal_ceiling` in MESH.json): no new paper can be started until they are answered."
+    return line
+
+
+def _pnorm(s):
+    """A name as the review compares it: lower case, spaces for hyphens, one spelling, singular words."""
+    s = re.sub(r"[-_\s]+", " ", str(s).lower()).strip().replace("odour", "odor").replace("colour", "color").replace("isation", "ization").replace("ising", "izing")
+    return " ".join(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in s.split())
+
+
+def review_numbers(m):
+    """The numbers the review list has given out: ({name: n}, next free n), from the last line of ledger/proposals.md."""
+    d = review_record(m)
+    of = {k: int(v) for k, v in (d.get("of") or {}).items()}
+    return of, max([int(d.get("next") or 1)] + [v + 1 for v in of.values()])
+
+
+def review_record(m):
+    """What the last line of ledger/proposals.md records of the list as it was shown: the number of each proposal
+    ('of'), the recommendation printed beside it ('rec': adopt, fold:<concept> or call) and the next free number."""
+    p = J(m.root, "ledger", PROPOSALS_REVIEW)
+    mo = re.search(r"<!-- numbers: (\{.*\}) -->", rd(p)) if os.path.exists(p) else None
+    try: return json.loads(mo.group(1)) if mo else {}
+    except ValueError: return {}
+
+
+def rec_key(r): return "fold:" + r["target"] if r["verb"] == "fold" else r["verb"]
+
+
+def proposal_review(m):
+    """The review list (1.39.1): one entry for each proposed concept with what a decision on it needs, and a
+    recommendation. [dict(n, name, kind, low, definition, cards, sources, proposers, near, verb, target, why)], in the
+    order printed: folds, adoptions, then what is left as the user's call.
+
+    A recommendation is worked out from names and counts alone, so it is a starting point for the user, never a
+    verdict: fold where the name is an existing concept's but for spelling or number; the user's call where it looks
+    like another proposal, belongs to a family of four or more proposals ending in one word (one variable with those
+    values may serve better than that many concepts), or is linked by fewer than three cards of a single paper;
+    adopt otherwise."""
+    st = staged_blocks(m)
+    if not st: return []
+    use = proposal_links(m)
+    con = {c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired")}
+    ex = {}
+    for a, cid in m.alias.items():
+        if cid in con: ex.setdefault(_pnorm(a), cid)
+    for cid in sorted(con): ex.setdefault(_pnorm(cid), cid)
+    ctok = {cid: set(_pnorm(cid).split()) for cid in con}
+    df = Counter(w for ws in ctok.values() for w in ws)
+    last = lambda nm: nm.rsplit("-", 1)[-1] if "-" in nm else ""
+    tail = Counter(last(nm) for nm in st if last(nm))
+    rows = []
+    for nm, props in st.items():
+        body = max(props, key=lambda x: (len(x[2]), x[0]))[2]
+        d = re.search(r"^\*\*Definition\.\*\*\s*(.+)$", body, re.M)
+        cards = use.get(nm, set())
+        names = {_pnorm(nm)} | {_pnorm(t) for _p, _f, _b, t, _a in props} | {_pnorm(a.lstrip("=")) for _p, _f, _b, _t, al in props for a in al}
+        twin = next((ex[k] for k in sorted(names) if k in ex), None)
+        parent = max((cid for cid in con if nm.endswith("-" + cid)), key=len, default=None)
+        like = sorted(o for o in st if o != nm and (_pnorm(o) == _pnorm(nm) or difflib.SequenceMatcher(None, o, nm).ratio() > 0.75))
+        fam = sorted(o for o in st if last(o) == last(nm)) if last(nm) and tail[last(nm)] >= 4 and last(nm) not in con else []
+        srcs = sorted({i[:4] for i in cards if re.match(r"P\d{3}-", i)})
+        held = any(m.alias.get(" ".join(str(x).lower().replace("-", " ").split())) == twin for x in [nm] + [t for _p, _f, _b, t, _a in props] + [a.lstrip("=") for _p, _f, _b, _t, al in props for a in al]) if twin else False
+        near = (twin, "already one of its names" if held else "the same name but for spelling or number") if twin else (parent, "its name ends with it") if parent else None
+        if not near:
+            rare = {w for w in _pnorm(nm).split() if len(w) >= 4 and w not in STOP and df[w] <= 6}
+            sc = sorted(((len(rare & ws) / len(rare), cid) for cid, ws in ctok.items() if rare & ws), key=lambda r: (-r[0], r[1])) if rare else []
+            if sc and (sc[0][0] == 1.0 or len(rare & ctok[sc[0][1]]) >= 2): near = (sc[0][1], "shares '" + "', '".join(sorted(rare & ctok[sc[0][1]])) + "'")  # one shared word of several says little
+            else:
+                cm = difflib.get_close_matches(_pnorm(nm), list(ex), n=1, cutoff=0.8)
+                if cm: near = (ex[cm[0]], "a similar name")
+        if twin: verb, why = "fold", ""
+        elif like: verb, why = "call", ("like", like)
+        elif fam: verb, why = "call", ("family", fam)
+        elif len(cards) < 3 and len(srcs) <= 1: verb, why = "call", ("thin", None)
+        else: verb, why = "adopt", ""
+        rows.append(dict(name=nm, kind=(re.search(r"^- kind::\s*(\S+)", body, re.M) or [None, "concept"])[1], low=bool(re.search(r"^priority:\s*low\s*$", body, re.M)),
+                         definition=one(plain(d.group(1)), 240) if d else "(no definition given)", cards=len(cards), sources=srcs,
+                         proposers=sorted({x[0] for x in props}), near=near, parent=parent, verb=verb, target=twin, why=why))
+    rank = {"fold": 0, "adopt": 1, "call": 2}
+    of, nxt = review_numbers(m)
+    for r in sorted(rows, key=lambda r: (rank[r["verb"]], -r["cards"], r["name"])):
+        if r["name"] not in of: of[r["name"]] = nxt; nxt += 1
+        r["n"] = of[r["name"]]
+    for r in rows:  # the reasons name other entries by number, so they are worded once every number is known
+        k, v = r["why"] if r["why"] else ("", None)
+        if k == "like": r["why"] = "looks like " + ", ".join(f"no. {of[o]} `{o}`" for o in v[:4]) + ": one idea under two names? If so, fold one into the other"
+        elif k == "family": r["why"] = (f"one of {len(v)} proposals ending in '{last(r['name'])}' (nos. " + ", ".join(str(of[o]) for o in sorted(v, key=lambda o: of[o])) +
+                                        f"): {len(v)} concepts, or one variable with these as its values?")
+        elif k == "thin": r["why"] = (f"linked by {r['cards']} card{'s' * (r['cards'] != 1)} of one paper" if r["cards"] else "linked by no card") + ": reject it unless it will recur"
+    rows.sort(key=lambda r: (rank[r["verb"]], r["n"]))
+    return rows
+
+
+def review_lines(m, rows):
+    """The review list as text: what `staged` prints and writes to ledger/proposals.md."""
+    n = Counter(r["verb"] for r in rows)
+    L = [f"# Proposed concepts waiting for you: {len(rows)} (review list of {TODAY})", "",
+         f"Recommended: adopt {n['adopt']}, fold {n['fold']} into a concept the brain has, your call {n['call']}. A recommendation comes from names and counts alone: it is where to start, not a verdict.", "",
+         "Answer by number. `mesh.py staged accept all` carries out every recommendation to adopt or fold; `--except 3,7` leaves some out; `staged accept 4-20` takes a range. "
+         "One at a time: `adopt 12`, `adopt 12 into <concept>`, `reject 15 \"<why>\"`. An entry marked your call is never settled by `accept`. A number stays with its proposal until it is settled."]
+    heads = {"fold": "Fold into a concept the brain already has", "adopt": "Adopt", "call": "Your call"}
+    for verb in ("fold", "adopt", "call"):
+        sel = [r for r in rows if r["verb"] == verb]
+        if not sel: continue
+        L += ["", f"## {heads[verb]} ({len(sel)})", ""]
+        for r in sel:
+            where = (f"{r['cards']} card{'s' * (r['cards'] != 1)} in {len(r['sources'])} source{'s' * (len(r['sources']) != 1)} ({', '.join(r['sources'][:6])}{' …' if len(r['sources']) > 6 else ''})"
+                     if r["cards"] else f"no card links it yet (proposed by {', '.join(r['proposers'])})")
+            near = f"nearest: [[{r['near'][0]}]] ({r['near'][1]})" if r["near"] else "nearest: none close"
+            rec = (f"Recommend: fold into [[{r['target']}]], {r['near'][1]}." if verb == "fold" else
+                   "Recommend: adopt" + (f", narrower than [[{r['parent']}]]" if r["parent"] else "") + (", at low priority as proposed" if r["low"] else "") + "." if verb == "adopt" else
+                   f"Your call: {r['why']}" + ("" if r["why"].endswith("?") else "."))
+            L += [f"{r['n']}. `{r['name']}` · {r['kind']} · {where} · {near}", f"   {rec} Definition: {r['definition']}"]
+    return L
+
+
+def write_review(m, rows):
+    of, nxt = review_numbers(m)
+    keep = {r["name"]: r["n"] for r in rows}
+    nxt = max([nxt] + [v + 1 for v in keep.values()])
+    head = "<!-- Generated by `mesh.py staged`: the review list of proposed concepts. Never edit it; answer it by number (`staged accept`, `adopt <n>`, `reject <n>`). -->"
+    body = review_lines(m, rows) if rows else [f"# Proposed concepts waiting for you: none ({TODAY})"]
+    os.makedirs(J(m.root, "ledger"), exist_ok=True)
+    wr(J(m.root, "ledger", PROPOSALS_REVIEW), "\n".join([head, ""] + body + ["", "<!-- numbers: " + json.dumps({"next": nxt, "of": keep, "rec": {r["name"]: rec_key(r) for r in rows}}, sort_keys=True) + " -->"]) + "\n")
+
+
+def proposal_ref(m, tok, what):
+    """A proposal named by its number in the review list, or by name: the name."""
+    if not re.fullmatch(r"\d+", str(tok)): return tok
+    of, _nxt = review_numbers(m)
+    hit = [k for k, v in of.items() if v == int(tok)]
+    if not hit: sys.exit(f"{what}: no proposal is numbered {tok} in the review list; `mesh.py staged` prints it")
+    if hit[0] not in m.staged(): sys.exit(f"{what}: no. {tok} ('{hit[0]}') is settled already")
+    return hit[0]
+
+
+def number_spec(tokens, what):
+    out = []
+    for tok in re.split(r"[,\s]+", " ".join(tokens)):
+        if not tok: continue
+        mo = re.fullmatch(r"(\d+)(?:-(\d+))?", tok)
+        if not mo: sys.exit(f"{what}: '{tok}' is not a number or a range such as 3-9")
+        a, b = int(mo.group(1)), int(mo.group(2) or mo.group(1)); out += list(range(min(a, b), max(a, b) + 1))
+    return out
+
+
+def after_adopt(root, before):
+    """What follows every adoption: the date (1.35.0), the links on the cards and indexed abstracts that already name
+    the concept (1.34.0), and the sweep owed for it. Returns the concepts made."""
+    m2 = Mesh(root)
+    new_ = sorted(k for k, v in m2.cards.items() if v.fam == "concept" and k not in before)
+    for cid in new_:
+        c_ = m2.cards[cid]
+        if not c_.get("adopted"): wr(c_.path, add_code_line(c_.raw, "adopted", f"- adopted:: {TODAY}"))
+    m2 = Mesh(root)
+    for cid in new_: backfill_concept(m2, cid)
+    if new_: print(sweep_line(Mesh(root)))
+    return new_
+
+
+def cmd_staged(m, args=()):
+    """`staged`: the numbered review list of proposed concepts, printed and written to ledger/proposals.md: for each
+    its kind, definition, the cards and sources that link it, the nearest existing concept and a recommendation.
+    `staged accept <numbers|all> [--except <numbers>]` carries out the recommendations to adopt or fold for those
+    numbers; an agent runs it only on the user's word, as with `adopt`. Entries left as the user's call are untouched."""
+    args = list(args)
+    rows = proposal_review(m)
+    if not args:
+        write_review(m, rows)
+        if not rows: print("no proposed concepts"); return
+        print("\n".join(review_lines(m, rows)))
+        cap, due = proposal_ceiling(m), len(proposals_due(m))
+        print(f"\n{len(rows)} proposed concepts; the list is kept in ledger/{PROPOSALS_REVIEW}." + (f" Over the ceiling of {cap}: no new paper can be started until the user has answered." if cap and due > cap else ""))
+        return
+    if args[0] != "accept": sys.exit("staged: `staged` prints the review list; `staged accept <numbers|all> [--except <numbers>]` carries out its recommendations")
+    rest = args[1:]
+    exc = set(number_spec(rest[rest.index("--except") + 1:], "staged accept")) if "--except" in rest else set()
+    take = rest[:rest.index("--except")] if "--except" in rest else rest
+    if not take: sys.exit("staged accept: give the numbers to accept (3,7 or 4-20), or all")
+    shown = review_record(m).get("rec") or {}  # only what the list showed is accepted, and only as it was shown
+    if not shown: sys.exit("staged accept: no review list yet; run `mesh.py staged` and show it to the user first")
+    byn = {r["n"]: r for r in rows if r["name"] in shown}
+    unseen = sorted(r["name"] for r in rows if r["name"] not in shown)
+    want = sorted(byn) if take == ["all"] else number_spec(take, "staged accept")
+    gone = [] if take == ["all"] else sorted({int(t) for t in re.split(r"[,\s]+", " ".join(take)) if re.fullmatch(r"\d+", t) and int(t) not in byn})
+    todo = [byn[n] for n in want if n in byn and n not in exc]
+    moved = [r for r in todo if shown[r["name"]] != rec_key(r)]  # the brain changed since the list was printed: left for a fresh list
+    todo = [r for r in todo if shown[r["name"]] == rec_key(r)]
+    folds, adopts, left = [r for r in todo if r["verb"] == "fold"], [r for r in todo if r["verb"] == "adopt"], [r for r in todo if r["verb"] == "call"]
+    before = {k for k, v in m.cards.items() if v.fam == "concept"}
+    for r in folds: cmd_adopt(m, [r["name"], "into", r["target"]])
+    for r in adopts: cmd_adopt(m, [r["name"]])
+    made = after_adopt(m.root, before) if adopts else []
+    print(f"staged accept: {len(made)} adopted, {len(folds)} folded" + (f"; left as your call: {', '.join(str(r['n']) for r in left)}" if left else "")
+          + (f"; recommendation changed since the list was printed, so left: {', '.join(str(r['n']) for r in moved)}" if moved else "")
+          + (f"; not in the list or settled already: {', '.join(map(str, gone))}" if gone else "") + "."
+          + (" Now run `mesh.py build` (or `sync`): it writes the handed-over hub facts and figures that waited on these names." if made or folds else "")
+          + (f" {len(unseen)} proposal{'s have' if len(unseen) != 1 else ' has'} arrived since the list was printed ({', '.join(unseen[:5])}{' …' if len(unseen) > 5 else ''}): `mesh.py staged` lists them." if unseen else ""))
+    m2 = Mesh(m.root); write_review(m2, [r for r in proposal_review(m2) if r["name"] in shown])  # what is left of the list as shown; a newer proposal waits for the next `staged`
+    print(proposals_line(m2))
 
 
 # ---- 1.11.0: concept scan, proposals, hand-made concepts, citations behind facts ----
@@ -8846,7 +9103,7 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -8905,7 +9162,10 @@ own files for that session to make.
 **New concepts are the user's call.** An agent proposes one (`python3 tools/mesh.py propose <slug> "<definition>"
 --from P012`) and links the proposed name; it becomes a card when the user adopts it (`adopt`), or when the user makes
 it by hand as a note in `concepts/`, which `build` turns into a card. An agent makes a concept card itself only on the
-user's word, or where a vault rule below tells it to. After a new concept, `python3 tools/mesh.py scan <concept>`
+user's word, or where a vault rule below tells it to. Proposals must not pile up: when `sync` or `health` says
+**Proposals waiting for the user**, show the user the numbered review list (`python3 tools/mesh.py staged`) and act on
+the numbers they give, before any other work. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
+tooling starts no new paper; only the user changes that number. After a new concept, `python3 tools/mesh.py scan <concept>`
 finds it in the papers already in the brain.
 
 ## Never
@@ -13007,10 +13267,10 @@ cite <P###> [--update] [--force]  turn the checked reference list into reference
 place <P###|id> [--by-card]   where new evidence goes: findings, tensions, gaps and hypotheses each card bears on, and what each match calls for
 equations <P###> [--si]       displayed equations of a source, with boxes to crop (figure ... eq4) and transcribe into LaTeX
 latex <card id>               render a card's equation:: lines beside the cropped original, to check the transcription
-staged                        concepts proposed by extraction agents, with the existing concepts they resemble
+staged [accept <numbers|all> [--except <numbers>]]   the numbered review list of proposed concepts (kind, definition, cards and sources linking each, nearest concept, a recommendation; kept in ledger/proposals.md); accept carries out the recommendations for those numbers, on the user's word
 propose <slug> "<definition>" [--from P###] [--kind k] [--unit u] [--alias "a; b"] [--low "<why>"]  propose a concept card (agents never create concepts themselves)
-adopt <name> [into <concept>] | --all  make a proposed concept a card (the user's call), or fold it into a concept or another proposal and rewrite every link
-reject <name> "<why>"           turn a proposed concept down: links become plain words, and the name is not proposed again
+adopt <name|n> [into <concept>] | --all  make a proposed concept a card (the user's call), or fold it into a concept or another proposal and rewrite every link; n is its number in the review list
+reject <name|n> "<why>"         turn a proposed concept down: links become plain words, and the name is not proposed again
 contradictions [P###|<concept>] | add <key>|<card> <card> "<clash>" | dismiss <key> "<why>"  the contradictions register: list, log, dismiss
 facts <concept> [<concept> ...]  what a proposal about these concepts must respect: hub facts, effects, null results, findings, evidence, logged contradictions
 scan [P### ...|<concept>]       look for every concept across a source's text: passages no card covers, the works cited there, cards missing cites::; writes P###_scan.md
@@ -13079,18 +13339,13 @@ def main():
     elif c == "cite": cmd_cite(m, a[0], "--update" in a, "--force" in a)
     elif c == "equations": cmd_equations(m, a[0], "_SI" if "--si" in a else "")
     elif c == "latex": cmd_latex(m, a[0])
-    elif c == "staged": cmd_staged(m)
+    elif c == "staged": cmd_staged(m, a)
     elif c == "adopt":
         before = {k for k, v in m.cards.items() if v.fam == "concept"}
+        if a and a[0] != "--all":  # a proposal may be named by its number in the review list (1.39.1)
+            a = [proposal_ref(m, a[0], "adopt")] + ([a[1], proposal_ref(m, a[2], "adopt")] + a[3:] if len(a) > 2 and a[1] == "into" else a[1:])
         cmd_adopt(m, a)
-        m2 = Mesh(root)  # each concept adopt made is looked for at once in every indexed abstract and source (1.34.0)
-        new_ = sorted(k for k, v in m2.cards.items() if v.fam == "concept" and k not in before)
-        for cid in new_:  # 1.35.0: the adoption date, so the sweep owed for it can be counted until it is done
-            c_ = m2.cards[cid]
-            if not c_.get("adopted"): wr(c_.path, add_code_line(c_.raw, "adopted", f"- adopted:: {TODAY}"))
-        m2 = Mesh(root)
-        for cid in new_: backfill_concept(m2, cid)
-        if new_: print(sweep_line(Mesh(root)))
+        after_adopt(root, before)  # each concept adopt made is looked for at once in every indexed abstract and source (1.34.0), dated (1.35.0)
     elif c == "propose": cmd_propose(m, a)
     elif c == "contradictions": cmd_contradictions(m, a)
     elif c == "facts": cmd_facts(m, a)
@@ -13100,7 +13355,7 @@ def main():
     elif c == "chronology": cmd_chronology(m, a)
     elif c == "independence": cmd_independence(m, a)
     elif c == "draft": cmd_draft(m, a)
-    elif c == "reject": cmd_reject(m, a)
+    elif c == "reject": cmd_reject(m, [proposal_ref(m, a[0], "reject")] + a[1:] if a else a)
     elif c == "scan" and "--abstracts" in a: cmd_scan_abstracts(m, [x for x in a if x != "--abstracts"])
     elif c == "handover": cmd_handover(m, a)
     elif c == "resolve": cmd_resolve(m, a)
@@ -13109,7 +13364,9 @@ def main():
         if len(a) > 1 and all(re.fullmatch(r"P\d{3}", x) for x in a):
             for x in a: cmd_scan(Mesh(m.root), [x]); print()
         else: cmd_scan(m, a)
-    elif c == "id": cmd_id(m, a[0])
+    elif c == "id":
+        if a and a[0] == "P": proposal_gate(m, "id P")  # the first step of a new paper (1.39.1)
+        cmd_id(m, a[0])
     elif c == "split": cmd_split(m, a[0], "--update" in a)
     elif c == "check": a = [x for x in a if not x.startswith("--")]; notes = m.check(a[0] if a else None); report(m, notes); sys.exit(1 if m.err else 0)
     elif c == "show": cmd_show(m, " ".join(x for x in a if x != "--all"), every="--all" in a)

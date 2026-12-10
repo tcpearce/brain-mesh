@@ -2,6 +2,16 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.39.3 (2026-12-10)
+
+A parent that is itself a proposal, and a name another concept already holds.
+
+Found when a session's plan for the working vault's proposals was read against 1.39.2. Seven of the parents it gave were themselves new concepts (a sub-note under a new odour note, a variable under the new concept it measures), which `staged parent` refused, so the plan could only be carried out in rounds or round the tool. And one proposal to be adopted on its own bore a name that an existing concept already had as an alias: the adoption went through with a warning and left two concepts answering to one name, an error `check` reported afterwards.
+
+- **A parent may be another proposal.** `staged parent <n> <number or name of another proposal>` and `propose … --broader <a name already proposed>` record it; a circle is refused. The review list shows such an entry under "the proposed" parent with the parent's number, ready when the parent is to be adopted and is ready itself, and otherwise WAITS FOR ITS PARENT with the reason. `staged accept` takes merges first, then each level of parents before what goes under it, and leaves a child whose parent was not accepted with it. `adopt` and `under` name the way on when the parent given is still a proposal.
+- **One name, one concept.** `adopt` refuses a proposal whose slug, title or alias is already a name of another concept, and says the two ways on: `adopt <n> into <concept>` if they are the same thing, or `--take-name` if they are different things, which removes that alias from the other concept. The review list says the same on a merge entry.
+- Skills: `brain-mesh-access`, `brain-mesh-batch`, `brain-mesh-add-paper` and `FORMATS.md`.
+
 ## 1.39.2 (2026-12-10)
 
 Proposed concepts are settled by four rules, which the tool applies and enforces.

@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.39.5"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.6"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -5466,6 +5466,186 @@ def cmd_pilot(m, args):
         print("\n".join(L[4:12])); print(f"\nThe missed answers and the unrecorded joins are listed in ledger/{PILOT_DIR}/result.md.")
         return
     sys.exit("pilot: prepare | seal --pass <n> [--max-joins <k>] | score | status")
+
+
+PARENTS_REVIEW = "parents.md"  # ledger/: the numbered list of concepts that hang from nothing (1.39.6)
+
+
+def concept_ups(m, cid):
+    """A concept's parents as its card records them: [(parent id, 'broader' | 'part_of')]."""
+    c = m.cards.get(cid)
+    return [(i, k) for k in ("broader", "part_of") for v in (c.all(k) if c else []) for i in m.ids(v)[0] if i in m.cards and m.cards[i].fam == "concept"]
+
+
+def parents_record(m):
+    p = J(m.root, "ledger", PARENTS_REVIEW)
+    mo = re.search(r"<!-- numbers: (\{.*\}) -->\s*\Z", rd(p)) if os.path.exists(p) else None
+    try: return json.loads(mo.group(1)) if mo else {}
+    except ValueError: return {}
+
+
+def parents_review(m, sug=None):
+    """The concepts with no parent: no `broader`, `part_of` or `no_parent` line. For each, what a decision rests on and
+    the parent proposed for it: one the session recorded (`parents suggest`), or the concept its own name ends with.
+    Every parent link is the user's call; `parents accept` writes the ones they approve by number."""
+    con = {c.id: c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")}
+    rec = parents_record(m); sug = dict(rec.get("sug") or {}) if sug is None else sug
+    use = defaultdict(set)
+    for c in m.evidence():
+        for t_ in m.terms(c): use[t_].add(c.id)
+    kids = Counter(p_ for cid in con for p_, _k in concept_ups(m, cid))
+    def above(x, extra):
+        seen, todo = set(), [x]
+        while todo:
+            y = todo.pop()
+            for z in [p_ for p_, _k in concept_ups(m, y)] + ([extra[y]] if y in extra else []):
+                if z not in seen: seen.add(z); todo.append(z)
+        return seen
+    rows = []
+    for cid in sorted(con):
+        c = con[cid]
+        if concept_ups(m, cid) or c.all("no_parent"): continue
+        s_ = sug.get(cid); parent, rel, why, frm = None, "", "", ""
+        if s_ and s_[1] == "top": rel, why, frm = "top", s_[2], "suggested"
+        elif s_ and s_[0] in con: parent, rel, frm = s_[0], s_[1], "suggested"
+        else:
+            ends = [o for o in con if o != cid and cid.endswith("-" + o)]
+            if ends: parent, rel, frm = max(ends, key=len), "broader", "its name ends with it"
+        rows.append(dict(name=cid, kind=c.get("kind") or "concept", unit=c.get("unit") or "", low=c.priority == "low", cards=len(use[cid]), sources=len({i[:4] for i in use[cid]}),
+                         kids=kids[cid], parent=parent, rel=rel, why=why, frm=frm))
+    extra = {r["name"]: r["parent"] for r in rows if r["parent"]}
+    for r in rows:
+        r["circle"] = bool(r["parent"]) and (r["parent"] == r["name"] or r["name"] in above(r["parent"], extra))
+        r["ready"] = (r["rel"] == "top") or (bool(r["parent"]) and not r["circle"])
+        r["group"] = "top" if r["rel"] == "top" else "ready" if r["ready"] else "low" if r["low"] else "none"
+    rank = {"ready": 0, "top": 1, "none": 2, "low": 3}
+    of = {k: int(v) for k, v in (rec.get("of") or {}).items()}; nxt = max([int(rec.get("next") or 1)] + [v + 1 for v in of.values()])
+    for r in sorted(rows, key=lambda r: (rank[r["group"]], -r["cards"], r["name"])):
+        if r["name"] not in of: of[r["name"]] = nxt; nxt += 1
+        r["n"] = of[r["name"]]
+    rows.sort(key=lambda r: (rank[r["group"]], r["n"]))
+    return rows, sug, nxt
+
+
+def parents_key(r):
+    return ":".join([r["group"], r["parent"] or "", r["rel"], r["why"]])
+
+
+def parents_lines(rows):
+    n = Counter(r["group"] for r in rows)
+    L = [f"# Concepts with no parent: {len(rows)} (list of {TODAY})", "",
+         f"With a parent proposed: {n['ready']}. Proposed as top level: {n['top']}. No parent yet: {n['none']}, and {n['low']} more at low priority. A parent link is your call: answer by number. "
+         "`mesh.py parents accept <numbers|all> [--except <numbers>]` writes the links shown here; `mesh.py parents suggest <n> <concept> [--part-of]` proposes or changes one; `mesh.py parents top <n> \"<why>\"` proposes that a concept sits at the top level.", ""]
+    heads = {"ready": "A parent is proposed", "top": "Proposed as top level", "none": "No parent yet", "low": "Low priority, no parent yet"}
+    word = {"broader": "a kind of", "part_of": "part of"}
+    for g in ("ready", "top", "none", "low"):
+        rs = [r for r in rows if r["group"] == g]
+        if not rs: continue
+        L += [f"## {heads[g]} ({len(rs)})", ""]
+        for r in rs:
+            ev = (f"{r['cards']} card{'s' * (r['cards'] != 1)} in {r['sources']} source{'s' * (r['sources'] != 1)}" if r["cards"] else "no card uses it") + (f" · {r['kids']} concept{'s' * (r['kids'] != 1)} under it" if r["kids"] else "")
+            out = (f"top level: {r['why']} ({r['frm']})" if g == "top" else f"{word[r['rel']]} [[{r['parent']}]] ({r['frm']})" if g == "ready"
+                   else (f"NEEDS A PARENT: [[{r['parent']}]] would make a circle" if r["circle"] else "NEEDS A PARENT"))
+            L.append(f"{r['n']}. `{r['name']}` · {r['kind']}" + (f" ({r['unit']})" if r["unit"] else "") + f" · {ev} → {out}")
+        L.append("")
+    return L
+
+
+def parents_write(m, rows, sug, nxt, shown=None):
+    """Write the list. `shown` keeps what the user last saw for each entry (after `accept`), so an entry changed since
+    then still waits to be shown again; without it the list is being printed, and what it says is what was shown."""
+    live = {r["name"] for r in rows}
+    data = {"next": nxt, "of": {r["name"]: r["n"] for r in rows}, "sug": {k: v for k, v in sug.items() if k in live},
+            "rec": {r["name"]: (parents_key(r) if shown is None else shown.get(r["name"], "")) for r in rows}}
+    head = "<!-- Generated by `mesh.py parents`: the concepts that hang from nothing. Never edit it; answer it by number (`parents accept`, `parents suggest`, `parents top`). -->"
+    os.makedirs(J(m.root, "ledger"), exist_ok=True)
+    wr(J(m.root, "ledger", PARENTS_REVIEW), "\n".join([head, ""] + (parents_lines(rows) if rows else ["# Concepts with no parent: none", ""]) + ["<!-- numbers: " + json.dumps(data, sort_keys=True, ensure_ascii=False) + " -->"]) + "\n")
+
+
+def cmd_parents(m, args):
+    """`parents` prints the numbered list of concepts with no parent link and keeps it in ledger/parents.md.
+    `parents suggest <n|concept> <parent> [--part-of] [<n|concept> <parent> [--part-of] ...]` records the parent a
+    session proposes, any number of pairs in one call. `parents top <n|concept> "<why>"` proposes that one sits at
+    the top level. `parents accept <numbers|all> [--except <numbers>]`, on the user's word, writes the links the list
+    showed onto the concept cards: `- broader::`, `- part_of::`, or `- no_parent:: <date> — <why>`."""
+    rows, sug, nxt = parents_review(m)
+    byname = {r["name"]: r for r in rows}; byn = {r["n"]: r for r in rows}
+    con = {c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired")}
+    def which(tok, what):
+        if re.fullmatch(r"\d+", tok):
+            if int(tok) not in byn: sys.exit(f"parents {what}: no concept is numbered {tok} in the list (`mesh.py parents` prints it)")
+            return byn[int(tok)]["name"]
+        cid = m.resolve(tok) or m.alias.get(" ".join(tok.lower().split()))
+        if cid not in byname: sys.exit(f"parents {what}: '{tok}' is not a concept waiting for a parent" + (" (it has one, or is recorded as top level)" if cid in con else ""))
+        return cid
+    if not args:
+        parents_write(m, rows, sug, nxt)
+        if not rows: print("parents: every concept has a parent, or is recorded as top level."); return
+        print("\n".join(parents_lines(rows))); print(f"{len(rows)} concepts; the list is kept in ledger/{PARENTS_REVIEW}.")
+        return
+    if args[0] == "suggest":
+        toks, pairs, k = args[1:], [], 0
+        while k < len(toks):
+            if k + 1 >= len(toks) or toks[k].startswith("--") or toks[k + 1].startswith("--"): sys.exit('parents suggest: give pairs, each `<n|concept> <parent>` with `--part-of` after it for a part: `mesh.py parents suggest 12 odorant 15 olfactory-bulb --part-of`')
+            part = k + 2 < len(toks) and toks[k + 2] == "--part-of"
+            pairs.append((toks[k], toks[k + 1], "part_of" if part else "broader")); k += 3 if part else 2
+        if not pairs: sys.exit("parents suggest: <n|concept> <parent> [--part-of] ...")
+        done, no = 0, []
+        for a, b, rel in pairs:
+            try: cid = which(a, "suggest")
+            except SystemExit as e: no.append(str(e)); continue
+            pid = m.resolve(b) or m.alias.get(" ".join(b.lower().split()))
+            if re.fullmatch(r"\d+", b) and int(b) in byn: pid = byn[int(b)]["name"]
+            if pid not in con: no.append(f"parents suggest: '{b}' (for {cid}) is not a concept in the brain; a parent that does not exist yet is proposed first (`mesh.py propose`)"); continue
+            if pid == cid: no.append(f"parents suggest: '{cid}' cannot be its own parent"); continue
+            sug[cid] = [pid, rel]; done += 1
+        parents_save_sug(m, sug); rows, sug, nxt = parents_review(m)
+        circ = [r["name"] for r in rows if r["circle"]]
+        print(f"parents suggest: {done} recorded" + (f", {len(no)} refused" if no else "") + ". `mesh.py parents` prints the list again for the user.")
+        for x in no: print("  " + x)
+        if circ: print("  would make a circle, so not ready: " + ", ".join(circ))
+        if no: sys.exit(1)
+        return
+    if args[0] == "top":
+        if len(args) < 3 or not args[2].strip(): sys.exit('parents top: <n|concept> "<why it sits at the top level>"')
+        cid = which(args[1], "top"); sug[cid] = ["", "top", " ".join(args[2:]).strip()]
+        parents_save_sug(m, sug)
+        print(f"parents top: '{cid}' is proposed as top level; `mesh.py parents` prints the list again for the user.")
+        return
+    if args[0] == "accept":
+        rec = parents_record(m); shown = rec.get("rec") or {}
+        if not shown: sys.exit("parents accept: no list has been printed yet: `mesh.py parents` first, and show it to the user")
+        rest = args[1:]
+        exc = set(number_spec(rest[rest.index("--except") + 1:], "parents accept")) if "--except" in rest else set()
+        take = rest[:rest.index("--except")] if "--except" in rest else rest
+        if not take: sys.exit("parents accept: <numbers|all> [--except <numbers>], such as `parents accept all --except 3,7` or `parents accept 1-20`")
+        want = set(byn) if take == ["all"] else set(number_spec(take, "parents accept"))
+        unknown = sorted(n_ for n_ in want | exc if n_ not in byn)
+        if unknown: sys.exit(f"parents accept: no concept is numbered {', '.join(map(str, unknown))} in the list")
+        todo = [byn[n_] for n_ in sorted(want - exc)]
+        moved = [r for r in todo if shown.get(r["name"]) != parents_key(r)]
+        left = [r for r in todo if r not in moved and not r["ready"]]
+        do = [r for r in todo if r not in moved and r["ready"]]
+        made = Counter()
+        for r in do:
+            c = m.cards[r["name"]]
+            if r["rel"] == "top": wr(c.path, add_code_line(c.raw, "no_parent", f"- no_parent:: {TODAY} — {r['why']}")); made["top"] += 1
+            else: wr(c.path, add_code_line(c.raw, r["rel"], f"- {r['rel']}:: [[{r['parent']}]]")); made["link"] += 1
+        m2 = Mesh(m.root); rows2, sug2, nxt2 = parents_review(m2); parents_write(m2, rows2, sug2, nxt2, shown)
+        print(f"parents accept: {made['link']} parent link{'s' * (made['link'] != 1)} written, {made['top']} recorded as top level"
+              + (f"; no parent proposed, so left: {', '.join(str(r['n']) for r in left)}" if left else "")
+              + (f"; changed since the list was printed, so left: {', '.join(str(r['n']) for r in moved)} (`mesh.py parents` shows them again)" if moved else "")
+              + f". {len(rows2)} concept{'s' * (len(rows2) != 1)} still with no parent. Run `mesh.py build`.")
+        return
+    sys.exit('parents: (no argument) | suggest <n|concept> <parent> [--part-of] ... | top <n|concept> "<why>" | accept <numbers|all> [--except <numbers>]')
+
+
+def parents_save_sug(m, sug):
+    """Keep the suggestions without touching what the list showed: the entry reads as changed until `parents` prints it again."""
+    p = J(m.root, "ledger", PARENTS_REVIEW); rec = parents_record(m); rec["sug"] = sug
+    body = re.sub(r"\n?<!-- numbers: \{.*\} -->\s*\Z", "", rd(p)) if os.path.exists(p) else ""
+    os.makedirs(J(m.root, "ledger"), exist_ok=True)
+    wr(p, (body.rstrip("\n") + "\n" if body.strip() else "") + "<!-- numbers: " + json.dumps(rec, sort_keys=True, ensure_ascii=False) + " -->\n")
 
 
 def cmd_under(m, args):
@@ -13858,6 +14038,7 @@ propose <slug> "<definition>" [--from P###] [--kind k] [--unit u] [--broader <co
 adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low "<why>"] [--kind k --unit u]   make a proposed concept a card (the user's call), with the parent link every adoption carries; n is its number in the review list; refused while value lines use it and it is not a variable, and where another concept holds its name (--take-name: they are different things, and the name leaves the other)
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
+parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
 under <name|n> <concept> ["<why>"]   no new concept and no alias: the cards that linked the proposal link the parent, the word stays in their prose, and the name is not proposed again
 reject <name|n> "<why>"         turn a proposed concept down: links become plain words, and the name is not proposed again
 contradictions [P###|<concept>] | add <key>|<card> <card> "<clash>" | dismiss <key> "<why>"  the contradictions register: list, log, dismiss
@@ -13930,6 +14111,7 @@ def main():
     elif c == "latex": cmd_latex(m, a[0])
     elif c == "staged": cmd_staged(m, a)
     elif c == "pilot": cmd_pilot(m, a)
+    elif c == "parents": cmd_parents(m, a)
     elif c == "adopt":
         before = {k for k, v in m.cards.items() if v.fam == "concept"}
         if a and a[0] != "--all":  # a proposal may be named by its number in the review list (1.39.1)

@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.39.4"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.5"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -5245,6 +5245,227 @@ def cmd_staged(m, args=()):
           + (f" {len(unseen)} proposal{'s have' if len(unseen) != 1 else ' has'} arrived since the list was printed ({', '.join(unseen[:5])}{' …' if len(unseen) > 5 else ''}): `mesh.py staged` lists them." if unseen else ""))
     m2 = Mesh(m.root); write_review(m2, [r for r in proposal_review(m2) if r["name"] in shown])  # what is left of the list as shown; a newer proposal waits for the next `staged`
     print(proposals_line(m2))
+
+
+PILOT_DIR = "pilot-propositions"  # ledger/: the proposition pilot's worklist, lines, seal and result (1.39.5)
+STANCES = ("asks", "cannot", "assumes", "asserts", "shows")
+PILOT_RULE = ("two cards join when a proposition line of each names the same two things, in either order, or the same single thing; "
+              "two names are the same when they are one concept or one is a parent of the other (broader or part_of); "
+              "and their systems agree: the same, one a parent of the other, or either left out")
+PILOT_ORDER = "pilot-propositions|"
+
+
+def pilot_links(m):
+    """The answers the brain already knows: (posing card, answering card) for every `superseded_by` line that points
+    at an evidence card of another source."""
+    ev = {c.id: c for c in m.evidence()}
+    out = set()
+    for c in ev.values():
+        for v in c.all("superseded_by"):
+            for i in m.ids(v)[0]:
+                if i in ev and i[:4] != c.id[:4]: out.add((c.id, i))
+    return sorted(out)
+
+
+def pilot_items(links):
+    """{item number: card id}: every card of a known answer, once, in an order that no link, source or id decides."""
+    ids = sorted({a for a, _b in links} | {b for _a, b in links})
+    order = sorted(ids, key=lambda i: hashlib.sha256((PILOT_ORDER + i).encode()).hexdigest())
+    return {f"{k + 1:03d}": cid for k, cid in enumerate(order)}
+
+
+def pilot_card_text(c):
+    """A card as the recoder sees it: its type, title, prose and its own value, condition and concept lines. No id, no
+    source line, no link to another card, so nothing says which cards belong together."""
+    body = re.sub(r"\A---\n.*?\n---\n", "", c.raw, flags=re.S).split("\n## Codes", 1)[0]
+    body = re.sub(r"<!--AUTO:START-->.*?<!--AUTO:END-->", "", body, flags=re.S)
+    body = "\n".join(l for l in body.split("\n") if not l.startswith("**Source:**") and not l.startswith("# "))
+    body = re.sub(r"\[\[[^\]|]*\|([^\]]*)\]\]", r"\1", body); body = re.sub(r"\[\[([^\]]*)\]\]", r"\1", body)
+    body = re.sub(r"\bP\d{3}-\d{3}(?:-[a-z0-9-]+)?\b", "another card", body)
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    keep = [f"- {k}:: {v}" for k, v in c.codes if k in ("when", "value", "stat", "concepts")]
+    return "\n".join([f"**{c.title}** ({c.type})", "", body, ""] + keep)
+
+
+def pilot_paths(m):
+    d = J(m.root, "ledger", PILOT_DIR)
+    return d, J(d, "worklist.md"), J(d, "lines.md"), J(d, "seal.json"), J(d, "result.md")
+
+
+def pilot_lines(path):
+    """{item: ([proposition text], none reason or None)} from lines.md."""
+    out, cur = {}, None
+    for l in (rd(path).split("\n") if os.path.exists(path) else []):
+        mo = re.match(r"## (\d{3})\s*$", l)
+        if mo: cur = mo.group(1); out[cur] = ([], None); continue
+        if cur is None: continue
+        mp, mn = re.match(r"- proposition::\s*(.*)$", l), re.match(r"- none::\s*(.*)$", l)
+        if mp and mp.group(1).strip(): out[cur][0].append(mp.group(1).strip())
+        elif mn and mn.group(1).strip(): out[cur] = (out[cur][0], mn.group(1).strip())
+    return out
+
+
+def pilot_parse(m, st, text):
+    """One proposition line: (dict(stance, a, b, sys, unknown), '') or (None, why it cannot be read). a, b and sys are
+    concept ids; a name the brain does not hold is kept as '?name' and listed in `unknown`."""
+    mo = re.match(r"(\w+)\s+(.*)$", text.strip())
+    if not mo or mo.group(1) not in STANCES: return None, "it must start with one of " + ", ".join(STANCES)
+    rest, sysn = mo.group(2).strip(), None
+    ms = re.search(r"\s+in\s+\[\[([^\]]+)\]\]\s*$", rest)
+    if ms: sysn, rest = ms.group(1), rest[:ms.start()].strip()
+    parts = [p.strip() for p in rest.split("->")]
+    if not 1 <= len(parts) <= 2: return None, "one arrow at most"
+    names = []
+    for p_ in parts:
+        ml = re.fullmatch(r"\[\[([^\]]+)\]\]", p_)
+        if not ml: return None, "each side of the arrow is one [[concept]], and the system comes last as `in [[system]]`"
+        names.append(ml.group(1))
+    unknown = []
+    def res(nm):
+        nm = nm.split("|")[0].strip(); k = " ".join(nm.lower().split())
+        cid = m.resolve(nm) or m.alias.get(k) or m.alias.get(k.replace("-", " "))
+        if cid and cid in m.cards and m.cards[cid].fam == "concept": return cid
+        if nm in st: return nm
+        unknown.append(nm); return "?" + k.replace(" ", "-")
+    a = res(names[0]); b = res(names[1]) if len(names) == 2 else None
+    if b is not None and a == b: return None, "the two sides are the same thing"
+    return dict(stance=mo.group(1), a=a, b=b, sys=res(sysn) if sysn else None, unknown=unknown), ""
+
+
+def pilot_score(m, links, items, parsed):
+    """Count the known answers the proposition lines recover, by the sealed rule and by two others shown beside it,
+    and what the same cards' concept lines recover. parsed: {card id: [line dict]}."""
+    up = {}
+    def anc(x):
+        if x not in up:
+            up[x] = set(); todo = [x]
+            while todo:
+                y = todo.pop()
+                for k in ("broader", "part_of"):
+                    for v in (m.cards[y].all(k) if y in m.cards else []):
+                        for z in m.ids(v)[0]:
+                            if z not in up[x] and z != x: up[x].add(z); todo.append(z)
+        return up[x]
+    same = lambda x, y: x == y or (x in m.cards and y in m.cards and (x in anc(y) or y in anc(x)))
+    sysok = lambda p_, q_: p_["sys"] is None or q_["sys"] is None or same(p_["sys"], q_["sys"])
+    def primary(p_, q_):
+        if (p_["b"] is None) != (q_["b"] is None): return False
+        if p_["b"] is None: return same(p_["a"], q_["a"]) and sysok(p_, q_)
+        return ((same(p_["a"], q_["a"]) and same(p_["b"], q_["b"])) or (same(p_["a"], q_["b"]) and same(p_["b"], q_["a"]))) and sysok(p_, q_)
+    strict = lambda p_, q_: p_["a"] == q_["a"] and p_["b"] == q_["b"] and (p_["sys"] is None or q_["sys"] is None or p_["sys"] == q_["sys"])
+    loose = lambda p_, q_: bool({p_["a"], p_["b"]} - {None} & {q_["a"], q_["b"]})
+    anyj = lambda rule, x, y: any(rule(p_, q_) for p_ in parsed.get(x, []) for q_ in parsed.get(y, []))
+    posing, answering = sorted({a for a, _b in links}), sorted({b for _a, b in links})
+    known = set(links)
+    out = {"n": len(links), "posing": len(posing), "answering": len(answering)}
+    for name, rule in (("primary", primary), ("strict", strict), ("loose", loose)):
+        hit = [l for l in links if anyj(rule, *l)]
+        per = [sum(1 for y in answering if y[:4] != x[:4] and anyj(rule, x, y)) for x in posing]
+        out[name] = {"hit": hit, "per": sorted(per), "median": sorted(per)[len(per) // 2] if per else 0,
+                     "extra": sorted((x, y) for x in posing for y in answering if y[:4] != x[:4] and (x, y) not in known and anyj(rule, x, y))}
+    ev = m.evidence(); ns = len({c.id[:4] for c in ev}) or 1; use = defaultdict(set)
+    for c in ev:
+        for t_ in m.terms(c): use[t_].add(c.id[:4])
+    common = {t_ for t_, s_ in use.items() if len(s_) >= 0.25 * ns}
+    T = {cid: m.terms(m.cards[cid]) - common for cid in items.values()}
+    base = lambda x, y: len(T[x] & T[y]) >= 2
+    per = sorted(sum(1 for y in answering if y[:4] != x[:4] and base(x, y)) for x in posing)
+    out["concepts"] = {"hit": [l for l in links if base(*l)], "median": per[len(per) // 2] if per else 0}
+    return out
+
+
+def cmd_pilot(m, args):
+    """The proposition pilot (1.39.5): can a proposition line, written for each card without sight of the others,
+    recover the answers the brain already knows? `pilot prepare` lists every card of a known answer (a card that a
+    card of another source supersedes, and that card), shuffled and stripped of ids and links, in
+    ledger/pilot-propositions/worklist.md, with lines.md to fill. `pilot seal --pass <n> [--max-joins <k>]` fixes, on
+    the user's word and before any line is written, how many of the known answers the lines must recover and how many
+    answering cards a posing card may join at the median. `pilot score` counts, once every item has its line, and
+    writes result.md. `pilot status` says where it stands."""
+    d, wl, ln, sealp, resp = pilot_paths(m)
+    sub = args[0] if args else "status"
+    links = pilot_links(m); items = pilot_items(links)
+    lsha = hashlib.sha256(json.dumps(links).encode()).hexdigest()
+    filled = pilot_lines(ln)
+    nfilled = sum(1 for k in items if filled.get(k, ([], None))[0] or filled.get(k, ([], None))[1])
+    seal = json.loads(rd(sealp)) if os.path.exists(sealp) else None
+    if sub == "status":
+        print(f"pilot: {len(links)} known answers ({len({a for a, _b in links})} posing cards, {len({b for _a, b in links})} answering cards, {len(items)} items)")
+        print("  worklist: " + ("written" if os.path.exists(wl) else "not written (`mesh.py pilot prepare`)"))
+        print("  seal: " + (f"pass mark {seal['pass']} of {seal['of']}, at most {seal['max_joins']} answering cards joined per posing card at the median, sealed {seal['sealed']}" if seal else "not sealed (`mesh.py pilot seal --pass <n>`, on the user's word, before any line is written)"))
+        print(f"  lines: {nfilled} of {len(items)} items filled")
+        print("  result: " + ("written (ledger/" + PILOT_DIR + "/result.md)" if os.path.exists(resp) else "not scored"))
+        return
+    if sub == "prepare":
+        if seal: sys.exit(f"pilot prepare: this pilot was sealed on {seal['sealed']}; its worklist stands. A second pilot is a new decision of the user's: move ledger/{PILOT_DIR}/ aside on their word first")
+        if nfilled: sys.exit(f"pilot prepare: {nfilled} items in lines.md are already filled; a new worklist would orphan them")
+        if not links: sys.exit("pilot prepare: the brain holds no `superseded_by` line that points into another source, so there are no known answers to recover")
+        L = ["<!-- Generated by `mesh.py pilot prepare`. Never edit it: `pilot score` refuses a worklist changed after sealing. -->", "",
+             f"# Proposition pilot: worklist ({len(items)} cards)", "",
+             "Each item is one card, shown without its id, its source line and its links to other cards. For each item, write in `lines.md`, under the same number, the proposition the card is about:", "",
+             "    - proposition:: <stance> [[what is varied or compared]] -> [[what is measured or explained]] in [[system]]", "",
+             "- **stance**, the card's own attitude to the proposition: `asks` (poses it as open), `cannot` (says the study could not settle it), `assumes` (takes it for granted), `asserts` (states it without showing it here), `shows` (reports evidence for or against it).",
+             "- **the two sides** are concepts of the brain (`mesh.py concept \"<name>\"` finds one): the most specific concept the card is really about, not the paper's general topic. One name with no arrow when the card is about a single quantity or thing.",
+             "- **`in [[system]]`** is the species, preparation or material the card holds for. Leave it out when the card does not restrict it.",
+             "- Up to three lines for a card about more than one proposition. `- none:: <why>` for a card that states none.", "",
+             "Work from this file alone. Do not open the cards, the hubs or the index while recoding, and do not try to work out which items belong together: the pilot measures what a line written for one card on its own can do.", ""]
+        for k, cid in items.items(): L += [f"## {k}", "", pilot_card_text(m.cards[cid]), ""]
+        os.makedirs(d, exist_ok=True); wr(wl, "\n".join(L) + "\n")
+        wr(ln, "\n".join(["# Proposition pilot: lines", "", "One to three `- proposition::` lines under each number, or `- none:: <why>`. The format is at the top of worklist.md.", ""] + [x for k in items for x in (f"## {k}", "- proposition:: ", "")]) + "\n")
+        print(f"pilot prepare: {len(links)} known answers, {len(items)} cards, in ledger/{PILOT_DIR}/worklist.md; lines.md is ready to fill.")
+        print("Next: the user fixes the pass mark (`mesh.py pilot seal --pass <n>`), before any line is written.")
+        return
+    if sub == "seal":
+        if not os.path.exists(wl): sys.exit("pilot seal: no worklist yet (`mesh.py pilot prepare`)")
+        if seal: sys.exit(f"pilot seal: already sealed on {seal['sealed']}, pass mark {seal['pass']} of {seal['of']}. A pass mark is not changed once fixed")
+        if nfilled: sys.exit(f"pilot seal: {nfilled} items are already filled. The pass mark is fixed before the recode starts: empty lines.md (`mesh.py pilot prepare` writes it again once it is empty) and seal first")
+        if "--pass" not in args or args.index("--pass") + 1 >= len(args) or not args[args.index("--pass") + 1].isdigit(): sys.exit("pilot seal: give the pass mark, `--pass <n>`: how many of the known answers the lines must recover. It is the user's to set")
+        n = int(args[args.index("--pass") + 1]); k = int(args[args.index("--max-joins") + 1]) if "--max-joins" in args and args.index("--max-joins") + 1 < len(args) and args[args.index("--max-joins") + 1].isdigit() else 3
+        if not 0 < n <= len(links): sys.exit(f"pilot seal: the pass mark must be between 1 and {len(links)}, the number of known answers")
+        seal = {"sealed": TODAY, "pass": n, "of": len(links), "max_joins": k, "rule": PILOT_RULE, "items": len(items), "worklist_sha256": hashlib.sha256(rd(wl).encode()).hexdigest(), "links_sha256": lsha, "tooling": VERSION}
+        wr(sealp, json.dumps(seal, indent=1) + "\n")
+        print(f"pilot seal: sealed. The lines pass if they recover at least {n} of the {len(links)} known answers AND a posing card joins at most {k} answering cards at the median (so a rule that joins everything cannot pass).")
+        print("The rule: " + PILOT_RULE + ".")
+        print(f"Next: fill ledger/{PILOT_DIR}/lines.md from worklist.md alone, then `mesh.py pilot score`.")
+        return
+    if sub == "score":
+        if not seal: sys.exit("pilot score: not sealed. The pass mark is fixed first, on the user's word: `mesh.py pilot seal --pass <n>`")
+        if hashlib.sha256(rd(wl).encode()).hexdigest() != seal["worklist_sha256"]: sys.exit("pilot score: worklist.md has changed since it was sealed, so the lines no longer answer the sealed worklist")
+        if lsha != seal["links_sha256"]: sys.exit("pilot score: the brain's `superseded_by` lines have changed since the pilot was sealed, so the known answers are no longer the sealed ones. Score from the commit it was sealed at")
+        empty = [k for k in items if not (filled.get(k, ([], None))[0] or filled.get(k, ([], None))[1])]
+        if empty: sys.exit(f"pilot score: {len(empty)} of {len(items)} items have no line yet ({', '.join(empty[:8])}{' …' if len(empty) > 8 else ''}). Every item gets a proposition line or `- none:: <why>` before anything is counted")
+        st = staged_blocks(m); parsed, bad, unknown, none = {}, [], Counter(), []
+        for k, cid in items.items():
+            texts, why = filled[k]
+            if len(texts) > 3: bad.append(f"{k}: {len(texts)} lines; three at most")
+            if why and not texts: none.append(k)
+            for t_ in texts:
+                p_, no = pilot_parse(m, st, t_)
+                if no: bad.append(f"{k}: `{t_}`: {no}")
+                else: parsed.setdefault(cid, []).append(p_); unknown.update(p_["unknown"])
+        if bad: sys.exit("pilot score: these lines cannot be read; correct their form (not their content) and score again:\n  " + "\n  ".join(bad[:30]))
+        r = pilot_score(m, links, items, parsed); P = r["primary"]
+        ok = len(P["hit"]) >= seal["pass"] and P["median"] <= seal["max_joins"]
+        num = {cid: k for k, cid in items.items()}; stance = {"posing": Counter(), "answering": Counter()}
+        for role, ids_ in (("posing", {a for a, _b in links}), ("answering", {b for _a, b in links})):
+            for cid in ids_: stance[role].update({p_["stance"] for p_ in parsed.get(cid, [])})
+        show = lambda cid: "; ".join(f"{p_['stance']} {p_['a']}" + (f" -> {p_['b']}" if p_["b"] else "") + (f" in {p_['sys']}" if p_["sys"] else "") for p_ in parsed.get(cid, [])) or "none"
+        L = [f"<!-- Generated by `mesh.py pilot score` on {TODAY}. -->", "", "# Proposition pilot: result", "",
+             f"**{'PASS' if ok else 'FAIL'}.** The lines recover {len(P['hit'])} of the {r['n']} known answers (pass mark {seal['pass']}, sealed {seal['sealed']}), and a posing card joins {P['median']} answering card{'s' * (P['median'] != 1)} at the median (at most {seal['max_joins']}).", "",
+             f"- The same cards' concept lines (two or more concepts in common that fewer than a quarter of the sources use) recover {len(r['concepts']['hit'])} of {r['n']}, joining {r['concepts']['median']} at the median.",
+             f"- Joins the lines make that the brain does not record: {len(P['extra'])}. Each is an answer nobody linked or a false join; judge a sample before trusting the pass.",
+             f"- By a stricter rule (the same two concepts in the same direction, no parents): {len(r['strict']['hit'])} of {r['n']}. By a looser one (any one concept in common): {len(r['loose']['hit'])} of {r['n']}, joining {r['loose']['median']} at the median.",
+             "- Stance of the posing cards: " + (", ".join(f"{k_} {v_}" for k_, v_ in sorted(stance['posing'].items())) or "none") + ". Of the answering cards: " + (", ".join(f"{k_} {v_}" for k_, v_ in sorted(stance['answering'].items())) or "none") + ".",
+             f"- Cards with no proposition (`none`): {len(none)} of {len(items)}. Names the brain does not hold: {len(unknown)}" + (" (" + ", ".join(f"{k_} ×{v_}" for k_, v_ in ranked(unknown, 12)) + ")" if unknown else "") + ".",
+             "", "The rule, as sealed: " + seal["rule"] + ".", "", f"## Known answers the lines missed ({r['n'] - len(P['hit'])})", ""]
+        for a, b in links:
+            if (a, b) not in P["hit"]: L += [f"- [[{m.cards[a].name}|{a}]] (item {num[a]}): {show(a)}", f"  - answered by [[{m.cards[b].name}|{b}]] (item {num[b]}): {show(b)}"]
+        L += ["", f"## Joins the brain does not record ({len(P['extra'])}; the first 40)", ""]
+        for a, b in P["extra"][:40]: L += [f"- [[{m.cards[a].name}|{a}]]: {show(a)}", f"  - joins [[{m.cards[b].name}|{b}]]: {show(b)}"]
+        wr(resp, "\n".join(L) + "\n")
+        print("\n".join(L[4:12])); print(f"\nThe missed answers and the unrecorded joins are listed in ledger/{PILOT_DIR}/result.md.")
+        return
+    sys.exit("pilot: prepare | seal --pass <n> [--max-joins <k>] | score | status")
 
 
 def cmd_under(m, args):
@@ -13636,6 +13857,7 @@ staged [parent <n> <concept> [--part-of] | accept <numbers|all> [--except <numbe
 propose <slug> "<definition>" [--from P###] [--kind k] [--unit u] [--broader <concept> | --part-of <concept>] [--alias "a; b"] [--low "<why>"]  propose a concept card, with the existing concept it would go under (agents never create concepts themselves)
 adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low "<why>"] [--kind k --unit u]   make a proposed concept a card (the user's call), with the parent link every adoption carries; n is its number in the review list; refused while value lines use it and it is not a variable, and where another concept holds its name (--take-name: they are different things, and the name leaves the other)
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
+pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
 under <name|n> <concept> ["<why>"]   no new concept and no alias: the cards that linked the proposal link the parent, the word stays in their prose, and the name is not proposed again
 reject <name|n> "<why>"         turn a proposed concept down: links become plain words, and the name is not proposed again
 contradictions [P###|<concept>] | add <key>|<card> <card> "<clash>" | dismiss <key> "<why>"  the contradictions register: list, log, dismiss
@@ -13707,6 +13929,7 @@ def main():
     elif c == "equations": cmd_equations(m, a[0], "_SI" if "--si" in a else "")
     elif c == "latex": cmd_latex(m, a[0])
     elif c == "staged": cmd_staged(m, a)
+    elif c == "pilot": cmd_pilot(m, a)
     elif c == "adopt":
         before = {k for k, v in m.cards.items() if v.fam == "concept"}
         if a and a[0] != "--all":  # a proposal may be named by its number in the review list (1.39.1)

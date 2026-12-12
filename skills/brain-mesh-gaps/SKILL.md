@@ -119,6 +119,18 @@ Then:
 
 A search goes stale: after 90 days for a high-priority gap, 180 for normal and 365 for low. Repeat it before an experiment is designed on a confirmed gap, and whenever `python3 tools/mesh.py health` reports it as stale; `check` warns about a high-priority gap whose search is stale or not yet made.
 
+## The proposition pilot (1.39.5)
+
+The brain codes what a card is about, not what it asks or asserts. So a question and its answer are joined only by the concepts they share, and that join finds few of the answers the brain already holds: on the working vault, 13 of 91. A proposition line on each card (a stance, the two things related, and the system) is the proposed remedy. It would be a large recode, so it is tested first on the answers the brain knows: every card that a card of another source supersedes (`- superseded_by::`), and the card that supersedes it.
+
+The pilot is a registered test. Its order is fixed and the tool enforces it.
+
+1. **Prepare.** `python3 tools/mesh.py pilot prepare` writes `ledger/pilot-propositions/worklist.md`: every such card once, in an order nothing about the cards decides, without its id, its source line or its links to other cards. It also writes `lines.md`, empty.
+2. **Seal, on the user's word.** The user sets the pass mark: how many of the known answers the lines must recover. `python3 tools/mesh.py pilot seal --pass <n> [--max-joins <k>]` records it with the joining rule. The second number (3 unless given) is the most answering cards a posing card may join at the median, so that a line which joins everything cannot pass. Never choose the mark yourself, and never seal after a line has been written: the tool refuses both a second seal and a seal once `lines.md` holds a line.
+3. **Recode blind.** Fill `lines.md` from `worklist.md` alone, in the format at its top. Whoever writes the lines does not open the cards, the hubs, the index or `git log`, and does not try to work out which items belong together; `mesh.py concept "<name>"` to find a concept's name is fine. Where agents are available, give each a part of the worklist and nothing else. One to three lines per item, or `- none:: <why>`.
+4. **Score.** `python3 tools/mesh.py pilot score` runs only when every item has its line. It writes `result.md`: PASS or FAIL against the sealed marks, what the same cards' concept lines recover, a stricter and a looser rule for comparison, every known answer the lines missed with both cards' lines, and the joins the brain does not record. A line whose form cannot be read is named: correct its form, never its content. Do not change a line after seeing the score.
+5. **Read it with the user.** A join the brain does not record is either an answer nobody linked or a false join: judge a sample of them together before trusting a pass. A fail is read from the missed answers: wrong concept, no concept for the thing, or two cards that state the proposition at different levels. Either way the next step is the user's decision; the pilot recodes nothing in the vault.
+
 ## 5. The research-gaps document
 
 `python3 tools/mesh.py gapsdoc` assembles `gaps/RESEARCH-GAPS.md` from the gap cards:

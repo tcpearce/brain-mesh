@@ -4651,4 +4651,31 @@ python3 -c "p='concepts/analyte-x.md'; t=open(p).read().replace('- space:: respo
 python3 tools/mesh.py build > g16.txt 2>&1 && python3 tools/mesh.py check > g17.txt 2>&1 && grep -q "^check: 0 errors" g17.txt && pass "a vault with levels, properties and mappings builds and checks clean" || { tail -4 g16.txt g17.txt; fail "build with the grid"; }
 cd "$ROOT"
 
+# 1.43.0: every concept card says where it sits, in its generated block; relations between concepts show the step they make
+rm -rf "$T/sc"; cp -r "$ROOT/demo-vault" "$T/sc"; cd "$T/sc"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py build > /dev/null 2>&1; ! grep -q "^\*\*Space:\*\*" concepts/*.md && pass "a vault that names no spaces has no space line on its concept cards" || fail "a space line was written with no space named"
+python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null && python3 tools/mesh.py spaces level response amount "How much is bound." > /dev/null
+python3 tools/mesh.py spaces set solvent,temperature medium > /dev/null && python3 tools/mesh.py spaces set imprinted-polymer-film,film-thickness material > /dev/null && python3 tools/mesh.py spaces set binding-capacity response/amount > /dev/null && python3 tools/mesh.py spaces set swelling medium to material > /dev/null && python3 tools/mesh.py spaces set quartz-crystal-microbalance none "a method" > /dev/null
+python3 tools/mesh.py spaces role solvent axis "what the film sits in" > /dev/null && python3 tools/mesh.py spaces role swelling linearity > /dev/null
+python3 - <<'PY'
+for f, line in (("water", "- broader:: [[solvent]]"), ("temperature", "- affects:: [[binding-capacity]]"), ("temperature", "- affects:: [[swelling]]"), ("binding-capacity", "- affects:: [[temperature]]"), ("film-thickness", "- related:: [[imprinted-polymer-film]]")):
+    p = f"concepts/{f}.md"; t = open(p, encoding="utf-8").read()
+    if line not in t: t = t.replace("\n- kind::", f"\n{line}\n- kind::", 1)
+    open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py build > sc1.txt 2>&1 || { tail -3 sc1.txt; fail "build with space lines failed"; }
+auto() { awk '/<!--AUTO:START/{a=1} /<!--AUTO:END-->/{a=0} a' "$1"; }
+auto concepts/water.md | grep -q "^\*\*Space:\*\* medium · axis (what the film sits in) · from \[\[solvent\]\] #space/medium$" && pass "a concept card says its space, its property and the concept it takes them from, with a tag for the graph" || { auto concepts/water.md | head -4; fail "space line, inherited"; }
+auto concepts/binding-capacity.md | grep -q "^\*\*Space:\*\* response, level amount #space/response$" && auto concepts/swelling.md | grep -q "^\*\*About the transformation:\*\* medium → material · linearity #space/transformation$" && auto concepts/quartz-crystal-microbalance.md | grep -q "^\*\*Space:\*\* none (a method) #space/none$" && auto concepts/analyte-x.md | grep -q "^\*\*Space:\*\* not placed yet" && pass "the line gives a level, a transformation and its property, no space with its reason, and not placed yet" || { for f in binding-capacity swelling quartz-crystal-microbalance analyte-x; do auto concepts/$f.md | grep "Space\|transformation"; done; fail "space line, the other kinds"; }
+auto concepts/temperature.md | grep "^\*\*Across spaces:\*\* " | grep -q "affects \[\[binding-capacity\]\] (medium → response/amount)" && auto concepts/temperature.md | grep "^\*\*Across spaces:\*\* " | grep -q "affects \[\[swelling\]\] (medium → \[medium → material\])" && ! auto concepts/film-thickness.md | grep "Across spaces" | grep -q "imprinted-polymer-film" && pass "a relation to a concept placed elsewhere shows the step it makes; one inside the same place shows none" || { auto concepts/temperature.md | grep Across; fail "across spaces"; }
+cp concepts/water.md w1.md; python3 tools/mesh.py build > /dev/null 2>&1; cmp -s concepts/water.md w1.md && python3 tools/mesh.py check > sc2.txt 2>&1 && grep -q "^check: 0 errors" sc2.txt && pass "the cards build the same a second time and check clean" || { tail -3 sc2.txt; fail "space lines: check"; }
+python3 tools/mesh.py spaces grid > sc3.txt 2>&1; grep -Eq "^## Relations the concept cards state from one space to another \([0-9]+\)$" sc3.txt && grep -E "^- medium -> response: [0-9]+ \(affects [0-9]+\): " sc3.txt | grep -q "\`temperature\` affects \`binding-capacity\`" && grep "^Running back along the sequence (feedback, or a link to check): " sc3.txt | grep -q "\`binding-capacity\` affects \`temperature\`" && pass "the grid counts the relations stated between spaces and lists those that run back along the sequence" || { sed -n '/^## Relations/,/^## Pairs/p' sc3.txt; fail "grid: stated relations"; }
+python3 tools/mesh.py spaces colours > sc4.txt 2>&1 && fail "colours were written with no .obsidian folder" || { grep -q "no .obsidian folder yet" sc4.txt && pass "spaces colours asks for the vault to be opened in Obsidian first" || { cat sc4.txt; fail "colours, no folder"; }; }
+mkdir -p .obsidian; printf '{"showTags": true, "colorGroups": [{"query": "path:sources", "color": {"a": 1, "rgb": 1}}, {"query": "tag:#space/old", "color": {"a": 1, "rgb": 2}}]}' > .obsidian/graph.json
+python3 tools/mesh.py spaces colours > sc5.txt 2>&1 && python3 -c "
+import json; g = json.load(open('.obsidian/graph.json')); q = [x['query'] for x in g['colorGroups']]
+assert g['showTags'] is True and q == ['path:sources', 'tag:#space/medium', 'tag:#space/material', 'tag:#space/response', 'tag:#space/transformation'], q
+assert len({x['color']['rgb'] for x in g['colorGroups'][1:]}) == 4" && pass "spaces colours gives each space a colour in Obsidian's graph and keeps the user's own groups and settings" || { cat sc5.txt .obsidian/graph.json; fail "spaces colours"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

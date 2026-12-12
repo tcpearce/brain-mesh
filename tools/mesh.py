@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.41.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.42.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1564,9 +1564,16 @@ class Mesh:
                 if c.get("retired"): continue
                 if c.get("kind") not in CONCEPT_KINDS: E.append(f"{i}: kind '{c.get('kind')}' not in {CONCEPT_KINDS}")
                 if c.get("space") and isinstance(s.cfg.get("spaces"), dict):  # 1.41.0
-                    for x in space_parse(c.get("space"))[1]:
-                        if x not in s.cfg["spaces"]: W.append(f"{i}: its space line names '{x}', which is not a space this vault names ({', '.join(s.cfg['spaces'])}); `mesh.py spaces set {i} <space>` rewrites it")
-                if c.get("space_role") and c.get("space_role").split()[0].lower() not in SPACE_ROLES: W.append(f"{i}: its space_role '{c.get('space_role')}' " + ("does not say which dimension: `mesh.py spaces role " + i + " nominal-dimension` (how many channels) or `effective-dimension` (how many dimensions its items occupy)" if c.get("space_role").split()[0].lower() == SPACE_ROLE_OLD else f"is not one of {', '.join(SPACE_ROLES)}"))
+                    lv_ = s.cfg.get("space_levels") if isinstance(s.cfg.get("space_levels"), dict) else {}
+                    for x in space_parse(c.get("space"))[2]:
+                        s_, _sl, l_ = x.partition("/")
+                        if s_ not in s.cfg["spaces"]: W.append(f"{i}: its space line names '{s_}', which is not a space this vault names ({', '.join(s.cfg['spaces'])}); `mesh.py spaces set {i} <space>` rewrites it")
+                        elif l_ and l_ not in (lv_.get(s_) or {}): W.append(f"{i}: its space line names the level '{l_}', which the {s_} space does not have; `mesh.py spaces level {s_} {l_} \"<what it holds>\"` names it, on the user's word")
+                if c.get("space_role"):
+                    ro = c.get("space_role").split()[0].lower(); kind_ = space_parse(c.get("space"))[0] if c.get("space") else None
+                    if ro == SPACE_ROLE_OLD: W.append(f"{i}: its space_role '{c.get('space_role')}' does not say which dimension: `mesh.py spaces role " + i + " nominal-dimension` (how many channels) or `effective-dimension` (how many dimensions its items occupy)")
+                    elif ro not in SPACE_ROLES and ro not in MAP_ROLES: W.append(f"{i}: its space_role '{c.get('space_role')}' is not a property of a space ({', '.join(SPACE_ROLES)}) or of a mapping ({', '.join(MAP_ROLES)})")
+                    elif kind_ in ("in", "link") and (ro in SPACE_ROLES) != (kind_ == "in"): W.append(f"{i}: its space_role '{ro}' is a property of a {'space' if ro in SPACE_ROLES else 'mapping'}, and its space line says it is {'about a mapping' if kind_ == 'link' else 'in a space'}")
                 if c.get("kind") == "variable" and not c.get("unit"): W.append(f"{i}: variable has no '- unit::' (use 1 or categorical)")
                 if "(to write: one sentence" in c.prose(): W.append(f"{i}: made by hand without a definition: write one sentence after **Definition.**")
                 miss = []
@@ -5785,7 +5792,11 @@ PARALLELS_LIST = "parallels.md"  # ledger/: results of different sources on one 
 
 
 SPACE_NONE = "none"
-SPACE_ROLES = {"items": "its items, the points of the space", "axis": "an axis its items vary along, such as strength or time", "distance": "its measure of how alike two items are", "nominal-dimension": "how many separate channels or coordinates it has", "effective-dimension": "how many dimensions its items actually occupy"}
+SPACE_ROLES = {"items": "its items, the points of the space", "axis": "an axis its items vary along, such as strength or time", "distance": "its measure of how alike two items are", "nominal-dimension": "how many separate channels or coordinates it has", "effective-dimension": "how many dimensions its items actually occupy", "geometry": "its shape: clusters, categories, curvature", "statistics": "how its items are distributed: what is common, what occurs together"}
+# 1.42.0: a transformation between two spaces (or two levels of one) has properties of its own, the same list for each
+MAP_ROLES = {"selectivity": "how narrowly an output depends on the input: tuning", "linearity": "whether the output for a sum of inputs is the sum of the outputs: mixtures", "invariance": "what the output ignores in the input", "many-to-one": "whether different inputs give the same output", "smoothness": "whether near inputs give near outputs, or there are cliffs", "dimension-change": "whether it compresses or expands: convergence, divergence", "noise": "how reliably the same input gives the same output", "information": "how much the output tells about the input, and the capacity", "dynamics": "how the output unfolds and changes in time", "plasticity": "how experience changes it", "variation": "how it differs between individuals or species", "alignment": "whether distance in the input predicts distance in the output"}
+MAP_ITSELF = "the mapping itself"   # a concept about a transformation that names no one property of it: a theory, a model
+CARD_GROUPS = (("measured", ("observation",)), ("asserted", ("claim", "cited", "definition", "model")), ("open", ("question", "limitation", "assumption", "oddity")))
 SPACE_ROLE_OLD = "dimensionality"   # 1.41.0 had one mark for both; a number of channels and the dimension of the subspace in use are different things
 
 
@@ -5795,33 +5806,175 @@ def spaces_declared(m):
     return {str(k): str(v) for k, v in sp.items()} if isinstance(sp, dict) else {}
 
 
+def space_levels(m):
+    """{space: {level: what it holds}}: the descriptions inside a space that the vault's owner has named (1.42.0), as a
+    receptor has a sequence, a structure and a response. MESH.json "space_levels"."""
+    lv = m.cfg.get("space_levels")
+    return {str(s): {str(k): str(v) for k, v in d.items()} for s, d in lv.items() if isinstance(d, dict)} if isinstance(lv, dict) else {}
+
+
 def space_parse(v):
-    """A concept's space line as (kind, names): ("in", (space,)); ("link", (from, to)) for a concept that is about the
-    mapping between two spaces; ("none", ()) for one that belongs to no space, as a species, a method or a statistic does."""
+    """A concept's space line as (kind, spaces, as written): ("in", (space,), (space or space/level,)); ("link",
+    (from, to), ...) for a concept about the mapping between two spaces or two levels of one; ("none", (), ()) for one
+    that belongs to no space, as a species, a method or a statistic does."""
     v = re.split(r"\s+[—-]\s+", v.strip(), maxsplit=1)[0].strip().lower()
-    if v == SPACE_NONE: return ("none", ())
-    mo = re.fullmatch(r"([a-z0-9-]+)\s*->\s*([a-z0-9-]+)", v)
-    return ("link", (mo.group(1), mo.group(2))) if mo else ("in", (v,))
+    if v == SPACE_NONE: return ("none", (), ())
+    mo = re.fullmatch(r"([a-z0-9/-]+)\s*->\s*([a-z0-9/-]+)", v)
+    full = (mo.group(1), mo.group(2)) if mo else (v,)
+    return ("link" if mo else "in", tuple(x.split("/")[0] for x in full), full)
 
 
 def space_map(m):
-    """({concept: (kind, names, the concept whose line says so)}, {concept: the nearest concepts above it that
-    disagree}). A concept takes the space on its own card, or else that of the nearest concept above it (1.41.0)."""
+    """({concept: (kind, spaces, the concept whose line says so, as written with any level)}, {concept: the nearest
+    concepts above it that disagree}). A concept takes the space on its own card, or else that of the nearest concept
+    above it (1.41.0)."""
     if getattr(m, "_space_map", None) is not None: return m._space_map
     live = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
     own = {c.id: space_parse(c.get("space")) for c in live if c.get("space")}
     out, clash = {}, {}
     for c in live:
-        if c.id in own: out[c.id] = own[c.id] + (c.id,); continue
+        if c.id in own: out[c.id] = own[c.id][:2] + (c.id, own[c.id][2]); continue
         level, seen = [c.id], {c.id}
         while level:
             level = sorted({p_ for x in level for p_, _k in concept_ups(m, x) if p_ not in seen}); seen.update(level)
             hit = [p_ for p_ in level if p_ in own]
             if hit:
-                if len({own[p_] for p_ in hit}) > 1: clash[c.id] = hit
-                out[c.id] = own[hit[0]] + (hit[0],); break
+                if len({own[p_][:2] for p_ in hit}) > 1: clash[c.id] = hit
+                full = own[hit[0]][2] if len({own[p_] for p_ in hit}) == 1 else own[hit[0]][1]   # parents in two levels of one space: the space, no level
+                out[c.id] = own[hit[0]][:2] + (hit[0], full); break
     m._space_map = (out, clash)
     return m._space_map
+
+
+def space_role_of(c):
+    """A concept's own property line as (property, of what), or None."""
+    if not c.get("space_role"): return None
+    v = re.split(r"\s+[—-]\s+", c.get("space_role").strip(), maxsplit=1)
+    return (v[0].split()[0].lower(), v[1].strip() if len(v) > 1 else "")
+
+
+def role_map(m, sm):
+    """{concept: (property, of what, the concept whose line says so)}. A concept takes the property on its own card, or
+    that of the nearest concept it is a kind of (`broader::`), while both sit in the same space or the same mapping:
+    a kind of distance is a distance; a part of a receptor is not a receptor (1.42.0)."""
+    if getattr(m, "_role_map", None) is not None: return m._role_map
+    own = {c.id: space_role_of(c) for c in m.cards.values() if c.fam == "concept" and not c.get("retired") and c.get("space_role") and c.id in sm}
+    ok = lambda i: (sm[i][0] == "in" and own[i][0] in SPACE_ROLES) or (sm[i][0] == "link" and own[i][0] in MAP_ROLES)
+    own = {i: v for i, v in own.items() if ok(i)}
+    out = {}
+    for i in sm:
+        if i in own: out[i] = own[i] + (i,); continue
+        level, seen = [i], {i}
+        while level:
+            level = sorted({p_ for x in level for p_, k_ in concept_ups(m, x) if k_ == "broader" and p_ not in seen and p_ in sm and sm[p_][0] == sm[i][0] and sm[p_][3] == sm[i][3]}); seen.update(level)
+            hit = [p_ for p_ in level if p_ in own]
+            if hit: out[i] = own[hit[0]] + (hit[0],); break
+    m._role_map = out
+    return out
+
+
+def space_grid(m, sm):
+    """The grid: {("space", name, property) or ("map", (from, to), property or MAP_ITSELF): {"concepts": set, "cards":
+    set}}. A card falls in a cell when its Codes name a concept that has the cell's property."""
+    rm = role_map(m, sm); cells = defaultdict(lambda: {"concepts": set(), "cards": set()})
+    def key(i):
+        r = sm[i]
+        if r[0] == "in": return ("space", r[1][0], rm[i][0]) if i in rm else None
+        if r[0] == "link": return ("map", r[3], rm[i][0] if i in rm else MAP_ITSELF)
+        return None
+    keys = {i: key(i) for i in sm}; keys = {i: k for i, k in keys.items() if k}
+    for i, k in keys.items(): cells[k]["concepts"].add(i)
+    for c in m.evidence():
+        for _k, v in c.codes:
+            if "[[" not in v: continue
+            for i in m.ids(v)[0]:
+                if i in keys: cells[keys[i]]["cards"].add(c.id)
+    return cells
+
+
+def cell_counts(m, ids):
+    n = Counter(next((g for g, ts in CARD_GROUPS if m.cards[i].type in ts), "other") for i in ids)
+    return f"{len(ids):,} cards" + (": " + ", ".join(f"{n[g]:,} {g}" for g, _ts in CARD_GROUPS if n[g]) if ids else "")
+
+
+def cmd_spaces_grid(m, args, sp, sm):
+    """`spaces grid` prints every space and every transformation, property by property; `spaces grid <space>` or
+    `spaces grid <from> <to>` one of them; `spaces cell <space> <property>` or `spaces cell <from> to <to> [<property>]`
+    lists the cards of one cell."""
+    cells = space_grid(m, sm); lv = space_levels(m); rm = role_map(m, sm); num = lambda n: f"{n:,}"
+    def names(k):
+        cs = cells[k]["concepts"]; heads = sorted(i for i in cs if (rm[i][2] == i if i in rm else sm[i][2] == i)) or sorted(cs)   # the concepts the lines are on; those under them are counted
+        lab = lambda h: f"`{h}`" + (f" ({rm[h][1]})" if h in rm and rm[h][1] else "")
+        return ", ".join(lab(h) for h in heads[:6]) + (f" and {len(heads) - 6} more" if len(heads) > 6 else "") + (f" · {len(cs)} concepts" if len(cs) > len(heads) else "")
+    maps = sorted({k[1] for k in cells if k[0] == "map"}, key=lambda ft: tuple((list(sp).index(x.split("/")[0]) if x.split("/")[0] in sp else 99, x) for x in ft))
+    if args[:1] == ["cell"]:
+        a = [x for x in args[1:] if x not in ("to", "->")]
+        if len(a) == 2 and a[1] in SPACE_ROLES and a[0] in sp: k = ("space", a[0], a[1])
+        elif len(a) in (2, 3) and (a[0], a[1]) in maps and (len(a) == 2 or a[2] in MAP_ROLES): k = ("map", (a[0], a[1]), a[2] if len(a) == 3 else MAP_ITSELF)
+        else: sys.exit("spaces cell: give <space> <" + " | ".join(SPACE_ROLES) + "> or <from> to <to> [<" + " | ".join(MAP_ROLES) + ">], for a mapping the grid lists")
+        if k not in cells: print(f"Nothing is named for this cell: no concept of the brain is marked as {k[2]} here (`mesh.py spaces role <concept> {k[2] if k[2] != MAP_ITSELF else '<property>'}`, on the user's word)."); return
+        ids = sorted(cells[k]["cards"], key=lambda i: (next((n_ for n_, (g, ts) in enumerate(CARD_GROUPS) if m.cards[i].type in ts), 9), i))
+        print(f"# {k[1] if k[0] == 'space' else ' -> '.join(k[1])}: {k[2]}\n\nConcepts: {names(k)}\n{cell_counts(m, ids)}\n")
+        for g, ts in CARD_GROUPS + (("other", ()),):
+            part = [i for i in ids if (m.cards[i].type in ts) == bool(ts) and (ts or not any(m.cards[i].type in t2 for _g, t2 in CARD_GROUPS))]
+            if not part: continue
+            print(f"## {g} ({len(part)})")
+            for i in part[:40]: print(f"- [[{m.cards[i].name}|{i}]] · {m.cards[i].type} · {m.cards[i].title}")
+            if len(part) > 40: print(f"- … and {len(part) - 40} more")
+        return
+    def space_block(a):
+        mine = [i for i, r in sm.items() if r[0] == "in" and r[1][0] == a]
+        print(f"\n### {a}: {sp[a]}")
+        if lv.get(a):
+            per = Counter(sm[i][3][0].split("/")[1] for i in mine if "/" in sm[i][3][0])
+            print("  levels: " + "; ".join(f"{l} ({per[l]} concepts)" for l in lv[a]) + f"; no level said: {len(mine) - sum(per.values())} concepts")
+        empty = []
+        for pr in SPACE_ROLES:
+            k = ("space", a, pr)
+            if k in cells: print(f"  {pr}: {names(k)} · {cell_counts(m, cells[k]['cards'])}")
+            else: empty.append(pr)
+        if empty: print("  nothing named: " + ", ".join(empty))
+        return len(empty)
+    def map_block(ft):
+        print(f"\n### {' -> '.join(ft)}"); empty = []
+        k = ("map", ft, MAP_ITSELF)
+        if k in cells: print(f"  {MAP_ITSELF}: {names(k)} · {cell_counts(m, cells[k]['cards'])}")
+        for pr in MAP_ROLES:
+            k = ("map", ft, pr)
+            if k in cells: print(f"  {pr}: {names(k)} · {cell_counts(m, cells[k]['cards'])}")
+            else: empty.append(pr)
+        if len(empty) == len(MAP_ROLES): print("  no property of it is named yet")
+        elif empty: print("  nothing named: " + ", ".join(empty))
+        return len(empty)
+    a = args[1:]
+    if len(a) == 1:
+        if a[0] not in sp: sys.exit(f"spaces grid: '{a[0]}' is not a space this vault names ({', '.join(sp)})")
+        print(f"# The grid: the {a[0]} space"); space_block(a[0])
+        for ft in maps:
+            if a[0] in (ft[0].split("/")[0], ft[1].split("/")[0]): map_block(ft)
+        return
+    if len(a) == 2:
+        got = [ft for ft in maps if {ft[0].split("/")[0], ft[1].split("/")[0]} == {x.split("/")[0] for x in a} and (("/" not in a[0] and "/" not in a[1]) or set(ft) == set(a))]
+        if not got: print(f"No concept of the brain is about a mapping between {a[0]} and {a[1]} (`mesh.py spaces set <concept> {a[0]} to {a[1]}`, on the user's word). `mesh.py spaces {a[0].split('/')[0]} {a[1].split('/')[0]}` shows the cards that name both."); return
+        print(f"# The grid: {a[0]} and {a[1]}")
+        for ft in got: map_block(ft)
+        return
+    if a: sys.exit("spaces grid: (no argument) | <space> | <from> <to>")
+    print(f"# The grid: {len(sp)} spaces and {len(maps)} transformations between them\n\nA cell is one property of a space, or of a transformation between two. The properties are the same for every space ({len(SPACE_ROLES)}) and for every transformation ({len(MAP_ROLES)}), so a cell with nothing named is a statement: the brain holds no concept for it. A card falls in a cell when its Codes name a concept marked with the cell's property, or a kind of one. measured: observation cards. asserted: claims, cited statements, definitions and models. open: questions, limitations, assumptions and oddities.\n\n## Spaces")
+    e1 = sum(space_block(a_) for a_ in sp)
+    print("\n## Transformations")
+    e2 = sum(map_block(ft) for ft in maps)
+    ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}; have = {frozenset(x.split("/")[0] for x in ft) for ft in maps}; nm = list(sp); rows = []
+    for x in range(len(nm)):
+        for y in range(x + 1, len(nm)):
+            if frozenset((nm[x], nm[y])) not in have:
+                cs = [i for i, d in per.items() if nm[x] in d and nm[y] in d]
+                if cs: rows.append((len(cs), len({i[:4] for i in cs}), nm[x], nm[y]))
+    if rows:
+        print("\n## Pairs of spaces with cards and no concept about the mapping between them\n\nCards name a concept of each, and nothing in the brain is marked as being about how one maps to the other: a relationship the field studies without a name the brain holds, or one nobody has framed.")
+        for n, s_, x, y in sorted(rows, reverse=True): print(f"- {x} + {y}: {num(n)} cards in {s_} sources")
+    tot1, tot2 = len(sp) * len(SPACE_ROLES), len(maps) * len(MAP_ROLES)
+    print(f"\n## In all\n\nSpaces: {tot1 - e1} of {tot1} cells have a concept. Transformations: {tot2 - e2} of {tot2}. `mesh.py spaces cell <space> <property>` or `mesh.py spaces cell <from> to <to> [<property>]` lists the cards of one. A cell with nothing named is where to look first: `mesh.py forward about <concept> <concept>` and prior art say whether the field has it and the brain has not read it.")
 
 
 def card_spaces(m, c, sm):
@@ -5835,17 +5988,16 @@ def card_spaces(m, c, sm):
     return out
 
 
-def space_text(r): return SPACE_NONE if r[0] == "none" else " -> ".join(r[1])
+def space_text(r): return SPACE_NONE if r[0] == "none" else " -> ".join(r[-1])
 
 
 def space_roles(m, sm):
-    """{space: {role: [concepts]}}: the concepts marked as a space's items, an axis, its measure of distance or its
-    dimensionality (`- space_role::`). What makes a space more than a topic, so one with none named is shown as such."""
+    """{space: {property: [(concept, of what)]}}: the concepts marked with a property of a space (`- space_role::`).
+    What makes a space more than a topic, so one with none named is shown as such."""
     out = defaultdict(lambda: defaultdict(list))
     for c in m.cards.values():
         if c.fam == "concept" and not c.get("retired") and c.get("space_role") and sm.get(c.id, ("",))[0] == "in":
-            v = re.split(r"\s+[—-]\s+", c.get("space_role").strip(), maxsplit=1)
-            out[sm[c.id][1][0]][v[0].split()[0].lower()].append((c.id, v[1].strip() if len(v) > 1 else ""))
+            v = space_role_of(c); out[sm[c.id][1][0]][v[0]].append((c.id, v[1]))
     return out
 
 
@@ -5869,7 +6021,11 @@ def cmd_spaces(m, args):
     `spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]`
     marks the part a concept plays in its space: what its points are, an axis they vary along, a measure of how alike
     two are (and of what: two measures of one space are not the same measure), how many channels it has, or how many
-    dimensions its items actually occupy."""
+    dimensions its items actually occupy. 1.42.0: `spaces level <space> <level> "<what it holds>"` names a description
+    inside a space, and a concept may be placed at `<space>/<level>`; a concept about a mapping takes a property of
+    mappings (`spaces role`: selectivity, linearity, invariance, many-to-one, smoothness, dimension-change, noise,
+    information, dynamics, plasticity, variation, alignment); `spaces grid [<space> | <from> <to>]` prints every space
+    and transformation property by property, and `spaces cell ...` the cards of one cell."""
     sp = spaces_declared(m)
     if args[:1] == ["define"]:
         rest = args[1:]; before = None
@@ -5886,6 +6042,13 @@ def cmd_spaces(m, args):
         wr(J(m.root, "MESH.json"), json.dumps(cfg, indent=1, ensure_ascii=False) + "\n")
         print(f"spaces: {name} {'named' if new_ else 'described afresh'} ({len(d)} space{'s' * (len(d) != 1)}: {', '.join(d)}). `mesh.py spaces set <concept> {name}` places a concept and all under it.")
         return
+    if args[:1] == ["level"]:
+        if len(args) < 4 or args[1] not in sp or not re.fullmatch(r"[a-z][a-z0-9-]*", args[2].lower()) or len(" ".join(args[3:]).split()) < 2: sys.exit(f'spaces level: give <space> <level> "<what it holds>", for a space this vault names ({", ".join(sp) or "none yet"})')
+        cfg = json.loads(rd(J(m.root, "MESH.json"))); d = cfg.get("space_levels") if isinstance(cfg.get("space_levels"), dict) else {}
+        d.setdefault(args[1], {})[args[2].lower()] = " ".join(" ".join(args[3:]).split()); cfg["space_levels"] = d
+        wr(J(m.root, "MESH.json"), json.dumps(cfg, indent=1, ensure_ascii=False) + "\n")
+        print(f"spaces: the {args[1]} space has the level {args[2].lower()} ({', '.join(d[args[1]])}). `mesh.py spaces set <concept> {args[1]}/{args[2].lower()}` places a concept and all under it.")
+        return
     if not sp: sys.exit('spaces: this vault names no spaces yet. A space is one representation of the field\'s subject, with its own items and its own measure of how alike two of them are. On the user\'s word: `mesh.py spaces define <name> "<what it holds>"`.')
     if args[:1] == ["clear"]:
         if len(args) != 2: sys.exit("spaces clear: give <concept>")
@@ -5895,13 +6058,17 @@ def cmd_spaces(m, args):
         return
     if args[:1] == ["role"]:
         if len(args) > 2 and args[2] == SPACE_ROLE_OLD: sys.exit("spaces role: say which dimension. nominal-dimension is how many separate channels or coordinates the space has (the number of receptor types); effective-dimension is how many dimensions its items actually occupy.")
-        if len(args) < 3 or args[2] not in list(SPACE_ROLES) + ["clear"]: sys.exit(f"spaces role: give <concept> <{' | '.join(SPACE_ROLES)} | clear> [\"<of what>\"]")
+        if len(args) < 3 or args[2] not in list(SPACE_ROLES) + list(MAP_ROLES) + ["clear"]: sys.exit(f"spaces role: give <concept> <property | clear> [\"<of what>\"]. Of a space: {' | '.join(SPACE_ROLES)}. Of a mapping between two: {' | '.join(MAP_ROLES)}.")
         c = need(m, args[1]); r = space_map(m)[0].get(c.id); of = " ".join(" ".join(args[3:]).split())
-        if c.fam != "concept" or not r or r[0] != "in": sys.exit(f"spaces role: {c.id} is in no space yet (`mesh.py spaces set {c.id} <space>` first): a role is the part a concept plays in its space")
+        if c.fam != "concept" or not r or r[0] == "none": sys.exit(f"spaces role: {c.id} is in no space yet (`mesh.py spaces set {c.id} <space>` first): a role is the part a concept plays in its space")
+        if args[2] != "clear" and (args[2] in SPACE_ROLES) != (r[0] == "in"):
+            sys.exit(f"spaces role: {c.id} is " + (f"in the {r[1][0]} space, and {args[2]} is a property of a mapping between two. If the concept is about a mapping, say so first: `mesh.py spaces set {c.id} <from> to <to>`. The properties of a space: {', '.join(SPACE_ROLES)}." if r[0] == "in" else f"about the mapping {space_text(r)}, and {args[2]} is a property of a space. The properties of a mapping: {', '.join(MAP_ROLES)}."))
         raw = re.sub(r"(?m)^- space_role::.*\n", "", c.raw)
         if args[2] == "clear": wr(c.path, raw); print(f"{c.id}: its role is taken off. Run `mesh.py sync` to send it to GitHub."); return
         wr(c.path, add_code_line(raw, "space" if c.get("space") else "kind", f"- space_role:: {args[2]}" + (f" — {of}" if of else "")))
-        print(f"{c.id}: marked as the {r[1][0]} space's {args[2].replace('-', ' ')}" + (f", {of}" if of else "") + f" ({SPACE_ROLES[args[2]]}). Run `mesh.py sync` to send it to GitHub.")
+        m._role_map = None
+        if r[0] == "in": print(f"{c.id}: marked as the {r[1][0]} space's {args[2].replace('-', ' ')}" + (f", {of}" if of else "") + f" ({SPACE_ROLES[args[2]]}). Run `mesh.py sync` to send it to GitHub.")
+        else: print(f"{c.id}: marked as the {args[2].replace('-', ' ')} of the mapping {space_text(r)}" + (f", {of}" if of else "") + f" ({MAP_ROLES[args[2]]}). Run `mesh.py sync` to send it to GitHub.")
         return
     if args[:1] == ["set"]:
         rest = args[1:]
@@ -5914,22 +6081,27 @@ def cmd_spaces(m, args):
         r = space_parse(val); why = " ".join(" ".join(why).split())
         bad = [x for x in r[1] if x not in sp]
         if bad: sys.exit(f"spaces set: '{bad[0]}' is not a space this vault names ({', '.join(sp)}, or none). `mesh.py spaces define` names one, on the user's word.")
-        if r[0] == "link" and r[1][0] == r[1][1] and not why: sys.exit(f"spaces set: a mapping inside one space needs saying what it maps, as in `{r[1][0]} to {r[1][0]} \"sequence to function\"`")
+        lv_ = space_levels(m)
+        for x in r[2]:
+            s_, _sl, l_ = x.partition("/")
+            if l_ and l_ not in lv_.get(s_, {}): sys.exit(f"spaces set: '{l_}' is not a level of the {s_} space ({', '.join(lv_.get(s_, {})) or 'it has none yet'}). `mesh.py spaces level {s_} {l_} \"<what it holds>\"` names one, on the user's word.")
+        if r[0] == "link" and r[2][0] == r[2][1] and not why: sys.exit(f"spaces set: a mapping inside one space needs saying what it maps, as in `{r[1][0]} to {r[1][0]} \"sequence to function\"`")
         line = f"- space:: {space_text(r)}" + (f" — {why}" if why else "")
         for c in cs:
             wr(c.path, add_code_line(re.sub(r"(?m)^- space::.*\n", "", c.raw), "kind", line))
             c.codes = [(k, v) for k, v in c.codes if k != "space"] + [("space", line[len("- space:: "):])]
-        m._space_map = None; sm = space_map(m)[0]
+        m._space_map = None; m._role_map = None; sm = space_map(m)[0]
         for c in cs:
             below = sum(1 for i, x in sm.items() if x[2] == c.id and i != c.id)
-            print(f"{c.id}: {'about the mapping ' + space_text(r) if r[0] == 'link' else 'in no space' if r[0] == 'none' else 'in the ' + r[1][0] + ' space'}" + (f", and so are the {below} concepts under it that have no line of their own" if below else ""))
+            print(f"{c.id}: {'about the mapping ' + space_text(r) if r[0] == 'link' else 'in no space' if r[0] == 'none' else 'in the ' + r[1][0] + ' space' + (', at the level ' + r[2][0].split('/')[1] if '/' in r[2][0] else '')}" + (f", and so are the {below} concepts under it that have no line of their own" if below else ""))
         print("Run `mesh.py sync` to send it to GitHub.")
         return
     sm, clash = space_map(m); live = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
+    if args[:1] in (["grid"], ["cell"]): return cmd_spaces_grid(m, args, sp, sm)
     ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}
     num = lambda n: f"{n:,}"; srcs = lambda ids: len({i[:4] for i in ids})
     roles = space_roles(m, sm); used = Counter(x for d in per.values() for xs in d.values() for x in xs)
-    unknown = sorted(i for i, r in sm.items() if r[2] == i and any(x not in sp for x in r[1]))
+    lv_ = space_levels(m); unknown = sorted(i for i, r in sm.items() if r[2] == i and any(x.split("/")[0] not in sp or ("/" in x and x.split("/")[1] not in lv_.get(x.split("/")[0], {})) for x in r[3]))
     for a in args:
         if a not in sp: sys.exit(f"spaces: '{a}' is not a space this vault names ({', '.join(sp)})")
     if len(args) == 1:
@@ -5941,13 +6113,16 @@ def cmd_spaces(m, args):
             under_ = [i for i in mine if sm[i][2] == h]
             print(f"- `{h}` · {len(under_) - 1} under it · {num(len([i for i in cards_ if per[i][a] & set(under_)]))} cards")
         print("\nWhat makes it a space:\n" + "\n".join(space_role_lines(a, roles, used, num)))
+        if lv_.get(a):
+            per_l = Counter(sm[i][3][0].split("/")[1] for i in mine if "/" in sm[i][3][0])
+            print("\nIts levels: " + "; ".join(f"{l} ({lv_[a][l]}): {per_l[l]} concepts" for l in lv_[a]) + f". No level said: {len(mine) - sum(per_l.values())} concepts.")
         inner = sorted(i for i, r in sm.items() if r[0] == "link" and r[1] == (a, a) and r[2] == i)
         if inner:
             under_ = {i: {x for x, r in sm.items() if r[0] == "link" and r[2] == i} for i in inner}; n_ = Counter()
             for c in ev:
                 got = {x for _k, v in c.codes if "[[" in v for x in m.ids(v)[0]}
                 for i in inner: n_[i] += bool(got & under_[i])
-            why_ = lambda i: (re.split(r"\s+[—-]\s+", m.cards[i].get("space"), maxsplit=1) + [""])[1]
+            why_ = lambda i: (re.split(r"\s+[—-]\s+", m.cards[i].get("space"), maxsplit=1) + [""])[1] or space_text(sm[i])
             print("\nMappings inside this space (between two of its descriptions):\n" + "\n".join(f"- `{i}`: {why_(i)} · {num(n_[i])} cards" for i in inner))
         print(f"\nMost used: " + "; ".join(f"{i} ({num(n)})" for i, n in use.most_common(12)) + f"\n\n`mesh.py zoom <concept>` opens one. `mesh.py spaces {a} <another space>` shows the link between two.")
         return
@@ -5983,7 +6158,7 @@ def cmd_spaces(m, args):
         for y in range(x + 1, len(names)):
             cs = [i for i, d in per.items() if names[x] in d and names[y] in d]; rows.append((len(cs), srcs(cs), names[x], names[y]))
     for n, s_, a, b in sorted(rows): print(f"- {a} + {b}: {num(n)} cards in {s_} sources")
-    print("A thin pair is a link few of the sources study, or one whose literature the brain has not read: it does not say which. `mesh.py spaces <space> <space>` shows what a pair holds.")
+    print("A thin pair is a link few of the sources study, or one whose literature the brain has not read: it does not say which. `mesh.py spaces <space> <space>` shows what a pair holds. `mesh.py spaces grid` shows every space and every transformation property by property.")
     print("\nWhat makes each a space (`mesh.py spaces role <concept> <" + " | ".join(SPACE_ROLES) + ">`, on the user's word):")
     for a in names: print(f"- {a}: {sp[a]}\n" + "\n".join(space_role_lines(a, roles, used, num)))
     maps = sorted(i for i, r in sm.items() if r[0] == "link" and r[2] == i)
@@ -14634,6 +14809,7 @@ adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low 
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
+spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
 spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces
 parallels | parallels <n> | parallels dismiss <n> "<why>"   the results of different sources on one variable under the same conditions that nobody has judged, by quantity (ledger/parallels.md); a card says which odorant, receptor or other named thing it is about with `- when:: [[<the class>]] = <its name>`, and two cards that name different ones are not one quantity
 under <name|n> <concept> ["<why>"]   no new concept and no alias: the cards that linked the proposal link the parent, the word stays in their prose, and the name is not proposed again

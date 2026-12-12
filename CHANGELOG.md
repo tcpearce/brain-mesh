@@ -2,6 +2,17 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.39.9 (2026-12-12)
+
+A card says which odorant, receptor or other named thing it is about, and results on different ones are no longer taken for one quantity.
+
+The working vault showed 859 "parallel results from different sources" waiting to be judged. Looked at, 843 of them have different values, and most are not one quantity: the largest group is 22 detection thresholds for different odorants, which share a variable, a species and a preparation and nothing else the brain records. Nearly every card states its species and preparation; nine say which receptor or odorant. So the brain could not tell a replication from two unrelated measurements, and the real parallels and contradictions were buried.
+
+- **Which member of a class.** A condition on an entity concept names the member a card is about: `- when:: [[odorant]] = acetophenone`. The name is plain text and needs no concept; it is read without the note in brackets and whatever its case, and as the concept it is a name of where the brain holds one. This is the existing condition line: the cards that already used it now count.
+- **Told apart.** Two results whose cards name different members of the same class are not one quantity: they are no longer reported as parallel results, as duplicates within a source, or as a possible contradiction. A card that names no member is told apart from nothing, so no parallel result is hidden while cards are being filled in.
+- **`parallels`** lists the results still to judge by quantity, largest first, each with its cards and values, in `ledger/parallels.md`; `parallels <n>` prints one in full; `parallels dismiss <n> "<why>"`, on the user's word, records every open pair of one as not one quantity in a single step.
+- Skills: `brain-mesh-add-paper` (**Say which one**, for every new card), `brain-mesh-housekeeping` (step 3), `FORMATS.md`.
+
 ## 1.39.8 (2026-12-12)
 
 Four fixes written against 1.39.0, brought onto the current line (pull requests #139, #143 and #145).

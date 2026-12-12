@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.39.8"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.9"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1060,7 +1060,7 @@ class Card:
 class Mesh:
     def __init__(s, root):
         s.root, s.err, s.warn, s._blocks, s._terms, s.absent = root, [], [], {}, {}, []
-        s._hits, s._crx, s._clinks, s._citedat, s._proposed = {}, {}, {}, None, None
+        s._hits, s._crx, s._clinks, s._citedat, s._proposed, s._members = {}, {}, {}, None, None, {}
         s.cfg = json.loads(rd(J(root, "MESH.json")))
         _KEPT["dir"] = J(root, "index", ".scratch", "cache"); s._parts, s._xsorted, s._sifiles = {}, {}, {}
         s.cards, s.byname, s.alias = {}, {}, {}
@@ -1194,10 +1194,31 @@ class Mesh:
             for k, v in c.codes:
                 if k in LINK_KEYS: out += [(c.id, k if k not in CONCEPT_RELS or s.cards[t].fam == "concept" else k + ":basis", t) for t in s.ids(v)[0]]
         return out
-    def sig(s, c):  # what a result is about: (type, variable, sorted conditions); None when the card carries no value
+    def member_var(s, w):  # a condition on an entity concept says which member of that class a card is about (1.39.9)
+        return bool(w) and w in s.cards and s.cards[w].fam == "concept" and s.cards[w].get("kind") == "entity"
+    def members(s, c):
+        """{entity concept: the members a card says it is about}, from `- when:: [[odorant]] = acetophenone` and the
+        like: which odorant, which receptor, which cell line. A name is read without the note in brackets after it and
+        whatever its case, and as the concept it is a name of where the brain holds one, so no concept is needed for
+        each member."""
+        if c.id not in s._members:
+            out = defaultdict(set)
+            for w, v, is_link in s.whens(c):
+                if not s.member_var(w): continue
+                k = " ".join(re.sub(r"\s*\(.*$", "", v).lower().split())
+                out[w].add(v if is_link else (s.alias.get(k) or re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKC", k)).strip("-")))
+            s._members[c.id] = {w: frozenset(x for x in vs if x) for w, vs in out.items()}
+        return s._members[c.id]
+    def told_apart(s, a, b):
+        """Both cards say which member of a class they are about, and they name different ones: two odorants, two
+        receptors. Then they are not one quantity, whatever else they share. A card that does not say is told apart
+        from nothing, so no parallel result is hidden while the cards are being filled in."""
+        ma, mb = s.members(a), s.members(b)
+        return any(ma[w] and mb.get(w) and not (ma[w] & mb[w]) for w in ma)
+    def sig(s, c):  # what a result is about: (type, variable, sorted conditions); None when the card carries no value. Which member of a class it is about is not part of it (told_apart)
         var = s.pair(c.get("value"))[0] if c.get("value") else None
         if var and s.cards[var].get("kind") == "count": return None  # counts of different things (sample-size) are never compared
-        return (c.type, var, tuple(sorted((w or "?", v) for w, v, _t in s.whens(c)))) if var else None
+        return (c.type, var, tuple(sorted((w or "?", v) for w, v, _t in s.whens(c) if not s.member_var(w)))) if var else None
     def num(s, c):  # the value's first number that stands on its own: not a digit inside a name such as consOR1, TM3 or 6x55 (issue #34)
         mo = re.search(r"(?<![A-Za-z0-9.])[-+−]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?![A-Za-z0-9])", plain(s.pair(c.get("value"))[1])) if c.get("value") else None
         return mo.group(0) if mo else ""
@@ -1808,7 +1829,7 @@ class Mesh:
             for x in range(len(cs)):
                 for y in range(x + 1, len(cs)):
                     a_, b_ = cs[x], cs[y]
-                    if a_.id[:4] == b_.id[:4]: continue
+                    if a_.id[:4] == b_.id[:4] or s.told_apart(a_, b_): continue
                     (va, ua), (vb, ub) = s.numval(s.pair(a_.get("value"))[1]), s.numval(s.pair(b_.get("value"))[1])
                     if va is None or vb is None: continue
                     tol = 2 * math.sqrt((ua or 0) ** 2 + (ub or 0) ** 2) if (ua or ub) else 0.1 * max(abs(va), abs(vb))
@@ -1889,10 +1910,11 @@ class Mesh:
             for x in range(len(g)):
                 for y in range(x + 1, len(g)):
                     a, b = g[x], g[y]
+                    if s.told_apart(a, b): continue  # two odorants, two receptors: not one quantity (1.39.9)
                     if a.id[:4] == b.id[:4]:
                         if s.same_value(a, b) and not s.recomputes(a, b) and frozenset((a.id, b.id)) not in settled:  # a judged non-duplicate is recorded, not recoded (issue #50)
                             E.append(f"{b.id}: duplicates {a.id} (same source, variable, value and conditions); keep one card and add the second anchor to it, or, if the two state different things, record why: `mesh.py contradictions dismiss values:{'~'.join(sorted((a.id, b.id)))} \"<why>\"`")
-                    elif not s.linked(a, b) and frozenset((a.id, b.id)) not in settled: W.append(f"{b.id} and {a.id}: parallel results from different sources (same variable and conditions) are not linked; add replicates/contradicts/extends with a reason, or cite both in one finding")
+                    elif not s.linked(a, b) and frozenset((a.id, b.id)) not in settled: W.append(f"{b.id} and {a.id}: parallel results from different sources (same variable and conditions) are not linked; add replicates/contradicts/extends with a reason, or cite both in one finding. If they are about different odorants, receptors or other named things, say which on each card ('- when:: [[<the class>]] = <its name>'); `mesh.py parallels` lists them by quantity")
         for cs in by_src.values():
             for x in range(len(cs)):
                 for y in range(x + 1, len(cs)):
@@ -2986,7 +3008,7 @@ def cmd_split(m, batch, update=False):
             try: wr(tmp, content); new = Card(tmp, "evidence", cid)
             finally:
                 if os.path.exists(tmp): os.remove(tmp)
-            twin = next((c for c in m.evidence(ev.group(1)) + fresh if c.id[:4] == cid[:4] and m.sig(new) and m.sig(c) == m.sig(new) and m.same_value(c, new) and not m.recomputes(c, new)), None)
+            twin = next((c for c in m.evidence(ev.group(1)) + fresh if c.id[:4] == cid[:4] and m.sig(new) and m.sig(c) == m.sig(new) and not m.told_apart(c, new) and m.same_value(c, new) and not m.recomputes(c, new)), None)
             if twin: skipped.append(f"{name}: duplicates {twin.id} '{one(twin.title, 70)}' (add an anchor to that card instead)"); continue
             fresh.append(new)
         if "\n## Codes" not in "\n" + content: content += "\n## Codes\n"
@@ -5747,6 +5769,85 @@ def parents_save_sug(m, sug):
     body = re.sub(r"\n?<!-- numbers: \{.*\} -->\s*\Z", "", rd(p)) if os.path.exists(p) else ""
     os.makedirs(J(m.root, "ledger"), exist_ok=True)
     wr(p, (body.rstrip("\n") + "\n" if body.strip() else "") + "<!-- numbers: " + json.dumps(rec, sort_keys=True, ensure_ascii=False) + " -->\n")
+
+
+PARALLELS_LIST = "parallels.md"  # ledger/: results of different sources on one variable under the same conditions, by quantity (1.39.9)
+
+
+def parallel_groups(m):
+    """The parallel results nobody has judged, grouped by what they measure: one group for each variable under each
+    set of conditions that cards of two or more sources report without being linked, dismissed or told apart."""
+    by = defaultdict(list)
+    for c in m.evidence():
+        sg = m.sig(c)
+        if sg: by[sg].append(c)
+    settled = {frozenset(k.split(":", 1)[1].split("~")) for k in dismissed_contradictions(m.root) if k.startswith("values:")}
+    out = []
+    for sg, g in by.items():
+        if len({c.id[:4] for c in g}) < 2: continue
+        g = sorted(g, key=lambda c: c.id)
+        prs = [(a, b) for i, a in enumerate(g) for b in g[i + 1:] if a.id[:4] != b.id[:4] and not m.told_apart(a, b) and not m.linked(a, b) and frozenset((a.id, b.id)) not in settled]
+        if not prs: continue
+        ids = sorted({c.id for pr in prs for c in pr})
+        out.append(dict(key=hashlib.sha1(json.dumps([sg[0], sg[1], [list(x) for x in sg[2]]]).encode()).hexdigest()[:10], type=sg[0], var=sg[1], conds=sg[2],
+                        cards=[m.cards[i] for i in ids], pairs=prs, agree=sum(1 for a, b in prs if m.same_value(a, b)), bare=sum(1 for i in ids if not m.members(m.cards[i]))))
+    p = J(m.root, "ledger", PARALLELS_LIST)
+    mo = re.search(r"<!-- numbers: (\{.*\}) -->\s*\Z", rd(p)) if os.path.exists(p) else None
+    try: rec = json.loads(mo.group(1)) if mo else {}
+    except ValueError: rec = {}
+    of = {k: int(v) for k, v in (rec.get("of") or {}).items()}; nxt = max([int(rec.get("next") or 1)] + [v + 1 for v in of.values()])
+    for g in sorted(out, key=lambda g: (-len(g["pairs"]), g["var"], g["key"])):
+        if g["key"] not in of: of[g["key"]] = nxt; nxt += 1
+        g["n"] = of[g["key"]]
+    out.sort(key=lambda g: g["n"])
+    return out, nxt, of  # a quantity keeps its number for good: one that leaves the list and comes back with a new pair is the same entry
+
+
+def parallel_card_line(m, c, width):
+    mem = "; ".join(f"{w}: {', '.join(sorted(vs))}" for w, vs in sorted(m.members(c).items()))
+    return f"- {c.id} · " + (mem if mem else "does not say which") + " · " + one(plain(m.pair(c.get("value"))[1]), width)
+
+
+def cmd_parallels(m, args):
+    """`parallels` lists, by quantity, the results of different sources that share a variable and its conditions and
+    are not yet judged, and keeps the list in ledger/parallels.md. Most such groups are not one quantity at all: the
+    cards are about different odorants, receptors or data sets, and no card says which. `parallels <n>` prints one
+    group in full, for the cards to be given the line that says which (`- when:: [[<the class>]] = <its name>`), a
+    corrected variable, or a link where they really are the same measurement. `parallels dismiss <n> "<why>"`, on
+    the user's word, records every pair still open in a group as not one quantity."""
+    groups, nxt, of = parallel_groups(m); byn = {g["n"]: g for g in groups}
+    cond = lambda g: "; ".join(f"{w} = {v}" for w, v in g["conds"]) or "no conditions given"
+    head = lambda g: (f"{g['n']}. [[{g['var']}]] ({g['type']}) · {cond(g)} · {len(g['cards'])} cards from {len({c.id[:4] for c in g['cards']})} sources · {len(g['pairs'])} pair{'s' * (len(g['pairs']) != 1)} not judged"
+                      + (f", {g['agree']} with the same value" if g["agree"] else "") + (f" · {g['bare']} of its cards do not say which named thing they are about" if g["bare"] else ""))
+    if args and re.fullmatch(r"\d+", args[0]):
+        g = byn.get(int(args[0]))
+        if not g: sys.exit(f"parallels: no group is numbered {args[0]} (`mesh.py parallels` prints the list)")
+        print(head(g)); print("\n".join(parallel_card_line(m, c, 170) for c in g["cards"]))
+        print("\nFor each card: if it is about one odorant, receptor or other named thing, add `- when:: [[<the class>]] = <its name>` (the class is an entity concept, the name plain text). If its value is not this variable at all, correct the variable. "
+              "If two cards really measure the same thing, link them (`replicates`, `contradicts`, `extends`). What is left and is not one quantity: `mesh.py parallels dismiss " + args[0] + ' "<why>"`, on the user\'s word.')
+        return
+    if args and args[0] == "dismiss":
+        if len(args) < 3 or not re.fullmatch(r"\d+", args[1]) or not " ".join(args[2:]).strip(): sys.exit('parallels dismiss: <n> "<why these are not one quantity>"')
+        g = byn.get(int(args[1]))
+        if not g: sys.exit(f"parallels dismiss: no group is numbered {args[1]} (`mesh.py parallels` prints the list)")
+        why = " ".join(args[2:]).strip(); p = J(m.root, "ledger", "contradictions.md"); t_ = rd(p) if os.path.exists(p) else REGISTER_HEAD
+        lines = "".join(f"- values:{'~'.join(sorted((a.id, b.id)))} — {TODAY}: {why}\n" for a, b in g["pairs"])
+        t_ = t_.replace("\n## The register", "\n" + lines + "\n## The register", 1) if "\n## The register" in t_ else t_.rstrip("\n") + "\n" + lines
+        wr(p, re.sub(r"\n{3,}", "\n\n", t_))
+        print(f"parallels dismiss: {len(g['pairs'])} pair{'s' * (len(g['pairs']) != 1)} of group {g['n']} ([[{g['var']}]]) recorded as not one quantity: {why}")
+        return
+    if args: sys.exit('parallels: (no argument) | <n> | dismiss <n> "<why>"')
+    npairs = sum(len(g["pairs"]) for g in groups)
+    L = [f"# Parallel results not yet judged: {npairs} pair{'s' * (npairs != 1)} in {len(groups)} quantit{'ies' if len(groups) != 1 else 'y'} (list of {TODAY})", "",
+         "Each entry is one variable under one set of conditions that cards of different sources report. Where the cards are about different odorants, receptors or other named things, the entry is not one quantity: "
+         "say which on each card (`- when:: [[<the class>]] = <its name>`) and it leaves the list by itself. `mesh.py parallels <n>` prints an entry in full; `mesh.py parallels dismiss <n> \"<why>\"` settles what is left of one.", ""]
+    for g in groups:
+        L.append(head(g)); L += ["   " + parallel_card_line(m, c, 110) for c in g["cards"][:4]]
+        if len(g["cards"]) > 4: L.append(f"   … and {len(g['cards']) - 4} more (`mesh.py parallels {g['n']}`)")
+    os.makedirs(J(m.root, "ledger"), exist_ok=True)
+    wr(J(m.root, "ledger", PARALLELS_LIST), "\n".join(["<!-- Generated by `mesh.py parallels`. Never edit it. -->", ""] + (L if groups else ["# Parallel results not yet judged: none", ""]) + ["", "<!-- numbers: " + json.dumps({"next": nxt, "of": of}, sort_keys=True) + " -->"]) + "\n")
+    if not groups: print("parallels: no parallel results wait to be judged."); return
+    print("\n".join(L)); print(f"\n{len(groups)} quantit{'ies' if len(groups) != 1 else 'y'}; the list is kept in ledger/{PARALLELS_LIST}.")
 
 
 def cmd_under(m, args):
@@ -14145,6 +14246,7 @@ adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low 
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
+parallels | parallels <n> | parallels dismiss <n> "<why>"   the results of different sources on one variable under the same conditions that nobody has judged, by quantity (ledger/parallels.md); a card says which odorant, receptor or other named thing it is about with `- when:: [[<the class>]] = <its name>`, and two cards that name different ones are not one quantity
 under <name|n> <concept> ["<why>"]   no new concept and no alias: the cards that linked the proposal link the parent, the word stays in their prose, and the name is not proposed again
 reject <name|n> "<why>"         turn a proposed concept down: links become plain words, and the name is not proposed again
 contradictions [P###|<concept>] | add <key>|<card> <card> "<clash>" | dismiss <key> "<why>"  the contradictions register: list, log, dismiss
@@ -14217,6 +14319,7 @@ def main():
     elif c == "latex": cmd_latex(m, a[0])
     elif c == "staged": cmd_staged(m, a)
     elif c == "pilot": cmd_pilot(m, a)
+    elif c == "parallels": cmd_parallels(m, a)
     elif c == "parents": cmd_parents(m, a)
     elif c == "adopt":
         before = {k for k, v in m.cards.items() if v.fam == "concept"}

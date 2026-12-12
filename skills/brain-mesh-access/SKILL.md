@@ -156,7 +156,8 @@ Which spaces a vault has, which space a concept belongs to and which concept is 
 
 - `python3 tools/mesh.py spaces define <name> "<what it holds>" [--before <space>]` names a space, kept in `MESH.json` in the order the field's own sequence runs.
 - `python3 tools/mesh.py spaces set <concept[,concept...]> <space>` places a concept and everything under it that has no line of its own. `... <from> to <to>` marks a concept that is about the mapping between two spaces (a structure-activity relationship, a receptor code). `... none "<why>"` says it belongs to no space: a species, a preparation, a method, a statistic.
-- `python3 tools/mesh.py spaces role <concept> <items | axis | distance | dimensionality>` marks the part a concept plays in its space.
+- `python3 tools/mesh.py spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension> ["<of what>"]` marks the part a concept plays in its space. Say what a distance is of: a space may have two measures that are not the same measure (receptor sequence identity and receptor response distance). The nominal dimension is how many channels a space has (the number of receptor types); the effective dimension is how many its items actually occupy (1.41.1).
+- A mapping may lie inside one space, between two descriptions of its items: `spaces set <concept> <space> to <same space> "<what it maps>"` (structure prediction maps a receptor's sequence to its structure).
 - A space is a property of a concept, not its parent. Leave the parent links as they are: a thing may sit inside another of a different space (a receptor inside a neuron), and then it carries a line of its own.
 - After adopting a concept, `adopt` says if it is in no space yet. Show the user the "Not placed yet" list of `mesh.py spaces` and place on their word; never guess a space to empty the list.
 

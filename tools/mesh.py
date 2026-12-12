@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.41.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.41.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1566,7 +1566,7 @@ class Mesh:
                 if c.get("space") and isinstance(s.cfg.get("spaces"), dict):  # 1.41.0
                     for x in space_parse(c.get("space"))[1]:
                         if x not in s.cfg["spaces"]: W.append(f"{i}: its space line names '{x}', which is not a space this vault names ({', '.join(s.cfg['spaces'])}); `mesh.py spaces set {i} <space>` rewrites it")
-                if c.get("space_role") and c.get("space_role").split()[0].lower() not in SPACE_ROLES: W.append(f"{i}: its space_role '{c.get('space_role')}' is not one of {', '.join(SPACE_ROLES)}")
+                if c.get("space_role") and c.get("space_role").split()[0].lower() not in SPACE_ROLES: W.append(f"{i}: its space_role '{c.get('space_role')}' " + ("does not say which dimension: `mesh.py spaces role " + i + " nominal-dimension` (how many channels) or `effective-dimension` (how many dimensions its items occupy)" if c.get("space_role").split()[0].lower() == SPACE_ROLE_OLD else f"is not one of {', '.join(SPACE_ROLES)}"))
                 if c.get("kind") == "variable" and not c.get("unit"): W.append(f"{i}: variable has no '- unit::' (use 1 or categorical)")
                 if "(to write: one sentence" in c.prose(): W.append(f"{i}: made by hand without a definition: write one sentence after **Definition.**")
                 miss = []
@@ -5785,7 +5785,8 @@ PARALLELS_LIST = "parallels.md"  # ledger/: results of different sources on one 
 
 
 SPACE_NONE = "none"
-SPACE_ROLES = {"items": "its items, the points of the space", "axis": "an axis its items vary along, such as strength or time", "distance": "its measure of how alike two items are", "dimensionality": "how many dimensions it has"}
+SPACE_ROLES = {"items": "its items, the points of the space", "axis": "an axis its items vary along, such as strength or time", "distance": "its measure of how alike two items are", "nominal-dimension": "how many separate channels or coordinates it has", "effective-dimension": "how many dimensions its items actually occupy"}
+SPACE_ROLE_OLD = "dimensionality"   # 1.41.0 had one mark for both; a number of channels and the dimension of the subspace in use are different things
 
 
 def spaces_declared(m):
@@ -5843,13 +5844,16 @@ def space_roles(m, sm):
     out = defaultdict(lambda: defaultdict(list))
     for c in m.cards.values():
         if c.fam == "concept" and not c.get("retired") and c.get("space_role") and sm.get(c.id, ("",))[0] == "in":
-            out[sm[c.id][1][0]][c.get("space_role").split()[0].lower()].append(c.id)
+            v = re.split(r"\s+[—-]\s+", c.get("space_role").strip(), maxsplit=1)
+            out[sm[c.id][1][0]][v[0].split()[0].lower()].append((c.id, v[1].strip() if len(v) > 1 else ""))
     return out
 
 
 def space_role_lines(a, roles, use, num):
-    r = roles.get(a, {})
-    return [f"  {SPACE_ROLES[k].split(',')[0]}: " + ("; ".join(f"`{i}` ({num(use[i])} cards)" for i in sorted(r[k], key=lambda i: -use[i])) if r.get(k) else "none named") for k in SPACE_ROLES]
+    r = roles.get(a, {}); one = lambda x: f"`{x[0]}` ({x[1] + ', ' if x[1] else ''}{num(use[x[0]])} cards)"
+    out = [f"  {SPACE_ROLES[k].split(',')[0]}: " + ("; ".join(one(x) for x in sorted(r[k], key=lambda x: -use[x[0]])) if r.get(k) else "none named") for k in SPACE_ROLES]
+    if r.get(SPACE_ROLE_OLD): out.append("  a dimension, not said which: " + "; ".join(one(x) for x in r[SPACE_ROLE_OLD]) + " (`mesh.py spaces role <concept> nominal-dimension | effective-dimension`)")
+    return out
 
 
 def cmd_spaces(m, args):
@@ -5860,9 +5864,12 @@ def cmd_spaces(m, args):
     between two. `spaces define <name> "<what it holds>" [--before <space>]` names a space (the user's statement, kept in MESH.json,
     in the order the field's own sequence runs).
     `spaces set <concept[,concept...]> <space | <from> to <to> | none> ["<why>"]` writes the line on a concept, which every concept
-    under it inherits; `spaces clear <concept>` takes it off. `spaces role <concept> <items | axis | distance |
-    dimensionality | clear>` marks the part a concept plays in its space: what its points are, an axis they vary
-    along, the measure of how alike two are, or how many dimensions it has."""
+    under it inherits; `spaces clear <concept>` takes it off. A mapping may lie inside one space (`<space> to <same space> "<what it
+    maps>"`): a space can hold more than one description of its items, as a receptor has a sequence and a response.
+    `spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]`
+    marks the part a concept plays in its space: what its points are, an axis they vary along, a measure of how alike
+    two are (and of what: two measures of one space are not the same measure), how many channels it has, or how many
+    dimensions its items actually occupy."""
     sp = spaces_declared(m)
     if args[:1] == ["define"]:
         rest = args[1:]; before = None
@@ -5887,13 +5894,14 @@ def cmd_spaces(m, args):
         wr(c.path, re.sub(r"(?m)^- space::.*\n", "", c.raw, count=1)); print(f"{c.id}: its space line is taken off; it takes the space of the concept above it. Run `mesh.py sync` to send it to GitHub.")
         return
     if args[:1] == ["role"]:
-        if len(args) != 3 or args[2] not in list(SPACE_ROLES) + ["clear"]: sys.exit(f"spaces role: give <concept> <{' | '.join(SPACE_ROLES)} | clear>")
-        c = need(m, args[1]); r = space_map(m)[0].get(c.id)
+        if len(args) > 2 and args[2] == SPACE_ROLE_OLD: sys.exit("spaces role: say which dimension. nominal-dimension is how many separate channels or coordinates the space has (the number of receptor types); effective-dimension is how many dimensions its items actually occupy.")
+        if len(args) < 3 or args[2] not in list(SPACE_ROLES) + ["clear"]: sys.exit(f"spaces role: give <concept> <{' | '.join(SPACE_ROLES)} | clear> [\"<of what>\"]")
+        c = need(m, args[1]); r = space_map(m)[0].get(c.id); of = " ".join(" ".join(args[3:]).split())
         if c.fam != "concept" or not r or r[0] != "in": sys.exit(f"spaces role: {c.id} is in no space yet (`mesh.py spaces set {c.id} <space>` first): a role is the part a concept plays in its space")
         raw = re.sub(r"(?m)^- space_role::.*\n", "", c.raw)
         if args[2] == "clear": wr(c.path, raw); print(f"{c.id}: its role is taken off. Run `mesh.py sync` to send it to GitHub."); return
-        wr(c.path, add_code_line(raw, "space" if c.get("space") else "kind", f"- space_role:: {args[2]}"))
-        print(f"{c.id}: marked as the {r[1][0]} space's {'axis' if args[2] == 'axis' else 'measure of distance' if args[2] == 'distance' else args[2]} ({SPACE_ROLES[args[2]]}). Run `mesh.py sync` to send it to GitHub.")
+        wr(c.path, add_code_line(raw, "space" if c.get("space") else "kind", f"- space_role:: {args[2]}" + (f" — {of}" if of else "")))
+        print(f"{c.id}: marked as the {r[1][0]} space's {args[2].replace('-', ' ')}" + (f", {of}" if of else "") + f" ({SPACE_ROLES[args[2]]}). Run `mesh.py sync` to send it to GitHub.")
         return
     if args[:1] == ["set"]:
         rest = args[1:]
@@ -5906,7 +5914,7 @@ def cmd_spaces(m, args):
         r = space_parse(val); why = " ".join(" ".join(why).split())
         bad = [x for x in r[1] if x not in sp]
         if bad: sys.exit(f"spaces set: '{bad[0]}' is not a space this vault names ({', '.join(sp)}, or none). `mesh.py spaces define` names one, on the user's word.")
-        if r[0] == "link" and r[1][0] == r[1][1]: sys.exit("spaces set: a mapping is between two different spaces")
+        if r[0] == "link" and r[1][0] == r[1][1] and not why: sys.exit(f"spaces set: a mapping inside one space needs saying what it maps, as in `{r[1][0]} to {r[1][0]} \"sequence to function\"`")
         line = f"- space:: {space_text(r)}" + (f" — {why}" if why else "")
         for c in cs:
             wr(c.path, add_code_line(re.sub(r"(?m)^- space::.*\n", "", c.raw), "kind", line))
@@ -5933,6 +5941,14 @@ def cmd_spaces(m, args):
             under_ = [i for i in mine if sm[i][2] == h]
             print(f"- `{h}` · {len(under_) - 1} under it · {num(len([i for i in cards_ if per[i][a] & set(under_)]))} cards")
         print("\nWhat makes it a space:\n" + "\n".join(space_role_lines(a, roles, used, num)))
+        inner = sorted(i for i, r in sm.items() if r[0] == "link" and r[1] == (a, a) and r[2] == i)
+        if inner:
+            under_ = {i: {x for x, r in sm.items() if r[0] == "link" and r[2] == i} for i in inner}; n_ = Counter()
+            for c in ev:
+                got = {x for _k, v in c.codes if "[[" in v for x in m.ids(v)[0]}
+                for i in inner: n_[i] += bool(got & under_[i])
+            why_ = lambda i: (re.split(r"\s+[—-]\s+", m.cards[i].get("space"), maxsplit=1) + [""])[1]
+            print("\nMappings inside this space (between two of its descriptions):\n" + "\n".join(f"- `{i}`: {why_(i)} · {num(n_[i])} cards" for i in inner))
         print(f"\nMost used: " + "; ".join(f"{i} ({num(n)})" for i, n in use.most_common(12)) + f"\n\n`mesh.py zoom <concept>` opens one. `mesh.py spaces {a} <another space>` shows the link between two.")
         return
     if len(args) == 2:
@@ -14618,7 +14634,7 @@ adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low 
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
-spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | dimensionality | clear>   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces
+spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces
 parallels | parallels <n> | parallels dismiss <n> "<why>"   the results of different sources on one variable under the same conditions that nobody has judged, by quantity (ledger/parallels.md); a card says which odorant, receptor or other named thing it is about with `- when:: [[<the class>]] = <its name>`, and two cards that name different ones are not one quantity
 under <name|n> <concept> ["<why>"]   no new concept and no alias: the cards that linked the proposal link the parent, the word stays in their prose, and the name is not proposed again
 reject <name|n> "<why>"         turn a proposed concept down: links become plain words, and the name is not proposed again

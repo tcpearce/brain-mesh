@@ -2,7 +2,7 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
-## 1.42.0 (2026-12-12)
+## 1.43.0 (2026-12-12)
 
 **A concept's knowledge in time: hub facts stay oldest first, and the brain can tell a concept's history year by year, both as the field learnt it and as the brain did (fixes #146).**
 
@@ -18,6 +18,31 @@ Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py`
 - Skills: FORMATS.md (Knowledge has a date), `brain-mesh-access` section 2, `brain-mesh-report`, `brain-mesh-housekeeping`, `brain-mesh-batch` step 4.
 - **`build` no longer marks a reference card held as the source that cites it** (fixes #147). Its held pass matched by author, year and title, so a data paper citing its own deposit (another DOI, the same title) had the deposit marked held as itself; `check` then warned, and the next build undid the correction. A source that cites a card is now never taken for it.
 - Tests: 16 checks in two new sections.
+
+## 1.42.0 (2026-12-12)
+
+The grid: spaces as mathematical objects, the relations between them as transformations, and one fixed set of properties for each.
+
+A blind pilot on the working vault tried to join question cards to the cards that answer them through typed "thing -> thing" lines. It recovered 25 of 95 known answers against a pass mark of 64, and no rule found afterwards did much better without matching everything. So the method no longer tries to match free statements. It gives every card an address in a frame that does not change.
+
+- **Levels inside a space**: `spaces level <space> <level> "<what it holds>"`, and a concept placed at `<space>/<level>`. A receptor has a sequence, a structure and a response; they are one space and not one description.
+- **Every space has the same seven properties**: items, axis, distance, nominal-dimension, effective-dimension, geometry, statistics.
+- **Every transformation between two spaces or two levels has the same twelve**: selectivity, linearity, invariance, many-to-one, smoothness, dimension-change, noise, information, dynamics, plasticity, variation, alignment. `spaces role` marks a concept about a mapping with one; a concept about a mapping with none is the mapping itself, a theory or a model of it.
+- **A kind of a concept takes its property; a part of it does not.** A kind of distance is a distance; a binding pocket is not a receptor.
+- **`spaces grid [<space> | <from> <to>]`** prints every space and every transformation property by property: the concepts named, the cards as measured, asserted and open, and "nothing named" where the brain holds no concept. It ends with the pairs of spaces that have cards and no concept about their mapping, and the count of cells filled.
+- **`spaces cell <space> <property>`** and **`spaces cell <from> to <to> [<property>]`** list the cards of one cell, by kind. This is also the shortlist for checking a question against the brain.
+- `check` warns of a level a space does not have and of a property that does not fit the concept's kind.
+- Skills: `brain-mesh-gaps` (the grid as the frame of a gap session; question against answer is a shortlist for a reader), `brain-mesh-access`, `FORMATS.md`.
+
+On a copy of the working vault, about a hundred lines typed the existing concepts: 19 of 56 space cells and 20 of 204 transformation cells have a concept, 17 transformations are named, and two heavily cited pairs of spaces have no concept about their mapping at all.
+
+## 1.41.1 (2026-12-12)
+
+Spaces: what a mark is of, two kinds of dimension, and mappings inside one space.
+
+- **A role says what it is of**: `spaces role <concept> distance "of gene sequence"`. A space may have more than one measure of how alike two items are, and they are not the same measure: the table shows each with what it compares.
+- **`nominal-dimension` and `effective-dimension`** replace the one `dimensionality` mark. The number of channels a space has (receptor types, descriptors) is not the dimension of the subspace its items occupy, and a space with one named and not the other now says so. A `dimensionality` mark written by 1.41.0 is shown as not saying which, and `check` asks.
+- **A mapping may lie inside one space**: `spaces set <concept> <space> to <same space> "<what it maps>"`, for a concept that connects two descriptions of the same items (a receptor's sequence and its response). `spaces <space>` lists them with their cards.
 
 ## 1.41.0 (2026-12-12)
 

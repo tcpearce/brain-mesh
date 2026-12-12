@@ -33,6 +33,15 @@ Where the vault names its spaces, start a gap session with `python3 tools/mesh.p
 
 A card counts for a pair when its Codes name a concept of each space. That says the card mentions both, not that it relates them: read the cards before claiming a link is studied.
 
+### The grid (1.42.0)
+
+`python3 tools/mesh.py spaces grid` is the fixed frame for a gap session. Every space has the same seven properties and every transformation the same twelve, so the cells do not move as the brain grows and a gap has an address: "the noise of the receptor-to-neural mapping", "the effective dimension of receptor space".
+
+- **A cell with nothing named** has no concept of the brain marked for it. Three things can be true, and the report says which was found: the concept exists in the brain and has not been marked (ask the user to mark it); the field has it and the brain has not read it (`forward about`, prior art, the reading queue); or nobody has framed it, which is a candidate gap.
+- **A cell that is asserted and not measured**, or **open and not measured**, is the classic gap: claims or questions with no observation card. Open it with `spaces cell ...` and read the open cards against the measured ones.
+- **A pair of spaces with cards and no concept about the mapping** is listed at the end of the grid. It is a relationship the sources touch without a name the brain holds.
+- **Question against answer.** To check whether a question card has been answered inside the brain, take the cards of its cell (and of the same pair of spaces, same species) as the shortlist and read each against the question. No rule joins a question to its answer reliably: on the working vault a blind pilot of typed proposition lines recovered 25 of 95 known answers, and matching by the pair of spaces put the answer among about ten candidates for 61 of 95. The shortlist is for a reader, and a miss is not an absence.
+
 ## 1. Scan for candidates
 
 `python3 tools/mesh.py gaps` prints signals, grouped, the first eight of each group (`gaps --all` prints every row). They are prompts for judgement, not a list of gaps. `python3 tools/mesh.py discover recognised` adds the open questions and limits that two or more independent groups state themselves, the strongest sign that the field already counts something a gap, and `routes --route fill-gap` shows each open gap with what it still lacks and whether closing it is within the research profile.

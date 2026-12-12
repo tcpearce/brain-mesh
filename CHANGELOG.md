@@ -2,6 +2,12 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.39.7 (2026-12-12)
+
+The proposition pilot is scored against the concepts as sealed.
+
+The pilot's joining rule counts two names as the same when one is a parent of the other, and reads the concepts' names. 1.39.5 sealed the worklist and the known answers but not those, so a parent link written after the lines were seen, or a concept merged, could turn a miss into a join. `pilot seal` now records a checksum of the concepts, their names, their parent links and the names proposed, and `pilot score` refuses a brain in which any of them changed. `brain-mesh-gaps` says to settle the proposals waiting and the parents of existing concepts before the pilot is prepared.
+
 ## 1.39.6 (2026-12-12)
 
 A numbered list of the concepts that hang from nothing, answered by number.

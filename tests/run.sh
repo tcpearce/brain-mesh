@@ -4216,11 +4216,19 @@ python3 tools/mesh.py staged parent rate-law rate-law > a12.txt 2>&1 && fail "a 
 python3 tools/mesh.py adopt rate-constant --part-of rate-law > a13.txt 2>&1 && fail "a concept was adopted under a proposal" || { grep -q "the parent 'rate-law' is itself only proposed" a13.txt && grep -q "staged parent rate-constant rate-law" a13.txt && [ ! -f concepts/rate-constant.md ] && pass "adopt refuses a parent that is still a proposal, and says how to take the two in order" || { cat a13.txt; fail "adopt under a proposal"; }; }
 python3 tools/mesh.py propose rate-order "The order of that law, invented for this test." --from P001 --broader rate-law > a14.txt 2>&1 && grep -q "^- broader:: \[\[rate-law\]\]$" $S1/P001_concepts.md && pass "propose takes a parent that is itself a name already proposed" || { cat a14.txt; fail "propose under a proposal"; }
 python3 tools/mesh.py staged > a15.txt 2>&1; NO=$(num rate-order a15.txt)
-grep -q "Adopt as a variable, part of the proposed \`rate-law\` (no. $NL; recorded on the proposal), at low priority: one paper uses it\. WAITS FOR ITS PARENT: no. $NL \`rate-law\` is not ready itself\." a15.txt && grep -q " 2 wait for a parent that is itself a proposal not yet ready\." a15.txt && pass "an entry under a proposed parent waits until that parent is ready, and the list says so" || { cat a15.txt; fail "review: waits for its parent"; }
+grep -q "Adopt as a variable, part of the proposed \`rate-law\` (no. $NL; recorded on the proposal), at low priority: one paper uses it\. WAITS FOR ITS PARENT: no. $NL \`rate-law\` has no parent yet\." a15.txt && grep -q " 2 wait for a parent that is itself a proposal not yet ready\." a15.txt && grep -q "Adopt\. NEEDS A PARENT: \`mesh.py staged parent $NL <concept>\`\. 2 proposals wait for it (nos. $NK, $NO)\. If it sits at the top level, that takes your word: \`mesh.py adopt $NL --top \"<why>\"\`\." a15.txt && pass "an entry under a proposed parent waits until that parent is ready, and the list says why and what waits (1.39.4)" || { cat a15.txt; fail "review: waits for its parent"; }
 python3 tools/mesh.py staged parent "$NL" swelling > /dev/null 2>&1; python3 tools/mesh.py staged > a16.txt 2>&1
 grep -q "Adopt as a variable, part of the proposed \`rate-law\` (no. $NL; recorded on the proposal), at low priority: one paper uses it\. Definition" a16.txt && grep -q "No new concept: file its cards under the proposed \`rate-law\` (no. $NL; recorded on the proposal)\. Definition" a16.txt && ! grep -q "WAITS FOR ITS PARENT" a16.txt && pass "once the parent proposal has its own parent, the entries under it are ready" || { cat a16.txt; fail "review: chain ready"; }
 python3 tools/mesh.py staged accept "$NK" > a17.txt 2>&1; grep -q "waiting for a parent to be adopted first: $NK (after no. $NL)" a17.txt && [ ! -f concepts/rate-constant.md ] && pass "staged accept leaves a child whose parent proposal is not accepted with it" || { cat a17.txt; fail "accept: child before parent"; }
 python3 tools/mesh.py staged accept "$NK,$NO,$NL" > a18.txt 2>&1; grep -q "^staged accept: 2 adopted, 0 merged, 1 filed under a parent" a18.txt && grep -q "^- broader:: \[\[swelling\]\]$" concepts/rate-law.md && grep -q "^- part_of:: \[\[rate-law\]\]$" concepts/rate-constant.md && grep -q "^- rate-order — .*: filed under \[\[rate-law\]\], with no card of its own" ledger/rejected-concepts.md && pass "staged accept adopts the parent first, then adopts and files what goes under it" || { cat a18.txt; fail "accept: parents before children"; }
+# 1.39.4: a grouping proposed so that others can hang from it is the user's call, not filed away
+python3 tools/mesh.py propose kinetics-group "A grouping for rate terms, invented for this test." > /dev/null
+python3 tools/mesh.py propose rate-step "One step of a rate law, invented for this test." --from P001 --broader kinetics-group > /dev/null
+python3 tools/mesh.py staged > a22.txt 2>&1; NG=$(num kinetics-group a22.txt); NS=$(num rate-step a22.txt)
+grep -q "Your call: 1 proposal would go under it (no. $NS), but no number hangs on it and fewer than three sources name it, so by the rules it would get no card\. If it is the grouping they need, adopt it: \`mesh.py adopt $NG --broader <concept>\`, or \`mesh.py adopt $NG --top \"<why>\"\` on your word that it sits at the top level\." a22.txt && grep -q "WAITS FOR ITS PARENT: no. $NG \`kinetics-group\` is your call\." a22.txt && pass "a proposal that others go under, which the rules would file away, is the user's call, and what waits for it says so" || { cat a22.txt; fail "review: a proposed grouping"; }
+python3 tools/mesh.py staged accept "$NG,$NS" > a23.txt 2>&1; grep -q "left as your call: $NG" a23.txt && [ ! -f concepts/kinetics-group.md ] && pass "staged accept leaves the grouping and what waits for it" || { cat a23.txt; fail "accept: a proposed grouping"; }
+python3 tools/mesh.py adopt "$NG" --top "the top of the kinetics branch in this test" > a24.txt 2>&1; python3 tools/mesh.py staged > a25.txt 2>&1
+grep -q "No new concept: file its cards under \[\[kinetics-group\]\] (recorded on the proposal)\. Definition" a25.txt && python3 tools/mesh.py staged accept "$NS" > a26.txt 2>&1 && grep -q "^staged accept: 0 adopted, 0 merged, 1 filed under a parent" a26.txt && pass "once the user adopts the grouping, what waited for it is ready and is carried out" || { cat a25.txt a26.txt; fail "accept: after the grouping"; }
 python3 tools/mesh.py propose film-uptake "Uptake by the film alone, invented for this test." --from P001 > /dev/null
 sed -i 's/^aliases: \[\(.*\)\]$/aliases: [\1, "film uptake"]/' concepts/swelling.md; grep -q '"film uptake"\]$' concepts/swelling.md || fail "setup: the alias was not added to the existing concept"
 python3 tools/mesh.py staged > a19.txt 2>&1; NU=$(num film-uptake a19.txt)
@@ -4259,6 +4267,27 @@ if command -v git > /dev/null; then
   python3 tools/mesh.py sync "proposals test" > "$T/sy.txt" 2>&1 || { cat "$T/sy.txt"; fail "sync failed in the proposals test"; }
   tail -1 "$T/sy.txt" > "$T/sy1.txt"; grep -q "^Proposals waiting for the user: 1 proposed concept, linked by 0 cards in 0 sources\. Show the user the numbered review list" "$T/sy1.txt" && pass "sync ends with the proposals that wait for the user" || { tail -6 "$T/sy.txt"; fail "sync closing line"; }
 fi
+cd "$ROOT"
+
+# 1.39.4: a snapshot of card texts on this computer, so a command re-reads only the cards that changed
+cp -r "$ROOT/demo-vault" "$T/sn"; cd "$T/sn"; cp "$MESH" tools/mesh.py
+find . -name "*.md" -exec touch -d "2 hours ago" {} +
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s1.txt 2> s1e.txt || true; NC=$(grep -o "of [0-9]* cards" s1e.txt | cut -d' ' -f2)
+grep -q "^snapshot: 0 of $NC cards from the snapshot$" s1e.txt && [ "$NC" -gt 20 ] && grep -q '"format": 1' index/.scratch/cache/cards.snapshot && pass "the first run reads every card and leaves a snapshot on this computer" || { cat s1e.txt; fail "snapshot: first run"; }
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s2.txt 2> s2e.txt || true
+grep -q "^snapshot: $NC of $NC cards from the snapshot$" s2e.txt && diff -q s1.txt s2.txt > /dev/null && pass "the next run reads none of them again and reports the same" || { cat s2e.txt; diff s1.txt s2.txt | head -5; fail "snapshot: second run"; }
+FS=$(ls sources/P001*/P001-001-*.md); sed -i 's/^- id:: P001-001$/- id:: P001-091/' "$FS"
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s3.txt 2> s3e.txt || true
+grep -q "^snapshot: $((NC - 1)) of $NC cards from the snapshot$" s3e.txt && grep -q "found 'P001-091'" s3.txt && pass "a card changed by hand to the same length is read again, and the change is seen" || { cat s3e.txt; head -5 s3.txt; fail "snapshot: a changed card"; }
+sed -i 's/^- id:: P001-091$/- id:: P001-001/' "$FS"
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s4.txt 2> s4e.txt || true; MESH_SNAPSHOT=report python3 tools/mesh.py check > s5.txt 2> s5e.txt || true
+grep -q "^snapshot: $((NC - 1)) of $NC cards from the snapshot$" s4e.txt && grep -q "^snapshot: $((NC - 1)) of $NC cards from the snapshot$" s5e.txt && diff -q s1.txt s5.txt > /dev/null && pass "a card read within five seconds of its writing is read again next time, so a rewrite in the same tick cannot be missed" || { cat s4e.txt s5e.txt; fail "snapshot: the settling rule"; }
+echo "not a snapshot" > index/.scratch/cache/cards.snapshot
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s6.txt 2> s6e.txt || true
+grep -q "^snapshot: 0 of $NC cards from the snapshot$" s6e.txt && diff -q s1.txt s6.txt > /dev/null && grep -q '"format": 1' index/.scratch/cache/cards.snapshot && pass "a damaged snapshot is ignored and written afresh" || { cat s6e.txt; fail "snapshot: damaged"; }
+MESH_SNAPSHOT=0 python3 tools/mesh.py check > s7.txt 2> s7e.txt || true; ! grep -q "snapshot" s7e.txt && diff -q s1.txt s7.txt > /dev/null && pass "MESH_SNAPSHOT=0 turns the snapshot off" || { cat s7e.txt; fail "snapshot: off"; }
+rm -f index/.scratch/cache/cards.snapshot; sed -i '/^index\/\.scratch\/$/d' .gitignore
+MESH_SNAPSHOT=1 python3 tools/mesh.py check > s8.txt 2>&1 || true; [ ! -f index/.scratch/cache/cards.snapshot ] && pass "no snapshot is written in a vault whose .gitignore does not keep it out of git" || fail "snapshot: written where git would pick it up"
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

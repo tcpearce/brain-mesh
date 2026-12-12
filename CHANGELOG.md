@@ -2,6 +2,16 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.39.4 (2026-12-12)
+
+A proposed grouping is the user's call, and a command no longer re-reads every card.
+
+Both come from the first use of 1.39.3 on the working vault. The session recorded 107 parents and proposed four new groupings for entries that had none. Three of the four came out under "No new concept", because few papers name them and no number hangs on them, and the ten entries under them said their parent "is not to be adopted itself", which read as a verdict and was only rule 3 applied to the wrong case. And each `staged parent` call took about three minutes there, against one second on Linux: every command opened and read all 17,800 card files, and on Windows each open is slow.
+
+- **A proposal that other proposals go under is listed under Your call** when the rules would otherwise give it no card, with the numbers of the entries that would go under it and the two ways on: adopt it (under a parent, or `--top "<why>"` on the user's word), or give those entries another parent. What waits for it says "is your call". An entry to adopt that has no parent and has others waiting for it says how many and which, and names `--top`. A child of a proposal that has no parent says so.
+- **A snapshot of card texts, on this computer only** (`index/.scratch/cache/cards.snapshot`, which git ignores). A command lists each folder once, takes from the snapshot every card whose size and modification time are unchanged, and reads only the rest. An entry is trusted only if it was read at least five seconds after the file was last written, so a rewrite in the same tick of the clock to the same length cannot be mistaken for the earlier text. On by default on Windows; `MESH_SNAPSHOT=1` turns it on elsewhere, `=0` off, `=report` says how many cards came from it. Never written in a vault whose `.gitignore` does not keep `index/.scratch/` out of git. On Linux it gains nothing and is off. The gain on Windows has not been measured: the first run still reads everything, and later runs should take seconds.
+- Skills: `brain-mesh-access` and `FORMATS.md`.
+
 ## 1.39.3 (2026-12-10)
 
 A parent that is itself a proposal, and a name another concept already holds.

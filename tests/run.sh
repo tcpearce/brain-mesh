@@ -4384,4 +4384,37 @@ python3 tools/mesh.py parents accept 999 > r12.txt 2>&1 && fail "an unknown numb
 python3 tools/mesh.py build > r13.txt 2>&1; grep -q "check: 0 errors" r13.txt && pass "the vault builds clean with the parent links written" || { grep -E "^ERROR" r13.txt | head -5; fail "build after parents"; }
 cd "$ROOT"
 
+# 137. a figure data file whose cell is not a number: check reports the row and does not crash (issue #137)
+rm -rf "$T/fv"; cp -r "$ROOT/demo-vault" "$T/fv"; cd "$T/fv"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+printf 'kind,x,y,y_low,y_high,read_error\nbar,1,0.30,,,0.01\nbar,3..3,0.55,,,0.01\nbar,2,nd,,,1..2\n' > "$S1/P001-F1.csv"
+printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-12-08\n---\n# A value read from a figure panel\n\nThe [[binding-capacity]] read from the bars, 0.30. **Source:** Fig. 1.\n\n## Codes\n- id:: P001-137\n- via:: figure\n- value:: [[binding-capacity]] = 0.30 ± 0.01 (Fig. 1, pixel read)\n- when:: [[temperature]] = 25 degC\n- anchor:: F1\n- concepts:: [[binding-capacity]]\n- missing:: method — a test card with no method card\n' > "$S1/P001-137-a-value-read-from-a-figure-panel.md"
+(python3 tools/mesh.py check || true) > fv.txt 2>&1
+! grep -q "could not convert string to float" fv.txt && grep -q "^check:" fv.txt && pass "check does not crash on a figure data file whose cell is not a number (issue #137)" || { tail -4 fv.txt; fail "figure csv crash"; }
+grep -q "P001-137: P001-F1.csv data row 2, column x, holds '3..3', which is not a number" fv.txt && grep -q "data row 3, column y, holds 'nd'" fv.txt && grep -q "column read_error, holds '1..2'" fv.txt && pass "check names the file, the data row and the column of every cell that is not a number (issue #137)" || { grep "P001-137" fv.txt; fail "figure csv warning"; }
+! grep -q "P001-137: value 0.30 matches no row" fv.txt && pass "the good rows of the same file still check the card's value" || { grep "P001-137" fv.txt; fail "good row still read"; }
+cd "$ROOT"
+
+# 138. an inverse relation: refused on a card, and read the right way round in a handover (issue #138)
+rm -rf "$T/iv"; cp -r "$ROOT/demo-vault" "$T/iv"; cd "$T/iv"; cp "$MESH" tools/mesh.py
+P=$(ls -d sources/P001-*); E3=$(basename "$P"/P001-003-*.md .md); Q=$(ls -d sources/P002-*); F3=$(basename "$Q"/P002-003-*.md .md)
+sed -i "/^- id:: P001-003$/a - qualified_by:: [[$F3]] — the later study measures what this one assumes" "$P/$E3.md"
+(python3 tools/mesh.py check || true) > iv.txt 2>&1
+grep -q "P001-003: 'qualified_by::' is the generated inverse of 'qualifies::', not a link" iv.txt && pass "check refuses an inverse relation written by hand in ## Codes (issue #138)" || { grep "qualified_by" iv.txt | head -3; fail "inverse relation on a card"; }
+sed -i "/^- qualified_by::/d" "$P/$E3.md"
+(python3 tools/mesh.py check || true) > iv0.txt 2>&1
+! grep -q "is the generated inverse" iv0.txt && pass "the generated inverse under '## Linked from' is still not refused" || { grep "generated inverse" iv0.txt | head -3; fail "back-link refused"; }
+cat > "$P/P001_progress.md" <<NOTE
+# P001 progress
+
+## Links to papers in this batch
+- [[$E3]] qualified_by [[$F3]] — the later study measures what this one assumes
+NOTE
+python3 tools/mesh.py handover P001 > iv1.txt 2>&1
+grep -q "0 unreadable" iv1.txt && grep -q "1 ready" iv1.txt && pass "handover reads a link written with an inverse relation (issue #138)" || { cat iv1.txt; fail "inverse link unreadable"; }
+python3 tools/mesh.py handover P001 --apply > iv2.txt 2>&1
+grep -qE "^- qualifies:: \[\[P001-003.*\]\] — the later study measures what this one assumes$" "$Q/$F3.md" && pass "'A qualified_by B' is applied as 'B qualifies A', on B's card (issue #138)" || { cat iv2.txt; grep -n "qualifies" "$Q/$F3.md" || true; fail "inverse link applied"; }
+python3 tools/mesh.py handover P001 --apply > iv3.txt 2>&1
+grep -q "1 applied" iv3.txt && pass "handover run again applies the inverse link no second time" || { cat iv3.txt; fail "inverse link idempotent"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

@@ -2,6 +2,14 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.41.1 (2026-12-12)
+
+Spaces: what a mark is of, two kinds of dimension, and mappings inside one space.
+
+- **A role says what it is of**: `spaces role <concept> distance "of gene sequence"`. A space may have more than one measure of how alike two items are, and they are not the same measure: the table shows each with what it compares.
+- **`nominal-dimension` and `effective-dimension`** replace the one `dimensionality` mark. The number of channels a space has (receptor types, descriptors) is not the dimension of the subspace its items occupy, and a space with one named and not the other now says so. A `dimensionality` mark written by 1.41.0 is shown as not saying which, and `check` asks.
+- **A mapping may lie inside one space**: `spaces set <concept> <space> to <same space> "<what it maps>"`, for a concept that connects two descriptions of the same items (a receptor's sequence and its response). `spaces <space>` lists them with their cards.
+
 ## 1.41.0 (2026-12-12)
 
 Spaces: the representations a field's subject passes through, named by the vault's owner, and how the brain's cards connect them.

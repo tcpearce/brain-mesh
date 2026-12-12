@@ -2,6 +2,21 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.40.0 (2026-12-12)
+
+The abstracts of the works that cite the brain's sources, and a way to ask them whether a later paper has taken a question up.
+
+A gap is "nobody has done it" only if nothing that came later did it, and the place a later paper shows itself is the list of works citing the paper that posed the question. `forward` has kept that list since 1.32.0, with titles only: on the working vault 2,541 works, most from 2021 to 2026, of which fewer than half name any concept in their title. And since February 2026 OpenAlex gives a small shared daily allowance without a key and refuses to page past a first page, which `forward` and `prior-art --search` reported as "could not be reached" (#93, #117).
+
+- **`forward abstracts [--max N] [--again]`** fetches the abstract of each citing work by its DOI: Crossref first (free, no key, 25 works a request), then Europe PMC, then OpenAlex where the user's key is set. They are kept as plain text in `ledger/forward-abstracts.json`. A service is asked once for a work; a text shorter than 150 characters is a teaser, not an abstract; a service that refuses stops that service for the run and what was fetched is kept.
+- **Each citing work records the concepts its title and abstract name**, where it recorded those of its title. The reading queue's Forward section ranks by them. A concept adopted later is looked for in them at once.
+- **`forward about <concept> [<concept> ...] [--since YEAR]`** lists the citing works that name every concept given, newest first, each marked `abstract` or `title only`, with whether the brain holds it. It says how many abstracts are on file, and when it finds nothing it says what that does and does not show.
+- **`OPENALEX_API_KEY`**: the user's own free key (openalex.org/settings/api), sent with OpenAlex requests when set and never printed; the tooling never asks for one. With it, `forward` takes the abstracts with the search. A 401, 403 or 429 from OpenAlex now reads as a refusal and says what ends it (the first half of #93 and #117; keeping the first page when paging is refused is not done here).
+- An abstract is the authors' summary of a work the brain has not read. It says the work exists and what it is about. It is never evidence, and nothing here puts it on a card.
+- Skills: `brain-mesh-gaps` (ask what is on file first), `brain-mesh-add-paper` (step 10), `FORMATS.md`.
+
+Not measured where it matters: Crossref could be asked from the development machine for one batch of ten works (four had abstracts); the run over a whole vault has to be made where the network allows it.
+
 ## 1.39.9 (2026-12-12)
 
 A card says which odorant, receptor or other named thing it is about, and results on different ones are no longer taken for one quantity.

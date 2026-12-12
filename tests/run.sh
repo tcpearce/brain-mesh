@@ -4290,4 +4290,59 @@ rm -f index/.scratch/cache/cards.snapshot; sed -i '/^index\/\.scratch\/$/d' .git
 MESH_SNAPSHOT=1 python3 tools/mesh.py check > s8.txt 2>&1 || true; [ ! -f index/.scratch/cache/cards.snapshot ] && pass "no snapshot is written in a vault whose .gitignore does not keep it out of git" || fail "snapshot: written where git would pick it up"
 cd "$ROOT"
 
+# 1.39.5: the proposition pilot. Can a proposition line, written for each card on its own, recover the answers the brain
+# already knows (a card superseded by a card of another source)? Prepared blind, sealed with a pass mark before any line
+# is written, scored only when every item has its line
+cp -r "$ROOT/demo-vault" "$T/pl"; cd "$T/pl"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+python3 tools/mesh.py pilot prepare > q0.txt 2>&1 && fail "a pilot was prepared with no known answers" || { grep -q "no known answers to recover" q0.txt && pass "pilot prepare says when the brain holds no answer to recover" || { cat q0.txt; fail "pilot prepare, none"; }; }
+sed -i 's/^- id:: P001-008$/- id:: P001-008\n- superseded_by:: [[P002-004-no-change-on-heating-in-acetonitrile]], [[P003-004-capacity-3-9-at-25c-acetonitrile]] — later work/' $S1/P001-008-*.md
+sed -i 's/^- id:: P001-007$/- id:: P001-007\n- superseded_by:: [[P003-003-capacity-recovers-on-cooling]] — later work/' $S1/P001-007-*.md
+python3 tools/mesh.py pilot prepare > q1.txt 2>&1 || { cat q1.txt; fail "pilot prepare failed"; }
+PW=ledger/pilot-propositions/worklist.md; PL=ledger/pilot-propositions/lines.md
+grep -q "^pilot prepare: 3 known answers, 5 cards" q1.txt && [ "$(grep -c '^## 00[1-5]$' $PW)" = 5 ] && [ "$(grep -c '^## 00[1-5]$' $PL)" = 5 ] && pass "pilot prepare lists every card of a known answer once, with lines to fill" || { cat q1.txt; fail "pilot prepare"; }
+! grep -q "superseded_by" $PW && ! grep -qE "P00[123]-0[0-9][0-9]" $PW && ! grep -q "^\*\*Source:\*\*" $PW && grep -q "^- concepts:: " $PW && pass "the worklist shows each card without its id, its source line or its links to other cards" || { grep -nE "superseded_by|P00[123]-0|Source" $PW | head -5; fail "pilot worklist is not blind"; }
+python3 tools/mesh.py pilot score > q2.txt 2>&1 && fail "the pilot was scored before it was sealed" || { grep -q "not sealed. The pass mark is fixed first, on the user's word" q2.txt && pass "pilot score refuses until the pass mark is sealed" || { cat q2.txt; fail "pilot score, unsealed"; }; }
+python3 tools/mesh.py pilot seal > q3.txt 2>&1 && fail "the pilot was sealed with no pass mark" || { grep -q "give the pass mark" q3.txt && pass "pilot seal asks for the pass mark" || { cat q3.txt; fail "pilot seal, no mark"; }; }
+python3 tools/mesh.py pilot seal --pass 9 > q3.txt 2>&1 && fail "a pass mark above the number of answers was sealed" || { grep -q "must be between 1 and 3" q3.txt && pass "pilot seal refuses a pass mark above the number of known answers" || { cat q3.txt; fail "pilot seal, mark too high"; }; }
+cp $PL "$T/lines0.md"; sed -i '0,/^- proposition:: $/s//- proposition:: asks [[swelling]]/' $PL
+python3 tools/mesh.py pilot seal --pass 2 > q4.txt 2>&1 && fail "the pilot was sealed after the recode had started" || { grep -q "1 items are already filled. The pass mark is fixed before the recode starts" q4.txt && pass "pilot seal refuses once a line has been written" || { cat q4.txt; fail "pilot seal after a line"; }; }
+cp "$T/lines0.md" $PL; cp -r "$T/pl" "$T/pl2"
+python3 tools/mesh.py pilot seal --pass 2 > q5.txt 2>&1 || { cat q5.txt; fail "pilot seal failed"; }
+grep -q "recover at least 2 of the 3 known answers AND a posing card joins at most 3 answering cards at the median" q5.txt && grep -q '"pass": 2' ledger/pilot-propositions/seal.json && pass "pilot seal fixes the pass mark and the ceiling on joins, and says the rule" || { cat q5.txt; fail "pilot seal"; }
+python3 tools/mesh.py pilot seal --pass 1 > q6.txt 2>&1 && fail "a sealed pass mark was changed" || { grep -q "A pass mark is not changed once fixed" q6.txt && pass "a sealed pass mark cannot be changed" || { cat q6.txt; fail "pilot reseal"; }; }
+python3 tools/mesh.py pilot score > q7.txt 2>&1 && fail "the pilot was scored with no lines" || { grep -q "5 of 5 items have no line yet" q7.txt && pass "pilot score refuses until every item has its line" || { cat q7.txt; fail "pilot score, unfilled"; }; }
+fillp() { python3 - "$1" "$2" <<'PY'
+import hashlib, re, sys
+ids = ["P001-007", "P001-008", "P002-004", "P003-003", "P003-004"]
+order = sorted(ids, key=lambda i: hashlib.sha256(("pilot-propositions|" + i).encode()).hexdigest())
+num = {cid: f"{k + 1:03d}" for k, cid in enumerate(order)}
+lines = {"P001-008": ["cannot [[solvent]] -> [[binding-capacity]] in [[imprinted-polymer-film]]"],
+         "P002-004": [sys.argv[2] + " [[binding-capacity]] -> [[solvent]]"],
+         "P003-004": ["shows [[solvent]] -> [[binding-capacity]] in [[imprinted-polymer-film]]"],
+         "P001-007": ["asserts [[swelling]] -> [[binding capacity]]", "asks [[made-up-thing]]"],
+         "P003-003": ["shows [[temperature]] -> [[binding-capacity]]"]}
+out = ["# Proposition pilot: lines", ""]
+for cid in order: out += ["## " + num[cid]] + ["- proposition:: " + l for l in lines[cid]] + [""]
+open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\n".join(out) + "\n")
+print(num["P001-007"], num["P003-003"], num["P002-004"])
+PY
+}
+fillp $PL proves > q8k.txt; NB=$(cut -d' ' -f3 q8k.txt)
+python3 tools/mesh.py pilot score > q8.txt 2>&1 && fail "a line with an unknown stance was scored" || { grep -q "^  $NB: \`proves \[\[binding-capacity\]\] -> \[\[solvent\]\]\`: it must start with one of asks, cannot, assumes, asserts, shows" q8.txt && pass "pilot score names a line it cannot read and what is wrong with its form" || { cat q8.txt; fail "pilot score, bad line"; }; }
+fillp $PL shows > q9k.txt; N7=$(cut -d' ' -f1 q9k.txt); N3=$(cut -d' ' -f2 q9k.txt)
+python3 tools/mesh.py pilot score > q9.txt 2>&1 || { cat q9.txt; fail "pilot score failed"; }
+PR=ledger/pilot-propositions/result.md
+grep -q "^\*\*PASS\.\*\* The lines recover 2 of the 3 known answers (pass mark 2, sealed .*), and a posing card joins 2 answering cards at the median (at most 3)\.$" $PR && pass "pilot score counts the known answers recovered and judges them against the sealed pass mark" || { cat q9.txt; fail "pilot score"; }
+grep -q "By a stricter rule (the same two concepts in the same direction, no parents): 1 of 3\. By a looser one (any one concept in common): 3 of 3" $PR && grep -q "Joins the lines make that the brain does not record: 0\." $PR && pass "the result shows a stricter and a looser rule beside the sealed one, and the joins the brain does not record" || { cat $PR; fail "pilot result, other rules"; }
+grep -q "^- \[\[P001-007-.*|P001-007\]\] (item $N7): asserts swelling -> binding-capacity; asks ?made-up-thing$" $PR && grep -q "^  - answered by \[\[P003-003-.*|P003-003\]\] (item $N3): shows temperature -> binding-capacity$" $PR && grep -q "Names the brain does not hold: 1 (made-up-thing ×1)" $PR && pass "the result lists each missed answer with both cards' lines, and the names the brain does not hold" || { cat $PR; fail "pilot result, misses"; }
+python3 tools/mesh.py pilot status > q10.txt 2>&1; grep -q "seal: pass mark 2 of 3" q10.txt && grep -q "lines: 5 of 5 items filled" q10.txt && grep -q "result: written" q10.txt && pass "pilot status says where the pilot stands" || { cat q10.txt; fail "pilot status"; }
+python3 tools/mesh.py pilot prepare > q11.txt 2>&1 && fail "a sealed pilot was prepared again" || { grep -q "this pilot was sealed on" q11.txt && pass "a sealed pilot is not prepared again" || { cat q11.txt; fail "pilot prepare after seal"; }; }
+cp $PW "$T/wl0.md"; echo "an afterthought" >> $PW
+python3 tools/mesh.py pilot score > q12.txt 2>&1 && fail "a worklist changed after sealing was scored" || { grep -q "worklist.md has changed since it was sealed" q12.txt && pass "pilot score refuses a worklist changed after sealing" || { cat q12.txt; fail "pilot score, changed worklist"; }; }
+cp "$T/wl0.md" $PW; sed -i 's/^- id:: P001-005$/- id:: P001-005\n- superseded_by:: [[P003-001-capacity-4-0-at-25c-water]] — later work/' $S1/P001-005-*.md
+python3 tools/mesh.py pilot score > q13.txt 2>&1 && fail "the pilot was scored against answers added after sealing" || { grep -q "\`superseded_by\` lines have changed since the pilot was sealed" q13.txt && pass "pilot score refuses when the known answers are no longer the sealed ones" || { cat q13.txt; fail "pilot score, changed answers"; }; }
+cd "$T/pl2"; python3 tools/mesh.py pilot seal --pass 3 --max-joins 1 > q14.txt 2>&1; fillp $PL shows > /dev/null; python3 tools/mesh.py pilot score > q15.txt 2>&1 || true
+grep -q "^\*\*FAIL\.\*\* The lines recover 2 of the 3 known answers (pass mark 3, sealed .*), and a posing card joins 2 answering cards at the median (at most 1)\.$" $PR && pass "below the pass mark, or above the ceiling on joins, the pilot fails and says so" || { cat q14.txt q15.txt; fail "pilot fail verdict"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

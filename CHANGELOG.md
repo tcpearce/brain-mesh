@@ -2,6 +2,18 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.39.5 (2026-12-12)
+
+The proposition pilot: a registered test of whether a line saying what a card asks or asserts can recover the answers the brain already knows.
+
+The audit of the working vault found that the ontology codes topics, not propositions: joining a question to its answer by shared concepts recovers 13 of the 91 answers the vault already records, and finding the rest takes a reader. The proposed remedy is a proposition line on every asking and asserting card (a stance, the two things related, the system). That is a recode of thousands of cards, so it is tested first where the answer is known.
+
+- **`pilot prepare`** lists every card of a known answer (a card that a card of another source supersedes, and that card) once, in an order nothing about the cards decides, without ids, source lines or links to other cards: `ledger/pilot-propositions/worklist.md`, with `lines.md` to fill.
+- **`pilot seal --pass <n> [--max-joins <k>]`** fixes, on the user's word, how many of the known answers the lines must recover and how many answering cards a posing card may join at the median (3 unless given), with the joining rule. Refused once a line has been written, and never changed.
+- **`pilot score`** runs when every item has its line. PASS or FAIL against the sealed marks; beside it, what the same cards' concept lines recover, a stricter and a looser joining rule, the stances used, the names the brain does not hold, every missed answer with both cards' lines, and the joins the brain does not record. Refused if the worklist or the vault's `superseded_by` lines changed after sealing.
+- **`pilot status`** says where it stands.
+- The pilot changes no card. `brain-mesh-gaps` gives the procedure and `FORMATS.md` the files.
+
 ## 1.39.4 (2026-12-12)
 
 A proposed grouping is the user's call, and a command no longer re-reads every card.

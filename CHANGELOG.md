@@ -2,6 +2,23 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.42.0 (2026-12-12)
+
+The grid: spaces as mathematical objects, the relations between them as transformations, and one fixed set of properties for each.
+
+A blind pilot on the working vault tried to join question cards to the cards that answer them through typed "thing -> thing" lines. It recovered 25 of 95 known answers against a pass mark of 64, and no rule found afterwards did much better without matching everything. So the method no longer tries to match free statements. It gives every card an address in a frame that does not change.
+
+- **Levels inside a space**: `spaces level <space> <level> "<what it holds>"`, and a concept placed at `<space>/<level>`. A receptor has a sequence, a structure and a response; they are one space and not one description.
+- **Every space has the same seven properties**: items, axis, distance, nominal-dimension, effective-dimension, geometry, statistics.
+- **Every transformation between two spaces or two levels has the same twelve**: selectivity, linearity, invariance, many-to-one, smoothness, dimension-change, noise, information, dynamics, plasticity, variation, alignment. `spaces role` marks a concept about a mapping with one; a concept about a mapping with none is the mapping itself, a theory or a model of it.
+- **A kind of a concept takes its property; a part of it does not.** A kind of distance is a distance; a binding pocket is not a receptor.
+- **`spaces grid [<space> | <from> <to>]`** prints every space and every transformation property by property: the concepts named, the cards as measured, asserted and open, and "nothing named" where the brain holds no concept. It ends with the pairs of spaces that have cards and no concept about their mapping, and the count of cells filled.
+- **`spaces cell <space> <property>`** and **`spaces cell <from> to <to> [<property>]`** list the cards of one cell, by kind. This is also the shortlist for checking a question against the brain.
+- `check` warns of a level a space does not have and of a property that does not fit the concept's kind.
+- Skills: `brain-mesh-gaps` (the grid as the frame of a gap session; question against answer is a shortlist for a reader), `brain-mesh-access`, `FORMATS.md`.
+
+On a copy of the working vault, about a hundred lines typed the existing concepts: 19 of 56 space cells and 20 of 204 transformation cells have a concept, 17 transformations are named, and two heavily cited pairs of spaces have no concept about their mapping at all.
+
 ## 1.41.1 (2026-12-12)
 
 Spaces: what a mark is of, two kinds of dimension, and mappings inside one space.

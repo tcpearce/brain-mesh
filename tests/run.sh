@@ -4582,7 +4582,7 @@ p = "concepts/water.md"; t = open(p, encoding="utf-8").read(); t = t.replace("\n
 p = "concepts/analyte-x.md"; t = open(p, encoding="utf-8").read(); t = t.replace("\n- kind::", "\n- space:: plastic\n- space_role:: centre\n- kind::", 1); open(p, "w", encoding="utf-8").write(t)
 PY
 python3 tools/mesh.py spaces > s14.txt 2>&1; grep -q "^Under concepts of different spaces, so needing a line of their own (1): \`water\` (under imprinted-polymer-film, solvent)$" s14.txt && grep -q "^A space line names a space this vault does not: \`analyte-x\` (plastic)$" s14.txt && pass "a concept under two spaces, and a line naming no space of the vault, are listed" || { cat s14.txt; fail "spaces: clash and unknown"; }
-python3 tools/mesh.py check > s15.txt 2>&1 || true; grep -q "analyte-x: its space line names 'plastic', which is not a space this vault names" s15.txt && grep -q "analyte-x: its space_role 'centre' is not one of items, axis, distance, nominal-dimension, effective-dimension" s15.txt && pass "check warns of a space line or a role the vault does not know" || { grep -i "space" s15.txt | head; fail "check: spaces"; }
+python3 tools/mesh.py check > s15.txt 2>&1 || true; grep -q "analyte-x: its space line names 'plastic', which is not a space this vault names" s15.txt && grep -q "analyte-x: its space_role 'centre' is not a property of a space (items, axis, distance, nominal-dimension, effective-dimension, geometry, statistics) or of a mapping" s15.txt && pass "check warns of a space line or a role the vault does not know" || { grep -i "space" s15.txt | head; fail "check: spaces"; }
 git checkout -q -- concepts 2>/dev/null || true
 python3 tools/mesh.py build > s16.txt 2>&1 && python3 tools/mesh.py check > s17.txt 2>&1 && grep -q "^check: 0 errors" s17.txt && pass "a vault with space lines builds and checks clean" || { tail -5 s16.txt s17.txt; fail "build with spaces"; }
 cd "$ROOT"
@@ -4592,6 +4592,63 @@ python3 tools/mesh.py spaces define material "The polymer film and what it is ma
 python3 tools/mesh.py propose film-porosity "The share of a film's volume that is pore, invented for this test." --kind variable --unit 1 > /dev/null; python3 tools/mesh.py adopt film-porosity --part-of imprinted-polymer-film > a1.txt 2>&1
 python3 tools/mesh.py propose rinse-step "Washing a film between measurements, invented for this test." > /dev/null; python3 tools/mesh.py adopt rinse-step --top "a test vault with no hierarchy" > a2.txt 2>&1
 ! grep -q "In no space yet" a1.txt && grep -q "^In no space yet: rinse-step\\." a2.txt && python3 tools/mesh.py spaces | grep -Eq "^material +2 " && pass "a concept adopted under a placed concept is in its space at once; one adopted with nothing above it is reported as in no space yet" || { cat a1.txt a2.txt; fail "adopt and spaces"; }
+cd "$ROOT"
+
+# 1.42.0: the grid. Levels inside a space; the same properties for every space and for every transformation between
+# two; a kind of a concept takes its property, a part of it does not; every cell printed, with its cards by kind.
+rm -rf "$T/gr"; cp -r "$ROOT/demo-vault" "$T/gr"; cd "$T/gr"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null && python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null
+python3 tools/mesh.py spaces level response amount "How much is bound." > g1.txt 2>&1 && python3 tools/mesh.py spaces level response rate "How fast it binds." >> g1.txt 2>&1 || { cat g1.txt; fail "spaces level failed"; }
+python3 -c "import json; d=json.load(open('MESH.json')); assert list(d['space_levels']['response']) == ['amount', 'rate'], d" && grep -q "^spaces: the response space has the level rate (amount, rate)" g1.txt && pass "spaces level names a description inside a space, kept in MESH.json" || { cat g1.txt; fail "spaces level"; }
+python3 tools/mesh.py spaces level plastic amount "not a space at all" > g2.txt 2>&1 && fail "a level was named in a space the vault does not have" || pass "a level belongs to a space the vault names"
+python3 tools/mesh.py spaces set binding-capacity response/amount > g3.txt 2>&1 && python3 tools/mesh.py spaces set equilibration-time response/rate >> g3.txt 2>&1 && python3 tools/mesh.py spaces set imprinted-polymer-film,film-thickness material >> g3.txt 2>&1 && python3 tools/mesh.py spaces set solvent,temperature medium >> g3.txt 2>&1 || { cat g3.txt; fail "spaces set with a level failed"; }
+grep -q "^- space:: response/amount$" concepts/binding-capacity.md && grep -q "^binding-capacity: in the response space, at the level amount$" g3.txt && python3 tools/mesh.py spaces | grep -Eq "^response +2 " && pass "a concept is placed at a level of a space, and still counts in the space" || { cat g3.txt; fail "space/level"; }
+python3 tools/mesh.py spaces set water response/speed > g4.txt 2>&1 && fail "a concept was placed at a level the space does not have" || { grep -q "'speed' is not a level of the response space (amount, rate)" g4.txt && pass "spaces set refuses a level the space does not have" || { cat g4.txt; fail "unknown level"; }; }
+python3 tools/mesh.py spaces set swelling medium to material "how the medium changes the film" > /dev/null 2>&1
+python3 tools/mesh.py spaces role swelling linearity > g5.txt 2>&1 || { cat g5.txt; fail "a property of a mapping failed"; }
+grep -q "^- space_role:: linearity$" concepts/swelling.md && grep -q "^swelling: marked as the linearity of the mapping medium -> material" g5.txt && pass "a concept about a mapping takes a property of mappings" || { cat g5.txt; fail "map property"; }
+python3 tools/mesh.py spaces role swelling distance > g6.txt 2>&1 && fail "a mapping was given a property of a space" || { grep -q "swelling is about the mapping medium -> material, and distance is a property of a space" g6.txt && pass "a property of a space is refused on a concept about a mapping" || { cat g6.txt; fail "space property on a mapping"; }; }
+python3 tools/mesh.py spaces role film-thickness noise > g7.txt 2>&1 && fail "a concept in a space was given a property of a mapping" || { grep -q "film-thickness is in the material space, and noise is a property of a mapping between two" g7.txt && pass "a property of a mapping is refused on a concept in a space" || { cat g7.txt; fail "map property on a space concept"; }; }
+python3 tools/mesh.py spaces role solvent axis "what the film sits in" > /dev/null 2>&1; python3 tools/mesh.py spaces role imprinted-polymer-film items > /dev/null 2>&1
+python3 - <<'PY'
+for f, line in (("water", "- broader:: [[solvent]]"), ("acetonitrile", "- broader:: [[solvent]]"), ("film-thickness", "- part_of:: [[imprinted-polymer-film]]")):
+    p = f"concepts/{f}.md"; t = open(p, encoding="utf-8").read()
+    if line not in t: t = t.replace("\n- kind::", f"\n{line}\n- kind::", 1)
+    open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py spaces grid > g8.txt 2>&1 || { cat g8.txt; fail "spaces grid failed"; }
+grep -q "^# The grid: 3 spaces and 1 transformations between them$" g8.txt && grep -q "^### medium: What the film sits in" g8.txt && grep -Eq "^  axis: \`solvent\` \(what the film sits in\) · 3 concepts · [0-9,]+ cards: " g8.txt && pass "a kind of a concept takes its property: water and acetonitrile are axis values with solvent" || { cat g8.txt; fail "grid: a kind inherits the property"; }
+grep -Eq "^  items: \`imprinted-polymer-film\` · [0-9,]+ cards" g8.txt && ! grep -Eq "^  items: .*film-thickness|^  items: .* · 2 concepts" g8.txt && pass "a part of a concept does not take its property: film thickness is not an item with the film" || { grep "items" g8.txt; fail "grid: a part must not inherit"; }
+grep -A3 "^### response: " g8.txt | grep -q "^  levels: amount (1 concepts); rate (1 concepts); no level said: 0 concepts$" && grep -A3 "^### response: " g8.txt | grep -q "^  nothing named: items, axis, distance, nominal-dimension, effective-dimension, geometry, statistics$" && pass "the grid prints a space's levels and the properties nothing is named for" || { grep -A4 "^### response" g8.txt; fail "grid: levels and empty cells"; }
+grep -A3 "^### medium -> material$" g8.txt | grep -Eq "^  linearity: \`swelling\` · [0-9,]+ cards: " && grep -A3 "^### medium -> material$" g8.txt | grep -q "^  nothing named: selectivity, invariance, many-to-one, smoothness, dimension-change, noise, information, dynamics, plasticity, variation, alignment$" && pass "the grid prints each transformation with the properties named and not named" || { grep -A4 "^### medium -> material" g8.txt; fail "grid: transformation"; }
+grep -q "^## Pairs of spaces with cards and no concept about the mapping between them$" g8.txt && grep -Eq "^- (material \+ response|medium \+ response): [0-9,]+ cards in [0-9]+ sources$" g8.txt && grep -Eq "^Spaces: [0-9]+ of 21 cells have a concept\. Transformations: 1 of 12\." g8.txt && pass "the grid lists the pairs of spaces with cards and no concept about their mapping, and counts the cells filled" || { tail -8 g8.txt; fail "grid: pairs and totals"; }
+python3 - <<'PY' && pass "a cell's cards are those whose Codes name a concept of the cell, split into measured, asserted and open by card type" || fail "grid: the cell counts are wrong"
+import re, glob
+n = {"measured": 0, "asserted": 0, "open": 0}; tot = 0; G = {"observation": "measured", "claim": "asserted", "cited": "asserted", "definition": "asserted", "model": "asserted", "question": "open", "limitation": "open", "assumption": "open", "oddity": "open"}
+for f in glob.glob("sources/P*/P*-[0-9][0-9][0-9]-*.md"):
+    t = open(f, encoding="utf-8").read()
+    if re.search(r"^- retired::", t, re.M): continue
+    codes = t.split("## Codes")[1].split("\n## ")[0]
+    if "swelling" in re.findall(r"\[\[([^\]|#]+)", codes):
+        tot += 1; ty = re.search(r"^type: (\w+)", t, re.M).group(1)
+        if ty in G: n[G[ty]] += 1
+line = re.search(r"^  linearity: `swelling` · (.*)$", open("g8.txt").read(), re.M).group(1)
+want = f"{tot:,} cards" + (": " + ", ".join(f"{n[g]:,} {g}" for g in ("measured", "asserted", "open") if n[g]) if tot else "")
+assert tot > 0 and line == want, (line, want)
+PY
+python3 tools/mesh.py spaces cell medium to material linearity > g9.txt 2>&1; grep -q "^# medium -> material: linearity$" g9.txt && grep -Eq "^- \[\[P00[0-9]-[0-9]{3}-[^|]+\|P00[0-9]-[0-9]{3}\]\] · [a-z]+ · " g9.txt && pass "spaces cell lists the cards of one cell of a transformation, by kind" || { cat g9.txt; fail "spaces cell, transformation"; }
+python3 tools/mesh.py spaces cell medium axis > g10.txt 2>&1; grep -q "^# medium: axis$" g10.txt && grep -q "^Concepts: \`solvent\` (what the film sits in) · 3 concepts$" g10.txt && pass "spaces cell lists the cards of one cell of a space" || { head -5 g10.txt; fail "spaces cell, space"; }
+python3 tools/mesh.py spaces cell response distance > g11.txt 2>&1; grep -q "^Nothing is named for this cell" g11.txt && pass "an empty cell says nothing is named for it" || { cat g11.txt; fail "spaces cell, empty"; }
+python3 tools/mesh.py spaces grid medium > g12.txt 2>&1; grep -q "^# The grid: the medium space$" g12.txt && grep -q "^### medium -> material$" g12.txt && ! grep -q "^### response" g12.txt && pass "spaces grid <space> prints one space and the transformations it is an end of" || { cat g12.txt; fail "grid of one space"; }
+python3 tools/mesh.py spaces grid material response > g13.txt 2>&1; grep -q "^No concept of the brain is about a mapping between material and response" g13.txt && pass "spaces grid <from> <to> says when no concept is about that mapping" || { cat g13.txt; fail "grid of a pair with no mapping"; }
+python3 tools/mesh.py propose rebinding-model "A model that predicts how fast a film binds from how much it binds, invented for this test." > /dev/null; python3 tools/mesh.py adopt rebinding-model --top "a test vault with no hierarchy" > /dev/null 2>&1
+python3 tools/mesh.py spaces set rebinding-model response/amount to response/rate > g14.txt 2>&1 && python3 tools/mesh.py spaces grid | grep -q "^### response/amount -> response/rate$" && python3 tools/mesh.py spaces response | grep -q "^- \`rebinding-model\`: response/amount -> response/rate · 0 cards$" && pass "a mapping between two levels of one space needs no further word and is listed in the grid and under its space" || { cat g14.txt; python3 tools/mesh.py spaces response | tail -8; fail "mapping between levels"; }
+python3 - <<'PY'
+p = "concepts/analyte-x.md"; t = open(p, encoding="utf-8").read(); t = t.replace("\n- kind::", "\n- space:: response/speed\n- space_role:: noise\n- kind::", 1); open(p, "w", encoding="utf-8").write(t)
+PY
+(python3 tools/mesh.py check || true) > g15.txt 2>&1; grep -q "analyte-x: its space line names the level 'speed', which the response space does not have" g15.txt && grep -q "analyte-x: its space_role 'noise' is a property of a mapping, and its space line says it is in a space" g15.txt && pass "check warns of a level a space does not have, and of a property that does not fit the concept's kind" || { grep -i "analyte" g15.txt | head -4; fail "check: levels and kinds of property"; }
+python3 -c "p='concepts/analyte-x.md'; t=open(p).read().replace('- space:: response/speed\n- space_role:: noise\n',''); open(p,'w').write(t)"
+python3 tools/mesh.py build > g16.txt 2>&1 && python3 tools/mesh.py check > g17.txt 2>&1 && grep -q "^check: 0 errors" g17.txt && pass "a vault with levels, properties and mappings builds and checks clean" || { tail -4 g16.txt g17.txt; fail "build with the grid"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

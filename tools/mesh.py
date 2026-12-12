@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.39.6"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.7"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -5267,6 +5267,14 @@ def pilot_links(m):
     return sorted(out)
 
 
+def pilot_vocabulary(m):
+    """A checksum of what the joining rule reads besides the lines: the concepts, their names, their parent links and
+    the names proposed. Sealed with the pilot (1.39.7), so the brain cannot be reshaped between the seal and the
+    score into one where more lines join."""
+    con = sorted(c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired"))
+    return hashlib.sha256(json.dumps([con, sorted((k, v) for k, v in m.alias.items()), sorted((c, p_, k) for c in con for p_, k in concept_ups(m, c)), sorted(m.staged())]).encode()).hexdigest()
+
+
 def pilot_items(links):
     """{item number: card id}: every card of a known answer, once, in an order that no link, source or id decides."""
     ids = sorted({a for a, _b in links} | {b for _a, b in links})
@@ -5422,16 +5430,17 @@ def cmd_pilot(m, args):
         if "--pass" not in args or args.index("--pass") + 1 >= len(args) or not args[args.index("--pass") + 1].isdigit(): sys.exit("pilot seal: give the pass mark, `--pass <n>`: how many of the known answers the lines must recover. It is the user's to set")
         n = int(args[args.index("--pass") + 1]); k = int(args[args.index("--max-joins") + 1]) if "--max-joins" in args and args.index("--max-joins") + 1 < len(args) and args[args.index("--max-joins") + 1].isdigit() else 3
         if not 0 < n <= len(links): sys.exit(f"pilot seal: the pass mark must be between 1 and {len(links)}, the number of known answers")
-        seal = {"sealed": TODAY, "pass": n, "of": len(links), "max_joins": k, "rule": PILOT_RULE, "items": len(items), "worklist_sha256": hashlib.sha256(rd(wl).encode()).hexdigest(), "links_sha256": lsha, "tooling": VERSION}
+        seal = {"sealed": TODAY, "pass": n, "of": len(links), "max_joins": k, "rule": PILOT_RULE, "items": len(items), "worklist_sha256": hashlib.sha256(rd(wl).encode()).hexdigest(), "links_sha256": lsha, "vocabulary_sha256": pilot_vocabulary(m), "tooling": VERSION}
         wr(sealp, json.dumps(seal, indent=1) + "\n")
         print(f"pilot seal: sealed. The lines pass if they recover at least {n} of the {len(links)} known answers AND a posing card joins at most {k} answering cards at the median (so a rule that joins everything cannot pass).")
         print("The rule: " + PILOT_RULE + ".")
-        print(f"Next: fill ledger/{PILOT_DIR}/lines.md from worklist.md alone, then `mesh.py pilot score`.")
+        print(f"Next: fill ledger/{PILOT_DIR}/lines.md from worklist.md alone, then `mesh.py pilot score`. Until it is scored, adopt, merge or file no concept and write no parent link: the score is taken against the concepts as sealed.")
         return
     if sub == "score":
         if not seal: sys.exit("pilot score: not sealed. The pass mark is fixed first, on the user's word: `mesh.py pilot seal --pass <n>`")
         if hashlib.sha256(rd(wl).encode()).hexdigest() != seal["worklist_sha256"]: sys.exit("pilot score: worklist.md has changed since it was sealed, so the lines no longer answer the sealed worklist")
         if lsha != seal["links_sha256"]: sys.exit("pilot score: the brain's `superseded_by` lines have changed since the pilot was sealed, so the known answers are no longer the sealed ones. Score from the commit it was sealed at")
+        if seal.get("vocabulary_sha256") and seal["vocabulary_sha256"] != pilot_vocabulary(m): sys.exit("pilot score: the brain's concepts, their names or their parent links have changed since the pilot was sealed, and the joining rule reads them. Score from the commit it was sealed at, before any concept was adopted, merged, filed or given a parent")
         empty = [k for k in items if not (filled.get(k, ([], None))[0] or filled.get(k, ([], None))[1])]
         if empty: sys.exit(f"pilot score: {len(empty)} of {len(items)} items have no line yet ({', '.join(empty[:8])}{' …' if len(empty) > 8 else ''}). Every item gets a proposition line or `- none:: <why>` before anything is counted")
         st = staged_blocks(m); parsed, bad, unknown, none = {}, [], Counter(), []

@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.40.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.41.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -5283,6 +5283,9 @@ def after_adopt(root, before):
         if not c_.get("adopted"): wr(c_.path, add_code_line(c_.raw, "adopted", f"- adopted:: {TODAY}"))
     m2 = Mesh(root)
     for cid in new_: backfill_concept(m2, cid)
+    if new_ and forward_log(m2)["works"]:
+        log_ = forward_log(m2)
+        if forward_about_all(m2, log_, forward_abstracts(m2), only=set(new_)): write_forward_log(m2, log_)
     if new_: print(sweep_line(Mesh(root)))
     return new_
 
@@ -9432,16 +9435,31 @@ def web_json(url, timeout=30):
         table = json.loads(rd(fx))
         key = max((k for k in table if k in url), key=len, default=None)
         if key is None: raise NoNetwork(f"no fixture for {url}")
+        if isinstance(table[key], dict) and "__http__" in table[key]: raise NoNetwork(http_refusal(url, int(table[key]["__http__"])))  # a fixture can answer with an HTTP error
         return table[key]
     if os.environ.get("BRAIN_MESH_OFFLINE"): raise NoNetwork("BRAIN_MESH_OFFLINE is set")
     import urllib.request, urllib.error
+    if url.startswith(OPENALEX) and openalex_key(): url += ("&" if "?" in url else "?") + "api_key=" + urllib.parse.quote(openalex_key())  # the user's own key; never printed
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "brain-mesh/" + VERSION + " (https://github.com/tcpearce/brain-mesh; research vault tooling)", "Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as r: return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         if e.code == 404: return None
-        raise NoNetwork(f"HTTP {e.code}")
-    except Exception as e: raise NoNetwork(str(e))
+        raise NoNetwork(http_refusal(url, e.code))
+    except Exception as e: raise NoNetwork(str(e).replace(openalex_key() or "\0", "<key>"))
+
+
+def openalex_key(): return (os.environ.get("OPENALEX_API_KEY") or "").strip()
+
+
+def http_refusal(url, code):
+    """An HTTP error in words. OpenAlex answers 401, 403 or 429 when its allowance is spent or a request needs a key
+    (since February 2026: a small shared daily allowance with no key, ten times that with a free one, and no paging past
+    a first page without one). That is a refusal, not an outage, and reads as one (issues #93, #117)."""
+    if url.startswith(OPENALEX) and code in (401, 403, 429):
+        return (f"OpenAlex refused the request (HTTP {code}): " + ("its allowance for today is spent or the request needs more than a free key gives; it resets at midnight UTC" if openalex_key()
+                else "without a key it gives a small shared daily allowance and no paging past a first page. Set OPENALEX_API_KEY to the user's own free key (openalex.org/settings/api; the tooling never asks for one), or try again after midnight UTC"))
+    return f"HTTP {code}"
 
 
 def clean_doi(s):
@@ -9645,6 +9663,137 @@ def queue_add(m, item, by, why, high=False, given=None, fetch=True):
     return out
 
 
+FORWARD_ABSTRACTS = "forward-abstracts.json"  # ledger/: the abstract of each citing work in forward.json that has one, by its W id (1.40.0)
+ABSTRACT_MIN = 150  # characters: shorter than this is a teaser or a caption, not an abstract
+
+
+def forward_abstracts(m):
+    """ledger/forward-abstracts.json: {W id: {text, from, date}}. An abstract is the authors' summary of a work the
+    brain has not read: it says the work exists and what it claims to be about. It is never evidence."""
+    if getattr(m, "_fwdabs", None) is None:
+        p = J(m.root, "ledger", FORWARD_ABSTRACTS)
+        try: m._fwdabs = json.loads(rd(p)) if os.path.exists(p) else {}
+        except ValueError: m._fwdabs = {}
+    return m._fwdabs
+
+
+def write_forward_abstracts(m, d):
+    """One work a line, sorted, so two sessions' fetches merge in git line by line."""
+    if not d and not os.path.exists(J(m.root, "ledger", FORWARD_ABSTRACTS)): return
+    body = ",\n".join(f" {json.dumps(k)}: {json.dumps(v, ensure_ascii=False, sort_keys=True)}" for k, v in sorted(d.items()))
+    wr(J(m.root, "ledger", FORWARD_ABSTRACTS), "{\n" + body + ("\n" if body else "") + "}\n"); m._fwdabs = d
+
+
+def abstract_text(s):
+    """An abstract as plain text: the publisher's markup and its 'Abstract' heading gone, the words untouched."""
+    import html
+    s = re.sub(r"<jats:title>\s*(?:abstract|summary)\s*</jats:title>", " ", str(s or ""), flags=re.I)
+    s = html.unescape(re.sub(r"<[^>]+>", " ", s))
+    return re.sub(r"^(?:abstract|summary)\s*[:.]?\s+(?=[A-Z])", "", " ".join(s.split()), flags=re.I)
+
+
+def abstracts_crossref(dois):
+    """{doi: abstract} for the DOIs Crossref holds an abstract for; one request for the batch."""
+    d = web_json("https://api.crossref.org/works?filter=" + ",".join("doi:" + urllib.parse.quote(x, safe="/") for x in dois) + f"&select=DOI,abstract&rows={len(dois)}") or {}
+    return {clean_doi(it.get("DOI") or ""): abstract_text(it.get("abstract")) for it in ((d.get("message") or {}).get("items") or []) if it.get("abstract")}
+
+
+def abstracts_europepmc(dois):
+    """{doi: abstract} from Europe PMC, which holds most of the biomedical literature; one request for the batch."""
+    q = urllib.parse.quote(" OR ".join(f'DOI:"{x}"' for x in dois))
+    d = web_json(f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?query={q}&resultType=core&format=json&pageSize={max(25, len(dois))}") or {}
+    return {clean_doi(r.get("doi") or ""): abstract_text(r.get("abstractText")) for r in ((d.get("resultList") or {}).get("result") or []) if isinstance(r, dict) and r.get("abstractText") and r.get("doi")}
+
+
+def abstracts_openalex(dois):
+    """{doi: abstract} from OpenAlex; asked only with the user's key."""
+    d = web_json(f"{OPENALEX}/works?filter=doi:" + "|".join(urllib.parse.quote(x, safe="/") for x in dois) + f"&select=doi,abstract_inverted_index&per-page={len(dois)}") or {}
+    return {clean_doi(w.get("doi") or ""): " ".join(oa_abstract(w).split()) for w in (d.get("results") or []) if w.get("abstract_inverted_index")}
+
+
+def forward_about_all(m, log, abs_, only=None):
+    """Record on each citing work the concepts its title and abstract name: what `forward about` and the reading queue
+    read. `only`: just these concepts are looked for, and added (a concept newly adopted)."""
+    cons = [(c.id, concept_rx(c)[0]) for c in m.cards.values() if c.fam == "concept" and not c.get("retired") and m.level(c.id) != "low" and (only is None or c.id in only)]
+    n = 0
+    for k, w in log["works"].items():
+        seen_ = (w.get("title") or "") + " \n " + (abs_.get(k) or {}).get("text", "")
+        hit = {t_ for t_, rx in cons if rx and rx.search(seen_)}
+        new = sorted(hit | set(w.get("about") or [])) if only is not None else sorted(hit)
+        if new != (w.get("about") or []): w["about"] = new; n += 1
+    return n
+
+
+def forward_fetch_abstracts(m, args):
+    """`forward abstracts [--max N] [--again]`: the abstracts of the citing works in ledger/forward.json, by DOI.
+    Crossref first (free, no key), then Europe PMC, then OpenAlex if the user's key is set. A service is asked once
+    for a work; --again asks every service anew. Only DOIs leave the machine. Each work then records the concepts its
+    title and abstract name."""
+    log, abs_ = forward_log(m), forward_abstracts(m)
+    cap = int(args[args.index("--max") + 1]) if "--max" in args and args.index("--max") + 1 < len(args) and args[args.index("--max") + 1].isdigit() else None
+    again = "--again" in args
+    if [a for a in args if a not in ("--max", "--again") and not a.isdigit()]: sys.exit("forward abstracts: [--max N] [--again]")
+    has_doi = {k: clean_doi(w.get("doi") or "") for k, w in log["works"].items() if clean_doi(w.get("doi") or "")}
+    services = [("crossref", abstracts_crossref, 25), ("europepmc", abstracts_europepmc, 20)] + ([("openalex", abstracts_openalex, 50)] if openalex_key() else [])
+    got, asked, stopped = Counter(), Counter(), []
+    quiet = bool(os.environ.get("BRAIN_MESH_FIXTURES"))
+    for name, fn, size in services:
+        need = [k for k in sorted(has_doi) if k not in abs_ and (again or name not in (log["works"][k].get("abstract_tried") or []))]
+        if cap is not None: need = need[:cap]
+        for i in range(0, len(need), size):
+            batch = need[i:i + size]
+            res = None
+            for wait in (0, 5, 30):  # a service that says 'too many requests' is asked again, more slowly, before it is given up for this run
+                if wait and not quiet: time.sleep(wait)
+                try: res = fn([has_doi[k] for k in batch]); break
+                except NoNetwork as e:
+                    err = str(e)
+                    if "429" not in err or quiet: break
+            if res is None: stopped.append(f"{name}: {err}"); break
+            for k in batch:
+                t_ = res.get(has_doi[k]) or ""
+                asked[name] += 1
+                if len(t_) >= ABSTRACT_MIN: abs_[k] = {"text": t_, "from": name, "date": TODAY}; got[name] += 1
+                log["works"][k]["abstract_tried"] = sorted(set(log["works"][k].get("abstract_tried") or []) | {name})
+            if (i // size) % 10 == 9: write_forward_log(m, log); write_forward_abstracts(m, abs_)  # a long run keeps what it has
+            if not quiet: time.sleep(0.3)
+    changed = forward_about_all(m, log, abs_)
+    write_forward_log(m, log); write_forward_abstracts(m, abs_)
+    held = sum(1 for k in log["works"] if k in abs_); n = len(log["works"])
+    print(f"forward abstracts: {sum(got.values())} fetched" + (" (" + ", ".join(f"{k} {v}" for k, v in got.items()) + ")" if got else "") + f". Abstracts are now held for {held} of the {n} citing works; {n - len(has_doi)} ha{'s' if n - len(has_doi) == 1 else 've'} no DOI to ask by.")
+    for s_ in stopped: print("  stopped: " + s_ + ". What was fetched is kept; run it again later.")
+    if not openalex_key() and held < len(has_doi): print("  OpenAlex was not asked: it needs the user's own free key in OPENALEX_API_KEY (openalex.org/settings/api) to answer at this volume.")
+    print(f"  The concepts named were recorded afresh on {changed} work{'s' * (changed != 1)}. `mesh.py forward about <concept> [<concept> ...]` lists the works that name them; `mesh.py build` re-ranks the reading queue.")
+
+
+def forward_about(m, args):
+    """`forward about <concept> [<concept> ...] [--since YEAR]`: the works citing the brain's sources whose title or
+    abstract names every concept given, newest first. It answers 'has a later paper taken this up?' from what is on
+    file: a work listed is one to read or to index, never evidence; and nothing listed is not 'nobody has done it',
+    only 'none of the works that cite these sources says so in its title or abstract'."""
+    since = int(args[args.index("--since") + 1]) if "--since" in args and args.index("--since") + 1 < len(args) and args[args.index("--since") + 1].isdigit() else 0
+    names = [a for k_, a in enumerate(args) if a != "--since" and not (k_ > 0 and args[k_ - 1] == "--since")]
+    if not names: sys.exit("forward about: <concept> [<concept> ...] [--since YEAR]")
+    ids = []
+    for nm in names:
+        cid = m.resolve(nm) or m.alias.get(" ".join(nm.lower().split())) or m.alias.get(" ".join(nm.lower().replace("-", " ").split()))
+        if not cid or m.cards[cid].fam != "concept": sys.exit(f"forward about: '{nm}' is not a concept in the brain")
+        ids.append(cid)
+    log, abs_ = forward_log(m), forward_abstracts(m)
+    rows = [(k, w) for k, w in log["works"].items() if set(ids) <= set(w.get("about") or []) and int(year4(w) or 0) >= since]
+    rows.sort(key=lambda x: (-int(year4(x[1]) or 0), -len(x[1].get("cites") or []), x[0]))
+    held = sum(1 for k in log["works"] if k in abs_); n = len(log["works"])
+    low = [i for i in ids if m.level(i) == "low"]
+    print(f"{len(rows)} of the {n} works citing the brain's sources name " + " and ".join(f"[[{i}]]" for i in ids) + (f" since {since}" if since else "") + f". Abstracts are on file for {held} of the {n}; the rest are matched on their titles alone.")
+    if low: print(f"  ({', '.join(low)} is at low priority, and low-priority concepts are not looked for in titles and abstracts.)")
+    for k, w in rows[:40]:
+        hit = find_work(m, w)
+        state = "held" if hit is not None and hit.fam == "source" else (hit.id + " " + hit.status) if hit is not None else "not in the brain"
+        print(f"- {year4(w) or '?'} · {one(ref_title(w), 110)}" + (f" · doi:{w.get('doi')}" if w.get("doi") else "") + f" · cites {', '.join(w.get('cites') or [])} · {'abstract' if k in abs_ else 'title only'} · {state}")
+    if len(rows) > 40: print(f"… and {len(rows) - 40} more; add a concept or --since to narrow it.")
+    if not rows: print("  None on file. That is not 'nobody has done it': it is 'no work citing these sources says so in its title or abstract'. `mesh.py prior-art` searches beyond the works that cite the brain.")
+
+
 def forward_log(m):
     """ledger/forward.json: {'openalex': {P###: W id}, 'searched': {P###: {date, since, found, total}}, 'works': {W id: fields + cites, about, found}}."""
     if getattr(m, "_fwd", None) is None:
@@ -9843,17 +9992,21 @@ def queue_found(m, found, by, why):
 
 
 def cmd_forward(m, args):
-    """`forward [P### ...] [--since YEAR] [--max N] [--all]`: the works that cite the brain's sources, from OpenAlex (free,
-    no key; only DOIs and OpenAlex ids leave the machine). With no source named it searches those never searched, or
+    """`forward [P### ...] [--since YEAR] [--max N] [--all]`: the works that cite the brain's sources, from OpenAlex (only
+    DOIs and OpenAlex ids leave the machine; OPENALEX_API_KEY, the user's own free key, lifts its small keyless
+    allowance). `forward abstracts [--max N] [--again]` fetches the abstracts of the works found, by DOI, and records
+    the concepts each names; `forward about <concept> ... [--since YEAR]` lists the works that name them (1.40.0). With no source named it searches those never searched, or
     searched more than QUEUE_STALE_DAYS days ago; --all searches every source with a DOI. Each source's search is
     stamped with its date in ledger/forward.json, which syncs; `build` ranks the works in the reading queue's Forward
     section by the sources they cite, the concepts their titles name and their recency."""
+    if args and args[0] == "abstracts": return forward_fetch_abstracts(m, args[1:])
+    if args and args[0] == "about": return forward_about(m, args[1:])
     opt, ids, it = {}, [], iter(args)
     for a_ in it:
         if a_ in ("--since", "--max"): opt[a_[2:]] = next(it, "")
         elif a_ == "--all": opt["all"] = True
         elif re.fullmatch(r"P\d{3}", a_): ids.append(a_)
-        else: sys.exit(f"forward: unknown argument '{a_}' (give source ids, --since YEAR, --max N or --all)")
+        else: sys.exit(f"forward: unknown argument '{a_}' (give source ids, --since YEAR, --max N or --all; or `forward abstracts`, `forward about <concept>`)")
     if any(not v.isdigit() for k, v in opt.items() if k in ("since", "max")): sys.exit("forward: --since takes a year and --max a number")
     cap, log = int(opt.get("max") or 200), forward_log(m)
     srcs = sorted((c for c in m.cards.values() if c.fam == "source" and not c.get("retired")), key=lambda c: (PRANK[m.level(c.id)], c.id))
@@ -9876,7 +10029,8 @@ def cmd_forward(m, args):
         byoa = {w: p for p, w in log["openalex"].items() if w}
         now, back = int(TODAY[:4]), int(m.cfg.get("forward_years", FORWARD_YEARS))
         cons = [(con.id, concept_rx(con)[0]) for con in m.cards.values() if con.fam == "concept" and not con.get("retired") and m.level(con.id) != "low"]
-        sel = "id,doi,title,display_name,publication_year,authorships,primary_location,referenced_works,type,biblio"
+        sel = "id,doi,title,display_name,publication_year,authorships,primary_location,referenced_works,type,biblio" + (",abstract_inverted_index" if openalex_key() else "")  # abstracts with the search only on the user's key: they are most of what a request costs (issue #117)
+        abs_ = forward_abstracts(m)
         for c in todo:
             wid = log["openalex"].get(c.id)
             if not wid:
@@ -9896,15 +10050,18 @@ def cmd_forward(m, args):
                 f = oa_fields(w); old = log["works"].get(k) or {}
                 refd = {x.rsplit("/", 1)[-1] for x in w.get("referenced_works") or []}
                 cites = sorted({byoa[x] for x in refd if x in byoa} | {c.id} | set(old.get("cites", [])))
-                about = sorted(t for t, rx in cons if rx and rx.search(f.get("title", "")))
+                text = " ".join(oa_abstract(w).split())
+                if len(text) >= ABSTRACT_MIN and k not in abs_: abs_[k] = {"text": text, "from": "openalex", "date": TODAY}
+                seen_ = f.get("title", "") + " \n " + (abs_.get(k) or {}).get("text", "")
+                about = sorted(t for t, rx in cons if rx and rx.search(seen_))
                 new += not old
-                log["works"][k] = {**f, "cites": cites, "about": about, "found": old.get("found", TODAY)}
+                log["works"][k] = {**{x: y for x, y in old.items() if x == "abstract_tried"}, **f, "cites": cites, "about": about, "found": old.get("found", TODAY)}
             log["searched"][c.id] = {"date": TODAY, "since": since, "found": min(len(got), cap), "total": total if total is not None else len(got)}
-            write_forward_log(m, log)
+            write_forward_log(m, log); write_forward_abstracts(m, abs_)
             print(f"{c.id}: {min(len(got), cap)} work{'' if min(len(got), cap) == 1 else 's'} citing it since {since}" + (f" (of {total}; raise --max to see more)" if total and total > cap else "") + f", {new} new to the log")
     except NoNetwork as e:
         write_forward_log(m, log)
-        sys.exit(f"forward: OpenAlex cannot be reached from here ({e}). What was found so far is kept in ledger/{FORWARD_LOG}; run it where there is a network, then sync.")
+        sys.exit((f"forward: {e}. " if "refused" in str(e) else f"forward: OpenAlex cannot be reached from here ({e}). ") + f"What was found so far is kept in ledger/{FORWARD_LOG}" + ("." if "refused" in str(e) else "; run it where there is a network, then sync."))
     rows = forward_rows(m)
     print(f"\n{len(rows)} works citing the brain's sources that it neither holds nor has decided on. The best:")
     for sc, k, w, cites, about in rows[:10]:
@@ -14497,7 +14654,8 @@ chronology [<concept>|<P###>|<card> ...]   what the brain asserts that has a she
 chronology <concept> --arc [--brain]   one concept's history year by year (sources, hub facts, claims of their day, what overtook what, clashes, grades); --brain: by the dates the brain learnt each thing
 queue [add <doi|R id|"author year title"> --why "<what it would fill>" --from <skill or card> [--high] [--title ..] [--authors ..] [--year ..]
       | mark <R id|doi> queued|skip|suggested ["<why>"]]   the reading queue: the one route onto it for every skill, and the user's decisions
-forward [P### ...] [--since YEAR] [--max N] [--all]   the works citing the sources, from OpenAlex, for the queue's Forward section; stamps each search
+forward [P### ...] [--since YEAR] [--max N] [--all]   the works citing the sources, from OpenAlex, for the queue's Forward section; stamps each search (OPENALEX_API_KEY: the user's own free key)
+forward abstracts [--max N] [--again] | forward about <concept> ... [--since YEAR]   fetch the abstracts of those works by DOI (Crossref, Europe PMC, OpenAlex with a key) and record the concepts each names; list the works whose title or abstract names the concepts given: has a later paper taken this up?
 literature [<concept> ...] [--gaps] [--unindexed]   where the brain is thin against the literature it cites: sources read against cited works indexed from their abstracts; --gaps names the thin concepts no gap card covers
 literature --against [K001 X001 ...] [--all]   the synthesis layer read against the citation index: which indexed works bear on each finding, tension, gap, contradiction and hypothesis, and when each was last checked
 literature --pairs [<concept> ...] [--min n]   concept pairs the indexed abstracts claim together and no evidence card names together: candidate relationships, open questions and reading

@@ -4467,6 +4467,59 @@ grep -q "P002-091: duplicates P002-090" m10.txt && sed -i '/^- id:: P002-090$/a 
 python3 tools/mesh.py parallels 999 > m12.txt 2>&1 && fail "an unknown group was printed" || { grep -q "no group is numbered 999" m12.txt && pass "parallels refuses a number that is not in the list" || { cat m12.txt; fail "parallels, unknown number"; }; }
 cd "$ROOT"
 
+# 1.40.0: the abstracts of the works that cite the brain's sources, by DOI (Crossref, Europe PMC, OpenAlex on the
+# user's key), the concepts each names, and `forward about`: has a later paper taken this up?
+rm -rf "$T/fa"; cp -r "$ROOT/demo-vault" "$T/fa"; cd "$T/fa"; cp "$MESH" tools/mesh.py
+cat > ledger/forward.json <<'EOF'
+{
+ "openalex": {},
+ "searched": {},
+ "works": {
+  "W1": {"about": [], "authors": "A, B.", "cites": ["P001"], "doi": "10.5555/aa.1", "found": "2026-12-01", "kind": "article", "title": "Films after heating", "year": "2025"},
+  "W2": {"about": [], "authors": "C, D.", "cites": ["P001", "P002"], "doi": "10.5555/bb.2", "found": "2026-12-01", "kind": "article", "title": "A second look at imprinted layers", "year": "2024"},
+  "W3": {"about": [], "authors": "E, F.", "cites": ["P002"], "doi": "10.5555/cc.3", "found": "2026-12-01", "kind": "article", "title": "Notes on a method", "year": "2023"},
+  "W4": {"about": [], "authors": "G, H.", "cites": ["P002"], "found": "2026-12-01", "kind": "article", "title": "A work with no DOI", "year": "2022"}
+ }
+}
+EOF
+cat > fxa.json <<'EOF'
+{
+ "api.crossref.org/works?filter=": {"message": {"items": [
+   {"DOI": "10.5555/AA.1", "abstract": "<jats:title>Abstract</jats:title><jats:p>We measured the binding capacity of imprinted polymer films in water after heating and after cooling again. Swelling of the film in water explains the loss, which is fully reversed on cooling in every film we tested &amp; in both laboratories.</jats:p>"},
+   {"DOI": "10.5555/cc.3", "abstract": "<jats:p>Too short to be an abstract.</jats:p>"}]}},
+ "europepmc/webservices/rest/search": {"resultList": {"result": [
+   {"doi": "10.5555/bb.2", "abstractText": "Quartz crystal microbalance measurements show that the temperature at which an imprinted layer is held changes how much analyte it takes up, and that the change depends on the solvent in which the layer is kept during the measurement."}]}},
+ "api.openalex.org/works?filter=doi:": {"results": [
+   {"doi": "https://doi.org/10.5555/cc.3", "abstract_inverted_index": {"The": [0], "equilibration": [1], "time": [2], "of": [3, 9], "a": [4], "batch": [5], "rebinding": [6], "assay": [7], "depends": [8], "the": [10, 13, 18], "film": [11, 19], "thickness": [12], "and": [14], "on": [15], "how": [16], "long": [17], "was": [20], "left": [21], "to": [22], "dry": [23], "before": [24], "it": [25], "is": [26], "placed": [27], "in": [28], "acetonitrile.": [29]}}]}
+}
+EOF
+BRAIN_MESH_FIXTURES=fxa.json python3 tools/mesh.py forward abstracts > fa1.txt 2>&1 || { cat fa1.txt; fail "forward abstracts failed"; }
+grep -q "^forward abstracts: 2 fetched (crossref 1, europepmc 1)\. Abstracts are now held for 2 of the 4 citing works; 1 has no DOI to ask by\.$" fa1.txt && grep -q "OpenAlex was not asked: it needs the user's own free key in OPENALEX_API_KEY" fa1.txt && pass "forward abstracts fetches by DOI from Crossref, then Europe PMC, and says OpenAlex needs the user's key" || { cat fa1.txt; fail "forward abstracts"; }
+python3 - <<'PY' && pass "an abstract is kept as plain text without its markup or heading; a teaser is not taken for one; each work records the concepts its abstract names and the services asked" || fail "forward abstracts: what was recorded"
+import json
+a = json.load(open("ledger/forward-abstracts.json")); w = json.load(open("ledger/forward.json"))["works"]
+assert set(a) == {"W1", "W2"}, set(a)
+assert a["W1"]["from"] == "crossref" and a["W1"]["text"].startswith("We measured the binding capacity") and "<" not in a["W1"]["text"] and "& in both" in a["W1"]["text"], a["W1"]
+assert {"binding-capacity", "water", "swelling", "imprinted-polymer-film"} <= set(w["W1"]["about"]), w["W1"]["about"]
+assert {"quartz-crystal-microbalance", "temperature", "solvent"} <= set(w["W2"]["about"]), w["W2"]["about"]
+assert w["W3"]["abstract_tried"] == ["crossref", "europepmc"] and "abstract_tried" not in w["W4"], w["W3"]
+PY
+BRAIN_MESH_FIXTURES=fxa.json python3 tools/mesh.py forward abstracts > fa2.txt 2>&1; grep -q "^forward abstracts: 0 fetched\. Abstracts are now held for 2 of the 4" fa2.txt && pass "a service is asked once for a work: a second run fetches nothing" || { cat fa2.txt; fail "forward abstracts, second run"; }
+OPENALEX_API_KEY=testkey BRAIN_MESH_FIXTURES=fxa.json python3 tools/mesh.py forward abstracts > fa3.txt 2>&1; grep -q "^forward abstracts: 1 fetched (openalex 1)\. Abstracts are now held for 3 of the 4" fa3.txt && grep -q '"W3": {"date": ".*", "from": "openalex", "text": "The equilibration time of a batch rebinding assay depends of the film thickness' ledger/forward-abstracts.json && pass "with the user's key, OpenAlex is asked for what the other two did not have" || { cat fa3.txt; fail "forward abstracts with a key"; }
+python3 tools/mesh.py forward about binding-capacity water > fb1.txt 2>&1
+grep -q "^1 of the 4 works citing the brain's sources name \[\[binding-capacity\]\] and \[\[water\]\]\. Abstracts are on file for 3 of the 4; the rest are matched on their titles alone\.$" fb1.txt && grep -q "^- 2025 · .*Films after heating · doi:10.5555/aa.1 · cites P001 · abstract · not in the brain$" fb1.txt && pass "forward about lists the citing works whose title or abstract names every concept given" || { cat fb1.txt; fail "forward about"; }
+python3 tools/mesh.py forward about swelling --since 2026 > fb2.txt 2>&1; grep -q "^0 of the 4 works" fb2.txt && grep -q "That is not 'nobody has done it'" fb2.txt && pass "when nothing on file names them, forward about says what that does and does not show" || { cat fb2.txt; fail "forward about, none"; }
+python3 tools/mesh.py forward about no-such-concept > fb3.txt 2>&1 && fail "forward about took a name that is not a concept" || { grep -q "'no-such-concept' is not a concept in the brain" fb3.txt && pass "forward about refuses a name that is not a concept" || { cat fb3.txt; fail "forward about, unknown"; }; }
+python3 tools/mesh.py propose heat-treatment "Holding a film above room temperature, invented for this test." --alias "heating" > /dev/null; python3 tools/mesh.py adopt heat-treatment --top "a test vault with no hierarchy" > fb4.txt 2>&1
+python3 tools/mesh.py forward about heat-treatment > fb5.txt 2>&1; grep -q "^1 of the 4 works" fb5.txt && grep -q "Films after heating" fb5.txt && pass "a concept adopted later is looked for at once in the citing works' titles and abstracts" || { cat fb4.txt fb5.txt; fail "forward about after an adoption"; }
+printf '{"api.openalex.org/works?filter=doi:": {"__http__": 429}, "api.crossref.org": {"message": {"items": []}}, "europepmc": {"resultList": {"result": []}}}' > fxb.json
+python3 -c "import json; p='ledger/forward-abstracts.json'; d=json.load(open(p)); d.pop('W3'); json.dump(d, open(p,'w'))"
+OPENALEX_API_KEY=testkey BRAIN_MESH_FIXTURES=fxb.json python3 tools/mesh.py forward abstracts --again > fa4.txt 2>&1 || true
+grep -q "stopped: openalex: OpenAlex refused the request (HTTP 429): its allowance for today is spent" fa4.txt && ! grep -q "testkey" fa4.txt && grep -q "Abstracts are now held for 2 of the 4" fa4.txt && pass "a refusal by OpenAlex reads as a refusal, the key is never printed, and what was fetched is kept" || { cat fa4.txt; fail "forward abstracts, refused"; }
+printf '{"api.openalex.org": {"__http__": 401}}' > fxc.json
+BRAIN_MESH_FIXTURES=fxc.json python3 tools/mesh.py forward P001 > fa5.txt 2>&1 && fail "a refused forward search reported success" || { grep -q "^forward: OpenAlex refused the request (HTTP 401): without a key it gives a small shared daily allowance and no paging past a first page\. Set OPENALEX_API_KEY to the user's own free key" fa5.txt && ! grep -q "cannot be reached" fa5.txt && pass "a forward search refused for want of a key says so and says what ends it, where it used to read as an outage (issues #93, #117)" || { cat fa5.txt; fail "forward, refused"; }; }
+cd "$ROOT"
+
 # issue #146: a concept's knowledge in time. Hub facts go in at their year, tidy --facts puts a hub oldest first,
 # chronology --arc and --brain tell one concept's history, the hub shows a timeline, and report chronology lays the brain out in time
 cp -r "$ROOT/demo-vault" "$T/chr"; cd "$T/chr"; cp "$MESH" tools/mesh.py

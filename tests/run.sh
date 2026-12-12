@@ -293,7 +293,7 @@ echo "$out" | grep -q "\[\[novel-thing\]\] is a proposed concept (P001), not yet
 echo "$out" | grep -q "P001-002.*matches no row" && fail "a correct figure value was flagged" || pass "a figure value within its reading error passes"
 echo "$out" | grep -q "P001-005: value" && fail "a value in a supplementary data file was not found" || pass "a value is checked against a supplementary data file"
 (python3 tools/mesh.py check || true) > full.txt; grep -q "\[\[novel-thing\]\] is a proposed concept" full.txt && ! grep -q "broken link \[\[novel-thing\]\]" full.txt && pass "a proposed concept is a warning, not an error, in a full check: it waits for the user" || { cat full.txt; fail "staged concept in full check"; }
-python3 tools/mesh.py staged | grep -q "^novel-thing  (from P001)" && pass "staged lists proposed concepts" || fail "staged"
+python3 tools/mesh.py staged > stg.txt; grep -qE '^[0-9]+\. `novel-thing` · ' stg.txt && grep -q "P001)" stg.txt && pass "staged lists proposed concepts" || { cat stg.txt; fail "staged"; }
 python3 tools/mesh.py progress P001 > prog.txt; grep -q "supplementary material: anchored" prog.txt && pass "progress reports a source's state" || fail "progress"
 sed -i.bak 's/= 0.55 ± 0.01/= 0.70 ± 0.01/; s/is 0.55 ± 0.01/is 0.70 ± 0.01/' sources/P001/P001-002-response-b-from-figure.md
 (python3 tools/mesh.py check P001 || true) | grep -q "P001-002: value 0.70 matches no row of P001-F1.csv" && pass "a figure value that is not in the figure is caught" || fail "wrong figure value not caught"
@@ -505,6 +505,13 @@ f123=$(ls $S1/P001-0*.md | head -1); cp "$f123" ../f123.bak
 sed -i "0,/^- id:: \(P001-[0-9]*\)$/s//- id:: \1\n- cites:: [[R0098]] — the same work as [[R0098|De Vries]]/" "$f123"
 python3 tools/mesh.py merge R0004 R0098 > /dev/null && grep -q "^- cites:: \[\[R0004-[^]|]*\]\] — the same work as \[\[R0004-[^]|]*|De Vries\]\]$" "$f123" && pass "merge redirects links by bare id, with or without an alias (issue #123)" || { grep -n "R009" "$f123"; fail "merge bare ids"; }
 cp ../f123.bak "$f123"; rm references/R0098-*.md; python3 tools/mesh.py build > /dev/null
+cp references/R0004-*.md references/R0097-devries-late.md; sed -i 's/^- id:: R0004$/- id:: R0097/' references/R0097-devries-late.md
+python3 tools/mesh.py merge R0004 R0097 > /dev/null; cp "$f123" ../f140.bak
+sed -i "0,/^- id:: \(P001-[0-9]*\)$/s//- id:: \1\n- cites:: [[R0097-devries-late]] — written after the merge/" "$f123"
+(python3 tools/mesh.py check || true) | grep -q "links R0097, a reference card retired by merge into R0004" && pass "check warns about a link to a reference card that merge retired (issue #140)" || fail "check: link to a merged-away reference"
+python3 tools/mesh.py build > build.txt; grep -q "^- cites:: \[\[R0004-[^]|]*\]\] — written after the merge$" "$f123" && ! grep -q "R0097" "$f123" && grep -q "^1 links to 1 reference cards retired by merge redirected" build.txt && pass "build redirects a link written after a merge to the kept reference card (issue #140)" || { grep -n "R00" "$f123"; head build.txt; fail "build: redirect a merged-away reference"; }
+(python3 tools/mesh.py check || true) | grep -q "links R0097" && fail "check still warns after the redirect" || pass "after the redirect, check no longer warns (issue #140)"
+cp ../f140.bak "$f123"; rm references/R0097-*.md; python3 tools/mesh.py build > /dev/null
 # 10. claims cards, review of gaps and tensions, data sets and code, citations in cards, remove, sync, CLAUDE.md (1.6.0)
 cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py
 S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
@@ -953,10 +960,10 @@ import glob, sys
 f = glob.glob(sys.argv[1] + "/P002-005-*.md")[0]; t = open(f).read()
 t = t.replace("\n## Codes", "\nNo [[cavity-deformation]] is seen on heating in acetonitrile.\n\n## Codes", 1); open(f, "w").write(t)
 PY
-python3 tools/mesh.py staged > st.txt; grep -q "^cavity-deformation  (from P002)" st.txt && grep -q "staged twins: cavity-distortion" st.txt && pass "staged pairs twin proposals from two agents" || { cat st.txt; fail "staged twins"; }
-python3 tools/mesh.py adopt cavity-distortion > ad.txt && [ -f concepts/cavity-distortion.md ] && [ ! -f $S1/P001_concepts.md ] && pass "adopt creates a proposed concept and clears the proposal" || { cat ad.txt; fail "adopt create"; }
+python3 tools/mesh.py staged > st.txt; grep -qE '^[0-9]+\. `cavity-deformation` · ' st.txt && grep -qE 'looks like no\. [0-9]+ `cavity-distortion`' st.txt && pass "staged pairs twin proposals from two agents" || { cat st.txt; fail "staged twins"; }
+python3 tools/mesh.py adopt cavity-distortion --top "a test vault with no hierarchy" > ad.txt && [ -f concepts/cavity-distortion.md ] && [ ! -f $S1/P001_concepts.md ] && pass "adopt creates a proposed concept and clears the proposal" || { cat ad.txt; fail "adopt create"; }
 python3 tools/mesh.py adopt cavity-deformation into cavity-distortion > ad.txt && grep -q "^- concepts:: .*\[\[cavity-distortion\]\]" $S2/P002-005-*.md && grep -q "No \[\[cavity-distortion|cavity deformation\]\] is seen" $S2/P002-005-*.md && grep -q '"cavity deformation"' concepts/cavity-distortion.md && grep -q '"deformed cavities"' concepts/cavity-distortion.md && ! grep -q "cavity-deformation" $S2/P002_concepts.md && pass "adopt into folds a twin into a concept, adds its names as aliases and rewrites every link" || { cat ad.txt; grep -n "cavity" $S2/P002-005-*.md concepts/cavity-distortion.md; fail "adopt into"; }
-python3 tools/mesh.py adopt fitted-isotherm > ad.txt && grep -q "^priority: low$" concepts/fitted-isotherm.md && [ ! -f $S2/P002_concepts.md ] && pass "a proposal marked low keeps its priority when adopted" || { cat ad.txt; fail "adopt low"; }
+python3 tools/mesh.py adopt fitted-isotherm --top "a test vault with no hierarchy" > ad.txt && grep -q "^priority: low$" concepts/fitted-isotherm.md && [ ! -f $S2/P002_concepts.md ] && pass "a proposal marked low keeps its priority when adopted" || { cat ad.txt; fail "adopt low"; }
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors" build.txt && grep -q "^- prioritised:: .* low — " concepts/fitted-isotherm.md && pass "the vault builds clean after adoption" || { cat build.txt; fail "build after adopt"; }
 grep -q "exception: an extraction agent in a batch" CLAUDE.md && pass "CLAUDE.md exempts extraction agents from syncing" || fail "CLAUDE.md exception"
 # 14. concept scan, proposals for the user to adopt, concepts made by hand, the citations behind facts (1.11.0)
@@ -1022,7 +1029,7 @@ t = t.replace("\n## Codes", "\nIt may also be [[heat-ageing]].\n\n## Codes", 1).
 PY
 python3 tools/mesh.py reject heat-ageing "outside this vault's scope" > r.txt && ! grep -q "heat-ageing" $S1/P001-011-*.md && grep -q "It may also be heat ageing\." $S1/P001-011-*.md && grep -q "^- heat-ageing — .*outside this vault's scope" ledger/rejected-concepts.md && pass "reject turns the links into plain words and records the name" || { cat r.txt; cat $S1/P001-011-*.md; fail "reject"; }
 python3 tools/mesh.py propose heat-ageing "again" > p.txt 2>&1 && fail "a rejected name was proposed again" || grep -q "the user turned 'heat-ageing' down" p.txt && pass "propose refuses a name the user turned down" || fail "propose rejected"
-python3 tools/mesh.py adopt --all > a.txt && [ -f concepts/cavity-collapse.md ] && grep -q "^- adopted:: " concepts/cavity-collapse.md && grep -q '"collapsed cavities"' concepts/cavity-collapse.md && pass "adopt --all makes cards of proposals that match nothing" || { cat a.txt; fail "adopt --all"; }
+python3 tools/mesh.py adopt --all --top "a test vault with no hierarchy" > a.txt && [ -f concepts/cavity-collapse.md ] && grep -q "^- adopted:: " concepts/cavity-collapse.md && grep -q '"collapsed cavities"' concepts/cavity-collapse.md && pass "adopt --all makes cards of proposals that match nothing" || { cat a.txt; fail "adopt --all"; }
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors" build.txt && pass "the vault builds after adoption" || { cat build.txt; fail "build after 1.11.0"; }
 grep -q "New concepts are the user's call" CLAUDE.md && pass "CLAUDE.md says new concepts are the user's call" || fail "CLAUDE.md concepts"
 c7=$(ls $S1/P001-007-*.md); cp "$c7" "$T/c7.bak"
@@ -2297,7 +2304,7 @@ grep -q "linked or decided for temperature" st.txt && pass "abstract_scan:: titl
 python3 tools/mesh.py build > /dev/null 2>&1; grep -q "^- \[\[temperature\]\]: title — an everyday word" ledger/concept-coverage.md && pass "the record lists each concept whose abstract mentions count only in part" || fail "scoped list"
 # a new concept is looked for at once in the abstracts and the sources
 python3 tools/mesh.py propose imprinting-kinetics "How fast an imprinted film takes up its template while it forms." --kind concept > /dev/null 2>&1
-python3 tools/mesh.py adopt imprinting-kinetics > ad.txt 2>&1
+python3 tools/mesh.py adopt imprinting-kinetics --top "a test vault with no hierarchy" > ad.txt 2>&1
 grep -q "imprinting-kinetics: linked on 1 indexed abstract that name it in the title or a claim" ad.txt && grep -q "\[\[imprinting-kinetics\]\]" references/R0913-*.md && pass "adopt links a new concept on every indexed abstract whose title names it, and says which sources to scan" || { cat ad.txt; grep concepts references/R0913-*.md; fail "adopt backfill"; }
 # the batch handover
 P=$(ls -d sources/P001-*); E5=$(basename "$P"/P001-005-*.md .md); E3=$(basename "$P"/P001-003-*.md .md); E4=$(basename "$P"/P001-004-*.md .md)
@@ -2367,11 +2374,11 @@ cd "$ROOT"
 cp -r "$ROOT/demo-vault" "$T/sw"; cd "$T/sw"; cp "$MESH" tools/mesh.py
 E1=$(ls sources/P001-*/P001-001-*.md)
 python3 tools/mesh.py propose spin-coating "Casting a film by spinning the substrate while the solution spreads." --kind technique --alias "spin coated" > /dev/null 2>&1
-python3 tools/mesh.py adopt spin-coating > ad.txt 2>&1
+python3 tools/mesh.py adopt spin-coating --top "a test vault with no hierarchy" > ad.txt 2>&1
 grep -q "spin-coating: linked on 1 card whose own text already names it, in 1 source" ad.txt && grep -q "\[\[spin-coating\]\]" "$E1" && pass "adopt links a new concept on a card whose own text already names it at its passage" || { cat ad.txt; grep concepts "$E1"; fail "adopt links named"; }
 grep -q "^- adopted:: [0-9-]*$" concepts/spin-coating.md && pass "adopt dates the concept, so the sweep owed for it can be counted" || fail "adopted date"
 python3 tools/mesh.py propose unexpected-result "A result its authors did not expect and could not explain." --kind concept --alias "unexpectedly" > /dev/null 2>&1
-python3 tools/mesh.py adopt unexpected-result > ad2.txt 2>&1
+python3 tools/mesh.py adopt unexpected-result --top "a test vault with no hierarchy" > ad2.txt 2>&1
 grep -q "^Sweep owed: " ad2.txt && pass "adopt ends by saying what sweep is owed" || { cat ad2.txt; fail "adopt sweep line"; }
 python3 tools/mesh.py sweep > sw.txt 2>&1
 grep -q "^Batch 1 " sw.txt && grep -q "P001: .*unexpected-result (1)" sw.txt && pass "sweep lists the passages owed, in batches by source" || { cat sw.txt; fail "sweep list"; }
@@ -3112,8 +3119,8 @@ grep -q "names and aliases only" s.txt && grep -q "names and aliases only" $S1/P
 python3 tools/mesh.py refs P001 --force > r.txt 2>&1; grep -q "P001: 3 references (numbered list)" r.txt && grep -A3 "^## 3$" $S1/P001_refs.md | grep -q "Binding retained in acetonitrile" && pass "refs still reads a numbered list that the Methods interrupt, from where its numbering resumes" || { cat r.txt; grep "^## " $S1/P001_refs.md; fail "refs across the Methods"; }
 python3 tools/mesh.py propose odotope "The part of an odorant a receptor recognises." --from P001 --alias "osmophore" > /dev/null
 python3 tools/mesh.py propose osmophore-group "A molecular group carrying an odour." --from P002 --alias "osmophore" > /dev/null 2>&1 || true
-python3 tools/mesh.py adopt odotope > a1.txt 2>&1; python3 tools/mesh.py adopt osmophore-group > a2.txt 2>&1
-grep -q "osmophore.*already.*odotope" a2.txt && pass "adopting a concept whose alias another concept already holds is warned about" || { cat a1.txt a2.txt; fail "alias collision at adoption"; }
+python3 tools/mesh.py adopt odotope --top "a test vault with no hierarchy" > a1.txt 2>&1; python3 tools/mesh.py adopt osmophore-group --top "a test vault with no hierarchy" > a2.txt 2>&1 && fail "a concept was adopted with an alias another concept holds" || true
+grep -q "osmophore.*already.*odotope" a2.txt && [ ! -f concepts/osmophore-group.md ] && pass "adopting a concept whose alias another concept already holds is refused, naming the concept that holds it (1.39.3; a warning before)" || { cat a1.txt a2.txt; fail "alias collision at adoption"; }
 # 54. a concept whose everyday name is ambiguous can be given names the scan reads narrowly (issue #54)
 cp -r "$ROOT/demo-vault" "$T/nn"; cd "$T/nn"; cp "$MESH" tools/mesh.py
 python3 tools/mesh.py propose or-family "Receptors sharing 40 per cent identity." --from P001 --alias "OR families" > p.txt 2>&1
@@ -3303,7 +3310,7 @@ python3 tools/mesh.py check > k.txt 2>&1 || true; grep -q "R0082 and R0081 look 
 python3 tools/mesh.py merge R0081 R0082 > /dev/null && grep -q "^- suggested_by:: 2026-11-21 report — the drift control$" references/R0081-*.md && grep -q "^- retired:: merged into" references/R0082-*.md && pass "merge folds them, and the survivor keeps every suggestion" || { cat references/R0081-*.md; fail "merge keeps suggestions"; }
 if command -v git > /dev/null; then
   git init -q -b main . ; git config user.email t@t; git config user.name t
-  python3 tools/mesh.py sync "the reading queue" > s.txt 2>&1; tail -3 s.txt | head -1 | grep -q "^Reading queue: .*Last forward search: $D\.$" && tail -2 s.txt | head -1 | grep -q "^Concepts: .* meshed across every source and indexed abstract" && tail -1 s.txt | grep -q "^Sweep" && pass "sync ends with the queue's staleness line, the concept-coverage line and the sweep line" || { cat s.txt; fail "sync staleness"; }
+  python3 tools/mesh.py sync "the reading queue" > s.txt 2>&1; tail -4 s.txt | head -1 | grep -q "^Reading queue: .*Last forward search: $D\.$" && tail -3 s.txt | head -1 | grep -q "^Concepts: .* meshed across every source and indexed abstract" && tail -2 s.txt | head -1 | grep -q "^Sweep" && tail -1 s.txt | grep -q "^Proposals" && pass "sync ends with the queue's staleness line, the concept-coverage line, the sweep line and the proposals line" || { cat s.txt; fail "sync staleness"; }
 fi
 
 cd "$T/xp"  # the vault of the 1.30.0 hypothesis-deepen section above
@@ -3843,6 +3850,10 @@ python3 tools/mesh.py neighbours P001 > nb.txt
 K=$(grep -o -E "(LINK|PAGE|linked) K001 \[finding\]" nb.txt | wc -l); [ "$K" = 1 ] && grep -q -E " K001 \(above\) · " nb.txt && pass "a candidate's title is printed the first time it is listed, then '(above)'" || { grep K001 nb.txt; fail "neighbours above"; }
 python3 tools/mesh.py neighbours P001-004 > nb1.txt; ! grep -q "(above)" nb1.txt && grep -q "K001 \[finding\]" nb1.txt && pass "neighbours of a single card shows every title" || { cat nb1.txt; fail "neighbours one card"; }
 python3 tools/mesh.py help > hp.txt; grep -q "^split <batch.md> .*it writes the anchor links, the Source line, default conditions and the date" hp.txt && pass "help says what split fills in" || fail "help split"
+printf '=== P001-018-figure-on-another-page\n---\ntype: observation\nstatus: measured\n---\n# A figure printed a page before its passage\n\nText.\n\n## Codes\n- concepts:: [[imprinted-polymer-film]]\n- anchor:: b0005, F1a, p1\n' > tk3.md
+python3 tools/mesh.py split tk3.md > tk3.txt; F18=$(ls sources/P001-*/P001-018-*.md)
+grep -qx -- "\*\*Source:\*\* Smith & Jones 2021, text p. 2; Fig. 1a, p. 1 · \[\[P001.pdf#page=2|open page\]\]" "$F18" \
+  && pass "a figure on another page than its passage: the Source line names both pages, never the label beside the wrong one (#144)" || { cat tk3.txt "$F18"; fail "source line figure page"; }
 
 # 102. a removed id is never handed out again: id, cite and experiment new allocate above ledger/removed.md (issue #102)
 cp -r "$ROOT/demo-vault" "$T/rid"; cd "$T/rid"; cp "$MESH" tools/mesh.py
@@ -4138,6 +4149,289 @@ for a in adams baker clark dixon evans; do grep -q "^- cited_by:: \[\[P001\]\] r
 cp good.md $S1/P001_refs.md; rm -rf references; cp -r refs0 references
 sed -i 's/^- authors:: Baker, B.$/- authors:: Baker, B.; Bell, C./' $S1/P001_refs.md; python3 tools/mesh.py cite P001 --update > c.txt 2>&1
 grep -q "^# Baker & Bell (2002) Beta$" references/R*-baker-*.md && ! grep -q "shifted" c.txt && pass "cite --update still rewrites a card from a corrected entry of the same work (issue #134)" || { cat c.txt; cat references/R*-baker-*.md || true; fail "ordinary update"; }
+cd "$ROOT"
+
+# 1.39.1 and 1.39.2: proposed concepts cannot pile up unseen, and are settled by four rules. The standing line in
+# health and at the end of sync; the ceiling that pauses a new paper; the numbered review list, which shows what each
+# decision rests on and the outcome the rules give; a parent for every adoption; `under`; the guard on folds
+cp -r "$ROOT/demo-vault" "$T/pp"; cd "$T/pp"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
+python3 tools/mesh.py health > h0.txt 2>&1; [ "$(head -1 h0.txt)" = "Proposals: no proposed concept is waiting for the user." ] && pass "health opens by saying that no proposal waits" || { head -3 h0.txt; fail "health line with no proposals"; }
+python3 tools/mesh.py staged > st0.txt 2>&1; grep -q "^no proposed concepts$" st0.txt && grep -q "none" ledger/proposals.md && pass "staged with nothing proposed says so and writes an empty review list" || { cat st0.txt; fail "staged, none"; }
+python3 tools/mesh.py propose film-cracking "Cracks that open in a film as it swells and dries." --from P001 > /dev/null
+python3 tools/mesh.py propose swellings "Uptake of solvent by a film, in the plural, invented for this test." --from P001 > /dev/null
+python3 tools/mesh.py propose cavity-deformation "Cavities change their shape." --from P001 > /dev/null
+python3 tools/mesh.py propose cavity-distortion "Cavities lose their shape." --from P002 > /dev/null
+python3 tools/mesh.py propose pore-collapse "Pores close as the film dries." > /dev/null
+python3 tools/mesh.py propose swelling-ratio "Swollen thickness over dry thickness." --kind variable --unit 1 --from P001 > /dev/null
+python3 tools/mesh.py propose thin-layer "A film as a sample, invented for this test." --alias "films" --from P002 > /dev/null
+for f in $(grep -l "^- concepts:: " $S1/P001-0*.md | head -3); do sed -i 's/^- concepts:: /- concepts:: [[film-cracking]], /' "$f"; done
+F5=$(ls $S1/P001-005-*.md); sed -i 's/^- id:: P001-005$/- id:: P001-005\n- value:: [[swelling-ratio]] = 1.18/' "$F5"; grep -q "^- value:: \[\[swelling-ratio\]\] = 1.18$" "$F5" || fail "setup: the value line was not written"
+python3 tools/mesh.py staged > st.txt 2>&1
+grep -q "^By the rules: merge 1 into a concept the brain has, adopt 1 as variables and 1 that three or more papers name, file 4 under a parent with no new concept, your call 0\. 6 of the entries to adopt or file have no parent yet" st.txt && pass "the review list sorts the proposals by the four rules and counts those with no parent" || { head -4 st.txt; fail "review list summary"; }
+grep -qE '^[0-9]+\. `swelling-ratio` · variable \(1\) · 1 card in 1 source \(P001\) · value or condition lines: 1 · named in the text of 0 sources$' st.txt && grep -q "Adopt as a variable, at low priority: one paper uses it\. NEEDS A PARENT: \`mesh.py staged parent [0-9]* <concept>\`\. Definition: Swollen thickness over dry thickness\." st.txt && pass "rule 1: a proposal that a value line uses is to be adopted as a variable, at low priority when one paper uses it" || { cat st.txt; fail "review: rule 1"; }
+grep -qE '^[0-9]+\. `thin-layer` · concept · no card links it yet \(proposed by P002\) · value or condition lines: 0 · named in the text of 3 sources$' st.txt && grep -A1 -E '^[0-9]+\. `thin-layer`' st.txt | grep -q "^   Adopt\. NEEDS A PARENT" && pass "rule 2: a proposal that three sources name in their text is to be adopted" || { cat st.txt; fail "review: rule 2"; }
+grep -qE '^[0-9]+\. `film-cracking` · concept · 3 cards in 1 source \(P001\) · value or condition lines: 0 · named in the text of 0 sources$' st.txt && grep -A1 -E '^[0-9]+\. `film-cracking`' st.txt | grep -q "^   No new concept: file its cards under a parent\. NEEDS A PARENT" && pass "rule 3: any other proposal gets no card and is to be filed under a parent" || { cat st.txt; fail "review: rule 3"; }
+grep -q "Merge into \[\[swelling\]\] as another of its names\." st.txt && grep -qE 'Note: looks like no\. [0-9]+ `cavity-distortion`: one idea under two names\?' st.txt && pass "a proposal that is an existing concept's name but for its number is a merge, and look-alikes are noted" || { cat st.txt; fail "review: merge and note"; }
+grep -q '<!-- numbers: {"next": 8, ' ledger/proposals.md && grep -q '`film-cracking`' ledger/proposals.md && pass "the list is kept, with its numbers, in ledger/proposals.md" || { tail -2 ledger/proposals.md; fail "review list file"; }
+python3 tools/mesh.py health > h1.txt 2>&1; head -1 h1.txt > h1a.txt; grep -q "^Proposals waiting for the user: 7 proposed concepts, linked by 4 cards in 1 source\. Show the user the numbered review list" h1a.txt && ! grep -q "CEILING" h1a.txt && pass "health opens with how many proposals wait and how many cards and sources link them" || { cat h1a.txt; fail "health line"; }
+num() { grep -oE "^[0-9]+\. \`$1\`" "$2" | cut -d. -f1; }
+NF=$(num film-cracking st.txt); NV=$(num swelling-ratio st.txt); NT=$(num thin-layer st.txt); ND=$(num cavity-deformation st.txt); NP=$(num pore-collapse st.txt)
+# the guards: no adoption without a parent, no fold that leaves numbers on a non-variable or joins two kinds of thing
+python3 tools/mesh.py adopt "$NT" > a0.txt 2>&1 && fail "a concept was adopted with no parent" || { grep -q "every adoption gets a parent link, and 'thin-layer' has none" a0.txt && [ ! -f concepts/thin-layer.md ] && pass "rule 4: adopt refuses a proposal with no parent, naming the three ways on" || { cat a0.txt; fail "adopt without a parent"; }; }
+python3 tools/mesh.py adopt "$NT" --broader no-such-concept > a0.txt 2>&1 && fail "a concept was adopted under a parent that does not exist" || { grep -q "the parent 'no-such-concept' is not a concept in the brain" a0.txt && pass "adopt refuses a parent that is not a concept" || { cat a0.txt; fail "adopt, missing parent"; }; }
+python3 tools/mesh.py adopt "$NV" into swelling > a0.txt 2>&1 && fail "a variable with values was folded into a concept" || { grep -q "'swelling-ratio' is the variable of 1 value or condition line, and \[\[swelling\]\] is a concept, not a variable: folding would leave numbers on something that is not that quantity" a0.txt && grep -q "^- value:: \[\[swelling-ratio\]\] = 1.18$" "$F5" && pass "a fold is refused when values hang on the proposal and the target is not a variable" || { cat a0.txt; fail "fold guard: values"; }; }
+python3 tools/mesh.py adopt "$NV" into film-thickness > a0.txt 2>&1 && fail "a variable was folded into one of another unit" || { grep -q "\[\[film-thickness\]\] is measured in 'nm', not '1'" a0.txt && pass "a fold is refused when the two variables have different units" || { cat a0.txt; fail "fold guard: units"; }; }
+python3 tools/mesh.py under "$NV" swelling > a0.txt 2>&1 && fail "a variable with values was filed under a parent" || { grep -q "it must stay a variable" a0.txt && pass "under refuses a proposal that a value line uses as its variable" || { cat a0.txt; fail "under guard"; }; }
+python3 tools/mesh.py propose rebinding-test "A test of rebinding, invented for this test." --kind technique > /dev/null
+python3 tools/mesh.py adopt rebinding-test into swelling > a0.txt 2>&1 && fail "a technique was folded into a concept" || { grep -q "'rebinding-test' is proposed as a technique and \[\[swelling\]\] is a concept" a0.txt && grep -q "mesh.py under rebinding-test <concept>" a0.txt && pass "a fold is refused between two kinds of thing, pointing to under and adopt" || { cat a0.txt; fail "fold guard: kinds"; }; }
+python3 tools/mesh.py adopt rebinding-test into swelling --synonym > a0.txt 2>&1 && grep -q "is now an alias of swelling" a0.txt && pass "with --synonym, the user's word that they are one thing, the fold goes through" || { cat a0.txt; fail "fold with --synonym"; }
+# accept before any parent is recorded: only the merge is ready
+python3 tools/mesh.py staged > st1.txt 2>&1; python3 tools/mesh.py staged accept all > ac0.txt 2>&1 || { cat ac0.txt; fail "staged accept failed"; }
+grep -q "^staged accept: 0 adopted, 1 merged, 0 filed under a parent; waiting for a parent (\`staged parent <n> <concept>\`): " ac0.txt && [ ! -f concepts/thin-layer.md ] && grep -qi "swellings" concepts/swelling.md && pass "staged accept settles what is ready and leaves every entry that has no parent" || { cat ac0.txt; fail "accept without parents"; }
+# parents recorded by the session, shown to the user, then accepted
+python3 tools/mesh.py staged parent "$NV" swelling --part-of > p1.txt 2>&1 && grep -q "would be part of \[\[swelling\]\]" p1.txt && python3 tools/mesh.py staged parent "$NT" imprinted-polymer-film > p2.txt 2>&1 && python3 tools/mesh.py staged parent "$NF" swelling > p3.txt 2>&1 && pass "staged parent records the concept a proposal would go under" || { cat p1.txt p2.txt p3.txt; fail "staged parent"; }
+python3 tools/mesh.py staged parent "$NP" no-such-concept > p4.txt 2>&1 && fail "a parent that does not exist was recorded" || { grep -q "is neither a concept in the brain nor a proposal waiting" p4.txt && pass "staged parent refuses a parent that is neither a concept nor a proposal" || { cat p4.txt; fail "staged parent, missing"; }; }
+python3 tools/mesh.py staged accept "$NV" > ac1.txt 2>&1; grep -q "changed since the list was printed, so left: $NV" ac1.txt && [ ! -f concepts/swelling-ratio.md ] && pass "an entry whose parent was recorded after the list was printed waits until the list is shown again" || { cat ac1.txt; fail "accept: changed entry"; }
+python3 tools/mesh.py staged > st2.txt 2>&1
+grep -q "Adopt as a variable, part of \[\[swelling\]\] (recorded on the proposal), at low priority: one paper uses it\. Definition" st2.txt && grep -q "Adopt, a kind of \[\[imprinted-polymer-film\]\] (recorded on the proposal)\. Definition" st2.txt && grep -q "No new concept: file its cards under \[\[swelling\]\] (recorded on the proposal)\." st2.txt && pass "the list shows each recorded parent in the outcome" || { cat st2.txt; fail "review with parents"; }
+[ "$(num film-cracking st2.txt)" = "$NF" ] && pass "a proposal keeps its number when the list is printed again" || fail "numbers are not stable"
+python3 tools/mesh.py propose late-idea "An idea proposed after the list was printed, invented for this test." > /dev/null
+python3 tools/mesh.py staged accept all --except "$ND" > ac.txt 2>&1 || { cat ac.txt; fail "staged accept failed"; }
+grep -q "^staged accept: 2 adopted, 0 merged, 1 filed under a parent; waiting for a parent" ac.txt && grep -q "1 proposal has arrived since the list was printed (late-idea)" ac.txt && pass "staged accept carries out the ready entries and names a proposal made since the list was printed" || { cat ac.txt; fail "accept with parents"; }
+grep -q "^- part_of:: \[\[swelling\]\]$" concepts/swelling-ratio.md && grep -q "^priority: low$" concepts/swelling-ratio.md && grep -q "^- prioritised:: .* low (you) — a variable one paper uses" concepts/swelling-ratio.md && grep -q "^- adopted:: " concepts/swelling-ratio.md && grep -q "^- value:: \[\[swelling-ratio\]\] = 1.18$" "$F5" && pass "rule 1 carried out: the variable is adopted with its parent link, at low priority, and its value line stands" || { cat concepts/swelling-ratio.md; fail "accept: variable"; }
+grep -q "^- broader:: \[\[imprinted-polymer-film\]\]$" concepts/thin-layer.md && ! grep -q "^priority: low" concepts/thin-layer.md && pass "rule 2 and rule 4 carried out: the concept is adopted with its parent link" || { cat concepts/thin-layer.md; fail "accept: adopt with parent"; }
+[ ! -f concepts/film-cracking.md ] && ! grep -rq "\[\[film-cracking" $S1/P001-0*.md && [ "$(grep -l "^- concepts:: .*\[\[swelling\]\]" $S1/P001-0*.md | wc -l)" -ge 3 ] && ! grep -qi "film.cracking" concepts/swelling.md && grep -q "^- film-cracking — .*: filed under \[\[swelling\]\], with no card of its own" ledger/rejected-concepts.md && pass "rule 3 carried out: no card and no alias; the cards link the parent, and the name is recorded" || { grep -h "concepts::" $S1/P001-0*.md | head -4; cat ledger/rejected-concepts.md; fail "accept: under"; }
+python3 tools/mesh.py propose film-cracking "again" > a0.txt 2>&1 && fail "a name filed under a parent was proposed again" || { grep -q "filed under \[\[swelling\]\]" a0.txt && pass "a name filed under a parent is not proposed again, and the refusal says where it went" || { cat a0.txt; fail "re-proposal"; }; }
+tail -1 ac.txt > ac1.txt; grep -q "^Proposals waiting for the user: 4 proposed concepts" ac1.txt && pass "staged accept ends with what still waits" || { cat ac1.txt; fail "accept: closing line"; }
+python3 tools/mesh.py under "$NP" swelling "one paper's term" > u1.txt 2>&1; grep -q "has no card of its own" u1.txt && grep -q "^- pore-collapse — .*filed under \[\[swelling\]\], with no card of its own: one paper's term$" ledger/rejected-concepts.md && pass "under takes a proposal by its number and records the reason" || { cat u1.txt; fail "under by number"; }
+python3 tools/mesh.py adopt late-idea --top "a top-level idea in this test" > t1.txt 2>&1; grep -q "^- no_parent:: .* — a top-level idea in this test$" concepts/late-idea.md && pass "a concept with no parent in the brain is adopted only with --top and its reason, which the card keeps" || { cat t1.txt; fail "adopt --top"; }
+python3 tools/mesh.py propose gel-fraction "The gel part of the film, invented for this test." --kind variable --unit 1 --part-of swelling > /dev/null; grep -q "^- part_of:: \[\[swelling\]\]$" ledger/concept-proposals.md && python3 tools/mesh.py adopt gel-fraction > g0.txt 2>&1 && grep -q "^- part_of:: \[\[swelling\]\]$" concepts/gel-fraction.md && [ "$(grep -c "^- part_of::" concepts/gel-fraction.md)" = 1 ] && pass "a parent given when the concept is proposed is the parent it is adopted with" || { cat g0.txt; fail "propose with a parent"; }
+python3 tools/mesh.py adopt 999 --top "x" > a3.txt 2>&1 && fail "an unknown number was adopted" || { grep -q "no proposal is numbered 999 in the review list" a3.txt && pass "a number that is not in the list is refused" || { cat a3.txt; fail "unknown number"; }; }
+python3 tools/mesh.py staged accept 4,x > ax.txt 2>&1 && fail "staged accept took a word for a number" || { grep -q "'x' is not a number or a range such as 3-9" ax.txt && pass "staged accept refuses what is not a number" || { cat ax.txt; fail "accept: bad number"; }; }
+# rule 1 from the other side: values on a proposal that is not proposed as a variable
+python3 tools/mesh.py propose crack-density "Cracks per unit area of film, invented for this test." --from P001 > /dev/null
+F7=$(ls $S1/P001-007-*.md); sed -i 's/^- id:: P001-007$/- id:: P001-007\n- value:: [[crack-density]] = 3 per square millimetre/' "$F7"; grep -q "^- value:: \[\[crack-density\]\] = 3 per square millimetre$" "$F7" || fail "setup: the second value line was not written"
+python3 tools/mesh.py staged > st3.txt 2>&1; NC=$(num crack-density st3.txt)
+grep -q "^## Your call (1)$" st3.txt && grep -q "Your call: 1 value or condition line uses it as the variable (on P001-007), but it is proposed as a concept, and a number cannot hang on that\. If it is a quantity, adopt it as one: \`mesh.py adopt $NC --kind variable --unit <unit> --broader <concept>\`" st3.txt && pass "a proposal that a value line uses but that is not proposed as a variable is the user's call, with the two ways on" || { cat st3.txt; fail "review: values on a non-variable"; }
+python3 tools/mesh.py adopt "$NC" --broader swelling > a4.txt 2>&1 && fail "a concept with a value line on it was adopted as a concept" || { grep -q "'crack-density' cannot be adopted as a concept: 1 value or condition line uses it as the variable" a4.txt && [ ! -f concepts/crack-density.md ] && pass "adopt refuses to leave a value line on a concept that is not a variable" || { cat a4.txt; fail "adopt guard: values on a non-variable"; }; }
+python3 tools/mesh.py staged accept "$NC" > a5.txt 2>&1; grep -q "left as your call: $NC" a5.txt && [ ! -f concepts/crack-density.md ] && pass "staged accept leaves an entry that is the user's call" || { cat a5.txt; fail "accept: your call"; }
+python3 tools/mesh.py adopt "$NC" --kind variable --part-of swelling > a6.txt 2>&1 && fail "a variable was adopted with no unit" || { grep -q "a variable needs --unit" a6.txt && pass "adopt --kind variable asks for the unit" || { cat a6.txt; fail "adopt --kind without a unit"; }; }
+python3 tools/mesh.py adopt "$NC" --kind variable --unit "1/mm2" --part-of swelling > a7.txt 2>&1; grep -q "^- kind:: variable$" concepts/crack-density.md && grep -q "^- unit:: 1/mm2$" concepts/crack-density.md && [ "$(grep -c "^- kind::" concepts/crack-density.md)" = 1 ] && grep -q "^- part_of:: \[\[swelling\]\]$" concepts/crack-density.md && grep -q "^- value:: \[\[crack-density\]\] = 3 per square millimetre$" "$F7" && pass "adopt --kind variable --unit makes it the variable its value line needs, under its parent" || { cat a7.txt; cat concepts/crack-density.md; fail "adopt --kind variable"; }
+# 1.39.3: a parent that is itself a proposal is adopted first; a name another concept holds is settled, not doubled
+python3 tools/mesh.py propose rate-law "A law for the rate of uptake, invented for this test." --alias "capacity" --from P001 > /dev/null
+python3 tools/mesh.py propose rate-constant "The constant of that law, invented for this test." --kind variable --unit 1/min --from P001 > /dev/null
+F6=$(ls $S1/P001-006-*.md); sed -i 's/^- id:: P001-006$/- id:: P001-006\n- value:: [[rate-constant]] = 0.2 per minute/' "$F6"; grep -q "^- value:: \[\[rate-constant\]\] = 0.2 per minute$" "$F6" || fail "setup: the third value line was not written"
+python3 tools/mesh.py staged > a10.txt 2>&1; NL=$(num rate-law a10.txt); NK=$(num rate-constant a10.txt)
+python3 tools/mesh.py staged parent "$NK" "$NL" --part-of > a11.txt 2>&1 && grep -q "'rate-constant' would be part of the proposed concept 'rate-law', which has to be adopted first" a11.txt && pass "staged parent takes another proposal as the parent, by its number" || { cat a11.txt; fail "staged parent: a proposed parent"; }
+python3 tools/mesh.py staged parent rate-law rate-constant > a12.txt 2>&1 && fail "a circle of parents was recorded" || { grep -q "'rate-constant' already sits under 'rate-law', so that would make a circle" a12.txt && pass "staged parent refuses a circle of proposals" || { cat a12.txt; fail "staged parent: circle"; }; }
+python3 tools/mesh.py staged parent rate-law rate-law > a12.txt 2>&1 && fail "a proposal was made its own parent" || { grep -q "cannot be its own parent" a12.txt && pass "staged parent refuses a proposal as its own parent" || { cat a12.txt; fail "staged parent: own parent"; }; }
+python3 tools/mesh.py adopt rate-constant --part-of rate-law > a13.txt 2>&1 && fail "a concept was adopted under a proposal" || { grep -q "the parent 'rate-law' is itself only proposed" a13.txt && grep -q "staged parent rate-constant rate-law" a13.txt && [ ! -f concepts/rate-constant.md ] && pass "adopt refuses a parent that is still a proposal, and says how to take the two in order" || { cat a13.txt; fail "adopt under a proposal"; }; }
+python3 tools/mesh.py propose rate-order "The order of that law, invented for this test." --from P001 --broader rate-law > a14.txt 2>&1 && grep -q "^- broader:: \[\[rate-law\]\]$" $S1/P001_concepts.md && pass "propose takes a parent that is itself a name already proposed" || { cat a14.txt; fail "propose under a proposal"; }
+python3 tools/mesh.py staged > a15.txt 2>&1; NO=$(num rate-order a15.txt)
+grep -q "Adopt as a variable, part of the proposed \`rate-law\` (no. $NL; recorded on the proposal), at low priority: one paper uses it\. WAITS FOR ITS PARENT: no. $NL \`rate-law\` has no parent yet\." a15.txt && grep -q " 2 wait for a parent that is itself a proposal not yet ready\." a15.txt && grep -q "Adopt\. NEEDS A PARENT: \`mesh.py staged parent $NL <concept>\`\. 2 proposals wait for it (nos. $NK, $NO)\. If it sits at the top level, that takes your word: \`mesh.py adopt $NL --top \"<why>\"\`\." a15.txt && pass "an entry under a proposed parent waits until that parent is ready, and the list says why and what waits (1.39.4)" || { cat a15.txt; fail "review: waits for its parent"; }
+python3 tools/mesh.py staged parent "$NL" swelling > /dev/null 2>&1; python3 tools/mesh.py staged > a16.txt 2>&1
+grep -q "Adopt as a variable, part of the proposed \`rate-law\` (no. $NL; recorded on the proposal), at low priority: one paper uses it\. Definition" a16.txt && grep -q "No new concept: file its cards under the proposed \`rate-law\` (no. $NL; recorded on the proposal)\. Definition" a16.txt && ! grep -q "WAITS FOR ITS PARENT" a16.txt && pass "once the parent proposal has its own parent, the entries under it are ready" || { cat a16.txt; fail "review: chain ready"; }
+python3 tools/mesh.py staged accept "$NK" > a17.txt 2>&1; grep -q "waiting for a parent to be adopted first: $NK (after no. $NL)" a17.txt && [ ! -f concepts/rate-constant.md ] && pass "staged accept leaves a child whose parent proposal is not accepted with it" || { cat a17.txt; fail "accept: child before parent"; }
+python3 tools/mesh.py staged accept "$NK,$NO,$NL" > a18.txt 2>&1; grep -q "^staged accept: 2 adopted, 0 merged, 1 filed under a parent" a18.txt && grep -q "^- broader:: \[\[swelling\]\]$" concepts/rate-law.md && grep -q "^- part_of:: \[\[rate-law\]\]$" concepts/rate-constant.md && grep -q "^- rate-order — .*: filed under \[\[rate-law\]\], with no card of its own" ledger/rejected-concepts.md && pass "staged accept adopts the parent first, then adopts and files what goes under it" || { cat a18.txt; fail "accept: parents before children"; }
+# 1.39.4: a grouping proposed so that others can hang from it is the user's call, not filed away
+python3 tools/mesh.py propose kinetics-group "A grouping for rate terms, invented for this test." > /dev/null
+python3 tools/mesh.py propose rate-step "One step of a rate law, invented for this test." --from P001 --broader kinetics-group > /dev/null
+python3 tools/mesh.py staged > a22.txt 2>&1; NG=$(num kinetics-group a22.txt); NS=$(num rate-step a22.txt)
+grep -q "Your call: 1 proposal would go under it (no. $NS), but no number hangs on it and fewer than three sources name it, so by the rules it would get no card\. If it is the grouping they need, adopt it: \`mesh.py adopt $NG --broader <concept>\`, or \`mesh.py adopt $NG --top \"<why>\"\` on your word that it sits at the top level\." a22.txt && grep -q "WAITS FOR ITS PARENT: no. $NG \`kinetics-group\` is your call\." a22.txt && pass "a proposal that others go under, which the rules would file away, is the user's call, and what waits for it says so" || { cat a22.txt; fail "review: a proposed grouping"; }
+python3 tools/mesh.py staged accept "$NG,$NS" > a23.txt 2>&1; grep -q "left as your call: $NG" a23.txt && [ ! -f concepts/kinetics-group.md ] && pass "staged accept leaves the grouping and what waits for it" || { cat a23.txt; fail "accept: a proposed grouping"; }
+python3 tools/mesh.py adopt "$NG" --top "the top of the kinetics branch in this test" > a24.txt 2>&1; python3 tools/mesh.py staged > a25.txt 2>&1
+grep -q "No new concept: file its cards under \[\[kinetics-group\]\] (recorded on the proposal)\. Definition" a25.txt && python3 tools/mesh.py staged accept "$NS" > a26.txt 2>&1 && grep -q "^staged accept: 0 adopted, 0 merged, 1 filed under a parent" a26.txt && pass "once the user adopts the grouping, what waited for it is ready and is carried out" || { cat a25.txt a26.txt; fail "accept: after the grouping"; }
+python3 tools/mesh.py propose film-uptake "Uptake by the film alone, invented for this test." --from P001 > /dev/null
+sed -i 's/^aliases: \[\(.*\)\]$/aliases: [\1, "film uptake"]/' concepts/swelling.md; grep -q '"film uptake"\]$' concepts/swelling.md || fail "setup: the alias was not added to the existing concept"
+python3 tools/mesh.py staged > a19.txt 2>&1; NU=$(num film-uptake a19.txt)
+grep -q "Merge into \[\[swelling\]\] as another of its names\. If they are different things: \`mesh.py adopt $NU --broader <concept> --take-name\`\." a19.txt && pass "a proposal whose name a concept already holds is a merge, and the list says what to do if they differ" || { cat a19.txt; fail "review: a held name"; }
+python3 tools/mesh.py adopt "$NU" --part-of swelling > a20.txt 2>&1 && fail "two concepts were left answering to one name" || { grep -q "'film uptake' is already a name of \[\[swelling\]\], so two concepts would answer to one name" a20.txt && grep -q "adopt film-uptake into swelling" a20.txt && [ ! -f concepts/film-uptake.md ] && pass "adopt refuses a name another concept already holds" || { cat a20.txt; fail "adopt: a held name"; }; }
+python3 tools/mesh.py adopt "$NU" --part-of swelling --take-name > a21.txt 2>&1; grep -q "'film uptake' is no longer a name of \[\[swelling\]\]" a21.txt && [ -f concepts/film-uptake.md ] && ! grep -q "film uptake" concepts/swelling.md && grep -q "solvent uptake" concepts/swelling.md && pass "with --take-name the concept is adopted and the name leaves the other concept, which keeps its other names" || { cat a21.txt; head -4 concepts/swelling.md; fail "adopt --take-name"; }
+python3 tools/mesh.py build > bb.txt 2>&1; grep -q "check: 0 errors" bb.txt && pass "the vault builds clean after adoptions with parents, a merge and two filings under a parent" || { grep -E "^ERROR" bb.txt | head -5; fail "build after the rules"; }
+# the ceiling
+setcap() { python3 - "$1" <<'PY'
+import json, sys
+d = json.load(open("MESH.json", encoding="utf-8"))
+if sys.argv[1] == "none": d.pop("proposal_ceiling", None)
+else: d["proposal_ceiling"] = int(sys.argv[1])
+json.dump(d, open("MESH.json", "w", encoding="utf-8"), indent=1)
+PY
+}
+setcap 1; echo "A new paper's text, long enough to anchor as one paragraph of a source." > new.txt
+python3 tools/mesh.py id P > g1.txt 2>&1 && fail "id P ran over the ceiling" || { grep -q "^id P: stopped. 2 proposed concepts from papers already in the brain are waiting for the user, over the ceiling of 1" g1.txt && grep -q 'mesh.py staged' g1.txt && pass "over the ceiling, the id of a new paper is refused, with the review list's command" || { cat g1.txt; fail "ceiling on id P"; }; }
+python3 tools/mesh.py anchor P004 new.txt > g2.txt 2>&1 && fail "anchor of a new paper ran over the ceiling" || { grep -q "^anchor P004: stopped" g2.txt && [ ! -e sources/P004 ] && pass "over the ceiling, a new paper is not anchored and nothing is written" || { cat g2.txt; fail "ceiling on anchor"; }; }
+python3 tools/mesh.py health > h2.txt 2>&1; head -1 h2.txt > h2a.txt; grep -q "OVER THE CEILING of 1 (\`proposal_ceiling\` in MESH.json): no new paper can be started until they are answered\.$" h2a.txt && pass "health says when the proposals waiting are over the ceiling" || { cat h2a.txt; fail "health ceiling"; }
+python3 tools/mesh.py id L > g3.txt 2>&1 && grep -q "^L" g3.txt && pass "the ceiling stops new papers only, not other ids" || { cat g3.txt; fail "ceiling on id L"; }
+setcap 0; [ "$(python3 tools/mesh.py id P 2>&1)" = "P004" ] && pass "a ceiling of 0 turns the pause off" || fail "ceiling 0"
+setcap 2; [ "$(python3 tools/mesh.py id P 2>&1)" = "P004" ] && python3 tools/mesh.py anchor P004 new.txt > g4.txt 2>&1 && [ -f sources/P004/P004_text.md ] && pass "at the ceiling, not over it, a new paper starts" || { cat g4.txt; fail "at the ceiling"; }
+python3 tools/mesh.py propose paper-four-idea "An idea of the paper still being read, invented for this test." --from P004 > /dev/null
+[ "$(python3 tools/mesh.py id P 2>&1)" = "P005" ] && pass "a proposal of a paper still being extracted does not count towards the ceiling, so a batch is never stopped half way" || { python3 tools/mesh.py id P || true; fail "in-progress proposals counted"; }
+setcap 1
+printf '=== P004-001-a-first-card\n---\ntype: claim\nstatus: asserted\nupdated: 2026-01-01\n---\n# A first card\n\nText.\n\n## Codes\n- id:: P004-001\n- concepts:: [[water]]\n- anchor:: b0001\n' > b4.md
+python3 tools/mesh.py split b4.md > g5.txt 2>&1 && fail "the first cards of a paper were written over the ceiling" || { grep -q "^split (the first cards of P004): stopped" g5.txt && ! ls sources/P004/P004-001-* > /dev/null 2>&1 && pass "over the ceiling, the first cards of a registered paper are not written" || { cat g5.txt; fail "ceiling on split"; }; }
+python3 tools/mesh.py progress P003 > g6.txt 2>&1; ! grep -q "stopped" g6.txt && pass "a paper that already has cards is never stopped by the ceiling" || { cat g6.txt; fail "ceiling on a paper in hand"; }
+setcap none
+python3 tools/mesh.py reject "$ND" "not needed in this test" > r1.txt 2>&1; grep -q "cavity-deformation" ledger/rejected-concepts.md && pass "reject takes a proposal by its number" || { cat r1.txt; fail "reject by number"; }
+python3 tools/mesh.py adopt "$ND" --top "x" > a2.txt 2>&1 && fail "a settled number was adopted again" || { grep -q "no. $ND ('cavity-deformation') is settled already" a2.txt && pass "a number whose proposal is settled says so" || { cat a2.txt; fail "settled number"; }; }
+if command -v git > /dev/null; then
+  rm -f h0.txt h1.txt h1a.txt h2.txt h2a.txt st0.txt st.txt st1.txt st2.txt st3.txt g*.txt a*.txt p*.txt t1.txt u1.txt bb.txt r1.txt new.txt b4.md; rm -rf sources/P004  # the paper anchored above has no source card, which a sync refuses
+  git init -q -b main . ; git config user.email t@t; git config user.name t
+  python3 tools/mesh.py sync "proposals test" > "$T/sy.txt" 2>&1 || { cat "$T/sy.txt"; fail "sync failed in the proposals test"; }
+  tail -1 "$T/sy.txt" > "$T/sy1.txt"; grep -q "^Proposals waiting for the user: 1 proposed concept, linked by 0 cards in 0 sources\. Show the user the numbered review list" "$T/sy1.txt" && pass "sync ends with the proposals that wait for the user" || { tail -6 "$T/sy.txt"; fail "sync closing line"; }
+fi
+cd "$ROOT"
+
+# 1.39.4: a snapshot of card texts on this computer, so a command re-reads only the cards that changed
+cp -r "$ROOT/demo-vault" "$T/sn"; cd "$T/sn"; cp "$MESH" tools/mesh.py
+find . -name "*.md" -exec touch -d "2 hours ago" {} +
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s1.txt 2> s1e.txt || true; NC=$(grep -o "of [0-9]* cards" s1e.txt | cut -d' ' -f2)
+grep -q "^snapshot: 0 of $NC cards from the snapshot$" s1e.txt && [ "$NC" -gt 20 ] && grep -q '"format": 1' index/.scratch/cache/cards.snapshot && pass "the first run reads every card and leaves a snapshot on this computer" || { cat s1e.txt; fail "snapshot: first run"; }
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s2.txt 2> s2e.txt || true
+grep -q "^snapshot: $NC of $NC cards from the snapshot$" s2e.txt && diff -q s1.txt s2.txt > /dev/null && pass "the next run reads none of them again and reports the same" || { cat s2e.txt; diff s1.txt s2.txt | head -5; fail "snapshot: second run"; }
+FS=$(ls sources/P001*/P001-001-*.md); sed -i 's/^- id:: P001-001$/- id:: P001-091/' "$FS"
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s3.txt 2> s3e.txt || true
+grep -q "^snapshot: $((NC - 1)) of $NC cards from the snapshot$" s3e.txt && grep -q "found 'P001-091'" s3.txt && pass "a card changed by hand to the same length is read again, and the change is seen" || { cat s3e.txt; head -5 s3.txt; fail "snapshot: a changed card"; }
+sed -i 's/^- id:: P001-091$/- id:: P001-001/' "$FS"
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s4.txt 2> s4e.txt || true; MESH_SNAPSHOT=report python3 tools/mesh.py check > s5.txt 2> s5e.txt || true
+grep -q "^snapshot: $((NC - 1)) of $NC cards from the snapshot$" s4e.txt && grep -q "^snapshot: $((NC - 1)) of $NC cards from the snapshot$" s5e.txt && diff -q s1.txt s5.txt > /dev/null && pass "a card read within five seconds of its writing is read again next time, so a rewrite in the same tick cannot be missed" || { cat s4e.txt s5e.txt; fail "snapshot: the settling rule"; }
+echo "not a snapshot" > index/.scratch/cache/cards.snapshot
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s6.txt 2> s6e.txt || true
+grep -q "^snapshot: 0 of $NC cards from the snapshot$" s6e.txt && diff -q s1.txt s6.txt > /dev/null && grep -q '"format": 1' index/.scratch/cache/cards.snapshot && pass "a damaged snapshot is ignored and written afresh" || { cat s6e.txt; fail "snapshot: damaged"; }
+MESH_SNAPSHOT=0 python3 tools/mesh.py check > s7.txt 2> s7e.txt || true; ! grep -q "snapshot" s7e.txt && diff -q s1.txt s7.txt > /dev/null && pass "MESH_SNAPSHOT=0 turns the snapshot off" || { cat s7e.txt; fail "snapshot: off"; }
+rm -f index/.scratch/cache/cards.snapshot; sed -i '/^index\/\.scratch\/$/d' .gitignore
+MESH_SNAPSHOT=1 python3 tools/mesh.py check > s8.txt 2>&1 || true; [ ! -f index/.scratch/cache/cards.snapshot ] && pass "no snapshot is written in a vault whose .gitignore does not keep it out of git" || fail "snapshot: written where git would pick it up"
+cd "$ROOT"
+
+# 1.39.5: the proposition pilot. Can a proposition line, written for each card on its own, recover the answers the brain
+# already knows (a card superseded by a card of another source)? Prepared blind, sealed with a pass mark before any line
+# is written, scored only when every item has its line
+cp -r "$ROOT/demo-vault" "$T/pl"; cd "$T/pl"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+python3 tools/mesh.py pilot prepare > q0.txt 2>&1 && fail "a pilot was prepared with no known answers" || { grep -q "no known answers to recover" q0.txt && pass "pilot prepare says when the brain holds no answer to recover" || { cat q0.txt; fail "pilot prepare, none"; }; }
+sed -i 's/^- id:: P001-008$/- id:: P001-008\n- superseded_by:: [[P002-004-no-change-on-heating-in-acetonitrile]], [[P003-004-capacity-3-9-at-25c-acetonitrile]] — later work/' $S1/P001-008-*.md
+sed -i 's/^- id:: P001-007$/- id:: P001-007\n- superseded_by:: [[P003-003-capacity-recovers-on-cooling]] — later work/' $S1/P001-007-*.md
+python3 tools/mesh.py pilot prepare > q1.txt 2>&1 || { cat q1.txt; fail "pilot prepare failed"; }
+PW=ledger/pilot-propositions/worklist.md; PL=ledger/pilot-propositions/lines.md
+grep -q "^pilot prepare: 3 known answers, 5 cards" q1.txt && [ "$(grep -c '^## 00[1-5]$' $PW)" = 5 ] && [ "$(grep -c '^## 00[1-5]$' $PL)" = 5 ] && pass "pilot prepare lists every card of a known answer once, with lines to fill" || { cat q1.txt; fail "pilot prepare"; }
+! grep -q "superseded_by" $PW && ! grep -qE "P00[123]-0[0-9][0-9]" $PW && ! grep -q "^\*\*Source:\*\*" $PW && grep -q "^- concepts:: " $PW && pass "the worklist shows each card without its id, its source line or its links to other cards" || { grep -nE "superseded_by|P00[123]-0|Source" $PW | head -5; fail "pilot worklist is not blind"; }
+python3 tools/mesh.py pilot score > q2.txt 2>&1 && fail "the pilot was scored before it was sealed" || { grep -q "not sealed. The pass mark is fixed first, on the user's word" q2.txt && pass "pilot score refuses until the pass mark is sealed" || { cat q2.txt; fail "pilot score, unsealed"; }; }
+python3 tools/mesh.py pilot seal > q3.txt 2>&1 && fail "the pilot was sealed with no pass mark" || { grep -q "give the pass mark" q3.txt && pass "pilot seal asks for the pass mark" || { cat q3.txt; fail "pilot seal, no mark"; }; }
+python3 tools/mesh.py pilot seal --pass 9 > q3.txt 2>&1 && fail "a pass mark above the number of answers was sealed" || { grep -q "must be between 1 and 3" q3.txt && pass "pilot seal refuses a pass mark above the number of known answers" || { cat q3.txt; fail "pilot seal, mark too high"; }; }
+cp $PL "$T/lines0.md"; sed -i '0,/^- proposition:: $/s//- proposition:: asks [[swelling]]/' $PL
+python3 tools/mesh.py pilot seal --pass 2 > q4.txt 2>&1 && fail "the pilot was sealed after the recode had started" || { grep -q "1 items are already filled. The pass mark is fixed before the recode starts" q4.txt && pass "pilot seal refuses once a line has been written" || { cat q4.txt; fail "pilot seal after a line"; }; }
+cp "$T/lines0.md" $PL; cp -r "$T/pl" "$T/pl2"
+python3 tools/mesh.py pilot seal --pass 2 > q5.txt 2>&1 || { cat q5.txt; fail "pilot seal failed"; }
+grep -q "recover at least 2 of the 3 known answers AND a posing card joins at most 3 answering cards at the median" q5.txt && grep -q '"pass": 2' ledger/pilot-propositions/seal.json && pass "pilot seal fixes the pass mark and the ceiling on joins, and says the rule" || { cat q5.txt; fail "pilot seal"; }
+python3 tools/mesh.py pilot seal --pass 1 > q6.txt 2>&1 && fail "a sealed pass mark was changed" || { grep -q "A pass mark is not changed once fixed" q6.txt && pass "a sealed pass mark cannot be changed" || { cat q6.txt; fail "pilot reseal"; }; }
+python3 tools/mesh.py pilot score > q7.txt 2>&1 && fail "the pilot was scored with no lines" || { grep -q "5 of 5 items have no line yet" q7.txt && pass "pilot score refuses until every item has its line" || { cat q7.txt; fail "pilot score, unfilled"; }; }
+fillp() { python3 - "$1" "$2" <<'PY'
+import hashlib, re, sys
+ids = ["P001-007", "P001-008", "P002-004", "P003-003", "P003-004"]
+order = sorted(ids, key=lambda i: hashlib.sha256(("pilot-propositions|" + i).encode()).hexdigest())
+num = {cid: f"{k + 1:03d}" for k, cid in enumerate(order)}
+lines = {"P001-008": ["cannot [[solvent]] -> [[binding-capacity]] in [[imprinted-polymer-film]]"],
+         "P002-004": [sys.argv[2] + " [[binding-capacity]] -> [[solvent]]"],
+         "P003-004": ["shows [[solvent]] -> [[binding-capacity]] in [[imprinted-polymer-film]]"],
+         "P001-007": ["asserts [[swelling]] -> [[binding capacity]]", "asks [[made-up-thing]]"],
+         "P003-003": ["shows [[temperature]] -> [[binding-capacity]]"]}
+out = ["# Proposition pilot: lines", ""]
+for cid in order: out += ["## " + num[cid]] + ["- proposition:: " + l for l in lines[cid]] + [""]
+open(sys.argv[1], "w", encoding="utf-8", newline="\n").write("\n".join(out) + "\n")
+print(num["P001-007"], num["P003-003"], num["P002-004"])
+PY
+}
+fillp $PL proves > q8k.txt; NB=$(cut -d' ' -f3 q8k.txt)
+python3 tools/mesh.py pilot score > q8.txt 2>&1 && fail "a line with an unknown stance was scored" || { grep -q "^  $NB: \`proves \[\[binding-capacity\]\] -> \[\[solvent\]\]\`: it must start with one of asks, cannot, assumes, asserts, shows" q8.txt && pass "pilot score names a line it cannot read and what is wrong with its form" || { cat q8.txt; fail "pilot score, bad line"; }; }
+fillp $PL shows > q9k.txt; N7=$(cut -d' ' -f1 q9k.txt); N3=$(cut -d' ' -f2 q9k.txt)
+python3 tools/mesh.py pilot score > q9.txt 2>&1 || { cat q9.txt; fail "pilot score failed"; }
+PR=ledger/pilot-propositions/result.md
+grep -q "^\*\*PASS\.\*\* The lines recover 2 of the 3 known answers (pass mark 2, sealed .*), and a posing card joins 2 answering cards at the median (at most 3)\.$" $PR && pass "pilot score counts the known answers recovered and judges them against the sealed pass mark" || { cat q9.txt; fail "pilot score"; }
+grep -q "By a stricter rule (the same two concepts in the same direction, no parents): 1 of 3\. By a looser one (any one concept in common): 3 of 3" $PR && grep -q "Joins the lines make that the brain does not record: 0\." $PR && pass "the result shows a stricter and a looser rule beside the sealed one, and the joins the brain does not record" || { cat $PR; fail "pilot result, other rules"; }
+grep -q "^- \[\[P001-007-.*|P001-007\]\] (item $N7): asserts swelling -> binding-capacity; asks ?made-up-thing$" $PR && grep -q "^  - answered by \[\[P003-003-.*|P003-003\]\] (item $N3): shows temperature -> binding-capacity$" $PR && grep -q "Names the brain does not hold: 1 (made-up-thing ×1)" $PR && pass "the result lists each missed answer with both cards' lines, and the names the brain does not hold" || { cat $PR; fail "pilot result, misses"; }
+python3 tools/mesh.py pilot status > q10.txt 2>&1; grep -q "seal: pass mark 2 of 3" q10.txt && grep -q "lines: 5 of 5 items filled" q10.txt && grep -q "result: written" q10.txt && pass "pilot status says where the pilot stands" || { cat q10.txt; fail "pilot status"; }
+python3 tools/mesh.py pilot prepare > q11.txt 2>&1 && fail "a sealed pilot was prepared again" || { grep -q "this pilot was sealed on" q11.txt && pass "a sealed pilot is not prepared again" || { cat q11.txt; fail "pilot prepare after seal"; }; }
+cp concepts/temperature.md "$T/temp0.md"; printf -- '- broader:: [[swelling]]\n' >> concepts/temperature.md
+python3 tools/mesh.py pilot score > q11b.txt 2>&1 && fail "the pilot was scored against concepts changed after sealing" || { grep -q "concepts, their names or their parent links have changed since the pilot was sealed" q11b.txt && pass "pilot score refuses when a parent link was written after sealing (1.39.7)" || { cat q11b.txt; fail "pilot score, changed concepts"; }; }
+cp "$T/temp0.md" concepts/temperature.md; python3 tools/mesh.py pilot score > q11c.txt 2>&1 && pass "with the concepts as sealed, the pilot scores again" || { cat q11c.txt; fail "pilot score after restoring the concepts"; }
+cp $PW "$T/wl0.md"; echo "an afterthought" >> $PW
+python3 tools/mesh.py pilot score > q12.txt 2>&1 && fail "a worklist changed after sealing was scored" || { grep -q "worklist.md has changed since it was sealed" q12.txt && pass "pilot score refuses a worklist changed after sealing" || { cat q12.txt; fail "pilot score, changed worklist"; }; }
+cp "$T/wl0.md" $PW; sed -i 's/^- id:: P001-005$/- id:: P001-005\n- superseded_by:: [[P003-001-capacity-4-0-at-25c-water]] — later work/' $S1/P001-005-*.md
+python3 tools/mesh.py pilot score > q13.txt 2>&1 && fail "the pilot was scored against answers added after sealing" || { grep -q "\`superseded_by\` lines have changed since the pilot was sealed" q13.txt && pass "pilot score refuses when the known answers are no longer the sealed ones" || { cat q13.txt; fail "pilot score, changed answers"; }; }
+cd "$T/pl2"; python3 tools/mesh.py pilot seal --pass 3 --max-joins 1 > q14.txt 2>&1; fillp $PL shows > /dev/null; python3 tools/mesh.py pilot score > q15.txt 2>&1 || true
+grep -q "^\*\*FAIL\.\*\* The lines recover 2 of the 3 known answers (pass mark 3, sealed .*), and a posing card joins 2 answering cards at the median (at most 1)\.$" $PR && pass "below the pass mark, or above the ceiling on joins, the pilot fails and says so" || { cat q14.txt q15.txt; fail "pilot fail verdict"; }
+cd "$ROOT"
+
+# 1.39.6: the numbered list of concepts that hang from nothing. A session proposes parents, any number in one call;
+# the user approves by number; accept writes only what the list showed
+cp -r "$ROOT/demo-vault" "$T/pa"; cd "$T/pa"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py propose capacity "How much a film takes up, invented for this test." > /dev/null; python3 tools/mesh.py adopt capacity --top "the top of the capacities in this test" > /dev/null 2>&1
+python3 tools/mesh.py parents > r1.txt 2>&1 || { cat r1.txt; fail "parents failed"; }
+pnum() { grep -oE "^[0-9]+\. \`$1\`" "$2" | cut -d. -f1; }
+grep -q "^# Concepts with no parent: 12 " r1.txt && grep -q "^With a parent proposed: 1\. Proposed as top level: 0\. No parent yet: 11, and 0 more at low priority\." r1.txt && ! grep -q '`capacity`' r1.txt && grep -q '"next": 13' ledger/parents.md && pass "parents lists every concept with no parent link, numbered, and leaves out one recorded as top level" || { cat r1.txt; fail "parents list"; }
+grep -qE '^[0-9]+\. `binding-capacity` · variable \([^)]*\) · [0-9]+ cards in [0-9]+ sources → a kind of \[\[capacity\]\] \(its name ends with it\)$' r1.txt && grep -qE '^[0-9]+\. `water` · entity · [0-9]+ cards? in [0-9]+ sources? → NEEDS A PARENT$' r1.txt && pass "each entry shows what uses the concept, and the parent its own name ends with where there is one" || { cat r1.txt; fail "parents entries"; }
+NW=$(pnum water r1.txt); NA=$(pnum acetonitrile r1.txt); NS=$(pnum solvent r1.txt); NT=$(pnum film-thickness r1.txt); NB=$(pnum binding-capacity r1.txt); NI=$(pnum imprinted-polymer-film r1.txt)
+python3 tools/mesh.py parents suggest "$NW" solvent acetonitrile "$NS" film-thickness "$NI" --part-of > r2.txt 2>&1 && grep -q "^parents suggest: 3 recorded\." r2.txt && pass "parents suggest records several parents in one call, by number or by name on either side" || { cat r2.txt; fail "parents suggest"; }
+python3 tools/mesh.py parents suggest swelling no-such-concept temperature swelling > r3.txt 2>&1 && fail "a parent that does not exist was accepted without complaint" || { grep -q "^parents suggest: 1 recorded, 1 refused\." r3.txt && grep -q "'no-such-concept' (for swelling) is not a concept in the brain" r3.txt && pass "a pair that cannot stand is refused by name, and the others in the call are kept" || { cat r3.txt; fail "parents suggest, refused pair"; }; }
+python3 tools/mesh.py parents suggest water water > r4.txt 2>&1 && fail "a concept was made its own parent" || { grep -q "'water' cannot be its own parent" r4.txt && pass "a concept cannot be its own parent" || { cat r4.txt; fail "parents suggest, own parent"; }; }
+python3 tools/mesh.py parents suggest solvent water > r5.txt 2>&1; grep -q "would make a circle, so not ready: solvent, water" r5.txt && python3 tools/mesh.py parents > r6.txt 2>&1 && grep -qE '`solvent` .* → NEEDS A PARENT: \[\[water\]\] would make a circle$' r6.txt && pass "two concepts proposed under each other are shown as a circle and are not ready" || { cat r5.txt r6.txt; fail "parents circle"; }
+python3 tools/mesh.py parents top "$NS" "the top of the solvents in this test" > r7.txt 2>&1; grep -q "'solvent' is proposed as top level" r7.txt && pass "parents top proposes that a concept sits at the top level, with the reason" || { cat r7.txt; fail "parents top"; }
+python3 tools/mesh.py parents accept "$NS,$NW" > r8.txt 2>&1; grep -q "^parents accept: 0 parent links written, 0 recorded as top level; changed since the list was printed, so left: " r8.txt && ! grep -q "no_parent\|broader" concepts/solvent.md concepts/water.md && pass "accept leaves an entry whose proposal changed after the list was last printed" || { cat r8.txt; fail "parents accept, changed entry"; }
+python3 tools/mesh.py parents > r9.txt 2>&1
+grep -qE "^$NW\. \`water\` .* → a kind of \[\[solvent\]\] \(suggested\)$" r9.txt && grep -qE "^$NT\. \`film-thickness\` .* → part of \[\[imprinted-polymer-film\]\] \(suggested\)$" r9.txt && grep -qE "^$NS\. \`solvent\` .* → top level: the top of the solvents in this test \(suggested\)$" r9.txt && pass "the list shows each proposed parent, and a concept keeps its number" || { cat r9.txt; fail "parents list with suggestions"; }
+python3 tools/mesh.py parents accept all --except "$NA" > r10.txt 2>&1 || { cat r10.txt; fail "parents accept failed"; }
+grep -q "^parents accept: 4 parent links written, 1 recorded as top level; no parent proposed, so left: " r10.txt && grep -q "7 concepts still with no parent" r10.txt && pass "parents accept writes the links the list showed and leaves what has no parent proposed" || { cat r10.txt; fail "parents accept"; }
+grep -q "^- broader:: \[\[solvent\]\]$" concepts/water.md && grep -q "^- part_of:: \[\[imprinted-polymer-film\]\]$" concepts/film-thickness.md && grep -q "^- broader:: \[\[capacity\]\]$" concepts/binding-capacity.md && grep -q "^- broader:: \[\[swelling\]\]$" concepts/temperature.md && grep -q "^- no_parent:: .* — the top of the solvents in this test$" concepts/solvent.md && ! grep -q "^- broader::" concepts/acetonitrile.md && pass "the concept cards carry the links accepted, and the one excepted is untouched" || { tail -5 concepts/water.md concepts/solvent.md; fail "parents accept, cards"; }
+python3 tools/mesh.py parents > r11.txt 2>&1; grep -q "^# Concepts with no parent: 7 " r11.txt && grep -qE "^$NA\. \`acetonitrile\` .* → a kind of \[\[solvent\]\] \(suggested\)$" r11.txt && ! grep -q '`water`' r11.txt && pass "settled concepts leave the list, and what remains keeps its number and its proposal" || { cat r11.txt; fail "parents list after accept"; }
+python3 tools/mesh.py parents accept 999 > r12.txt 2>&1 && fail "an unknown number was accepted" || { grep -q "no concept is numbered 999 in the list" r12.txt && pass "parents accept refuses a number that is not in the list" || { cat r12.txt; fail "parents accept, unknown number"; }; }
+python3 tools/mesh.py build > r13.txt 2>&1; grep -q "check: 0 errors" r13.txt && pass "the vault builds clean with the parent links written" || { grep -E "^ERROR" r13.txt | head -5; fail "build after parents"; }
+cd "$ROOT"
+
+# 137. a figure data file whose cell is not a number: check reports the row and does not crash (issue #137)
+rm -rf "$T/fv"; cp -r "$ROOT/demo-vault" "$T/fv"; cd "$T/fv"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+printf 'kind,x,y,y_low,y_high,read_error\nbar,1,0.30,,,0.01\nbar,3..3,0.55,,,0.01\nbar,2,nd,,,1..2\n' > "$S1/P001-F1.csv"
+printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-12-08\n---\n# A value read from a figure panel\n\nThe [[binding-capacity]] read from the bars, 0.30. **Source:** Fig. 1.\n\n## Codes\n- id:: P001-137\n- via:: figure\n- value:: [[binding-capacity]] = 0.30 ± 0.01 (Fig. 1, pixel read)\n- when:: [[temperature]] = 25 degC\n- anchor:: F1\n- concepts:: [[binding-capacity]]\n- missing:: method — a test card with no method card\n' > "$S1/P001-137-a-value-read-from-a-figure-panel.md"
+(python3 tools/mesh.py check || true) > fv.txt 2>&1
+! grep -q "could not convert string to float" fv.txt && grep -q "^check:" fv.txt && pass "check does not crash on a figure data file whose cell is not a number (issue #137)" || { tail -4 fv.txt; fail "figure csv crash"; }
+grep -q "P001-137: P001-F1.csv data row 2, column x, holds '3..3', which is not a number" fv.txt && ! grep -q "holds 'nd'" fv.txt && grep -q "column read_error, holds '1..2'" fv.txt && pass "check names the file, the data row and the column of a cell that looks like a mistyped number, and not of a label (issue #137; 1.39.8)" || { grep "P001-137" fv.txt; fail "figure csv warning"; }
+! grep -q "P001-137: value 0.30 matches no row" fv.txt && pass "the good rows of the same file still check the card's value" || { grep "P001-137" fv.txt; fail "good row still read"; }
+cd "$ROOT"
+
+# 138. an inverse relation: refused on a card, and read the right way round in a handover (issue #138)
+rm -rf "$T/iv"; cp -r "$ROOT/demo-vault" "$T/iv"; cd "$T/iv"; cp "$MESH" tools/mesh.py
+P=$(ls -d sources/P001-*); E3=$(basename "$P"/P001-003-*.md .md); Q=$(ls -d sources/P002-*); F3=$(basename "$Q"/P002-003-*.md .md)
+sed -i "/^- id:: P001-003$/a - qualified_by:: [[$F3]] — the later study measures what this one assumes" "$P/$E3.md"
+(python3 tools/mesh.py check || true) > iv.txt 2>&1
+grep -q "P001-003: 'qualified_by::' is the generated inverse of 'qualifies::', not a link" iv.txt && pass "check refuses an inverse relation written by hand in ## Codes (issue #138)" || { grep "qualified_by" iv.txt | head -3; fail "inverse relation on a card"; }
+sed -i "/^- qualified_by::/d" "$P/$E3.md"
+(python3 tools/mesh.py check || true) > iv0.txt 2>&1
+! grep -q "is the generated inverse" iv0.txt && pass "the generated inverse under '## Linked from' is still not refused" || { grep "generated inverse" iv0.txt | head -3; fail "back-link refused"; }
+cat > "$P/P001_progress.md" <<NOTE
+# P001 progress
+
+## Links to papers in this batch
+- [[$E3]] qualified_by [[$F3]] — the later study measures what this one assumes
+NOTE
+python3 tools/mesh.py handover P001 > iv1.txt 2>&1
+grep -q "0 unreadable" iv1.txt && grep -q "1 ready" iv1.txt && pass "handover reads a link written with an inverse relation (issue #138)" || { cat iv1.txt; fail "inverse link unreadable"; }
+python3 tools/mesh.py handover P001 --apply > iv2.txt 2>&1
+grep -qE "^- qualifies:: \[\[P001-003.*\]\] — the later study measures what this one assumes$" "$Q/$F3.md" && pass "'A qualified_by B' is applied as 'B qualifies A', on B's card (issue #138)" || { cat iv2.txt; grep -n "qualifies" "$Q/$F3.md" || true; fail "inverse link applied"; }
+python3 tools/mesh.py handover P001 --apply > iv3.txt 2>&1
+grep -q "1 applied" iv3.txt && pass "handover run again applies the inverse link no second time" || { cat iv3.txt; fail "inverse link idempotent"; }
+cd "$ROOT"
+
+# 1.39.8: build turns an inverse relation written by hand into the link it meant, so a vault that holds such lines can still sync (issue #138)
+rm -rf "$T/iw"; cp -r "$ROOT/demo-vault" "$T/iw"; cd "$T/iw"; cp "$MESH" tools/mesh.py
+P=$(ls -d sources/P001-*); Q=$(ls -d sources/P002-*); E3=$(basename "$P"/P001-003-*.md .md); E5=$(basename "$P"/P001-005-*.md .md); F3=$(basename "$Q"/P002-003-*.md .md); F4=$(basename "$Q"/P002-004-*.md .md)
+sed -i "/^- id:: P002-003$/a - supersedes:: [[$E3]] — measured where the first paper assumed" "$Q/$F3.md"
+sed -i "/^- id:: P001-005$/a - superseded_by:: [[$F4]] — the later study settles it" "$P/$E5.md"; sed -i "/^- id:: P002-004$/a - supersedes:: [[P001-005]]" "$Q/$F4.md"
+sed -i "/^- id:: P002-005$/a - supersedes:: [[no-such-card]] — a target that is not a card" "$Q"/P002-005-*.md
+E7=$(basename "$P"/P001-007-*.md .md); sed -i "/^- id:: P002-006$/a - supersedes:: [[$E7|A title with a bracket, HxxC[DE], as copied from Linked from]] — settled by the later measurement" "$Q"/P002-006-*.md
+(python3 tools/mesh.py build || true) > iw.txt 2>&1
+grep -q "^3 inverse relations written by hand in Codes turned into the links meant: 2 forward links written on the other card, 1 already there (issue #138)$" iw.txt && pass "build corrects each inverse relation written by hand, and says how many" || { grep -n "inverse" iw.txt; tail -3 iw.txt; fail "build: inverse relations"; }
+grep -qE "^- superseded_by:: \[\[$F3\]\] — measured where the first paper assumed$" "$P/$E3.md" && ! awk '/^## Linked from/{nextfile} /^- supersedes::/{f=1} END{exit !f}' "$Q/$F3.md" "$Q/$F4.md" && grep -q "^- supersedes:: " "$Q/$F3.md" && [ "$(grep -c '^- superseded_by::' "$P/$E5.md")" = 1 ] && pass "the forward link is written on the other card with its reason, once; the hand-written line is gone from Codes and build writes the inverse under Linked from" || { grep -n "supersede" "$P/$E3.md" "$P/$E5.md" "$Q/$F3.md" "$Q/$F4.md"; fail "build: forward link"; }
+grep -qE "^- superseded_by:: \[\[P002-006-[a-z0-9-]+\]\] — settled by the later measurement$" "$P/$E7.md" && pass "a hand-written inverse whose link carries a title with a bracket in it is corrected too" || { grep -n "supersede" "$P/$E7.md" "$Q"/P002-006-*.md; fail "build: inverse with a bracketed label"; }
+grep -q "^- supersedes:: \[\[no-such-card\]\]" "$Q"/P002-005-*.md && grep -q "P002-005: 'supersedes::' is the generated inverse of 'superseded_by::', not a link" iw.txt && pass "a hand-written inverse that names no card is left, and check still reports it" || { grep -n "P002-005" iw.txt | head -3; fail "build: inverse with no card"; }
+sed -i "/^- supersedes:: \[\[no-such-card\]\]/d" "$Q"/P002-005-*.md; python3 tools/mesh.py build > iw2.txt 2>&1 || true
+! grep -q "inverse relation" iw2.txt && ! grep -q "generated inverse" iw2.txt && pass "a second build finds nothing left to correct" || { grep -n "inverse" iw2.txt; fail "build: inverse relations, second run"; }
 cd "$ROOT"
 
 # issue #146: a concept's knowledge in time. Hub facts go in at their year, tidy --facts puts a hub oldest first,

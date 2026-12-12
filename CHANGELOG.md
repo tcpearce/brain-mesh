@@ -19,6 +19,95 @@ Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py`
 - **`build` no longer marks a reference card held as the source that cites it** (fixes #147). Its held pass matched by author, year and title, so a data paper citing its own deposit (another DOI, the same title) had the deposit marked held as itself; `check` then warned, and the next build undid the correction. A source that cites a card is now never taken for it.
 - Tests: 16 checks in two new sections.
 
+## 1.39.8 (2026-12-12)
+
+Four fixes written against 1.39.0, brought onto the current line (pull requests #139, #143 and #145).
+
+- **`check` no longer stops on a figure data file with a cell that is not a number** (#137). A cell such as `3..3` or `nd` made the conversion fail and `check` with it. The reading is now skipped, or the row is read without its reading error. A warning names the file, the row and the column when the cell looks like a mistyped number (`3..3`, `1,5`); a name on a categorical axis is a label and is read as before, with no warning. (As first written the warning fired on every label: 239 times on the working vault.)
+- **Inverse relation names** (#138). `handover` reads 'A qualified_by B' (and the other generated inverses) as 'B qualifies A' and applies it once, where it called the link unreadable. An inverse name written by hand as a key in `## Codes` links nothing, and `check` now reports it as an error and says what to write on the other card. A vault that already held such lines could not have synced again until each was corrected by hand (52 cards on the working vault), so `build` corrects them: the forward relation is written on the other card with the reason given, unless that card already has it, and the hand-written line is removed. A line that names no live evidence card is left for `check`.
+- **Links to a reference card that `merge` retired** (#140). `merge` redirects the links that exist when it runs; a link written afterwards still pointed at the retired duplicate. `build` now redirects those to the card that replaced it, following a chain of merges, and `check` warns about them until it has.
+- **`split` names both pages** when a card's figure is not on the page of its passage: 'text p. 4; Fig. 2, p. 5' (#144), where the Source line gave the figure's label beside the passage's page.
+
+## 1.39.7 (2026-12-12)
+
+The proposition pilot is scored against the concepts as sealed.
+
+The pilot's joining rule counts two names as the same when one is a parent of the other, and reads the concepts' names. 1.39.5 sealed the worklist and the known answers but not those, so a parent link written after the lines were seen, or a concept merged, could turn a miss into a join. `pilot seal` now records a checksum of the concepts, their names, their parent links and the names proposed, and `pilot score` refuses a brain in which any of them changed. `brain-mesh-gaps` says to settle the proposals waiting and the parents of existing concepts before the pilot is prepared.
+
+## 1.39.6 (2026-12-12)
+
+A numbered list of the concepts that hang from nothing, answered by number.
+
+1.39.2 gave every new concept a parent. The concepts already in a vault were left as they were: on the working vault 451 of 478 have no parent link, and the only way to give them one was to edit each card. A flat ontology cannot say that two cards are about the same thing at different levels, which the proposition pilot's joining rule relies on.
+
+- **`parents`** lists every concept with no `broader`, `part_of` or `no_parent` line: its number, kind, the cards and sources that use it, the concepts already under it, and the parent proposed for it. Kept in `ledger/parents.md`; a concept keeps its number.
+- **A parent is proposed** by the session (`parents suggest <n|concept> <parent> [--part-of] ...`, any number of pairs in one call, so one load of the vault serves them all) or taken from the concept's own name where it ends with another concept's. `parents top <n> "<why>"` proposes that a concept sits at the top level. A pair that cannot stand is refused by name and the rest of the call is kept; two concepts proposed under each other are shown as a circle and are not ready.
+- **`parents accept <numbers|all> [--except <numbers>]`**, on the user's word, writes `- broader::`, `- part_of::` or `- no_parent::` onto the concept cards: only for entries that have a proposal, and only as the list last showed them.
+- Skills: `brain-mesh-housekeeping` (step 24), `brain-mesh-access`, `FORMATS.md`.
+
+## 1.39.5 (2026-12-12)
+
+The proposition pilot: a registered test of whether a line saying what a card asks or asserts can recover the answers the brain already knows.
+
+The audit of the working vault found that the ontology codes topics, not propositions: joining a question to its answer by shared concepts recovers 13 of the 91 answers the vault already records, and finding the rest takes a reader. The proposed remedy is a proposition line on every asking and asserting card (a stance, the two things related, the system). That is a recode of thousands of cards, so it is tested first where the answer is known.
+
+- **`pilot prepare`** lists every card of a known answer (a card that a card of another source supersedes, and that card) once, in an order nothing about the cards decides, without ids, source lines or links to other cards: `ledger/pilot-propositions/worklist.md`, with `lines.md` to fill.
+- **`pilot seal --pass <n> [--max-joins <k>]`** fixes, on the user's word, how many of the known answers the lines must recover and how many answering cards a posing card may join at the median (3 unless given), with the joining rule. Refused once a line has been written, and never changed.
+- **`pilot score`** runs when every item has its line. PASS or FAIL against the sealed marks; beside it, what the same cards' concept lines recover, a stricter and a looser joining rule, the stances used, the names the brain does not hold, every missed answer with both cards' lines, and the joins the brain does not record. Refused if the worklist or the vault's `superseded_by` lines changed after sealing.
+- **`pilot status`** says where it stands.
+- The pilot changes no card. `brain-mesh-gaps` gives the procedure and `FORMATS.md` the files.
+
+## 1.39.4 (2026-12-12)
+
+A proposed grouping is the user's call, and a command no longer re-reads every card.
+
+Both come from the first use of 1.39.3 on the working vault. The session recorded 107 parents and proposed four new groupings for entries that had none. Three of the four came out under "No new concept", because few papers name them and no number hangs on them, and the ten entries under them said their parent "is not to be adopted itself", which read as a verdict and was only rule 3 applied to the wrong case. And each `staged parent` call took about three minutes there, against one second on Linux: every command opened and read all 17,800 card files, and on Windows each open is slow.
+
+- **A proposal that other proposals go under is listed under Your call** when the rules would otherwise give it no card, with the numbers of the entries that would go under it and the two ways on: adopt it (under a parent, or `--top "<why>"` on the user's word), or give those entries another parent. What waits for it says "is your call". An entry to adopt that has no parent and has others waiting for it says how many and which, and names `--top`. A child of a proposal that has no parent says so.
+- **A snapshot of card texts, on this computer only** (`index/.scratch/cache/cards.snapshot`, which git ignores). A command lists each folder once, takes from the snapshot every card whose size and modification time are unchanged, and reads only the rest. An entry is trusted only if it was read at least five seconds after the file was last written, so a rewrite in the same tick of the clock to the same length cannot be mistaken for the earlier text. On by default on Windows; `MESH_SNAPSHOT=1` turns it on elsewhere, `=0` off, `=report` says how many cards came from it. Never written in a vault whose `.gitignore` does not keep `index/.scratch/` out of git. On Linux it gains nothing and is off. The gain on Windows has not been measured: the first run still reads everything, and later runs should take seconds.
+- Skills: `brain-mesh-access` and `FORMATS.md`.
+
+## 1.39.3 (2026-12-10)
+
+A parent that is itself a proposal, and a name another concept already holds.
+
+Found when a session's plan for the working vault's proposals was read against 1.39.2. Seven of the parents it gave were themselves new concepts (a sub-note under a new odour note, a variable under the new concept it measures), which `staged parent` refused, so the plan could only be carried out in rounds or round the tool. And one proposal to be adopted on its own bore a name that an existing concept already had as an alias: the adoption went through with a warning and left two concepts answering to one name, an error `check` reported afterwards.
+
+- **A parent may be another proposal.** `staged parent <n> <number or name of another proposal>` and `propose … --broader <a name already proposed>` record it; a circle is refused. The review list shows such an entry under "the proposed" parent with the parent's number, ready when the parent is to be adopted and is ready itself, and otherwise WAITS FOR ITS PARENT with the reason. `staged accept` takes merges first, then each level of parents before what goes under it, and leaves a child whose parent was not accepted with it. `adopt` and `under` name the way on when the parent given is still a proposal.
+- **One name, one concept.** `adopt` refuses a proposal whose slug, title or alias is already a name of another concept, and says the two ways on: `adopt <n> into <concept>` if they are the same thing, or `--take-name` if they are different things, which removes that alias from the other concept. The review list says the same on a merge entry.
+- Skills: `brain-mesh-access`, `brain-mesh-batch`, `brain-mesh-add-paper` and `FORMATS.md`.
+
+## 1.39.2 (2026-12-10)
+
+Proposed concepts are settled by four rules, which the tool applies and enforces.
+
+1.39.1 made waiting proposals visible. It did not say how to decide them, and a list of names invites a decision by name. On the working vault a session sorted 109 proposals that way: 68 adoptions, none with a parent link, and 41 folds, 13 of them between different kinds of thing, which together would have left 57 value and condition lines on concepts that are not variables. The ontology there was already flat (344 of 478 concepts link to no other concept), and the plan made it flatter. Three things were missing in the tool: no way to adopt with a parent link, no way to put cards under a parent without making the term its alias, and nothing to stop a fold that moves numbers onto a non-variable.
+
+- **The four rules.** (1) A proposal that is the variable of a `value::` or `when::` line stays a variable: adopted as one, at low priority when a single paper uses it, and folded only into an existing variable of the same quantity and unit. (2) A proposal that three or more sources name in their text is adopted, and folded only into a true synonym. (3) Any other proposal gets no concept: its cards are linked to a parent concept and the word stays in the prose. (4) Every adoption gets a parent link.
+- **`adopt` needs a parent.** `adopt <name|n> --broader <concept>` or `--part-of <concept>` writes the link on the new card. With no parent it is refused. A parent recorded on the proposal serves. `--top "<why>"` is the user's word that the brain holds no parent, kept on the card as `- no_parent::`. `--low "<why>"` adopts at low priority. `adopt --all` leaves every proposal with no parent.
+- **`under <name|n> <concept> ["<why>"]`, the third outcome.** No card and no alias: every card that linked the proposal links the parent, the prose keeps the word, and the name is recorded in `ledger/rejected-concepts.md` so it is not proposed again. Refused for a proposal that value or condition lines use.
+- **Folds are guarded.** `adopt <name> into <concept>` is refused when value or condition lines use the proposal and the target is not a variable, or is a variable of another unit; and when the two are different kinds of thing, unless `--synonym` gives the user's word that they are one. A fold between two variables of one unit goes through with a warning to check they are the same quantity.
+- **No value line is left on a non-variable by adoption either.** A proposal that value or condition lines use, but that was proposed as a concept, entity or technique, is the user's call in the list, with the cards that carry the lines: it is a quantity and is adopted as one (`adopt <n> --kind variable --unit <unit> --broader <concept>`), or the lines name the wrong variable and are corrected. `adopt` refuses it otherwise. On the working vault this is 5 of the 109.
+- **The review list applies the rules and shows what each rests on.** For every proposal: the cards and sources that link it, the value and condition lines that use it as their variable, and the sources that name it in their text. Headings: merge (the same thing under another name), adopt as a variable, adopt (three or more papers name it), no new concept (file its cards under a parent), your call. An entry with no parent says NEEDS A PARENT.
+- **`staged parent <n> <concept> [--part-of]`** records the parent on the proposal, for the session to do before it shows the list. `propose` takes `--broader <concept>` or `--part-of <concept>`, so the agent that read the passage says where the thing belongs.
+- **`staged accept` carries out all three outcomes** (merge, adopt under the parent, file under the parent) for the numbers given, and leaves every entry that has no parent or has changed since the list was printed.
+- Skills: `brain-mesh-access` states the four rules and what the commands refuse; `brain-mesh-add-paper`, `brain-mesh-batch`, `brain-mesh-concept-scan`, `brain-mesh-citation-index`, `brain-mesh-beyond`, `brain-mesh-housekeeping`, `FORMATS.md`, the README and the vault's `CLAUDE.md` follow them. An agent no longer proposes a term that only its paper uses and no value line needs.
+- Concepts already in a vault are not changed. Proposals already waiting are sorted by the rules at the next `staged`; most will need a parent recorded before they can be accepted.
+
+## 1.39.1 (2026-12-10)
+
+Proposed concepts can no longer pile up unseen.
+
+New concepts are the user's call, and nothing made the call happen. On a 116-source vault, 27 papers added one at a time over four days left 109 proposals unanswered: 1,456 cards linked names that reached no hub and no miner, and 93 handed-over hub facts waited on them. Each paper's report had asked about its own few. `check` warned and never refused, `sync` and `health` said nothing, the only limit was per paper, and `staged` printed names beside whatever shared a word with them.
+
+- **The standing line.** `sync` ends, and `health` opens, with `Proposals waiting for the user`: how many proposals, the cards and sources that link them, the handed-over items that wait on them, and whether they are over the ceiling.
+- **The ceiling.** With more proposals waiting than `proposal_ceiling` in `MESH.json` (30 unless set; 0 turns it off), no new paper is started: `id P`, `anchor` of a new source, the first `split` of a paper's cards and `progress` on a paper with none all stop, naming the review list. Only proposals of papers already extracted or integrated, and those in the ledger, count, so a batch of agents is never stopped half way. There is no flag to pass it: the user answers, or the user changes the number.
+- **The review list.** `staged` now prints a numbered list and keeps it in `ledger/proposals.md`: each proposal's kind and definition, the cards and sources that link it, the nearest existing concept and why it is the nearest, and a recommendation. Fold where the name is an existing concept's but for spelling or number; the user's call where it looks like another proposal, belongs to four or more proposals ending in one word (one variable with those values may serve better), or is linked by fewer than three cards of one paper; adopt otherwise. Recommendations come from names and counts alone.
+- **Answered by number.** `adopt <n>`, `adopt <n> into <concept>` and `reject <n> "<why>"` take a proposal's number, and `staged accept <numbers|all> [--except <numbers>]` carries out the recommendations to adopt or fold, leaving every entry that is the user's call. A proposal keeps its number until it is settled, so an answer to an earlier printing still holds. `accept` settles only what the list showed, as it showed it: a proposal made since, or one whose recommendation has changed, is left and named. Many adoptions made together load the vault once, not once each (part of issue #83).
+- Skills: access (the session that sees the line shows the list; never change the ceiling or work round the stop), add-paper (steps 1 and 10), batch (register; merge step 1), housekeeping (item 14), FORMATS (`ledger/proposals.md`, `proposal_ceiling`), README, and the vault's `CLAUDE.md`.
+- The version is 1.39.1 because 1.40.0 and 1.41.0 are taken by pull requests still open.
+- Tests: 29 checks in a new section at the end of `tests/run.sh`; two older checks of `staged` read the new format.
+
 ## 1.39.0 (2026-12-08)
 
 **Who set a priority is recorded, so the reading queue's "Marked high by you" and the Focus hold only the user's word; and `health` asks to clear an index entry only once a source with cards has replaced it.**

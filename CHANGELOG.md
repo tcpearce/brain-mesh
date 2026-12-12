@@ -2,6 +2,22 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.41.0 (2026-12-12)
+
+Spaces: the representations a field's subject passes through, named by the vault's owner, and how the brain's cards connect them.
+
+A concept hierarchy says where a concept is filed. It does not say which representation of the subject a concept belongs to, and a field such as olfaction is a chain of them: odours in the world, molecules, what reaches the receptor, receptor responses, neural activity, percepts, words and behaviour. Results live inside one of these or connect two, and the connections are where the open questions are.
+
+- **`spaces define <name> "<what it holds>" [--before <space>]`** names a space in `MESH.json`, in the order the field's sequence runs. The list is the user's statement; the tooling fixes none.
+- **`spaces set <concept[,concept...]> <space>`** writes `- space::` on a concept; every concept under it with no line of its own inherits it from the nearest concept above. **`<from> to <to>`** marks a concept that is about the mapping between two spaces. **`none "<why>"`** says a concept is in no space, as a species, a method or a statistic is. `spaces clear` takes a line off. A space is a property, not a parent: the hierarchy is untouched.
+- **`spaces role <concept> <items | axis | distance | dimensionality>`** marks what makes a space a space and not a topic: what its points are, the axes they vary along, the measure of how alike two are, and how many dimensions it has.
+- **`spaces`** prints, for each space, its concepts, cards and sources; the cards that name concepts of two spaces, pair by pair, thinnest first; the concepts about a mapping; each space's items, axes, distance measure and dimensionality, or "none named"; the concepts not placed yet, by the top of their branch; and any concept under two spaces. **`spaces <space>`** prints one space and **`spaces <space> <space>`** one link: the concept pairs most often named together and the concepts of each side never named with the other.
+- `check` warns of a space line or a role the vault does not know. `adopt` says when a new concept is in no space yet.
+- A card counts for a pair when its Codes name a concept of each space. That is mention, not relation, and the output says so.
+- Skills: `brain-mesh-access` (navigation; spaces are the user's statements), `brain-mesh-gaps` (the map of the field), `FORMATS.md`.
+
+Tried on a copy of the working vault with eight spaces: about 45 lines placed 560 of 575 concepts, and no card was rewritten.
+
 ## 1.40.0 (2026-12-12)
 
 The abstracts of the works that cite the brain's sources, and a way to ask them whether a later paper has taken a question up.

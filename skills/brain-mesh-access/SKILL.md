@@ -100,6 +100,7 @@ Principles:
 - **Design matters.** A source's `design::` says what its results can establish. Use causal wording only for relations whose basis is `tested`; say "is associated with" or "predicts" otherwise.
 - **Writing something to keep** (a review, a background section, a paragraph for a paper or a bid) or **checking a draft** against the brain: `brain-mesh-write`.
 - **A briefing on where things stand** (where to work next, why results disagree, what is weak, what changed, whether an idea is new): `brain-mesh-report`. `python3 tools/mesh.py report` lists the eight kinds.
+- **The spaces of the field** (1.41.0), where the vault names them: `python3 tools/mesh.py spaces` prints each representation space the user has named (for odour, say: source, chemistry, perireceptor, receptor, neural, perceptual, language, behavioural), its concepts and cards, how many cards connect each pair of spaces, the concepts that are about a mapping between two, and what makes each a space (its items, axes, measure of distance and dimensionality, or "none named"). `spaces <space>` opens one, `spaces <space> <space>` the link between two, and from there `zoom <concept>`. Use it to see where a question sits and which links the brain holds little on.
 
 ## 3. Adding to the brain
 
@@ -148,6 +149,16 @@ Every fact entered from a source carries the works the source cites for it (`cit
 - Never rename a card file. If one was renamed (Obsidian makes this easy), `build` restores the id from the card's `- id::` line.
 - Two cards that turn out to be one: `merge <keep> <drop>`.
 - After any change: `python3 tools/mesh.py build`, then fix every error.
+
+### Spaces are the user's statements (1.41.0)
+
+Which spaces a vault has, which space a concept belongs to and which concept is a space's measure of distance are the user's statements about the field, like the profile and a priority. Write them only on the user's word:
+
+- `python3 tools/mesh.py spaces define <name> "<what it holds>" [--before <space>]` names a space, kept in `MESH.json` in the order the field's own sequence runs.
+- `python3 tools/mesh.py spaces set <concept[,concept...]> <space>` places a concept and everything under it that has no line of its own. `... <from> to <to>` marks a concept that is about the mapping between two spaces (a structure-activity relationship, a receptor code). `... none "<why>"` says it belongs to no space: a species, a preparation, a method, a statistic.
+- `python3 tools/mesh.py spaces role <concept> <items | axis | distance | dimensionality>` marks the part a concept plays in its space.
+- A space is a property of a concept, not its parent. Leave the parent links as they are: a thing may sit inside another of a different space (a receptor inside a neuron), and then it carries a line of its own.
+- After adopting a concept, `adopt` says if it is in no space yet. Show the user the "Not placed yet" list of `mesh.py spaces` and place on their word; never guess a space to empty the list.
 
 ## 5. Priority
 

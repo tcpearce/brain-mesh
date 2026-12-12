@@ -4390,7 +4390,7 @@ printf 'kind,x,y,y_low,y_high,read_error\nbar,1,0.30,,,0.01\nbar,3..3,0.55,,,0.0
 printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-12-08\n---\n# A value read from a figure panel\n\nThe [[binding-capacity]] read from the bars, 0.30. **Source:** Fig. 1.\n\n## Codes\n- id:: P001-137\n- via:: figure\n- value:: [[binding-capacity]] = 0.30 ± 0.01 (Fig. 1, pixel read)\n- when:: [[temperature]] = 25 degC\n- anchor:: F1\n- concepts:: [[binding-capacity]]\n- missing:: method — a test card with no method card\n' > "$S1/P001-137-a-value-read-from-a-figure-panel.md"
 (python3 tools/mesh.py check || true) > fv.txt 2>&1
 ! grep -q "could not convert string to float" fv.txt && grep -q "^check:" fv.txt && pass "check does not crash on a figure data file whose cell is not a number (issue #137)" || { tail -4 fv.txt; fail "figure csv crash"; }
-grep -q "P001-137: P001-F1.csv data row 2, column x, holds '3..3', which is not a number" fv.txt && grep -q "data row 3, column y, holds 'nd'" fv.txt && grep -q "column read_error, holds '1..2'" fv.txt && pass "check names the file, the data row and the column of every cell that is not a number (issue #137)" || { grep "P001-137" fv.txt; fail "figure csv warning"; }
+grep -q "P001-137: P001-F1.csv data row 2, column x, holds '3..3', which is not a number" fv.txt && ! grep -q "holds 'nd'" fv.txt && grep -q "column read_error, holds '1..2'" fv.txt && pass "check names the file, the data row and the column of a cell that looks like a mistyped number, and not of a label (issue #137; 1.39.8)" || { grep "P001-137" fv.txt; fail "figure csv warning"; }
 ! grep -q "P001-137: value 0.30 matches no row" fv.txt && pass "the good rows of the same file still check the card's value" || { grep "P001-137" fv.txt; fail "good row still read"; }
 cd "$ROOT"
 
@@ -4415,6 +4415,22 @@ python3 tools/mesh.py handover P001 --apply > iv2.txt 2>&1
 grep -qE "^- qualifies:: \[\[P001-003.*\]\] — the later study measures what this one assumes$" "$Q/$F3.md" && pass "'A qualified_by B' is applied as 'B qualifies A', on B's card (issue #138)" || { cat iv2.txt; grep -n "qualifies" "$Q/$F3.md" || true; fail "inverse link applied"; }
 python3 tools/mesh.py handover P001 --apply > iv3.txt 2>&1
 grep -q "1 applied" iv3.txt && pass "handover run again applies the inverse link no second time" || { cat iv3.txt; fail "inverse link idempotent"; }
+cd "$ROOT"
+
+# 1.39.8: build turns an inverse relation written by hand into the link it meant, so a vault that holds such lines can still sync (issue #138)
+rm -rf "$T/iw"; cp -r "$ROOT/demo-vault" "$T/iw"; cd "$T/iw"; cp "$MESH" tools/mesh.py
+P=$(ls -d sources/P001-*); Q=$(ls -d sources/P002-*); E3=$(basename "$P"/P001-003-*.md .md); E5=$(basename "$P"/P001-005-*.md .md); F3=$(basename "$Q"/P002-003-*.md .md); F4=$(basename "$Q"/P002-004-*.md .md)
+sed -i "/^- id:: P002-003$/a - supersedes:: [[$E3]] — measured where the first paper assumed" "$Q/$F3.md"
+sed -i "/^- id:: P001-005$/a - superseded_by:: [[$F4]] — the later study settles it" "$P/$E5.md"; sed -i "/^- id:: P002-004$/a - supersedes:: [[P001-005]]" "$Q/$F4.md"
+sed -i "/^- id:: P002-005$/a - supersedes:: [[no-such-card]] — a target that is not a card" "$Q"/P002-005-*.md
+E7=$(basename "$P"/P001-007-*.md .md); sed -i "/^- id:: P002-006$/a - supersedes:: [[$E7|A title with a bracket, HxxC[DE], as copied from Linked from]] — settled by the later measurement" "$Q"/P002-006-*.md
+(python3 tools/mesh.py build || true) > iw.txt 2>&1
+grep -q "^3 inverse relations written by hand in Codes turned into the links meant: 2 forward links written on the other card, 1 already there (issue #138)$" iw.txt && pass "build corrects each inverse relation written by hand, and says how many" || { grep -n "inverse" iw.txt; tail -3 iw.txt; fail "build: inverse relations"; }
+grep -qE "^- superseded_by:: \[\[$F3\]\] — measured where the first paper assumed$" "$P/$E3.md" && ! awk '/^## Linked from/{nextfile} /^- supersedes::/{f=1} END{exit !f}' "$Q/$F3.md" "$Q/$F4.md" && grep -q "^- supersedes:: " "$Q/$F3.md" && [ "$(grep -c '^- superseded_by::' "$P/$E5.md")" = 1 ] && pass "the forward link is written on the other card with its reason, once; the hand-written line is gone from Codes and build writes the inverse under Linked from" || { grep -n "supersede" "$P/$E3.md" "$P/$E5.md" "$Q/$F3.md" "$Q/$F4.md"; fail "build: forward link"; }
+grep -qE "^- superseded_by:: \[\[P002-006-[a-z0-9-]+\]\] — settled by the later measurement$" "$P/$E7.md" && pass "a hand-written inverse whose link carries a title with a bracket in it is corrected too" || { grep -n "supersede" "$P/$E7.md" "$Q"/P002-006-*.md; fail "build: inverse with a bracketed label"; }
+grep -q "^- supersedes:: \[\[no-such-card\]\]" "$Q"/P002-005-*.md && grep -q "P002-005: 'supersedes::' is the generated inverse of 'superseded_by::', not a link" iw.txt && pass "a hand-written inverse that names no card is left, and check still reports it" || { grep -n "P002-005" iw.txt | head -3; fail "build: inverse with no card"; }
+sed -i "/^- supersedes:: \[\[no-such-card\]\]/d" "$Q"/P002-005-*.md; python3 tools/mesh.py build > iw2.txt 2>&1 || true
+! grep -q "inverse relation" iw2.txt && ! grep -q "generated inverse" iw2.txt && pass "a second build finds nothing left to correct" || { grep -n "inverse" iw2.txt; fail "build: inverse relations, second run"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

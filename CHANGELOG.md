@@ -2,6 +2,15 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.39.8 (2026-12-12)
+
+Four fixes written against 1.39.0, brought onto the current line (pull requests #139, #143 and #145).
+
+- **`check` no longer stops on a figure data file with a cell that is not a number** (#137). A cell such as `3..3` or `nd` made the conversion fail and `check` with it. The reading is now skipped, or the row is read without its reading error. A warning names the file, the row and the column when the cell looks like a mistyped number (`3..3`, `1,5`); a name on a categorical axis is a label and is read as before, with no warning. (As first written the warning fired on every label: 239 times on the working vault.)
+- **Inverse relation names** (#138). `handover` reads 'A qualified_by B' (and the other generated inverses) as 'B qualifies A' and applies it once, where it called the link unreadable. An inverse name written by hand as a key in `## Codes` links nothing, and `check` now reports it as an error and says what to write on the other card. A vault that already held such lines could not have synced again until each was corrected by hand (52 cards on the working vault), so `build` corrects them: the forward relation is written on the other card with the reason given, unless that card already has it, and the hand-written line is removed. A line that names no live evidence card is left for `check`.
+- **Links to a reference card that `merge` retired** (#140). `merge` redirects the links that exist when it runs; a link written afterwards still pointed at the retired duplicate. `build` now redirects those to the card that replaced it, following a chain of merges, and `check` warns about them until it has.
+- **`split` names both pages** when a card's figure is not on the page of its passage: 'text p. 4; Fig. 2, p. 5' (#144), where the Source line gave the figure's label beside the passage's page.
+
 ## 1.39.7 (2026-12-12)
 
 The proposition pilot is scored against the concepts as sealed.

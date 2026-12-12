@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.39.7"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.8"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1742,17 +1742,19 @@ class Mesh:
         # a cell is read only when it is a number: '[\d.]+' admitted '3..3' and '[\d.eE+-]+' admitted '+-', and float() then raised (issue #137)
         cell = lambda t: (t or "").strip().replace("\u2212", "-")
         num = lambda t: float(cell(t)) if re.fullmatch(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", cell(t)) else None
+        # warned about only when it looks like a number mistyped ('3..3', '1,5', '+-2'): a name on a categorical axis ('ACE', 'olfr62') is a label, read as before (1.39.8)
+        typo = lambda t: bool(re.fullmatch(r"[\d.,eE+\-\s]*\d[\d.,eE+\-\s]*", cell(t)))
         for f in files:
             lines = [l for l in rd(f).splitlines() if l.strip() and not l.startswith("#")]
             head = lines[0].split(",") if lines else []
             for n, l in enumerate(lines[1:], 1):
                 r = dict(zip(head, l.split(",")))
                 err = num(r.get("read_error"))
-                if err is None and cell(r.get("read_error")): W.append(f"{i}: {os.path.basename(f)} data row {n}, column read_error, holds '" + cell(r.get("read_error")) + "', which is not a number: the row was read without a reading error")
+                if err is None and typo(r.get("read_error")): W.append(f"{i}: {os.path.basename(f)} data row {n}, column read_error, holds '" + cell(r.get("read_error")) + "', which is not a number: the row was read without a reading error")
                 for k in ("y", "y_low", "y_high", "x"):
                     v_ = num(r.get(k))
                     if v_ is not None: rows.append((v_, err or 0))
-                    elif cell(r.get(k)): W.append(f"{i}: {os.path.basename(f)} data row {n}, column {k}, holds '" + cell(r.get(k)) + "', which is not a number: the reading was skipped")
+                    elif typo(r.get(k)): W.append(f"{i}: {os.path.basename(f)} data row {n}, column {k}, holds '" + cell(r.get(k)) + "', which is not a number: the reading was skipped")
         for _v, rest in vals:
             mo = re.search(r"[-+−]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", plain(rest.split("±")[0]))
             if mo and rows:
@@ -3448,10 +3450,44 @@ def write_backlinks(m):
         if new != c.raw: wr(c.path, new)
 
 
+def fix_inverse(root):
+    """An inverse relation written by hand in a card's Codes ('supersedes', 'qualified_by' and the rest) is what build
+    writes under '## Linked from'; as a Codes key it links nothing (issue #138). `check` reports it as an error, and a
+    vault that already holds such lines could not sync until every one was corrected by hand. So build corrects them
+    (1.39.8): the forward relation is written on the other card with the reason given, unless that card already has
+    it, and the hand-written line is removed. A line that names anything but live evidence cards is left for `check`."""
+    m = Mesh(root); add, drop, new_, dup = defaultdict(list), defaultdict(list), 0, 0
+    for c in m.evidence():
+        for k, v in (c.codes if c.has_codes else []):
+            if k not in BACK_RELS: continue
+            # the target is read by its name alone: a line copied from '## Linked from' carries the card's title as the link's label, and a title may hold a bracket ('HxxC[DE]') that ends a link early for any stricter reading
+            good = [m.resolve(x.strip()) for x in re.findall(r"\[\[([^\]|#\\]+)", v)]
+            if not good or any(t_ is None or t_ == c.id or m.cards[t_].fam != "evidence" or m.cards[t_].get("retired") for t_ in good): continue
+            fwd, why = BACK_RELS[k], reason(v)
+            for t_ in dict.fromkeys(good):
+                o = m.cards[t_]
+                if any(c.id in m.ids(x)[0] for x in o.all(fwd)) or any(c.id in m.ids(x.split("::", 1)[1])[0] for x in add[t_] if x.startswith(f"- {fwd}::")): dup += 1
+                else: add[t_].append(f"- {fwd}:: [[{c.name}]]" + (f" — {why}" if why else "")); new_ += 1
+            drop[c.id].append((k, v))
+    for cid in sorted(set(add) | set(drop)):
+        c = m.cards[cid]; raw = c.raw
+        if drop[cid]:
+            head, sep, tail = raw.partition("\n## Codes\n")
+            codes, more, rest = tail.partition("\n## ")
+            gone = set(drop[cid])
+            codes = "\n".join(l for l in codes.split("\n") if not ((mo := re.match(r"- ([a-z_]+)::[ \t]*(.*)$", l)) and (mo.group(1), mo.group(2).strip()) in gone))
+            raw = head + sep + codes + more + rest
+        for line in add[cid]: raw = add_code_line(raw, line[2:].split("::", 1)[0], line)
+        if raw != c.raw: wr(c.path, raw)
+    n = sum(len(v) for v in drop.values())
+    if n: print(f"{n} inverse relation{'s' * (n != 1)} written by hand in Codes turned into the link{'s' * (n != 1)} meant: {new_} forward link{'s' * (new_ != 1)} written on the other card, {dup} already there (issue #138)")
+    return n
+
+
 def cmd_build(root):
     for d in ["concepts", "sources", "references", "ledger", "index"] + [v[0] for v in PAGES.values()]: os.makedirs(J(root, d), exist_ok=True)  # git keeps no empty folders
     fixconcepts(root); fixnames(root); fixfolders(root); fixsums(root)
-    seed_grades(Mesh(root)); seed_priority(root)
+    seed_grades(Mesh(root)); seed_priority(root); fix_inverse(root)
     n = fixlinks(Mesh(root))
     m = Mesh(root)
     if str(m.cfg.get("auto_resolve", True)).lower() not in ("false", "0", "no") and not os.environ.get("BRAIN_MESH_NO_RESOLVE"):

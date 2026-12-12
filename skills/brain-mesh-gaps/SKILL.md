@@ -23,6 +23,16 @@ Read `brain-mesh` first, and its FORMATS.md before writing or changing a card, a
 
 Skipping a rung is the main way this goes wrong: proposing an experiment that page 7 of a paper already in the vault has answered. For one idea, `python3 tools/mesh.py report novelty "<the idea>"` lays the rungs out: passages in held papers that no card covers, unread works cited on its concepts, and a starting query (`brain-mesh-report`).
 
+## The map of the field: spaces (1.41.0)
+
+Where the vault names its spaces, start a gap session with `python3 tools/mesh.py spaces`. It answers three questions no single card does:
+
+- **Which links between spaces are thin.** The pairs are listed thinnest first. A thin pair is a candidate, not a gap: few cards join two spaces either because few sources study that link or because the brain has not read those that do, and the table cannot say which. Open the pair (`spaces <space> <space>`), which lists the concepts never named with the other space, then take the best candidates up the ladder like any other: `forward about <concept> <concept>` for work already citing the brain's sources, then prior art.
+- **Which space lacks what makes it a space.** A space with no measure of distance named, or no dimensionality, is either a gap in the field (nobody has a metric for it) or a concept the brain has not marked. Say which when reporting it.
+- **Which mappings have a concept and which do not.** A pair of spaces with many cards and no concept about the mapping between them may be a relationship the field has not named, or one the brain files under another word.
+
+A card counts for a pair when its Codes name a concept of each space. That says the card mentions both, not that it relates them: read the cards before claiming a link is studied.
+
 ## 1. Scan for candidates
 
 `python3 tools/mesh.py gaps` prints signals, grouped, the first eight of each group (`gaps --all` prints every row). They are prompts for judgement, not a list of gaps. `python3 tools/mesh.py discover recognised` adds the open questions and limits that two or more independent groups state themselves, the strongest sign that the field already counts something a gap, and `routes --route fill-gap` shows each open gap with what it still lacks and whether closing it is within the research profile.

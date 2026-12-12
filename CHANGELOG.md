@@ -2,7 +2,7 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
-## 1.43.0 (2026-12-12)
+## 1.44.0 (2026-12-12)
 
 **A concept's knowledge in time: hub facts stay oldest first, and the brain can tell a concept's history year by year, both as the field learnt it and as the brain did (fixes #146).**
 
@@ -18,6 +18,18 @@ Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py`
 - Skills: FORMATS.md (Knowledge has a date), `brain-mesh-access` section 2, `brain-mesh-report`, `brain-mesh-housekeeping`, `brain-mesh-batch` step 4.
 - **`build` no longer marks a reference card held as the source that cites it** (fixes #147). Its held pass matched by author, year and title, so a data paper citing its own deposit (another DOI, the same title) had the deposit marked held as itself; `check` then warned, and the next build undid the correction. A source that cites a card is now never taken for it.
 - Tests: 16 checks in two new sections.
+
+## 1.43.0 (2026-12-12)
+
+Every concept card says where it sits, and the relations between concepts show the step they make.
+
+A space line is written once, on the concept where it is set, and everything under it inherits. So most concept cards said nothing of their space when opened, and the graph could not show the spaces.
+
+- **`build` writes each concept's placement into its generated block**: `**Space:** receptor, level sequence · distance (of gene sequence) · from [[olfactory-genetics]] #space/receptor`, or `**About the transformation:** chemistry → perceptual · many-to-one #space/transformation`, or no space with its reason, or not placed yet. The line is generated, so it follows a placement when it changes.
+- **`**Across spaces:**`** lists each `affects::`, `measured_by::` and `related::` line to a concept placed elsewhere with the step it makes: `affects [[odour-intensity]] (chemistry/amount → perceptual/intensity)`.
+- **The grid counts these stated relations** by the pair of spaces they join, and lists the ones that run back along the sequence: feedback, or a link to check.
+- **`spaces colours`** gives each space a colour in Obsidian's graph view, by the `#space/<name>` tag; the user's own colour groups and settings are kept.
+- A vault that names no spaces is unchanged.
 
 ## 1.42.0 (2026-12-12)
 

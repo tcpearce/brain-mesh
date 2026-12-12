@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.43.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.44.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -3602,8 +3602,9 @@ def cmd_build(root):
             for t in {x for v in r.all("concepts") for x in m.ids(v)[0]}: refcon[t].append(r)
     cooc = {con.id: Counter(t for c in use.get(con.id, []) for t in m.terms(c) if t != con.id) for con in m.cards.values() if con.fam == "concept"}
     top15 = {k: [t for t, _n in ranked(v, 15)] for k, v in cooc.items()}
+    sp_ = spaces_declared(m); sm_ = space_map(m)[0] if sp_ else {}; rm_ = role_map(m, sm_) if sp_ else {}   # 1.43.0: a concept card says where it sits
     for con in [c for c in m.cards.values() if c.fam == "concept"]:  # each concept card lists what uses it
-        users, L, spill = use.get(con.id, []), [], []
+        users, L, spill = use.get(con.id, []), space_card_lines(m, con, sp_, sm_, rm_), []
         pg, ev = sorted((c for c in users if c.fam == "page"), key=lambda c: c.id), [c for c in users if c.fam == "evidence"]
         dc = [c for c in pg if c.id[0] in "DC"]
         disc = [c for c in pg if c.id[0] in "TAS"]
@@ -5900,6 +5901,51 @@ def space_grid(m, sm):
     return cells
 
 
+SPACE_COLOURS = [0x4E79A7, 0xF28E2B, 0xE15759, 0x76B7B2, 0x59A14F, 0xEDC948, 0xB07AA1, 0xFF9DA7, 0x9C755F, 0x86BCB6, 0xD37295, 0xA0CBE8]
+SPACE_ARROWS = ("affects", "measured_by", "related")
+
+
+def space_end(r): return r[3][0] if r[0] == "in" else f"[{r[3][0]} → {r[3][1]}]"
+
+
+def space_arrows(m, sm):
+    """[(concept, relation, concept)] for every relation one concept card states to another (affects, measured by,
+    related) whose two ends are placed and not in the same place: the arrows the brain already holds between spaces,
+    between levels, and to and from the concepts about a transformation (1.43.0)."""
+    out = []
+    for c in m.cards.values():
+        if c.fam != "concept" or c.get("retired") or sm.get(c.id, ("none",))[0] == "none": continue
+        for k in SPACE_ARROWS:
+            for v in c.all(k):
+                for i in m.ids(v)[0]:
+                    b = sm.get(i)
+                    if b and b[0] != "none" and i != c.id and (sm[c.id][0], sm[c.id][3]) != (b[0], b[3]): out.append((c.id, k, i))
+    return sorted(set(out))
+
+
+def space_card_lines(m, con, sp, sm, rm):
+    """What a concept card says of itself in its generated block (1.43.0): its space and level, or the transformation
+    it is about; its property; the concept it takes them from when the lines are not its own; a tag Obsidian's graph
+    can colour by; and the step each relation it states makes from one space to another."""
+    if not sp: return []
+    r = sm.get(con.id)
+    if not r: return ["**Space:** not placed yet (`mesh.py spaces set`, on the user's word)", ""]
+    src = "" if r[2] == con.id else f" · from [[{r[2]}]]"; prop = ""
+    if con.id in rm:
+        p_, of, head = rm[con.id]
+        prop = f" · {p_}" + (f" ({of})" if of else "") + ("" if head in (con.id, r[2]) else f", as a kind of [[{head}]]")
+    if r[0] == "none":
+        why = (re.split(r"\s+[—-]\s+", m.cards[r[2]].get("space") or "", maxsplit=1) + [""])[1]
+        L = [f"**Space:** none" + (f" ({why})" if why else "") + src + " #space/none"]
+    elif r[0] == "in":
+        s_, _sl, l_ = r[3][0].partition("/"); L = [f"**Space:** {s_}" + (f", level {l_}" if l_ else "") + prop + src + f" #space/{s_}"]
+    else: L = [f"**About the transformation:** {r[3][0]} → {r[3][1]}" + prop + src + " #space/transformation"]
+    steps = [f"{k.replace('_', ' ')} [[{i}]] ({space_end(r)} → {space_end(sm[i])})" for k in SPACE_ARROWS for v in con.all(k) for i in m.ids(v)[0]
+             if r[0] != "none" and sm.get(i) and sm[i][0] != "none" and i != con.id and (r[0], r[3]) != (sm[i][0], sm[i][3])]
+    if steps: L.append("**Across spaces:** " + "; ".join(dict.fromkeys(steps)))
+    return L + [""]
+
+
 def cell_counts(m, ids):
     n = Counter(next((g for g, ts in CARD_GROUPS if m.cards[i].type in ts), "other") for i in ids)
     return f"{len(ids):,} cards" + (": " + ", ".join(f"{n[g]:,} {g}" for g, _ts in CARD_GROUPS if n[g]) if ids else "")
@@ -5972,6 +6018,19 @@ def cmd_spaces_grid(m, args, sp, sm):
     e1 = sum(space_block(a_) for a_ in sp)
     print("\n## Transformations")
     e2 = sum(map_block(ft) for ft in maps)
+    arrows = [(a_, k, b_) for a_, k, b_ in space_arrows(m, sm) if sm[a_][0] == "in" and sm[b_][0] == "in" and sm[a_][1] != sm[b_][1]]
+    if arrows:
+        order = list(sp); by = defaultdict(list)
+        for a_, k, b_ in arrows:
+            x, y = sm[a_][1][0], sm[b_][1][0]
+            if k == "related" and order.index(x) > order.index(y): a_, b_, x, y = b_, a_, y, x
+            by[(x, y)].append((a_, k, b_))
+        print(f"\n## Relations the concept cards state from one space to another ({len(arrows)})\n\nAn `affects`, `measured_by` or `related` line on a concept card whose two ends lie in different spaces. These are stated relations, where the cards above are mentions.")
+        for (x, y), rs in sorted(by.items(), key=lambda kv: (order.index(kv[0][0]), order.index(kv[0][1]))):
+            n_ = Counter(k for _a, k, _b in rs)
+            print(f"- {x} -> {y}: {len(rs)} (" + ", ".join(f"{k.replace('_', ' ')} {n_[k]}" for k in SPACE_ARROWS if n_[k]) + "): " + "; ".join(f"`{a_}` {k.replace('_', ' ')} `{b_}`" for a_, k, b_ in rs[:4]) + (f"; and {len(rs) - 4} more" if len(rs) > 4 else ""))
+        back = [(a_, b_) for (x, y), rs in by.items() if order.index(x) > order.index(y) for a_, k, b_ in rs if k == "affects"]
+        if back: print("\nRunning back along the sequence (feedback, or a link to check): " + "; ".join(f"`{a_}` affects `{b_}`" for a_, b_ in back[:12]) + (f"; and {len(back) - 12} more" if len(back) > 12 else ""))
     ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}; have = {frozenset(x.split("/")[0] for x in ft) for ft in maps}; nm = list(sp); rows = []
     for x in range(len(nm)):
         for y in range(x + 1, len(nm)):
@@ -6049,6 +6108,17 @@ def cmd_spaces(m, args):
         cfg["spaces"] = d
         wr(J(m.root, "MESH.json"), json.dumps(cfg, indent=1, ensure_ascii=False) + "\n")
         print(f"spaces: {name} {'named' if new_ else 'described afresh'} ({len(d)} space{'s' * (len(d) != 1)}: {', '.join(d)}). `mesh.py spaces set <concept> {name}` places a concept and all under it.")
+        return
+    if args[:1] == ["colours"]:
+        d_ = J(m.root, ".obsidian")
+        if not os.path.isdir(d_): sys.exit("spaces colours: this vault has no .obsidian folder yet. Open it in Obsidian once, then run this again.")
+        gp = J(d_, "graph.json"); g = {}
+        try: g = json.loads(rd(gp)) if os.path.exists(gp) else {}
+        except ValueError: sys.exit("spaces colours: .obsidian/graph.json cannot be read as JSON; it is left as it is")
+        keep = [x for x in (g.get("colorGroups") or []) if not str(x.get("query", "")).startswith("tag:#space/")]
+        mine = [{"query": f"tag:#space/{s_}", "color": {"a": 1, "rgb": SPACE_COLOURS[k % len(SPACE_COLOURS)]}} for k, s_ in enumerate(list(sp) + ["transformation"])]
+        g["colorGroups"] = keep + mine; wr(gp, json.dumps(g, indent=2) + "\n")
+        print(f"spaces: Obsidian's graph has a colour for each of the {len(sp)} spaces and one for the concepts about a transformation ({len(keep)} groups of your own are kept). Close and reopen the graph view to see them; `mesh.py build` writes the tags the colours go by.")
         return
     if args[:1] == ["level"]:
         if len(args) < 4 or args[1] not in sp or not re.fullmatch(r"[a-z][a-z0-9-]*", args[2].lower()) or len(" ".join(args[3:]).split()) < 2: sys.exit(f'spaces level: give <space> <level> "<what it holds>", for a space this vault names ({", ".join(sp) or "none yet"})')
@@ -15087,6 +15157,7 @@ adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low 
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
+spaces colours   give each space a colour in Obsidian's graph view (.obsidian/graph.json; your own colour groups are kept), by the #space/<name> tag that build writes on every concept card
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
 spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces
 parallels | parallels <n> | parallels dismiss <n> "<why>"   the results of different sources on one variable under the same conditions that nobody has judged, by quantity (ledger/parallels.md); a card says which odorant, receptor or other named thing it is about with `- when:: [[<the class>]] = <its name>`, and two cards that name different ones are not one quantity

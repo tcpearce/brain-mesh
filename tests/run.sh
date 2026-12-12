@@ -3849,6 +3849,10 @@ python3 tools/mesh.py neighbours P001 > nb.txt
 K=$(grep -o -E "(LINK|PAGE|linked) K001 \[finding\]" nb.txt | wc -l); [ "$K" = 1 ] && grep -q -E " K001 \(above\) · " nb.txt && pass "a candidate's title is printed the first time it is listed, then '(above)'" || { grep K001 nb.txt; fail "neighbours above"; }
 python3 tools/mesh.py neighbours P001-004 > nb1.txt; ! grep -q "(above)" nb1.txt && grep -q "K001 \[finding\]" nb1.txt && pass "neighbours of a single card shows every title" || { cat nb1.txt; fail "neighbours one card"; }
 python3 tools/mesh.py help > hp.txt; grep -q "^split <batch.md> .*it writes the anchor links, the Source line, default conditions and the date" hp.txt && pass "help says what split fills in" || fail "help split"
+printf '=== P001-018-figure-on-another-page\n---\ntype: observation\nstatus: measured\n---\n# A figure printed a page before its passage\n\nText.\n\n## Codes\n- concepts:: [[imprinted-polymer-film]]\n- anchor:: b0005, F1a, p1\n' > tk3.md
+python3 tools/mesh.py split tk3.md > tk3.txt; F18=$(ls sources/P001-*/P001-018-*.md)
+grep -qx -- "\*\*Source:\*\* Smith & Jones 2021, text p. 2; Fig. 1a, p. 1 · \[\[P001.pdf#page=2|open page\]\]" "$F18" \
+  && pass "a figure on another page than its passage: the Source line names both pages, never the label beside the wrong one (#144)" || { cat tk3.txt "$F18"; fail "source line figure page"; }
 
 # 102. a removed id is never handed out again: id, cite and experiment new allocate above ledger/removed.md (issue #102)
 cp -r "$ROOT/demo-vault" "$T/rid"; cd "$T/rid"; cp "$MESH" tools/mesh.py

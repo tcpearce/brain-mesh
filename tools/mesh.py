@@ -2878,7 +2878,7 @@ def fill_card(m, pid, content, defaults, did):
     - with a `loc::` phrase and no `anchor::`, the anchor is the one paragraph that holds the phrase;
     - `- when:: default` becomes the conditions set at the top of the batch, less any variable the card gives itself;
     - a card with no **Source:** line gets one from its anchors: who and when, figure or table, the page of the anchored
-      paragraph that holds the `loc::` phrase (the first anchored paragraph where none does), and the link to that page. The section is left out: taken as the nearest standard heading above the
+      paragraph that holds the `loc::` phrase (the first anchored paragraph where none does), and the link to that page. Where the card also gives the figure's own page (`F2, p5`) and it differs, both are named: 'text p. 4; Fig. 2, p. 5' (#144). The section is left out: taken as the nearest standard heading above the
       paragraph, it disagreed with the hand-written line on about one card in seven of that vault (papers with no
       'Results' heading, methods set after the discussion). An agent that wants it writes the line;
     - a missing `updated:` is today.
@@ -2922,6 +2922,10 @@ def fill_card(m, pid, content, defaults, did):
                 mo = re.fullmatch(r"(SI-)?(?:(F)(\d+[a-z]*)|(T)(\d+)|(eq)([0-9a-z]+))", t)  # the forms `check` accepts; SI-<name> is a data file, not a table
                 if mo: kind, num = next((mo.group(i), mo.group(i + 1)) for i in (2, 4, 6) if mo.group(i)); shown.append(("Supplementary " if mo.group(1) else "") + {"F": "Fig. ", "T": "Table ", "eq": "Eq. "}[kind] + num)
             where = [who, {"_SI": "Supplementary material", "_correction": "Correction"}.get(part)] + shown + [f"p. {page}"]
+            fpart, fpage = ({"SI-": "_SI", "CR-": "_correction"}.get(pg.group(1) or "", ""), int(pg.group(2))) if pg else (part, page)
+            if text and shown and (fpart, fpage) != (part, page):  # the figure is on another page than the passage: name both, never a label beside a page that does not hold it (#144)
+                fl = {"_SI": "supplementary material ", "_correction": "correction "}.get(fpart, "")
+                where = [who, {"_SI": "Supplementary material", "_correction": "Correction"}.get(part), f"text p. {page}; " + ", ".join(shown) + f", {fl}p. {fpage}"]
             src = "**Source:** " + ", ".join(x for x in where if x) + f" · [[{pid}{part}.pdf#page={page}|open page]]"
             head = lines[:codes_at]
             while head and not head[-1].strip(): head.pop()

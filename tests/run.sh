@@ -4520,6 +4520,68 @@ printf '{"api.openalex.org": {"__http__": 401}}' > fxc.json
 BRAIN_MESH_FIXTURES=fxc.json python3 tools/mesh.py forward P001 > fa5.txt 2>&1 && fail "a refused forward search reported success" || { grep -q "^forward: OpenAlex refused the request (HTTP 401): without a key it gives a small shared daily allowance and no paging past a first page\. Set OPENALEX_API_KEY to the user's own free key" fa5.txt && ! grep -q "cannot be reached" fa5.txt && pass "a forward search refused for want of a key says so and says what ends it, where it used to read as an outage (issues #93, #117)" || { cat fa5.txt; fail "forward, refused"; }; }
 cd "$ROOT"
 
+# 1.41.0: the representation spaces of a field, as the vault's owner names them: which space each concept belongs to
+# (set on a concept, inherited by all under it), the concepts about a mapping between two spaces, what makes each a
+# space (its items, axes, measure of distance, dimensionality), and how many cards connect each pair.
+rm -rf "$T/sp"; cp -r "$ROOT/demo-vault" "$T/sp"; cd "$T/sp"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces > s0.txt 2>&1 && fail "spaces printed a table with no space named" || { grep -q "this vault names no spaces yet" s0.txt && grep -q 'spaces define <name> "<what it holds>"' s0.txt && pass "with no space named, spaces says what one is and how the user names it" || { cat s0.txt; fail "spaces, none named"; }; }
+python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > s1.txt 2>&1 && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." >> s1.txt 2>&1 && python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." --before material >> s1.txt 2>&1
+python3 -c "import json; d=json.load(open('MESH.json'))['spaces']; assert list(d) == ['medium', 'material', 'response'], list(d)" && grep -q "^spaces: medium named (3 spaces: medium, material, response)" s1.txt && pass "spaces define names a space in MESH.json, in the order the user gives" || { cat s1.txt; fail "spaces define"; }
+python3 tools/mesh.py spaces define none "not a space at all" > s2.txt 2>&1 && fail "a space was named 'none'" || pass "a space cannot be named none"
+python3 tools/mesh.py spaces set imprinted-polymer-film,film-thickness material > s3.txt 2>&1 && python3 tools/mesh.py spaces set binding-capacity,equilibration-time response >> s3.txt 2>&1 && python3 tools/mesh.py spaces set solvent,temperature medium >> s3.txt 2>&1 && python3 tools/mesh.py spaces set swelling medium to material "how the medium changes the film" >> s3.txt 2>&1 && python3 tools/mesh.py spaces set batch-rebinding-assay,quartz-crystal-microbalance none "a method" >> s3.txt 2>&1 || { cat s3.txt; fail "spaces set failed"; }
+grep -q "^- space:: material$" concepts/film-thickness.md && grep -q "^- space:: medium -> material — how the medium changes the film$" concepts/swelling.md && grep -q "^- space:: none — a method$" concepts/quartz-crystal-microbalance.md && grep -q "^swelling: about the mapping medium -> material" s3.txt && pass "spaces set writes the line on each concept named: a space, a mapping between two (typed 'to', written ->), or none with its reason" || { cat s3.txt; fail "spaces set"; }
+python3 tools/mesh.py spaces set water plastic > s4.txt 2>&1 && fail "a concept was put in a space the vault does not name" || { grep -q "'plastic' is not a space this vault names (medium, material, response, or none)" s4.txt && pass "spaces set refuses a space the vault does not name" || { cat s4.txt; fail "spaces set, unknown"; }; }
+python3 tools/mesh.py spaces set swelling material to material > s5.txt 2>&1 && fail "a mapping from a space to itself was taken" || pass "a mapping is between two different spaces"
+python3 - <<'PY'
+import re
+for f, par in (("water", "solvent"), ("acetonitrile", "solvent")):
+    p = f"concepts/{f}.md"; t = open(p, encoding="utf-8").read()
+    if "- broader::" not in t: t = t.replace("\n- kind::", f"\n- broader:: [[{par}]]\n- kind::", 1)
+    open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py spaces > s6.txt 2>&1 || { cat s6.txt; fail "spaces failed"; }
+grep -q "^# Spaces: 3, as the vault's owner names them$" s6.txt && grep -Eq "^medium +4 " s6.txt && grep -Eq "^material +2 " s6.txt && grep -Eq "^response +2 " s6.txt && pass "a concept takes the space of the nearest concept above it: water and acetonitrile are in the medium space with solvent" || { cat s6.txt; fail "spaces table: inheritance"; }
+grep -Eq "^- medium \+ response: [0-9]+ cards in [0-9]+ sources$" s6.txt && grep -q "^Concepts about a mapping between two spaces (1, with 0 under them): \`swelling\` medium -> material$" s6.txt && grep -q "^In no space, and said so (a species, a method, a statistic): 2 concepts\.$" s6.txt && grep -q "^Not placed yet: 1 concepts" s6.txt && grep -q "^- \`analyte-x\`$" s6.txt && pass "the table counts the cards joining each pair of spaces, lists the concepts about a mapping, those in no space and those not placed" || { cat s6.txt; fail "spaces table"; }
+python3 - <<'PY' && pass "the counts are the cards whose Codes name a concept of each space" || fail "spaces table: the counts are wrong"
+import re, glob
+sp = {"imprinted-polymer-film": "material", "film-thickness": "material", "binding-capacity": "response", "equilibration-time": "response", "solvent": "medium", "temperature": "medium", "water": "medium", "acetonitrile": "medium"}
+n = {"medium+response": 0, "material+response": 0}; tot = {"medium": 0}
+for f in glob.glob("sources/P*/P*-[0-9][0-9][0-9]-*.md"):
+    t = open(f, encoding="utf-8").read()
+    if re.search(r"^- retired::", t, re.M): continue
+    codes = t.split("## Codes")[1].split("\n## ")[0]; s = {sp[x] for x in re.findall(r"\[\[([^\]|#]+)", codes) if x in sp}
+    tot["medium"] += "medium" in s
+    for k in n:
+        a, b = k.split("+"); n[k] += a in s and b in s
+out = open("s6.txt").read()
+for k, v in n.items():
+    a, b = k.split("+"); mo = re.search(rf"^- {a} \+ {b}: ([\d,]+) cards", out, re.M) or re.search(rf"^- {b} \+ {a}: ([\d,]+) cards", out, re.M); assert mo and int(mo.group(1).replace(",", "")) == v, (k, v, mo and mo.group(1))
+mo = re.search(r"^medium +\d+ +([\d,]+) ", out, re.M); assert int(mo.group(1).replace(",", "")) == tot["medium"] > 0, (mo.group(1), tot)
+PY
+python3 tools/mesh.py spaces role imprinted-polymer-film items > s7.txt 2>&1 && python3 tools/mesh.py spaces role film-thickness axis >> s7.txt 2>&1 && python3 tools/mesh.py spaces role binding-capacity axis >> s7.txt 2>&1 || { cat s7.txt; fail "spaces role failed"; }
+python3 tools/mesh.py spaces > s8.txt 2>&1; grep -q "^- space_role:: items$" concepts/imprinted-polymer-film.md && grep -A4 "^- material: The polymer film" s8.txt | grep -q "its items: \`imprinted-polymer-film\` ([0-9,]* cards)" && grep -A4 "^- material: The polymer film" s8.txt | grep -q "an axis its items vary along: \`film-thickness\`" && grep -A4 "^- response: " s8.txt | grep -q "its measure of how alike two items are: none named" && pass "spaces role marks a space's items, axes, measure of distance and dimensionality, and the table says which a space has none of" || { cat s7.txt s8.txt; fail "spaces role"; }
+python3 tools/mesh.py spaces role analyte-x items > s9.txt 2>&1 && fail "a role was given to a concept in no space" || { grep -q "analyte-x is in no space yet" s9.txt && pass "a role needs a concept that is in a space" || { cat s9.txt; fail "spaces role, unplaced"; }; }
+python3 tools/mesh.py spaces medium > s10.txt 2>&1; grep -q "^# The medium space: What the film sits in while it is measured\.$" s10.txt && grep -q "^- \`solvent\` · 2 under it · " s10.txt && grep -q "^What makes it a space:$" s10.txt && pass "spaces <space> prints one space: where it is set, what is under each, what makes it a space" || { cat s10.txt; fail "spaces <space>"; }
+python3 tools/mesh.py spaces medium response > s11.txt 2>&1; grep -q "^# medium and response$" s11.txt && grep -q "That a card names both does not say it relates them" s11.txt && grep -Eq "^- (temperature|solvent|water|acetonitrile) · (binding-capacity|equilibration-time): [0-9]+ cards in [0-9]+ sources$" s11.txt && grep -q "^Never named with the other space: " s11.txt && pass "spaces <space> <space> prints a link: the concept pairs named together and the concepts never named with the other space" || { cat s11.txt; fail "spaces pair"; }
+python3 tools/mesh.py spaces medium material > s12.txt 2>&1; grep -q "^Concepts about this mapping: \`swelling\` (medium -> material)$" s12.txt && pass "a link lists the concepts that are about that mapping" || { cat s12.txt; fail "spaces pair, mapping"; }
+python3 tools/mesh.py spaces set water material > /dev/null 2>&1; python3 tools/mesh.py spaces | grep -Eq "^material +3 " && python3 tools/mesh.py spaces clear water > s13.txt 2>&1 && python3 tools/mesh.py spaces | grep -Eq "^medium +4 " && pass "a line of its own overrides the concept above, and spaces clear takes it off again" || { cat s13.txt; fail "spaces clear"; }
+python3 - <<'PY'
+p = "concepts/water.md"; t = open(p, encoding="utf-8").read(); t = t.replace("\n- kind::", "\n- part_of:: [[imprinted-polymer-film]]\n- kind::", 1); open(p, "w", encoding="utf-8").write(t)
+p = "concepts/analyte-x.md"; t = open(p, encoding="utf-8").read(); t = t.replace("\n- kind::", "\n- space:: plastic\n- space_role:: centre\n- kind::", 1); open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py spaces > s14.txt 2>&1; grep -q "^Under concepts of different spaces, so needing a line of their own (1): \`water\` (under imprinted-polymer-film, solvent)$" s14.txt && grep -q "^A space line names a space this vault does not: \`analyte-x\` (plastic)$" s14.txt && pass "a concept under two spaces, and a line naming no space of the vault, are listed" || { cat s14.txt; fail "spaces: clash and unknown"; }
+python3 tools/mesh.py check > s15.txt 2>&1 || true; grep -q "analyte-x: its space line names 'plastic', which is not a space this vault names" s15.txt && grep -q "analyte-x: its space_role 'centre' is not one of items, axis, distance, dimensionality" s15.txt && pass "check warns of a space line or a role the vault does not know" || { grep -i "space" s15.txt | head; fail "check: spaces"; }
+git checkout -q -- concepts 2>/dev/null || true
+python3 tools/mesh.py build > s16.txt 2>&1 && python3 tools/mesh.py check > s17.txt 2>&1 && grep -q "^check: 0 errors" s17.txt && pass "a vault with space lines builds and checks clean" || { tail -5 s16.txt s17.txt; fail "build with spaces"; }
+cd "$ROOT"
+
+rm -rf "$T/sp2"; cp -r "$ROOT/demo-vault" "$T/sp2"; cd "$T/sp2"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null && python3 tools/mesh.py spaces set imprinted-polymer-film material > /dev/null
+python3 tools/mesh.py propose film-porosity "The share of a film's volume that is pore, invented for this test." --kind variable --unit 1 > /dev/null; python3 tools/mesh.py adopt film-porosity --part-of imprinted-polymer-film > a1.txt 2>&1
+python3 tools/mesh.py propose rinse-step "Washing a film between measurements, invented for this test." > /dev/null; python3 tools/mesh.py adopt rinse-step --top "a test vault with no hierarchy" > a2.txt 2>&1
+! grep -q "In no space yet" a1.txt && grep -q "^In no space yet: rinse-step\\." a2.txt && python3 tools/mesh.py spaces | grep -Eq "^material +2 " && pass "a concept adopted under a placed concept is in its space at once; one adopted with nothing above it is reported as in no space yet" || { cat a1.txt a2.txt; fail "adopt and spaces"; }
+cd "$ROOT"
+
 # issue #146: a concept's knowledge in time. Hub facts go in at their year, tidy --facts puts a hub oldest first,
 # chronology --arc and --brain tell one concept's history, the hub shows a timeline, and report chronology lays the brain out in time
 cp -r "$ROOT/demo-vault" "$T/chr"; cd "$T/chr"; cp "$MESH" tools/mesh.py

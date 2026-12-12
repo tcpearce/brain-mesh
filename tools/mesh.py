@@ -4,10 +4,10 @@ Source of truth: tools/mesh.py in the brain-mesh repository. Vaults carry a copy
 Every card is a markdown note: a human-readable part first, then a `## Codes` list of `- key:: value` lines.
 Standard library only; PDF text needs one of PyMuPDF, pdftotext (poppler), pdfplumber, pypdf.
 Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists commands)"""
-import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
+import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.39.3"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.4"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -132,6 +132,71 @@ def section_bullets(raw, head):
     """The '- ' lines of a card's '## <head>' section, [] when there is none."""
     mo = re.search(r"(?m)^## " + re.escape(head) + r"\s*$(.*?)(?=^## |\Z)", raw, re.S)
     return [l.rstrip() for l in (mo.group(1).split("\n") if mo else []) if l.startswith("- ")]
+
+
+_SNAP = {}  # per vault: the text of its cards as last read
+SNAP_SETTLE_NS = 5_000_000_000
+def snap_open(root):
+    """The snapshot of a vault's card texts (1.39.4), on this computer only: index/.scratch/cache/cards.snapshot, which git
+    ignores. Every command used to open and read every card, some 18,000 files in a vault of 116 papers: a second on
+    Linux, minutes on Windows, where each open is slow. With the snapshot a command lists each folder once and reads
+    only the files that changed. Loaded once per run and saved at its end if anything was read. On by default on
+    Windows only: elsewhere opening files is fast and the snapshot gains nothing. MESH_SNAPSHOT=1 turns it on,
+    MESH_SNAPSHOT=0 off; MESH_SNAPSHOT=report turns it on and says at the end how many cards came from it."""
+    s = _SNAP.get(root)
+    if s is None:
+        gi = J(root, ".gitignore")
+        s = _SNAP[root] = {"file": J(root, "index", ".scratch", "cache", "cards.snapshot"), "cards": {}, "dirty": False,
+                           "on": os.environ.get("MESH_SNAPSHOT", "1" if os.name == "nt" else "0") != "0" and not (os.path.exists(gi) and "index/.scratch/" not in rd(gi))}  # never where git would pick it up
+        if s["on"]:
+            try:
+                with open(s["file"], encoding="utf-8") as h: d = json.load(h)
+                if d.get("format") == 1 and isinstance(d.get("cards"), dict): s["cards"] = d["cards"]
+            except Exception: s["cards"] = {}  # missing, cut short or not ours: read the files
+            atexit.register(snap_save, root)
+    s["dirs"], s["seen"], s["hits"], s["reads"] = {}, set(), 0, 0
+    return s
+
+
+def snap_text(s, root, path):
+    """A card file's text. From the snapshot only when the file has the size and modification time the snapshot holds
+    AND the snapshot read it at least five seconds after that modification: a file rewritten within the same tick of
+    the clock as an earlier write, to the same length, can then never be mistaken for the earlier text, because the
+    entry read that soon is not trusted and the file is read again. Anything else is read from the file."""
+    if not s["on"]: return rd(path)
+    d, b = os.path.split(path)
+    stats = s["dirs"].get(d)
+    if stats is None:
+        stats = {}
+        try:
+            with os.scandir(d) as it:  # one listing per folder: on Windows it carries each file's size and time, with no open
+                for e in it:
+                    if e.name.endswith(".md"):
+                        try: st = e.stat(); stats[e.name] = (st.st_size, st.st_mtime_ns)
+                        except OSError: pass
+        except OSError: pass
+        s["dirs"][d] = stats
+    key = stats.get(b); rel = path[len(root):].lstrip("/\\").replace("\\", "/") if path.startswith(root) else path
+    hit = s["cards"].get(rel); s["seen"].add(rel)
+    if key and hit and len(hit) == 4 and hit[0] == key[0] and hit[1] == key[1] and hit[2] - hit[1] >= SNAP_SETTLE_NS and isinstance(hit[3], str):
+        s["hits"] += 1; return hit[3]
+    raw = rd(path); s["reads"] += 1
+    if key: s["cards"][rel] = [key[0], key[1], time.time_ns(), raw]; s["dirty"] = True
+    return raw
+
+
+def snap_save(root):
+    """Write the snapshot at the end of the run, if any file was read; entries of files that are gone are dropped."""
+    s = _SNAP.get(root)
+    if not s or not s["on"]: return
+    if os.environ.get("MESH_SNAPSHOT") == "report": print(f"snapshot: {s['hits']} of {s['hits'] + s['reads']} cards from the snapshot", file=sys.stderr)
+    if not s["dirty"]: return
+    try:
+        keep = {k: v for k, v in s["cards"].items() if k in s["seen"]} if s["seen"] else s["cards"]
+        os.makedirs(os.path.dirname(s["file"]), exist_ok=True); tmp = s["file"] + f".{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as h: json.dump({"format": 1, "cards": keep}, h, ensure_ascii=False)
+        os.replace(tmp, s["file"]); s["dirty"] = False
+    except Exception: pass  # a snapshot that cannot be written costs time, never correctness
 
 
 _BOOKS, _SHEETS, _TABLES, _CSVNUMS = {}, {}, {}, {}
@@ -959,9 +1024,9 @@ def find_root():
 
 class Card:
     """fam is source | evidence | concept | page. Front matter: one `key: value` per line, lists as one-line JSON arrays."""
-    def __init__(s, path, fam, cid):
+    def __init__(s, path, fam, cid, raw=None):
         s.path, s.fam, s.id, s.name, s.fm = path, fam, cid, os.path.basename(path)[:-3], {}
-        s.raw = rd(path).replace("\r\n", "\n")
+        s.raw = (rd(path) if raw is None else raw).replace("\r\n", "\n")
         mo = re.match(r"---\n(.*?)\n---\n?(.*)", s.raw, re.S)
         body, key = (mo.group(2) if mo else s.raw), None
         for line in (mo.group(1).splitlines() if mo else []):
@@ -998,9 +1063,10 @@ class Mesh:
         s.cfg = json.loads(rd(J(root, "MESH.json")))
         _KEPT["dir"] = J(root, "index", ".scratch", "cache"); s._parts, s._xsorted, s._sifiles = {}, {}, {}
         s.cards, s.byname, s.alias = {}, {}, {}
+        snap = snap_open(root)
         def add(f, fam, cid):
             if cid in s.cards: s.err.append(f"{cid}: two files claim this id ({s.cards[cid].name}, {os.path.basename(f)})"); return
-            s.cards[cid] = c = Card(f, fam, cid); s.byname[c.name] = cid
+            s.cards[cid] = c = Card(f, fam, cid, snap_text(snap, root, f)); s.byname[c.name] = cid
         seen_ = {}
         for pid, d in source_dirs(root):
             if pid in seen_: s.err.append(f"{pid}: two folders, sources/{seen_[pid]} and sources/{os.path.basename(d)}; merge them into one"); continue
@@ -4952,6 +5018,9 @@ def proposal_review(m):
     for cid in sorted(con): ex.setdefault(_pnorm(cid), cid)
     last = lambda nm: nm.rsplit("-", 1)[-1] if "-" in nm else ""
     tail = Counter(last(nm) for nm in st if last(nm))
+    kids = {}  # the proposals recorded under each proposal (1.39.4)
+    for nm_, f_ in facts.items():
+        if f_["parent"] and f_["parent"] in st and f_["parent"] not in con and f_["parent"] != nm_: kids.setdefault(f_["parent"], []).append(nm_)
     rows = []
     for nm, props in st.items():
         f = facts[nm]
@@ -4968,8 +5037,9 @@ def proposal_review(m):
         elif f["var"] and f["kind"] not in ("variable", "count"): verb, why = "call", "values on a non-variable"  # worded once its number is known
         elif f["var"]: verb, low_new = "adopt", single and not f["low"]
         elif len(f["named"]) >= 3: verb = "adopt"
+        elif kids.get(nm): verb, why = "call", "a parent of proposals"  # a grouping proposed so that others can hang from it: rule 3 would file it away, and they would wait for ever
         else: verb = "under"
-        r = dict(f, name=nm, verb=verb, target=target, why=why, low_new=low_new, like=like, fam=fam, group=("fold" if verb == "fold" else "call" if verb == "call" else "variable" if verb == "adopt" and f["var"] else verb))
+        r = dict(f, kids=sorted(kids.get(nm, [])), name=nm, verb=verb, target=target, why=why, low_new=low_new, like=like, fam=fam, group=("fold" if verb == "fold" else "call" if verb == "call" else "variable" if verb == "adopt" and f["var"] else verb))
         r["ready"] = False  # settled below, once every entry is known: a parent may itself be a proposal (1.39.3)
         rows.append(r)
     by = {r["name"]: r for r in rows}
@@ -4980,9 +5050,11 @@ def proposal_review(m):
         if r["parent"] in con: return True, 0, ""
         p_ = by.get(r["parent"])
         if not p_ or p_["name"] in seen_ or p_["name"] == r["name"]: return False, 0, "is not a concept or a proposal"
+        if p_["verb"] == "call": return False, 1, "is your call"
+        if p_["verb"] == "fold": return False, 1, f"is to be merged into [[{p_['target']}]], so this goes under that concept instead"
         if p_["verb"] != "adopt": return False, 1, "is not to be adopted itself"
         ok, d_, _w = chain(p_, seen_ + (r["name"],))
-        return ok, d_ + 1, ("" if ok else "is not ready itself")
+        return ok, d_ + 1, ("" if ok else "has no parent yet" if not p_["parent"] else "is not ready itself")
     for r in rows:
         r["ready"], r["depth"], r["parent_wait"] = chain(r)
         r["parent_proposed"] = bool(r["parent"]) and r["parent"] not in con and r["parent"] in by
@@ -4993,6 +5065,11 @@ def proposal_review(m):
         r["n"] = of[r["name"]]
     for r in rows:
         if r["why"] == "values on a non-variable": r["why"] = values_on_non_variable(m, r["name"], r["kind"], r["n"])
+        if r["why"] == "a parent of proposals":
+            ks = sorted(r["kids"], key=lambda o: of[o]); k_ = len(ks)
+            r["why"] = (f"{k_} proposal{'s' * (k_ != 1)} would go under it (no{'s' * (k_ != 1)}. {', '.join(str(of[o]) for o in ks)}), but no number hangs on it and fewer than three sources name it, so by the rules it would get no card. "
+                        f"If it is the grouping they need, adopt it: `mesh.py adopt {r['n']}" + ("`" if r["parent"] in con else " --broader <concept>`") + f", or `mesh.py adopt {r['n']} --top \"<why>\"` on your word that it sits at the top level. "
+                        "If it is not, give them another parent (`mesh.py staged parent <n> <concept>`)")
         notes = []
         if r["like"]: notes.append("looks like " + ", ".join(f"no. {of[o]} `{o}`" for o in r["like"][:4]) + ": one idea under two names?")
         if r["fam"]: notes.append(f"one of {len(r['fam'])} proposals ending in '{last(r['name'])}' (nos. " + ", ".join(str(of[o]) for o in sorted(r["fam"], key=lambda o: of[o])) + "): decide them together.")
@@ -5012,7 +5089,7 @@ def review_lines(m, rows):
     held = sum(1 for r in rows if not r["ready"] and r["verb"] in ("adopt", "under") and r["parent_proposed"]); num = {r["name"]: r["n"] for r in rows}
     L = [f"# Proposed concepts waiting for you: {len(rows)} (review list of {TODAY})", "",
          f"By the rules: merge {n['fold']} into a concept the brain has, adopt {n['variable']} as variables and {n['adopt']} that three or more papers name, file {n['under']} under a parent with no new concept, your call {n['call']}."
-         + (f" {wait} of the entries to adopt or file have no parent yet: every adoption gets a parent link, so they wait until one is recorded (`mesh.py staged parent <n> <concept>`; the parent may be another proposal, by its number)." if wait else "")
+         + (f" {wait} of the entries to adopt or file ha{'s' if wait == 1 else 've'} no parent yet: every adoption gets a parent link, so they wait until one is recorded (`mesh.py staged parent <n> <concept>`; the parent may be another proposal, by its number)." if wait else "")
          + (f" {held} wait{'s' * (held == 1)} for a parent that is itself a proposal not yet ready." if held else ""), "",
          "Answer by number. `mesh.py staged accept all` carries out every entry that is ready; `--except 3,7` leaves some out; `staged accept 4-20` takes a range. One at a time: "
          "`adopt 12 --broader <concept>` (or `--part-of`), `adopt 12 into <concept>` (the same thing under another name), `under 12 <concept>` (no new concept: the cards link the parent, the word stays in the prose), "
@@ -5032,6 +5109,8 @@ def review_lines(m, rows):
             ptxt = (f"the proposed `{r['parent']}` (no. {pn}; {r['parent_from']})" if r["parent_proposed"] else f"[[{r['parent']}]] ({r['parent_from']})") if r["parent"] else ""
             par = f"{relword[r['rel']]} {ptxt}" if r["parent"] else ""
             need = (f" WAITS FOR ITS PARENT: no. {pn} `{r['parent']}` {r['parent_wait']}." if r["parent_proposed"] else f" NEEDS A PARENT: `mesh.py staged parent {r['n']} <concept>`.")
+            kn = sorted(num[o] for o in r.get("kids", []) if o in num)
+            if kn and not r["parent"]: need += f" {len(kn)} proposal{'s' * (len(kn) != 1)} wait{'s' * (len(kn) == 1)} for it (no{'s' * (len(kn) != 1)}. {', '.join(map(str, kn))}). If it sits at the top level, that takes your word: `mesh.py adopt {r['n']} --top \"<why>\"`."
             if g == "fold": rec = f"Merge into [[{r['target']}]] as another of its names. If they are different things: `mesh.py adopt {r['n']} --broader <concept> --take-name`."
             elif g == "call": rec = f"Your call: {r['why']}."
             elif r["verb"] == "adopt":

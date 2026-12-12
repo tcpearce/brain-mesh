@@ -2,6 +2,17 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.39.6 (2026-12-12)
+
+A numbered list of the concepts that hang from nothing, answered by number.
+
+1.39.2 gave every new concept a parent. The concepts already in a vault were left as they were: on the working vault 451 of 478 have no parent link, and the only way to give them one was to edit each card. A flat ontology cannot say that two cards are about the same thing at different levels, which the proposition pilot's joining rule relies on.
+
+- **`parents`** lists every concept with no `broader`, `part_of` or `no_parent` line: its number, kind, the cards and sources that use it, the concepts already under it, and the parent proposed for it. Kept in `ledger/parents.md`; a concept keeps its number.
+- **A parent is proposed** by the session (`parents suggest <n|concept> <parent> [--part-of] ...`, any number of pairs in one call, so one load of the vault serves them all) or taken from the concept's own name where it ends with another concept's. `parents top <n> "<why>"` proposes that a concept sits at the top level. A pair that cannot stand is refused by name and the rest of the call is kept; two concepts proposed under each other are shown as a circle and are not ready.
+- **`parents accept <numbers|all> [--except <numbers>]`**, on the user's word, writes `- broader::`, `- part_of::` or `- no_parent::` onto the concept cards: only for entries that have a proposal, and only as the list last showed them.
+- Skills: `brain-mesh-housekeeping` (step 24), `brain-mesh-access`, `FORMATS.md`.
+
 ## 1.39.5 (2026-12-12)
 
 The proposition pilot: a registered test of whether a line saying what a card asks or asserts can recover the answers the brain already knows.

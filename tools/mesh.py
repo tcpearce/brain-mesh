@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.39.7"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.39.8"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -83,6 +83,7 @@ INVERSE = {"obtained_by": "used_to_obtain", "based_on": "basis_for", "qualifies"
            "uses_data": "data_for", "uses_code": "code_for", "used_by": "uses", "derived_from": "source_of", "depends_on": "dependency_of",
            "cites": "cited_in", "see_also": "see_also", "main_claim": "main_claim_of", "sub_claim": "sub_claim_of",
            "resolved_by": "resolves", "explained_by": "explains_tension", "tension": "includes_contradiction"}
+BACK_RELS = {INVERSE[r]: r for r in EVIDENCE_RELS if r in INVERSE}  # the generated inverse of an evidence relation -> the forward name; never a key to write by hand (issue #138)
 BACKLABELS = set(INVERSE.values()) | {"mentioned_in", "in_source", "used_in_source", "cited_in_its_paragraph", "key_reference_for", "listed_in", "cited_as", "declared_independent_in"}
 is_backlabel = lambda k: k in BACKLABELS or k.endswith("_of")  # labels of generated back-links; any other '- key::' line below '## Linked from' was written by hand
 STOP = set("a an the of in on at to for by with and or is are was were be as it its this that from into than not no does do did between about".split())
@@ -1265,6 +1266,7 @@ class Mesh:
     def check(s, only=None):
         E, W, notes = s.err, s.warn, Counter()
         regs, plinks, pending = registrations(s.root), defaultdict(set), defaultdict(list)
+        gone_ = merged_refs(s)
         for c in s.cards.values():
             i, pid = c.id, c.id[:4]
             if only and not (c.fam in ("evidence", "source", "claims") and pid == only): continue
@@ -1273,6 +1275,9 @@ class Mesh:
             if not c.title: E.append(f"{i}: no '# Title' line")
             if c.fam != "reference" and len(squeeze(c.prose())) < 25: E.append(f"{i}: the human-readable part is missing or too thin")
             if c.name == i and c.fam not in ("concept", "claims"): W.append(f"{i}: file name has no meaningful slug")
+            if c.fam != "reference" and gone_:  # a link to a duplicate that merge retired (issue #140)
+                for r in sorted({x for x in s.ids(re.sub(r"<!--AUTO:START.*?<!--AUTO:END-->", "", c.raw.split("\n## Linked from")[0], flags=re.S))[0] if x in gone_}):
+                    W.append(f"{i}: links {r}, a reference card retired by merge into {gone_[r].id}; `build` redirects the link (issue #140)")
             if c.fm.get("priority") and c.priority not in PRIORITY: E.append(f"{i}: priority '{c.priority}' not in {PRIORITY}")
             pl = c.all("prioritised")
             if pl:
@@ -1321,6 +1326,8 @@ class Mesh:
                     if ws: W.append(f"{i}: its passage cites {', '.join(f'{r.id} {short_cite(r)}' for r in ws[:5])}{' …' if len(ws) > 5 else ''}; add '- cites:: [[R…]] — what it supports' for each work the statement rests on, or '- cites:: none — <why>' (`mesh.py scan {pid}` shows the works cited in its own sentence)")
                 for k, _v in c.codes:
                     if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
+                    # an inverse name is what build writes under '## Linked from'; by hand in ## Codes it links nothing at all (issue #138)
+                    elif k in BACK_RELS: E.append(f"{i}: '{k}::' is the generated inverse of '{BACK_RELS[k]}::', not a link: write '- {BACK_RELS[k]}:: [[{i}]] — <why>' on the other card instead")
                 bl, parts, has_block, an, dfiles = s.blocks(pid), [], False, s.anchors(c), []  # parts: the pieces of anchored material, in anchor order
                 if not an: E.append(f"{i}: no '- anchor::' code")
                 for a in an:
@@ -1732,14 +1739,22 @@ class Mesh:
         files = [f for a in figs for f in glob.glob(J(SRC(s.root, pid), f"{pid}-{'S' if a.startswith('SI') else ''}{a.split('-')[-1]}*.csv"))]
         if figs and not files: W.append(f"{i}: values read from {', '.join(figs)} but there is no figure data file; read the panel with `mesh.py figure {pid} <page>`"); return
         rows = []
+        # a cell is read only when it is a number: '[\d.]+' admitted '3..3' and '[\d.eE+-]+' admitted '+-', and float() then raised (issue #137)
+        cell = lambda t: (t or "").strip().replace("\u2212", "-")
+        num = lambda t: float(cell(t)) if re.fullmatch(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", cell(t)) else None
+        # warned about only when it looks like a number mistyped ('3..3', '1,5', '+-2'): a name on a categorical axis ('ACE', 'olfr62') is a label, read as before (1.39.8)
+        typo = lambda t: bool(re.fullmatch(r"[\d.,eE+\-\s]*\d[\d.,eE+\-\s]*", cell(t)))
         for f in files:
             lines = [l for l in rd(f).splitlines() if l.strip() and not l.startswith("#")]
             head = lines[0].split(",") if lines else []
-            for l in lines[1:]:
+            for n, l in enumerate(lines[1:], 1):
                 r = dict(zip(head, l.split(",")))
-                err = float(r.get("read_error") or 0) if re.fullmatch(r"[\d.eE+-]+", r.get("read_error") or "") else 0
+                err = num(r.get("read_error"))
+                if err is None and typo(r.get("read_error")): W.append(f"{i}: {os.path.basename(f)} data row {n}, column read_error, holds '" + cell(r.get("read_error")) + "', which is not a number: the row was read without a reading error")
                 for k in ("y", "y_low", "y_high", "x"):
-                    if re.fullmatch(r"-?[\d.]+(?:[eE][-+]?\d+)?", r.get(k) or ""): rows.append((float(r[k]), err))
+                    v_ = num(r.get(k))
+                    if v_ is not None: rows.append((v_, err or 0))
+                    elif typo(r.get(k)): W.append(f"{i}: {os.path.basename(f)} data row {n}, column {k}, holds '" + cell(r.get(k)) + "', which is not a number: the reading was skipped")
         for _v, rest in vals:
             mo = re.search(r"[-+−]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", plain(rest.split("±")[0]))
             if mo and rows:
@@ -2874,7 +2889,7 @@ def fill_card(m, pid, content, defaults, did):
     - with a `loc::` phrase and no `anchor::`, the anchor is the one paragraph that holds the phrase;
     - `- when:: default` becomes the conditions set at the top of the batch, less any variable the card gives itself;
     - a card with no **Source:** line gets one from its anchors: who and when, figure or table, the page of the anchored
-      paragraph that holds the `loc::` phrase (the first anchored paragraph where none does), and the link to that page. The section is left out: taken as the nearest standard heading above the
+      paragraph that holds the `loc::` phrase (the first anchored paragraph where none does), and the link to that page. Where the card also gives the figure's own page (`F2, p5`) and it differs, both are named: 'text p. 4; Fig. 2, p. 5' (#144). The section is left out: taken as the nearest standard heading above the
       paragraph, it disagreed with the hand-written line on about one card in seven of that vault (papers with no
       'Results' heading, methods set after the discussion). An agent that wants it writes the line;
     - a missing `updated:` is today.
@@ -2918,6 +2933,10 @@ def fill_card(m, pid, content, defaults, did):
                 mo = re.fullmatch(r"(SI-)?(?:(F)(\d+[a-z]*)|(T)(\d+)|(eq)([0-9a-z]+))", t)  # the forms `check` accepts; SI-<name> is a data file, not a table
                 if mo: kind, num = next((mo.group(i), mo.group(i + 1)) for i in (2, 4, 6) if mo.group(i)); shown.append(("Supplementary " if mo.group(1) else "") + {"F": "Fig. ", "T": "Table ", "eq": "Eq. "}[kind] + num)
             where = [who, {"_SI": "Supplementary material", "_correction": "Correction"}.get(part)] + shown + [f"p. {page}"]
+            fpart, fpage = ({"SI-": "_SI", "CR-": "_correction"}.get(pg.group(1) or "", ""), int(pg.group(2))) if pg else (part, page)
+            if text and shown and (fpart, fpage) != (part, page):  # the figure is on another page than the passage: name both, never a label beside a page that does not hold it (#144)
+                fl = {"_SI": "supplementary material ", "_correction": "correction "}.get(fpart, "")
+                where = [who, {"_SI": "Supplementary material", "_correction": "Correction"}.get(part), f"text p. {page}; " + ", ".join(shown) + f", {fl}p. {fpage}"]
             src = "**Source:** " + ", ".join(x for x in where if x) + f" · [[{pid}{part}.pdf#page={page}|open page]]"
             head = lines[:codes_at]
             while head and not head[-1].strip(): head.pop()
@@ -2975,13 +2994,52 @@ def cmd_split(m, batch, update=False):
         wr(path, content); made += 1; did.update(mine.keys())
     print(f"{made} cards written" + ("; split filled in: " + ", ".join(f"{k} on {n}" for k, n in did.items()) if did else "") + "".join(f"\nskipped {x}" for x in skipped))
 
+def merged_refs(m):
+    """Reference cards retired by `merge` ('- retired:: merged into [[X]]'), each with the live card that now stands for
+    it, following a chain of merges (A into B, B into C). A chain that loops, or ends at a missing or otherwise retired
+    card, is left alone (issue #140)."""
+    into = {}
+    for c in m.cards.values():
+        mo = re.match(r"merged into (\[\[[^\]]+\]\])", c.get("retired") or "") if c.fam == "reference" else None
+        g = m.ids(mo.group(1))[0] if mo else []
+        if g and g[0] != c.id: into[c.id] = g[0]
+    out = {}
+    for rid in into:
+        k, seen = into[rid], {rid}
+        while k in into and k not in seen: seen.add(k); k = into[k]
+        if k not in seen and k in m.cards and not m.cards[k].get("retired"): out[rid] = m.cards[k]
+    return out
+
+def written_parts(txt, fn):
+    """Apply fn to the parts of a card that a person or an agent writes: not inside an AUTO block and not below
+    '## Linked from', both of which `build` regenerates."""
+    head, sep, tail = txt.partition("\n## Linked from")
+    parts = re.split(r"(<!--AUTO:START.*?<!--AUTO:END-->)", head, flags=re.S)
+    return "".join(x if x.startswith("<!--AUTO:START") else fn(x) for x in parts) + sep + tail
+
 def fixlinks(m):
-    """Expand links written with a bare id (or a stale slug) to the card's full file name, so Obsidian resolves them."""
+    """Expand links written with a bare id (or a stale slug) to the card's full file name, so Obsidian resolves them.
+    A link to a reference card that `merge` retired as a duplicate is redirected to the card that replaces it: merge
+    redirects the links that exist when it runs, and this catches those written after, as by an extraction agent
+    citing a reference card made at registration (issue #140)."""
     n, files = 0, [c.path for c in m.cards.values()] + [p for p in (J(m.root, "MAP.md"), J(m.root, "gaps", "RESEARCH-GAPS.md")) if os.path.exists(p)]
+    gone = merged_refs(m)
+    to = {m.cards[r].name: k.name for r, k in gone.items()}
+    pat = re.compile(r"\[\[(" + "|".join(sorted(map(re.escape, to), key=len, reverse=True)) + r")(?=[\]|#\\])") if to else None
+    redirect = {c.path for c in m.cards.values() if c.fam != "reference"} if pat else set()
+    moved, hit = 0, set()
     for path in files:
         txt = rd(path)
         new = IDLINK.sub(lambda mo: "[[" + m.cards[mo.group(1)].name if mo.group(1) in m.cards else mo.group(0), txt)
-        if new != txt: wr(path, new); n += sum(a != b for a, b in zip(IDLINK.findall(txt), IDLINK.findall(new)))
+        if new != txt: n += sum(a != b for a, b in zip(IDLINK.findall(txt), IDLINK.findall(new)))
+        if path in redirect:
+            def sub(part):
+                nonlocal moved
+                out, k = pat.subn(lambda mo: (hit.add(mo.group(1)), "[[" + to[mo.group(1)])[1], part)
+                moved += k; return out
+            new = written_parts(new, sub)
+        if new != txt: wr(path, new)
+    if moved: print(f"{moved} links to {len(hit)} reference cards retired by merge redirected to the cards that replace them (issue #140)")
     return n
 
 def textlines(page):
@@ -3392,10 +3450,44 @@ def write_backlinks(m):
         if new != c.raw: wr(c.path, new)
 
 
+def fix_inverse(root):
+    """An inverse relation written by hand in a card's Codes ('supersedes', 'qualified_by' and the rest) is what build
+    writes under '## Linked from'; as a Codes key it links nothing (issue #138). `check` reports it as an error, and a
+    vault that already holds such lines could not sync until every one was corrected by hand. So build corrects them
+    (1.39.8): the forward relation is written on the other card with the reason given, unless that card already has
+    it, and the hand-written line is removed. A line that names anything but live evidence cards is left for `check`."""
+    m = Mesh(root); add, drop, new_, dup = defaultdict(list), defaultdict(list), 0, 0
+    for c in m.evidence():
+        for k, v in (c.codes if c.has_codes else []):
+            if k not in BACK_RELS: continue
+            # the target is read by its name alone: a line copied from '## Linked from' carries the card's title as the link's label, and a title may hold a bracket ('HxxC[DE]') that ends a link early for any stricter reading
+            good = [m.resolve(x.strip()) for x in re.findall(r"\[\[([^\]|#\\]+)", v)]
+            if not good or any(t_ is None or t_ == c.id or m.cards[t_].fam != "evidence" or m.cards[t_].get("retired") for t_ in good): continue
+            fwd, why = BACK_RELS[k], reason(v)
+            for t_ in dict.fromkeys(good):
+                o = m.cards[t_]
+                if any(c.id in m.ids(x)[0] for x in o.all(fwd)) or any(c.id in m.ids(x.split("::", 1)[1])[0] for x in add[t_] if x.startswith(f"- {fwd}::")): dup += 1
+                else: add[t_].append(f"- {fwd}:: [[{c.name}]]" + (f" — {why}" if why else "")); new_ += 1
+            drop[c.id].append((k, v))
+    for cid in sorted(set(add) | set(drop)):
+        c = m.cards[cid]; raw = c.raw
+        if drop[cid]:
+            head, sep, tail = raw.partition("\n## Codes\n")
+            codes, more, rest = tail.partition("\n## ")
+            gone = set(drop[cid])
+            codes = "\n".join(l for l in codes.split("\n") if not ((mo := re.match(r"- ([a-z_]+)::[ \t]*(.*)$", l)) and (mo.group(1), mo.group(2).strip()) in gone))
+            raw = head + sep + codes + more + rest
+        for line in add[cid]: raw = add_code_line(raw, line[2:].split("::", 1)[0], line)
+        if raw != c.raw: wr(c.path, raw)
+    n = sum(len(v) for v in drop.values())
+    if n: print(f"{n} inverse relation{'s' * (n != 1)} written by hand in Codes turned into the link{'s' * (n != 1)} meant: {new_} forward link{'s' * (new_ != 1)} written on the other card, {dup} already there (issue #138)")
+    return n
+
+
 def cmd_build(root):
     for d in ["concepts", "sources", "references", "ledger", "index"] + [v[0] for v in PAGES.values()]: os.makedirs(J(root, d), exist_ok=True)  # git keeps no empty folders
     fixconcepts(root); fixnames(root); fixfolders(root); fixsums(root)
-    seed_grades(Mesh(root)); seed_priority(root)
+    seed_grades(Mesh(root)); seed_priority(root); fix_inverse(root)
     n = fixlinks(Mesh(root))
     m = Mesh(root)
     if str(m.cfg.get("auto_resolve", True)).lower() not in ("false", "0", "no") and not os.environ.get("BRAIN_MESH_NO_RESOLVE"):
@@ -6219,10 +6311,15 @@ def handover_items(m, pid):
                     if not figs: out.append((head, line, "unreadable", "no figure file named")); continue
                     out.append((head, line, "applied" if figs[0] in hub.raw else "ready", dict(concept=cons[0], fig=figs[0], evs=evs, refs=refs, fact=handover_fact(line))))
             elif head == "Links to papers in this batch":
-                rel = next((r_ for r_ in EVIDENCE_RELS if re.search(r"\b" + r_.replace("_", "[_ ]") + r"\b", line)), None)
+                # an inverse name is read and turned round: 'A qualified_by B' is 'B qualifies A' (issue #138). Longest
+                # name first, so 'superseded_by' is not read as the inverse 'supersedes' and swapped.
+                names = sorted(list(EVIDENCE_RELS) + list(BACK_RELS), key=len, reverse=True)
+                rel = next((r_ for r_ in names if re.search(r"\b" + r_.replace("_", "[_ ]") + r"\b", line)), None)
                 if len(evs) < 2 or not rel: out.append((head, line, "unreadable", "needs two evidence cards and a relation (" + ", ".join(EVIDENCE_RELS[2:9]) + ")")); continue
-                a, b = evs[0], evs[1]
-                done_ = any(b in m.ids(v)[0] for v in m.cards[a].all(rel))
+                a, b = (evs[1], evs[0]) if rel in BACK_RELS else (evs[0], evs[1])
+                rel = BACK_RELS.get(rel, rel)
+                # already written either way round: the forward line on a, or the inverse build generates for it on b
+                done_ = any(b in m.ids(v)[0] for v in m.cards[a].all(rel)) or (b in m.cards and any(a in m.ids(v)[0] for v in m.cards[b].all(INVERSE.get(rel, rel))))
                 out.append((head, line, "applied" if done_ else "ready", dict(a=a, b=b, rel=rel, why=reason(line) or "")))
             else:
                 # only a bullet that starts with its cards is a contradiction: '- [[A]] ~ [[B]] — <the clash>' ('against',

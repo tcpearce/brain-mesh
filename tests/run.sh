@@ -504,6 +504,13 @@ f123=$(ls $S1/P001-0*.md | head -1); cp "$f123" ../f123.bak
 sed -i "0,/^- id:: \(P001-[0-9]*\)$/s//- id:: \1\n- cites:: [[R0098]] — the same work as [[R0098|De Vries]]/" "$f123"
 python3 tools/mesh.py merge R0004 R0098 > /dev/null && grep -q "^- cites:: \[\[R0004-[^]|]*\]\] — the same work as \[\[R0004-[^]|]*|De Vries\]\]$" "$f123" && pass "merge redirects links by bare id, with or without an alias (issue #123)" || { grep -n "R009" "$f123"; fail "merge bare ids"; }
 cp ../f123.bak "$f123"; rm references/R0098-*.md; python3 tools/mesh.py build > /dev/null
+cp references/R0004-*.md references/R0097-devries-late.md; sed -i 's/^- id:: R0004$/- id:: R0097/' references/R0097-devries-late.md
+python3 tools/mesh.py merge R0004 R0097 > /dev/null; cp "$f123" ../f140.bak
+sed -i "0,/^- id:: \(P001-[0-9]*\)$/s//- id:: \1\n- cites:: [[R0097-devries-late]] — written after the merge/" "$f123"
+(python3 tools/mesh.py check || true) | grep -q "links R0097, a reference card retired by merge into R0004" && pass "check warns about a link to a reference card that merge retired (issue #140)" || fail "check: link to a merged-away reference"
+python3 tools/mesh.py build > build.txt; grep -q "^- cites:: \[\[R0004-[^]|]*\]\] — written after the merge$" "$f123" && ! grep -q "R0097" "$f123" && grep -q "^1 links to 1 reference cards retired by merge redirected" build.txt && pass "build redirects a link written after a merge to the kept reference card (issue #140)" || { grep -n "R00" "$f123"; head build.txt; fail "build: redirect a merged-away reference"; }
+(python3 tools/mesh.py check || true) | grep -q "links R0097" && fail "check still warns after the redirect" || pass "after the redirect, check no longer warns (issue #140)"
+cp ../f140.bak "$f123"; rm references/R0097-*.md; python3 tools/mesh.py build > /dev/null
 # 10. claims cards, review of gaps and tensions, data sets and code, citations in cards, remove, sync, CLAUDE.md (1.6.0)
 cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py
 S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
@@ -3842,6 +3849,10 @@ python3 tools/mesh.py neighbours P001 > nb.txt
 K=$(grep -o -E "(LINK|PAGE|linked) K001 \[finding\]" nb.txt | wc -l); [ "$K" = 1 ] && grep -q -E " K001 \(above\) · " nb.txt && pass "a candidate's title is printed the first time it is listed, then '(above)'" || { grep K001 nb.txt; fail "neighbours above"; }
 python3 tools/mesh.py neighbours P001-004 > nb1.txt; ! grep -q "(above)" nb1.txt && grep -q "K001 \[finding\]" nb1.txt && pass "neighbours of a single card shows every title" || { cat nb1.txt; fail "neighbours one card"; }
 python3 tools/mesh.py help > hp.txt; grep -q "^split <batch.md> .*it writes the anchor links, the Source line, default conditions and the date" hp.txt && pass "help says what split fills in" || fail "help split"
+printf '=== P001-018-figure-on-another-page\n---\ntype: observation\nstatus: measured\n---\n# A figure printed a page before its passage\n\nText.\n\n## Codes\n- concepts:: [[imprinted-polymer-film]]\n- anchor:: b0005, F1a, p1\n' > tk3.md
+python3 tools/mesh.py split tk3.md > tk3.txt; F18=$(ls sources/P001-*/P001-018-*.md)
+grep -qx -- "\*\*Source:\*\* Smith & Jones 2021, text p. 2; Fig. 1a, p. 1 · \[\[P001.pdf#page=2|open page\]\]" "$F18" \
+  && pass "a figure on another page than its passage: the Source line names both pages, never the label beside the wrong one (#144)" || { cat tk3.txt "$F18"; fail "source line figure page"; }
 
 # 102. a removed id is never handed out again: id, cite and experiment new allocate above ledger/removed.md (issue #102)
 cp -r "$ROOT/demo-vault" "$T/rid"; cd "$T/rid"; cp "$MESH" tools/mesh.py
@@ -4371,6 +4382,55 @@ grep -q "^- broader:: \[\[solvent\]\]$" concepts/water.md && grep -q "^- part_of
 python3 tools/mesh.py parents > r11.txt 2>&1; grep -q "^# Concepts with no parent: 7 " r11.txt && grep -qE "^$NA\. \`acetonitrile\` .* → a kind of \[\[solvent\]\] \(suggested\)$" r11.txt && ! grep -q '`water`' r11.txt && pass "settled concepts leave the list, and what remains keeps its number and its proposal" || { cat r11.txt; fail "parents list after accept"; }
 python3 tools/mesh.py parents accept 999 > r12.txt 2>&1 && fail "an unknown number was accepted" || { grep -q "no concept is numbered 999 in the list" r12.txt && pass "parents accept refuses a number that is not in the list" || { cat r12.txt; fail "parents accept, unknown number"; }; }
 python3 tools/mesh.py build > r13.txt 2>&1; grep -q "check: 0 errors" r13.txt && pass "the vault builds clean with the parent links written" || { grep -E "^ERROR" r13.txt | head -5; fail "build after parents"; }
+cd "$ROOT"
+
+# 137. a figure data file whose cell is not a number: check reports the row and does not crash (issue #137)
+rm -rf "$T/fv"; cp -r "$ROOT/demo-vault" "$T/fv"; cd "$T/fv"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+printf 'kind,x,y,y_low,y_high,read_error\nbar,1,0.30,,,0.01\nbar,3..3,0.55,,,0.01\nbar,2,nd,,,1..2\n' > "$S1/P001-F1.csv"
+printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-12-08\n---\n# A value read from a figure panel\n\nThe [[binding-capacity]] read from the bars, 0.30. **Source:** Fig. 1.\n\n## Codes\n- id:: P001-137\n- via:: figure\n- value:: [[binding-capacity]] = 0.30 ± 0.01 (Fig. 1, pixel read)\n- when:: [[temperature]] = 25 degC\n- anchor:: F1\n- concepts:: [[binding-capacity]]\n- missing:: method — a test card with no method card\n' > "$S1/P001-137-a-value-read-from-a-figure-panel.md"
+(python3 tools/mesh.py check || true) > fv.txt 2>&1
+! grep -q "could not convert string to float" fv.txt && grep -q "^check:" fv.txt && pass "check does not crash on a figure data file whose cell is not a number (issue #137)" || { tail -4 fv.txt; fail "figure csv crash"; }
+grep -q "P001-137: P001-F1.csv data row 2, column x, holds '3..3', which is not a number" fv.txt && ! grep -q "holds 'nd'" fv.txt && grep -q "column read_error, holds '1..2'" fv.txt && pass "check names the file, the data row and the column of a cell that looks like a mistyped number, and not of a label (issue #137; 1.39.8)" || { grep "P001-137" fv.txt; fail "figure csv warning"; }
+! grep -q "P001-137: value 0.30 matches no row" fv.txt && pass "the good rows of the same file still check the card's value" || { grep "P001-137" fv.txt; fail "good row still read"; }
+cd "$ROOT"
+
+# 138. an inverse relation: refused on a card, and read the right way round in a handover (issue #138)
+rm -rf "$T/iv"; cp -r "$ROOT/demo-vault" "$T/iv"; cd "$T/iv"; cp "$MESH" tools/mesh.py
+P=$(ls -d sources/P001-*); E3=$(basename "$P"/P001-003-*.md .md); Q=$(ls -d sources/P002-*); F3=$(basename "$Q"/P002-003-*.md .md)
+sed -i "/^- id:: P001-003$/a - qualified_by:: [[$F3]] — the later study measures what this one assumes" "$P/$E3.md"
+(python3 tools/mesh.py check || true) > iv.txt 2>&1
+grep -q "P001-003: 'qualified_by::' is the generated inverse of 'qualifies::', not a link" iv.txt && pass "check refuses an inverse relation written by hand in ## Codes (issue #138)" || { grep "qualified_by" iv.txt | head -3; fail "inverse relation on a card"; }
+sed -i "/^- qualified_by::/d" "$P/$E3.md"
+(python3 tools/mesh.py check || true) > iv0.txt 2>&1
+! grep -q "is the generated inverse" iv0.txt && pass "the generated inverse under '## Linked from' is still not refused" || { grep "generated inverse" iv0.txt | head -3; fail "back-link refused"; }
+cat > "$P/P001_progress.md" <<NOTE
+# P001 progress
+
+## Links to papers in this batch
+- [[$E3]] qualified_by [[$F3]] — the later study measures what this one assumes
+NOTE
+python3 tools/mesh.py handover P001 > iv1.txt 2>&1
+grep -q "0 unreadable" iv1.txt && grep -q "1 ready" iv1.txt && pass "handover reads a link written with an inverse relation (issue #138)" || { cat iv1.txt; fail "inverse link unreadable"; }
+python3 tools/mesh.py handover P001 --apply > iv2.txt 2>&1
+grep -qE "^- qualifies:: \[\[P001-003.*\]\] — the later study measures what this one assumes$" "$Q/$F3.md" && pass "'A qualified_by B' is applied as 'B qualifies A', on B's card (issue #138)" || { cat iv2.txt; grep -n "qualifies" "$Q/$F3.md" || true; fail "inverse link applied"; }
+python3 tools/mesh.py handover P001 --apply > iv3.txt 2>&1
+grep -q "1 applied" iv3.txt && pass "handover run again applies the inverse link no second time" || { cat iv3.txt; fail "inverse link idempotent"; }
+cd "$ROOT"
+
+# 1.39.8: build turns an inverse relation written by hand into the link it meant, so a vault that holds such lines can still sync (issue #138)
+rm -rf "$T/iw"; cp -r "$ROOT/demo-vault" "$T/iw"; cd "$T/iw"; cp "$MESH" tools/mesh.py
+P=$(ls -d sources/P001-*); Q=$(ls -d sources/P002-*); E3=$(basename "$P"/P001-003-*.md .md); E5=$(basename "$P"/P001-005-*.md .md); F3=$(basename "$Q"/P002-003-*.md .md); F4=$(basename "$Q"/P002-004-*.md .md)
+sed -i "/^- id:: P002-003$/a - supersedes:: [[$E3]] — measured where the first paper assumed" "$Q/$F3.md"
+sed -i "/^- id:: P001-005$/a - superseded_by:: [[$F4]] — the later study settles it" "$P/$E5.md"; sed -i "/^- id:: P002-004$/a - supersedes:: [[P001-005]]" "$Q/$F4.md"
+sed -i "/^- id:: P002-005$/a - supersedes:: [[no-such-card]] — a target that is not a card" "$Q"/P002-005-*.md
+E7=$(basename "$P"/P001-007-*.md .md); sed -i "/^- id:: P002-006$/a - supersedes:: [[$E7|A title with a bracket, HxxC[DE], as copied from Linked from]] — settled by the later measurement" "$Q"/P002-006-*.md
+(python3 tools/mesh.py build || true) > iw.txt 2>&1
+grep -q "^3 inverse relations written by hand in Codes turned into the links meant: 2 forward links written on the other card, 1 already there (issue #138)$" iw.txt && pass "build corrects each inverse relation written by hand, and says how many" || { grep -n "inverse" iw.txt; tail -3 iw.txt; fail "build: inverse relations"; }
+grep -qE "^- superseded_by:: \[\[$F3\]\] — measured where the first paper assumed$" "$P/$E3.md" && ! awk '/^## Linked from/{nextfile} /^- supersedes::/{f=1} END{exit !f}' "$Q/$F3.md" "$Q/$F4.md" && grep -q "^- supersedes:: " "$Q/$F3.md" && [ "$(grep -c '^- superseded_by::' "$P/$E5.md")" = 1 ] && pass "the forward link is written on the other card with its reason, once; the hand-written line is gone from Codes and build writes the inverse under Linked from" || { grep -n "supersede" "$P/$E3.md" "$P/$E5.md" "$Q/$F3.md" "$Q/$F4.md"; fail "build: forward link"; }
+grep -qE "^- superseded_by:: \[\[P002-006-[a-z0-9-]+\]\] — settled by the later measurement$" "$P/$E7.md" && pass "a hand-written inverse whose link carries a title with a bracket in it is corrected too" || { grep -n "supersede" "$P/$E7.md" "$Q"/P002-006-*.md; fail "build: inverse with a bracketed label"; }
+grep -q "^- supersedes:: \[\[no-such-card\]\]" "$Q"/P002-005-*.md && grep -q "P002-005: 'supersedes::' is the generated inverse of 'superseded_by::', not a link" iw.txt && pass "a hand-written inverse that names no card is left, and check still reports it" || { grep -n "P002-005" iw.txt | head -3; fail "build: inverse with no card"; }
+sed -i "/^- supersedes:: \[\[no-such-card\]\]/d" "$Q"/P002-005-*.md; python3 tools/mesh.py build > iw2.txt 2>&1 || true
+! grep -q "inverse relation" iw2.txt && ! grep -q "generated inverse" iw2.txt && pass "a second build finds nothing left to correct" || { grep -n "inverse" iw2.txt; fail "build: inverse relations, second run"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

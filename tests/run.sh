@@ -4434,6 +4434,39 @@ sed -i "/^- supersedes:: \[\[no-such-card\]\]/d" "$Q"/P002-005-*.md; python3 too
 ! grep -q "inverse relation" iw2.txt && ! grep -q "generated inverse" iw2.txt && pass "a second build finds nothing left to correct" || { grep -n "inverse" iw2.txt; fail "build: inverse relations, second run"; }
 cd "$ROOT"
 
+# 1.39.9: a card says which member of a class it is about (`- when:: [[<entity>]] = <name>`); two cards that name
+# different members are not one quantity; `parallels` lists the results still to judge, by quantity
+rm -rf "$T/mb"; cp -r "$ROOT/demo-vault" "$T/mb"; cd "$T/mb"; cp "$MESH" tools/mesh.py; S2=$(ls -d sources/P002*); S3=$(ls -d sources/P003*)
+A="$S2/P002-090-capacity-2-0-at-30c-acetonitrile.md"; B="$S3/P003-090-capacity-3-0-at-30c-acetonitrile.md"
+sed -e 's/^- id:: P002-002$/- id:: P002-090/' -e 's/= 3.9 ± 0.4/= 2.0 ± 0.1/' -e 's/= 25 degC/= 30 degC/' "$S2"/P002-002-*.md > "$A"
+sed -e 's/^- id:: P003-004$/- id:: P003-090/' -e 's/= 3.9 ± 0.3/= 3.0 ± 0.1/' -e 's/= 25 degC/= 30 degC/' -e '/^- replicates::/d' "$S3"/P003-004-*.md > "$B"
+(python3 tools/mesh.py check --all || true) > m1.txt 2>&1; python3 tools/mesh.py contradictions > m1c.txt 2>&1 || true
+grep -q "P003-090 and P002-090: parallel results from different sources" m1.txt && grep -q "say which on each card ('- when:: \[\[<the class>\]\] = <its name>'); \`mesh.py parallels\` lists them by quantity" m1.txt && grep -q "values:P002-090~P003-090" m1c.txt && pass "two results on one variable under the same conditions are parallel, and a possible contradiction when they differ" || { grep -n "P00[23]-090" m1.txt m1c.txt | head -5; fail "members: setup"; }
+python3 tools/mesh.py parallels > m2.txt 2>&1 || { cat m2.txt; fail "parallels failed"; }
+grep -q "^# Parallel results not yet judged: 1 pair in 1 quantity " m2.txt && grep -q "^1\. \[\[binding-capacity\]\] (observation) · solvent = acetonitrile; temperature = 30 degC · 2 cards from 2 sources · 1 pair not judged · 2 of its cards do not say which named thing they are about$" m2.txt && grep -q "^   - P002-090 · does not say which · 2.0 ± 0.1" m2.txt && grep -q '"next": 2' ledger/parallels.md && pass "parallels lists the results still to judge by quantity, with each card's value" || { cat m2.txt; fail "parallels list"; }
+sed -i '/^- id:: P002-090$/a - when:: [[analyte-x]] = compound A (lot 1)' "$A"
+(python3 tools/mesh.py check --all || true) > m3.txt 2>&1; python3 tools/mesh.py parallels > m3p.txt 2>&1
+grep -q "P003-090 and P002-090: parallel results" m3.txt && grep -q "1 of its cards do not say which named thing they are about" m3p.txt && grep -q "^   - P002-090 · analyte-x: compound-a · " m3p.txt && pass "when only one card says which member it is about, the pair stays to be judged" || { cat m3p.txt; fail "members: one card says"; }
+sed -i '/^- id:: P003-090$/a - when:: [[analyte-x]] = Compound B' "$B"
+(python3 tools/mesh.py check --all || true) > m4.txt 2>&1; python3 tools/mesh.py contradictions > m4c.txt 2>&1 || true; python3 tools/mesh.py parallels > m4p.txt 2>&1
+! grep -q "P003-090 and P002-090" m4.txt && ! grep -q "values:P002-090~P003-090" m4c.txt && grep -q "^parallels: no parallel results wait to be judged\.$" m4p.txt && pass "two cards that name different members are not one quantity: no parallel pair, no possible contradiction" || { grep -n "090" m4.txt m4c.txt; cat m4p.txt; fail "members: told apart"; }
+sed -i 's/^- when:: \[\[analyte-x\]\] = Compound B$/- when:: [[analyte-x]] = COMPOUND  a (another lot)/' "$B"
+(python3 tools/mesh.py check --all || true) > m5.txt 2>&1
+grep -q "P003-090 and P002-090: parallel results" m5.txt && pass "a member's name is read whatever its case, and without the note after it" || { grep -n "090" m5.txt; fail "members: one name two spellings"; }
+sed -i 's/^- when:: \[\[analyte-x\]\] = compound A (lot 1)$/- when:: [[analyte-x]] = [[water]]/' "$A"; sed -i 's/^- when:: \[\[analyte-x\]\] = COMPOUND  a (another lot)$/- when:: [[analyte-x]] = Water (bulk)/' "$B"
+(python3 tools/mesh.py check --all || true) > m6.txt 2>&1
+grep -q "P003-090 and P002-090: parallel results" m6.txt && pass "a member named in words is the concept it is a name of, where the brain holds one" || { grep -n "090" m6.txt; fail "members: a name that is a concept"; }
+python3 tools/mesh.py parallels > m7.txt 2>&1; python3 tools/mesh.py parallels 1 > m7b.txt 2>&1
+grep -q "^1\. \[\[binding-capacity\]\]" m7.txt && grep -q "^- P003-090 · analyte-x: water · 3.0 ± 0.1" m7b.txt && grep -q "mesh.py parallels dismiss 1" m7b.txt && pass "a quantity keeps its number, and parallels <n> prints it in full with what to do" || { cat m7.txt m7b.txt; fail "parallels <n>"; }
+python3 tools/mesh.py parallels dismiss 1 > m8.txt 2>&1 && fail "a group was dismissed with no reason" || { grep -q 'parallels dismiss: <n> "<why' m8.txt && pass "parallels dismiss asks for the reason" || { cat m8.txt; fail "parallels dismiss, no reason"; }; }
+python3 tools/mesh.py parallels dismiss 1 "two different films, not one measurement" > m9.txt 2>&1; (python3 tools/mesh.py check --all || true) > m9c.txt 2>&1
+grep -q "^parallels dismiss: 1 pair of group 1 (\[\[binding-capacity\]\]) recorded as not one quantity" m9.txt && grep -q "^- values:P002-090~P003-090 — .*: two different films, not one measurement$" ledger/contradictions.md && ! grep -q "P003-090 and P002-090" m9c.txt && pass "parallels dismiss records every open pair of a quantity as not one quantity, with the reason" || { cat m9.txt; fail "parallels dismiss"; }
+C="$S2/P002-091-capacity-2-0-at-30c-acetonitrile-again.md"; sed -e 's/^- id:: P002-090$/- id:: P002-091/' -e '/^- when:: \[\[analyte-x\]\]/d' "$A" > "$C"; sed -i '/^- when:: \[\[analyte-x\]\]/d' "$A"
+(python3 tools/mesh.py check --all || true) > m10.txt 2>&1
+grep -q "P002-091: duplicates P002-090" m10.txt && sed -i '/^- id:: P002-090$/a - when:: [[analyte-x]] = compound A' "$A" && sed -i '/^- id:: P002-091$/a - when:: [[analyte-x]] = compound C' "$C" && (python3 tools/mesh.py check --all || true) > m11.txt 2>&1 && ! grep -q "duplicates P002-090" m11.txt && pass "two cards of one source with the same value are not duplicates when they name different members" || { grep -n "duplicates" m10.txt m11.txt; fail "members: same-source duplicates"; }
+python3 tools/mesh.py parallels 999 > m12.txt 2>&1 && fail "an unknown group was printed" || { grep -q "no group is numbered 999" m12.txt && pass "parallels refuses a number that is not in the list" || { cat m12.txt; fail "parallels, unknown number"; }; }
+cd "$ROOT"
+
 # issue #146: a concept's knowledge in time. Hub facts go in at their year, tidy --facts puts a hub oldest first,
 # chronology --arc and --brain tell one concept's history, the hub shows a timeline, and report chronology lays the brain out in time
 cp -r "$ROOT/demo-vault" "$T/chr"; cd "$T/chr"; cp "$MESH" tools/mesh.py

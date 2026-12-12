@@ -1265,6 +1265,7 @@ class Mesh:
     def check(s, only=None):
         E, W, notes = s.err, s.warn, Counter()
         regs, plinks, pending = registrations(s.root), defaultdict(set), defaultdict(list)
+        gone_ = merged_refs(s)
         for c in s.cards.values():
             i, pid = c.id, c.id[:4]
             if only and not (c.fam in ("evidence", "source", "claims") and pid == only): continue
@@ -1273,6 +1274,9 @@ class Mesh:
             if not c.title: E.append(f"{i}: no '# Title' line")
             if c.fam != "reference" and len(squeeze(c.prose())) < 25: E.append(f"{i}: the human-readable part is missing or too thin")
             if c.name == i and c.fam not in ("concept", "claims"): W.append(f"{i}: file name has no meaningful slug")
+            if c.fam != "reference" and gone_:  # a link to a duplicate that merge retired (issue #140)
+                for r in sorted({x for x in s.ids(re.sub(r"<!--AUTO:START.*?<!--AUTO:END-->", "", c.raw.split("\n## Linked from")[0], flags=re.S))[0] if x in gone_}):
+                    W.append(f"{i}: links {r}, a reference card retired by merge into {gone_[r].id}; `build` redirects the link (issue #140)")
             if c.fm.get("priority") and c.priority not in PRIORITY: E.append(f"{i}: priority '{c.priority}' not in {PRIORITY}")
             pl = c.all("prioritised")
             if pl:
@@ -2975,13 +2979,52 @@ def cmd_split(m, batch, update=False):
         wr(path, content); made += 1; did.update(mine.keys())
     print(f"{made} cards written" + ("; split filled in: " + ", ".join(f"{k} on {n}" for k, n in did.items()) if did else "") + "".join(f"\nskipped {x}" for x in skipped))
 
+def merged_refs(m):
+    """Reference cards retired by `merge` ('- retired:: merged into [[X]]'), each with the live card that now stands for
+    it, following a chain of merges (A into B, B into C). A chain that loops, or ends at a missing or otherwise retired
+    card, is left alone (issue #140)."""
+    into = {}
+    for c in m.cards.values():
+        mo = re.match(r"merged into (\[\[[^\]]+\]\])", c.get("retired") or "") if c.fam == "reference" else None
+        g = m.ids(mo.group(1))[0] if mo else []
+        if g and g[0] != c.id: into[c.id] = g[0]
+    out = {}
+    for rid in into:
+        k, seen = into[rid], {rid}
+        while k in into and k not in seen: seen.add(k); k = into[k]
+        if k not in seen and k in m.cards and not m.cards[k].get("retired"): out[rid] = m.cards[k]
+    return out
+
+def written_parts(txt, fn):
+    """Apply fn to the parts of a card that a person or an agent writes: not inside an AUTO block and not below
+    '## Linked from', both of which `build` regenerates."""
+    head, sep, tail = txt.partition("\n## Linked from")
+    parts = re.split(r"(<!--AUTO:START.*?<!--AUTO:END-->)", head, flags=re.S)
+    return "".join(x if x.startswith("<!--AUTO:START") else fn(x) for x in parts) + sep + tail
+
 def fixlinks(m):
-    """Expand links written with a bare id (or a stale slug) to the card's full file name, so Obsidian resolves them."""
+    """Expand links written with a bare id (or a stale slug) to the card's full file name, so Obsidian resolves them.
+    A link to a reference card that `merge` retired as a duplicate is redirected to the card that replaces it: merge
+    redirects the links that exist when it runs, and this catches those written after, as by an extraction agent
+    citing a reference card made at registration (issue #140)."""
     n, files = 0, [c.path for c in m.cards.values()] + [p for p in (J(m.root, "MAP.md"), J(m.root, "gaps", "RESEARCH-GAPS.md")) if os.path.exists(p)]
+    gone = merged_refs(m)
+    to = {m.cards[r].name: k.name for r, k in gone.items()}
+    pat = re.compile(r"\[\[(" + "|".join(sorted(map(re.escape, to), key=len, reverse=True)) + r")(?=[\]|#\\])") if to else None
+    redirect = {c.path for c in m.cards.values() if c.fam != "reference"} if pat else set()
+    moved, hit = 0, set()
     for path in files:
         txt = rd(path)
         new = IDLINK.sub(lambda mo: "[[" + m.cards[mo.group(1)].name if mo.group(1) in m.cards else mo.group(0), txt)
-        if new != txt: wr(path, new); n += sum(a != b for a, b in zip(IDLINK.findall(txt), IDLINK.findall(new)))
+        if new != txt: n += sum(a != b for a, b in zip(IDLINK.findall(txt), IDLINK.findall(new)))
+        if path in redirect:
+            def sub(part):
+                nonlocal moved
+                out, k = pat.subn(lambda mo: (hit.add(mo.group(1)), "[[" + to[mo.group(1)])[1], part)
+                moved += k; return out
+            new = written_parts(new, sub)
+        if new != txt: wr(path, new)
+    if moved: print(f"{moved} links to {len(hit)} reference cards retired by merge redirected to the cards that replace them (issue #140)")
     return n
 
 def textlines(page):

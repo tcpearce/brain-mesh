@@ -4862,4 +4862,23 @@ python3 "$MESH" upgrade . > /dev/null 2>&1; grep -q "^\*\*Spaces are the user's 
 mkdir -p .obsidian; python3 tools/mesh.py spaces define extra "A further space, invented for this test." | grep -q "spaces colours\` gives it a colour in Obsidian's graph" && pass "naming a space reminds of the graph colours where the vault is open in Obsidian" || fail "spaces define: colours hint"
 cd "$ROOT"
 
+# 1.48.0: the register of structures. Nothing the tooling keeps goes in without a maintenance plan.
+cd "$ROOT"; python3 "$MESH" structures --verify > "$T/st1.txt" 2>&1 && grep -q "^structures: [0-9]* structures have a maintenance plan, each whole and pointing at things that exist; the [0-9]* files, [0-9]* settings and [0-9]* card lines this tooling keeps are all accounted for\.$" "$T/st1.txt" && pass "every structure the tooling keeps has a maintenance plan that is whole and points at things that exist" || { cat "$T/st1.txt"; fail "structures --verify"; }
+python3 "$MESH" structures > "$T/st2.txt" 2>&1; grep -q "^## a concept's place (since 1.41.0)$" "$T/st2.txt" && grep -q "^- reminds: sync and health say how many concepts are in no space" "$T/st2.txt" && grep -q "^From before the register, with no plan written yet: files: " "$T/st2.txt" && pass "structures prints each structure with what stores, writes, checks, reminds, documents and tests it, and what predates the register" || { head -12 "$T/st2.txt"; fail "structures"; }
+rm -rf "$T/rg"; mkdir -p "$T/rg/tools" "$T/rg/tests"; cp -r "$ROOT/skills" "$T/rg/skills"; cp "$ROOT/tests/run.sh" "$T/rg/tests/run.sh"
+{ cat "$MESH"; printf '\ndef _added(m, c):\n    wr(J(m.root, "ledger", "brand-new.md"), "x")\n    n = m.cfg.get("brand_new_setting")\n    return add_code_line(c.raw, "kind", "- brand_new_line:: " + str(n))\n'; } > "$T/rg/tools/mesh.py"
+python3 "$T/rg/tools/mesh.py" structures --verify > "$T/st3.txt" 2>&1 && fail "a structure with no maintenance plan passed" || { grep -q "a new stored structure needs a maintenance plan: the tooling keeps the file 'ledger/brand-new.md'" "$T/st3.txt" && grep -q "keeps the setting 'brand_new_setting'" "$T/st3.txt" && grep -q "keeps the line 'brand_new_line'" "$T/st3.txt" && pass "a new file, a new setting or a new card line that no entry names is refused, each by name" || { cat "$T/st3.txt"; fail "structures --verify: a new structure"; }; }
+python3 - "$MESH" "$T/rg/tools/mesh.py" <<'PY'
+import sys
+t = open(sys.argv[1], encoding="utf-8").read()
+a = 'reminded_by="health lists the concepts with no parent link", marks=["Concepts with no parent link"],'; assert t.count(a) == 1
+t = t.replace(a, 'reminded_by="", marks=["Concepts with no parent link at all"],')
+b = 'tested_by="parallels dismiss asks for the reason"'; assert t.count(b) == 1; t = t.replace(b, 'tested_by="a test ' + 'nobody ' + 'wrote"')
+open(sys.argv[2], "w", encoding="utf-8").write(t)
+PY
+python3 "$T/rg/tools/mesh.py" structures --verify > "$T/st4.txt" 2>&1 && fail "a plan with an empty field passed" || { grep -q "parent links and the parents list: no 'reminded_by'\. Every structure says this" "$T/st4.txt" && grep -q "its reminder 'Concepts with no parent link at all' is not in the tooling outside this register" "$T/st4.txt" && grep -q "no test is titled 'a test nobody wr[o]te'" "$T/st4.txt" && pass "a plan with an empty field, a reminder the tooling does not say, or a test that does not exist is refused" || { cat "$T/st4.txt"; fail "structures --verify: a broken plan"; }; }
+rm -rf "$T/rv"; cp -r "$ROOT/demo-vault" "$T/rv"; cd "$T/rv"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py structures | grep -q "^# Structures the tooling keeps, and how each is kept up" && { python3 tools/mesh.py structures --verify > rv1.txt 2>&1 && fail "the register was verified outside the repository" || grep -q "run it from the brain-mesh repository" rv1.txt; } && pass "a vault can read the register; verifying it is done in the repository, where the skills and tests are" || { cat rv1.txt; fail "structures in a vault"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

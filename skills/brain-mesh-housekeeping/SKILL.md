@@ -141,9 +141,13 @@ Give the user a short account: errors fixed; duplicates merged; hubs refreshed; 
 
 Where the vault names spaces, four things decay if nobody looks, and `health` lists each as a queue:
 
-- **Concepts in no space** (also said at the end of every `sync`). Show the user `python3 tools/mesh.py spaces` and place on their word.
+- **Concepts in no space** (also said at the end of every `sync`). Show the user `python3 tools/mesh.py spaces` and place on their word (`spaces set`).
 - **Concepts about a mapping with no property marked.** A theory or a model of the mapping needs none; a phenomenon does (`spaces role`).
 - **Variables in no space at normal priority.** A measured quantity that took "none" from a method or a condition above it in the hierarchy. It belongs in a space; a statistic that truly belongs in none is set to low priority, and is then left out of `parallels`.
 - **A concept that changed place without anyone placing it.** `build` says so once, when a parent link changed, or a concept above it was merged or retired. Tell the user; do not put it back yourself.
 
 Retiring a concept that carries a space line leaves everything under it in no space: move the line to its replacement first, on the user's word. A space or a level is not renamed: name the new one, re-set the concepts that carried the old, then take the old from `MESH.json` on the user's word; `check` warns of any line still naming it. After naming a space, `python3 tools/mesh.py spaces colours` gives it a colour in Obsidian's graph on that machine.
+
+## The register of structures (1.48.0)
+
+`python3 tools/mesh.py structures` is the list to audit against: every structure the tooling keeps and how each is kept up. In a housekeeping session, for each entry whose reminder is a `health` queue, work the queue or say why it stands. An entry that says "none needed" has said why; if that reason no longer holds in this vault, open an issue.

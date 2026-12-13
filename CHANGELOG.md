@@ -2,6 +2,18 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.47.0 (2026-12-13)
+
+Keeping the spaces true. An audit of what 1.41.0 to 1.46.0 added found that the structures were validated and tested, and that nothing reminded anyone to keep them up: the same shape as the proposals that piled up before 1.39.1.
+
+- **`sync` and `health` say when concepts are in no space**, with their names, or that every concept is placed. Nothing is said in a vault that names no spaces.
+- **`build` says when a concept changed place without a line of its own**: a parent link changed, or a concept above it was merged or retired. It says so once. Each concept's place is kept in `index/spaces.json` for the comparison; a placement the user made is not reported.
+- **`health` lists the queues that decay unseen**: concepts with no parent link; concepts about a mapping with no property marked; variables at normal priority that took "no space" from a method or a condition above them; parallel results not judged, by quantity; citing works whose abstract no service has been asked for.
+- **`merge` carries a concept's `space::` and `space_role::` lines** to the concept kept, where it has none, and says so when the two were placed differently.
+- **The instructions the tooling writes into every vault (`CLAUDE.md`) now say what spaces are**, that they are the user's statements, and what to do when concepts are in none.
+- `spaces define` reminds of `spaces colours` where the vault is open in Obsidian.
+- Skills: `brain-mesh` (the lines on a concept card), `brain-mesh-add-paper` (say where a proposed concept would sit), `brain-mesh-batch`, `brain-mesh-housekeeping` (keeping the spaces true), `brain-mesh-setup`, `brain-mesh-concept-scan` (what the scan leaves out), `FORMATS.md`, README.
+
 ## 1.46.0 (2026-12-13)
 
 A property measured at more than one stage: `<from> to any`.

@@ -106,3 +106,7 @@ When two sources give the same equation, keep one entry and cite both. Where the
    - the hubs updated, and the equations and figures put on them;
    - findings, gaps or tensions affected;
    - the concepts proposed, one line each with its definition, for the user to adopt under its parent (`adopt <slug> --broader <concept>`), merge (`adopt <slug> into <concept>`), file under a parent with no new concept (`under <slug> <concept>`) or reject (`reject <slug> "<why>"`); `staged` prints them as the numbered review list.
+
+## What the scan leaves out by itself (1.45.0)
+
+Reference lists, the title block before an abstract, and running heads and feet: a paragraph of 140 characters or fewer that recurs three times or more in one source, its numbers apart. A journal's name at the top of every page is not a passage about a concept, so no `decided::` line is owed for it. If a recurring short paragraph is real content, such as a repeated table note, card it from the source directly.

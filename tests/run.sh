@@ -494,8 +494,9 @@ python3 tools/mesh.py discover genealogy > g.txt; grep -q "R0001 .* is cited by 
 python3 tools/mesh.py build > /dev/null; cp -r . ../r2; python3 tools/mesh.py build > /dev/null; diff -r -q . ../r2 -x index > /dev/null && pass "building twice changes nothing" || { diff -r -q . ../r2 | head; fail "build not idempotent"; }
 sed -i.bak 's/^status: not-held$/status: skip/' references/R0003-novak-*.md; python3 tools/mesh.py build > /dev/null
 grep -q "R0003-novak" $q && fail "a skipped work is still queued" || pass "status skip drops a work from the queue"
-sed -i.bak 's/^- authors:: Smith A; Jones B$/- authors:: Lee K; Park J/; s/^- year:: 2021$/- year:: 2015/; s/^- venue:: .*$/- venue:: J. Appl. Polym. Sci. 98, 101-109/' $S1/P001-smith-*.md
-python3 tools/mesh.py build > build.txt; grep -q "R0001 is now a source in the brain (P001): marked held" build.txt && grep -q "^status: held" references/R0001-*.md && pass "a queued work that becomes a source is marked held at the next build" || fail "auto held"
+S3=$(ls -d sources/P003*)  # P003 cites none of these works: a source is never taken for a work it cites (issue #147)
+sed -i.bak 's/^- authors:: own group$/- authors:: Lee K; Park J/; s/^- year:: 2026$/- year:: 2015\n- venue:: J. Appl. Polym. Sci. 98, 101-109/' $S3/P003-own-*.md
+python3 tools/mesh.py build > build.txt; grep -q "R0001 is now a source in the brain (P003): marked held" build.txt && grep -q "^status: held" references/R0001-*.md && pass "a queued work that becomes a source is marked held at the next build" || fail "auto held"
 cp references/R0004-*.md references/R0099-devries-copy.md; sed -i 's/^- id:: R0004$/- id:: R0099/' references/R0099-devries-copy.md
 (python3 tools/mesh.py check || true) | grep -q "R0099 and R0004 look like the same work\|R0004 and R0099 look like the same work" && pass "check spots two reference cards for one work" || fail "reference dupes"
 python3 tools/mesh.py merge R0004 R0099 > /dev/null && grep -q "^- retired:: merged into" references/R0099-*.md && python3 tools/mesh.py build > build.txt && grep -q "check: 0 errors" build.txt && pass "merge retires a duplicate reference card" || { cat build.txt; fail "reference merge"; }
@@ -1293,7 +1294,7 @@ python3 tools/mesh.py report novelty H001 > /dev/null && [ -f reports/$D-novelty
 python3 tools/mesh.py report changes --since 2020-01-01 > /dev/null; F=reports/$D-changes.md
 grep -q "^Changes from 2020-01-01 to $D\.$" $F && grep -q "^\*\*Contradictions (1)\*\*$" $F && grep -q "K001\]\] .*: new, probable (2026-11-20)" $F && grep -q "^- \[\[G002-.*|G002\]\]: 2026-11-21 P002 — untouched" $F && grep -q "^- 2026-11-20 brain mesh created$" $F && grep -q "open contradiction nothing works on: \[\[V001-" $F && pass "the digest lists new cards, status changes, decisions, the log and what waits for the user" || { cat $F; fail "changes"; }
 python3 tools/mesh.py report changes --since P003 > r.txt 2>&1 && grep -q "^Changes from 2026-11-2[0-9] to $D\.$" $F && pass "the digest can start from when a source was added" || { cat r.txt; fail "changes since source"; }
-rm -rf reports; python3 tools/mesh.py report all > r.txt; [ "$(ls reports/*.md | wc -l)" = 7 ] && pass "report all writes the seven reports that need no argument" || { cat r.txt; fail "report all"; }
+rm -rf reports; python3 tools/mesh.py report all > r.txt; [ "$(ls reports/*.md | wc -l)" = 8 ] && pass "report all writes the eight reports that need no argument" || { cat r.txt; fail "report all"; }
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors" build.txt && grep -q "^\*\*Reports\*\* .*\[\[$D-frontier|Frontier map, $D\]\]" MAP.md && pass "MAP links the latest report of each kind, and the vault builds with reports in it" || { cat build.txt; grep -n Reports MAP.md; fail "reports in MAP"; }
 python3 tools/mesh.py report weather > r.txt 2>&1 && fail "an unknown report kind was accepted" || grep -q "kind 'weather' is not one of frontier, contradictions" r.txt && pass "an unknown report kind is refused" || fail "report kind"
 # 22. large files are linked, not committed; ingest/ is a drop folder git ignores (1.17.0)
@@ -4465,6 +4466,26 @@ C="$S2/P002-091-capacity-2-0-at-30c-acetonitrile-again.md"; sed -e 's/^- id:: P0
 grep -q "P002-091: duplicates P002-090" m10.txt && sed -i '/^- id:: P002-090$/a - when:: [[analyte-x]] = compound A' "$A" && sed -i '/^- id:: P002-091$/a - when:: [[analyte-x]] = compound C' "$C" && (python3 tools/mesh.py check --all || true) > m11.txt 2>&1 && ! grep -q "duplicates P002-090" m11.txt && pass "two cards of one source with the same value are not duplicates when they name different members" || { grep -n "duplicates" m10.txt m11.txt; fail "members: same-source duplicates"; }
 python3 tools/mesh.py parallels 999 > m12.txt 2>&1 && fail "an unknown group was printed" || { grep -q "no group is numbered 999" m12.txt && pass "parallels refuses a number that is not in the list" || { cat m12.txt; fail "parallels, unknown number"; }; }
 cd "$ROOT"
+# 1.43.1: a member's name keeps a bracket that begins it or stands inside it, and only a note after it, past a space,
+# is dropped: (R)- and (S)-carvone, (+)- and (−)-limonene, 2-(methylthio)- and 2-(ethylthio)ethanol are two members each (issue #165)
+rm -rf "$T/mbr"; cp -r "$ROOT/demo-vault" "$T/mbr"; cd "$T/mbr"; cp "$MESH" tools/mesh.py; S2=$(ls -d sources/P002*); S3=$(ls -d sources/P003*)
+A="$S2/P002-090-capacity-2-0-at-30c-acetonitrile.md"; B="$S3/P003-090-capacity-3-0-at-30c-acetonitrile.md"
+sed -e 's/^- id:: P002-002$/- id:: P002-090/' -e 's/= 3.9 ± 0.4/= 2.0 ± 0.1/' -e 's/= 25 degC/= 30 degC/' "$S2"/P002-002-*.md > "$A"
+sed -e 's/^- id:: P003-004$/- id:: P003-090/' -e 's/= 3.9 ± 0.3/= 3.0 ± 0.1/' -e 's/= 25 degC/= 30 degC/' -e '/^- replicates::/d' "$S3"/P003-004-*.md > "$B"
+paired() {  # true when the two cards, naming $1 and $2, are still one quantity to judge
+  sed -i '/^- when:: \[\[analyte-x\]\]/d' "$A" "$B"
+  sed -i "/^- id:: P002-090\$/a - when:: [[analyte-x]] = $1" "$A"; sed -i "/^- id:: P003-090\$/a - when:: [[analyte-x]] = $2" "$B"
+  (python3 tools/mesh.py check --all || true) > mbr.txt 2>&1; grep -q "P003-090 and P002-090: parallel results" mbr.txt
+}
+! paired "(R)-carvone (L-carvone)" "(S)-carvone" && pass "a name that begins with a bracket is read whole: (R)- and (S)-carvone are two members" || { grep -n "090" mbr.txt; fail "members: a name that begins with a bracket"; }
+paired "(R)-carvone (L-carvone)" "(R)-Carvone" && pass "the note after a name that begins with a bracket is still dropped, whatever the case" || { grep -n "090" mbr.txt; fail "members: a note after a bracketed name"; }
+! paired "(+)-limonene" "(−)-limonene" && pass "(+)- and (−)-limonene are two members, not both limonene" || { grep -n "090" mbr.txt; fail "members: optical rotation signs"; }
+paired "(-)-limonene" "(−)-limonene" && pass "a hyphen and a minus sign in a rotation sign are one name" || { grep -n "090" mbr.txt; fail "members: hyphen and minus sign"; }
+! paired "2-(methylthio)ethanol" "2-(ethylthio)ethanol" && pass "a bracket inside a name is part of it: 2-(methylthio)ethanol and 2-(ethylthio)ethanol are two members" || { grep -n "090" mbr.txt; fail "members: a bracket inside a name"; }
+paired "compound A (lot 1)" "Compound A" && pass "a note after a plain name, past a space, is dropped as before" || { grep -n "090" mbr.txt; fail "members: a note after a plain name"; }
+! paired "α-pinene" "β-pinene" && pass "a Greek letter is part of a name: α- and β-pinene are two members" || { grep -n "090" mbr.txt; fail "members: Greek letters"; }
+paired "α-pinene" "alpha-Pinene" && pass "a Greek letter and its name in Latin letters are one name: α-pinene is alpha-pinene" || { grep -n "090" mbr.txt; fail "members: Greek letter spelled out"; }
+cd "$ROOT"
 
 # 1.40.0: the abstracts of the works that cite the brain's sources, by DOI (Crossref, Europe PMC, OpenAlex on the
 # user's key), the concepts each names, and `forward about`: has a later paper taken this up?
@@ -4676,6 +4697,107 @@ python3 tools/mesh.py spaces colours > sc5.txt 2>&1 && python3 -c "
 import json; g = json.load(open('.obsidian/graph.json')); q = [x['query'] for x in g['colorGroups']]
 assert g['showTags'] is True and q == ['path:sources', 'tag:#space/medium', 'tag:#space/material', 'tag:#space/response', 'tag:#space/transformation'], q
 assert len({x['color']['rgb'] for x in g['colorGroups'][1:]}) == 4" && pass "spaces colours gives each space a colour in Obsidian's graph and keeps the user's own groups and settings" || { cat sc5.txt .obsidian/graph.json; fail "spaces colours"; }
+cd "$ROOT"
+
+# issue #146: a concept's knowledge in time. Hub facts go in at their year, tidy --facts puts a hub oldest first,
+# chronology --arc and --brain tell one concept's history, the hub shows a timeline, and report chronology lays the brain out in time
+cp -r "$ROOT/demo-vault" "$T/chr"; cd "$T/chr"; cp "$MESH" tools/mesh.py
+C=concepts/binding-capacity.md
+python3 - <<'PY'
+p = "concepts/binding-capacity.md"; t = open(p, encoding="utf-8").read()
+a = next(l for l in t.splitlines(True) if l.startswith("- In [[water]]")); b = next(l for l in t.splitlines(True) if l.startswith("- In [[acetonitrile]]"))
+assert t.index(a) < t.index(b)
+open(p, "w", encoding="utf-8").write(t.replace(a, "@@A").replace(b, a).replace("@@A", b))  # the 2023 fact put before the 2021 one
+PY
+python3 tools/mesh.py chronology > c1.txt 2>&1; grep -q "binding-capacity: 2 of 2 facts out of place" c1.txt && pass "chronology names a hub whose What is known is not oldest first" || { tail -8 c1.txt; fail "hub order not raised"; }
+python3 tools/mesh.py health > h1.txt 2>&1; grep -A1 "not oldest first" h1.txt | grep -q "binding-capacity" && pass "health lists it too" || { grep -A2 "oldest" h1.txt; fail "health hub order"; }
+python3 tools/mesh.py tidy --facts > t1.txt 2>&1
+W=$(grep -n "^- In \[\[water\]\]" $C | cut -d: -f1); A=$(grep -n "^- In \[\[acetonitrile\]\]" $C | cut -d: -f1)
+[ "$W" -lt "$A" ] && grep -q "ordered binding-capacity: 2 of 2 facts moved" t1.txt && pass "tidy --facts puts the facts oldest first, a fact resting on a finding at the year its evidence begins" || { cat t1.txt; sed -n '/What is known/,/^## R/p' $C; fail "tidy --facts"; }
+python3 tools/mesh.py tidy --facts > t2.txt 2>&1; grep -q "^tidy --facts: 0 hubs" t2.txt && pass "tidy --facts run again changes nothing" || { cat t2.txt; fail "tidy --facts twice"; }
+P=$(ls -d sources/P001-*); E5=$(basename "$P"/P001-005-*.md .md); Q=$(ls -d sources/P003-*); G3=$(basename "$Q"/P003-003-*.md .md)
+cat > "$P/P001_progress.md" <<NOTE
+# P001 progress
+
+## Hub facts
+- [[binding-capacity]] :: Capacity falls as films swell in hot water — [[$E5]]
+NOTE
+cat > "$Q/P003_progress.md" <<NOTE
+# P003 progress
+
+## Hub facts
+- [[binding-capacity]] :: Capacity recovers on cooling — [[$G3]]
+NOTE
+python3 tools/mesh.py handover P003 --apply > ho1.txt 2>&1; python3 tools/mesh.py handover P001 --apply > ho2.txt 2>&1
+facts=$(sed -n '/^## What is known/,/^## /p' $C | grep "^- " | cut -c1-24 | tr '\n' '|')
+[ "$facts" = "- In [[water]] it falls |- Capacity falls as film|- In [[acetonitrile]] it|- Capacity recovers on c|" ] && pass "handover puts each hub fact in at its year, not at the end (issue #146)" || { echo "$facts"; cat ho1.txt ho2.txt; fail "handover fact order"; }
+F=$(ls "$P"/P001-011-*.md); sed -i "s|^- id:: P001-011$|- id:: P001-011\n- superseded_by:: [[$G3]] — the heat-then-cool cycle measured it|" "$F"
+python3 tools/mesh.py build > b1.txt 2>&1; grep -q "check: 0 errors" b1.txt && pass "the vault builds clean with the facts in order and a claim superseded" || { grep -E "^ERROR" b1.txt | head -3; fail "build"; }
+grep -q "^\*\*Timeline:\*\* 2020s: \[\[P001-[^]]*|P001\]\] 2021 ([0-9]*), \[\[P002-[^]]*|P002\]\] 2023" $C && pass "the hub's generated block shows its sources as a timeline by decade" || { grep -n "Timeline\|Evidence published" $C; fail "timeline line"; }
+grep -q "^\*\*Superseded:\*\* \[\[P001-011[^]]*\]\] (2021) by \[\[P003-003[^]]*\]\] (2026)" $C && pass "and the claims later work overtook" || { grep -n "Superseded" $C; fail "superseded line"; }
+python3 tools/mesh.py chronology binding-capacity --arc > a1.txt 2>&1
+y1=$(grep -n "^2021$" a1.txt | cut -d: -f1); y2=$(grep -n "^2023$" a1.txt | cut -d: -f1); y3=$(grep -n "^2026$" a1.txt | cut -d: -f1)
+[ -n "$y1" ] && [ "$y1" -lt "$y2" ] && [ "$y2" -lt "$y3" ] && grep -q "^  source     P001 " a1.txt && grep -q "^  fact       Capacity falls as films swell" a1.txt && pass "chronology --arc tells the concept's history year by year: sources and hub facts" || { cat a1.txt; fail "arc"; }
+sed -n "/^2026$/,\$p" a1.txt | grep -q "^  overtook   P003-003 (2026) overtook P001-011 (2021)" && pass "a superseded claim appears at the year of the work that overtook it" || { cat a1.txt; fail "arc overtook"; }
+grep -q "^  K001 \[probable\] evidence 2021 to 2026" a1.txt && grep -q "grades: 2026-11-20 probable" a1.txt && pass "and the findings on it, with the years of their evidence and their grades over time" || { cat a1.txt; fail "arc findings"; }
+python3 tools/mesh.py chronology binding-capacity --brain > a2.txt 2>&1; grep -q "^  reviewed   X001 P003" a2.txt && grep -q "^  read       P001 " a2.txt && pass "chronology --brain tells it by the dates the brain learnt each thing" || { cat a2.txt; fail "arc brain"; }
+python3 tools/mesh.py chronology no-such-concept --arc > a3.txt 2>&1 && fail "--arc took an unknown concept" || pass "chronology --arc refuses a name that is not a concept"
+python3 tools/mesh.py report chronology > r1.txt 2>&1; R=$(ls reports/*-chronology.md)
+grep -q "^## Sources by decade of publication$" $R && grep -q "^## Claims later work overtook (1)$" $R && grep -q "^## Hubs whose 'What is known' is not oldest first (0)$" $R && pass "report chronology lays the brain out in time" || { cat $R; fail "report chronology"; }
+python3 tools/mesh.py report chronology binding-capacity > r2.txt 2>&1; R2=$(ls reports/*-chronology-binding-capacity.md)
+grep -q "^### 2021$" $R2 && grep -q "^- \*\*source\*\* \[\[P001-[^]]*|P001\]\]" $R2 && grep -q "^- \*\*fact\*\* In \[\[water\]\]" $R2 && pass "report chronology <concept> writes the concept's history with its links kept" || { cat $R2; fail "report chronology concept"; }
+cd "$ROOT"
+
+# issue #147: build never marks a reference card held by a source that cites it (a data paper citing its own deposit)
+cp -r "$ROOT/demo-vault" "$T/sh147"; cd "$T/sh147"; cp "$MESH" tools/mesh.py; mkdir -p references
+cat > references/R0001-smith-2021-deposit.md <<'CARD'
+---
+type: reference
+status: not-held
+updated: 2026-12-09
+---
+# Smith & Jones (2021) Temperature dependence of analyte X binding by an imprinted polymer film
+
+## Codes
+- id:: R0001
+- authors:: Smith, A.; Jones, B.
+- year:: 2021
+- title:: Temperature dependence of analyte X binding by an imprinted polymer film
+- doi:: 10.5281/zenodo.0000001
+- kind:: misc
+- cited_by:: [[P001]] ref 1 — the data deposit of the same name
+CARD
+python3 tools/mesh.py build > b147.txt 2>&1; Z=references/R0001-smith-2021-deposit.md
+! grep -q "^status: held" $Z && ! grep -q "^- held::" $Z && ! grep -q "which cites it, so it cannot be that source" b147.txt && grep -q "check: 0 errors" b147.txt && pass "build does not mark a work held as the source that cites it, though author, year and title match (issue #147)" || { sed -n 1,5p $Z; grep -E "held|ERROR" b147.txt | head -4; fail "self-held"; }
+cd "$ROOT"
+
+# 1.45.0: the worklist for stating relations between two spaces; a low-priority statistic in no space is not a parallel
+# quantity; a running head is not text to scan
+rm -rf "$T/rl"; cp -r "$ROOT/demo-vault" "$T/rl"; cd "$T/rl"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null
+python3 tools/mesh.py spaces set solvent,temperature,water,acetonitrile medium > /dev/null && python3 tools/mesh.py spaces set binding-capacity,equilibration-time response > /dev/null
+python3 tools/mesh.py spaces relations medium to response > rl1.txt 2>&1 || { cat rl1.txt; fail "spaces relations failed"; }
+grep -q "^# Relations to write: medium to response$" rl1.txt && grep -Eq "^- \`solvent\` · \`binding-capacity\`: [0-9]+ observation cards in 3 sources \([0-9]+ cards in all\): P001-00[0-9], " rl1.txt && ! grep -q "^- \`temperature\` · \`binding-capacity\`" rl1.txt && grep -Eq "[0-9]+ pairs of the two already have one" rl1.txt && pass "spaces relations lists the pairs of concepts that observation cards of two sources name together and no concept card relates, with the cards, and leaves out a pair already related" || { cat rl1.txt; fail "spaces relations"; }
+grep -q "An affects line cites the cards it rests on" rl1.txt && pass "the worklist says how a relation is written and that naming two concepts together does not relate them" || fail "spaces relations: how to write"
+python3 - <<'PY'
+p = "concepts/solvent.md"; t = open(p, encoding="utf-8").read(); t = t.replace("\n- kind::", "\n- affects:: [[binding-capacity]] — tested: water against acetonitrile, [[P002-002]]\n- kind::", 1); open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py spaces relations medium to response > rl2.txt 2>&1; ! grep -q "^- \`solvent\` · \`binding-capacity\`" rl2.txt && pass "a pair leaves the worklist once a concept card states the relation" || { cat rl2.txt; fail "spaces relations: stated pair"; }
+python3 tools/mesh.py spaces relations medium to plastic > rl3.txt 2>&1 && fail "relations were listed for a space the vault does not name" || pass "spaces relations asks for two spaces the vault names"
+cd "$ROOT"
+rm -rf "$T/rh"; cp -r "$ROOT/demo-vault" "$T/rh"; cd "$T/rh"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+python3 tools/mesh.py propose film-journal "A journal, invented for this test." --alias "Journal of Film Science" > /dev/null; python3 tools/mesh.py adopt film-journal --top "a test vault with no hierarchy" > /dev/null 2>&1
+cat >> $S1/P001_text.md <<'TXT'
+
+Journal of Film Science 12 (2021) 101 ^b0201
+
+Journal of Film Science 12 (2021) 102 ^b0202
+
+Journal of Film Science 12 (2021) 103 ^b0203
+
+We thank the editors of the Journal of Film Science for the suggestion that a film left in water overnight be weighed again before it is heated, which is how the second series of measurements came to be made. ^b0204
+TXT
+python3 tools/mesh.py scan P001 > rh1.txt 2>&1; grep -q "^\[\[film-journal\]\] — 1 passage with no card about it" rh1.txt && grep -q "b0204" rh1.txt && ! grep -q "b020[123]" rh1.txt && pass "a short paragraph that recurs with only its numbers changing is a running head, and the concept scan leaves it out" || { cat rh1.txt | head -12; fail "scan: running heads"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

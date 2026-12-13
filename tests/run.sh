@@ -4465,6 +4465,24 @@ C="$S2/P002-091-capacity-2-0-at-30c-acetonitrile-again.md"; sed -e 's/^- id:: P0
 grep -q "P002-091: duplicates P002-090" m10.txt && sed -i '/^- id:: P002-090$/a - when:: [[analyte-x]] = compound A' "$A" && sed -i '/^- id:: P002-091$/a - when:: [[analyte-x]] = compound C' "$C" && (python3 tools/mesh.py check --all || true) > m11.txt 2>&1 && ! grep -q "duplicates P002-090" m11.txt && pass "two cards of one source with the same value are not duplicates when they name different members" || { grep -n "duplicates" m10.txt m11.txt; fail "members: same-source duplicates"; }
 python3 tools/mesh.py parallels 999 > m12.txt 2>&1 && fail "an unknown group was printed" || { grep -q "no group is numbered 999" m12.txt && pass "parallels refuses a number that is not in the list" || { cat m12.txt; fail "parallels, unknown number"; }; }
 cd "$ROOT"
+# 1.43.1: a member's name keeps a bracket that begins it or stands inside it, and only a note after it, past a space,
+# is dropped: (R)- and (S)-carvone, (+)- and (−)-limonene, 2-(methylthio)- and 2-(ethylthio)ethanol are two members each (issue #165)
+rm -rf "$T/mbr"; cp -r "$ROOT/demo-vault" "$T/mbr"; cd "$T/mbr"; cp "$MESH" tools/mesh.py; S2=$(ls -d sources/P002*); S3=$(ls -d sources/P003*)
+A="$S2/P002-090-capacity-2-0-at-30c-acetonitrile.md"; B="$S3/P003-090-capacity-3-0-at-30c-acetonitrile.md"
+sed -e 's/^- id:: P002-002$/- id:: P002-090/' -e 's/= 3.9 ± 0.4/= 2.0 ± 0.1/' -e 's/= 25 degC/= 30 degC/' "$S2"/P002-002-*.md > "$A"
+sed -e 's/^- id:: P003-004$/- id:: P003-090/' -e 's/= 3.9 ± 0.3/= 3.0 ± 0.1/' -e 's/= 25 degC/= 30 degC/' -e '/^- replicates::/d' "$S3"/P003-004-*.md > "$B"
+paired() {  # true when the two cards, naming $1 and $2, are still one quantity to judge
+  sed -i '/^- when:: \[\[analyte-x\]\]/d' "$A" "$B"
+  sed -i "/^- id:: P002-090\$/a - when:: [[analyte-x]] = $1" "$A"; sed -i "/^- id:: P003-090\$/a - when:: [[analyte-x]] = $2" "$B"
+  (python3 tools/mesh.py check --all || true) > mbr.txt 2>&1; grep -q "P003-090 and P002-090: parallel results" mbr.txt
+}
+! paired "(R)-carvone (L-carvone)" "(S)-carvone" && pass "a name that begins with a bracket is read whole: (R)- and (S)-carvone are two members" || { grep -n "090" mbr.txt; fail "members: a name that begins with a bracket"; }
+paired "(R)-carvone (L-carvone)" "(R)-Carvone" && pass "the note after a name that begins with a bracket is still dropped, whatever the case" || { grep -n "090" mbr.txt; fail "members: a note after a bracketed name"; }
+! paired "(+)-limonene" "(−)-limonene" && pass "(+)- and (−)-limonene are two members, not both limonene" || { grep -n "090" mbr.txt; fail "members: optical rotation signs"; }
+paired "(-)-limonene" "(−)-limonene" && pass "a hyphen and a minus sign in a rotation sign are one name" || { grep -n "090" mbr.txt; fail "members: hyphen and minus sign"; }
+! paired "2-(methylthio)ethanol" "2-(ethylthio)ethanol" && pass "a bracket inside a name is part of it: 2-(methylthio)ethanol and 2-(ethylthio)ethanol are two members" || { grep -n "090" mbr.txt; fail "members: a bracket inside a name"; }
+paired "compound A (lot 1)" "Compound A" && pass "a note after a plain name, past a space, is dropped as before" || { grep -n "090" mbr.txt; fail "members: a note after a plain name"; }
+cd "$ROOT"
 
 # 1.40.0: the abstracts of the works that cite the brain's sources, by DOI (Crossref, Europe PMC, OpenAlex on the
 # user's key), the concepts each names, and `forward about`: has a later paper taken this up?

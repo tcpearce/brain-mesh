@@ -2,6 +2,17 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.43.1 (2026-12-13)
+
+A member's name keeps a bracket that begins it or stands inside it (issue #165).
+
+`members()` read the name in `- when:: [[<entity>]] = <name>` without "the note in brackets after it", but cut from the first bracket anywhere. A name that begins with a bracket, as stereo descriptors do, read as empty: `(R)-carvone` named nothing, so a card that said which odorant it was about was told apart from nothing. A bracket inside a name cut it short: `2-(methylthio)ethanol` and `2-(ethylthio)ethanol` both read as `2`, one member.
+
+- **Only a note after the name, past a space, is dropped.** `(R)-carvone (L-carvone)` reads as `(R)-carvone`, and `compound A (lot 1)` still reads as `compound A`.
+- **The sign of an optical rotation is kept.** `(+)-limonene` and `(−)-limonene` are two members, not both `limonene`; `(-)` and `(−)` are one.
+
+A vault needs nothing done: `build` reads every member line again.
+
 ## 1.43.0 (2026-12-12)
 
 Every concept card says where it sits, and the relations between concepts show the step they make.

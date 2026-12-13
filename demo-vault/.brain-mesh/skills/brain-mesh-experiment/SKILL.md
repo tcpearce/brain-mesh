@@ -43,6 +43,8 @@ Give the user a shortlist. `python3 tools/mesh.py routes` is where candidates co
 
 The brain holds only what was put into it. Before calling an idea novel, make sure its gap has been through the ladder in `brain-mesh-gaps`.
 
+**No experiment on an unsearched question.** Before a candidate is shown to the user, and again before a study is designed or registered, the question it would answer must have a dated literature search on record inside its staleness limit: `python3 tools/mesh.py prior-art <the hypothesis, gap or experiment>` plans it and `prior-art add` records it (`brain-mesh-prior-art`). `check` warns of every proposed or registered experiment without one, and of every experiment whose search found work that has not yet been read. An experiment that repeats a published one is the costliest mistake this method can make.
+
 Two reports help here (`brain-mesh-report`): `report frontier` ranks everything on this list in one table, and `report novelty "<the idea>"` checks a proposed study against the brain, rung by rung, before any design work.
 
 ## 2. Hypothesis cards

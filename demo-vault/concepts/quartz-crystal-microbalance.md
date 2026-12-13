@@ -11,6 +11,7 @@ updated: 2026-11-20
 <!--AUTO:START-->
 **Evidence: 1 cards from 1 sources** (method 1)
 Evidence published 2023; newest: [[P002-garcia-2023-binding-retained-acetonitrile|P002 Garcia & Chen (2023) Imprinted polymer films retain analyte X binding at elevated temperature in acetonitrile]] (2023). `mesh.py chronology quartz-crystal-microbalance` checks what has a shelf life.
+**Timeline:** 2020s: [[P002-garcia-2023-binding-retained-acetonitrile|P002]] 2023 (1). `mesh.py chronology quartz-crystal-microbalance --arc` tells it year by year.
 - [[P002-001-capacity-measured-by-qcm|Binding capacity was measured with a quartz crystal microbalance]] · method
 
 **Linked from other concepts**

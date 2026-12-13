@@ -18,6 +18,7 @@ updated: 2026-11-20
 
 **Evidence: 9 cards from 3 sources** (observation 6, claim 1, limitation 1, oddity 1)
 Evidence published 2021 to 2026; newest: [[P003-own-2026-heat-cool-cycle-results|P003 Own result (2026) Heat-then-cool cycle in water and acetonitrile, experiment E001]] (2026). `mesh.py chronology water` checks what has a shelf life.
+**Timeline:** 2020s: [[P001-smith-2021-temperature-binding-water|P001]] 2021 (5), [[P002-garcia-2023-binding-retained-acetonitrile|P002]] 2023 (1), [[P003-own-2026-heat-cool-cycle-results|P003]] 2026 (3). `mesh.py chronology water --arc` tells it year by year.
 - [[P001-003-capacity-4-2-at-25c-water|Binding capacity for analyte X is 4.2 at 25 °C in water]] · observation
 - [[P001-004-capacity-1-3-at-45c-water|Binding capacity for analyte X falls to 1.3 at 45 °C in water]] · observation
 - [[P001-005-film-thickens-18-percent|The film thickens by 18% between 25 and 45 °C in water]] · observation
@@ -37,6 +38,5 @@ Evidence published 2021 to 2026; newest: [[P003-own-2026-heat-cool-cycle-results
 - kind:: entity
 
 ## Linked from
-- mentioned_in:: [[P001-smith-2021-temperature-binding-water|Smith & Jones (2021) Temperature dependence of analyte X binding by an imprinted polymer …]]
 - mentioned_in:: [[P001-claims|P001 claims: heating in water lowers binding capacity because the film swells]]
 - mentioned_in:: [[P002-claims|P002 claims: temperature alone does not degrade the imprinted cavities]]

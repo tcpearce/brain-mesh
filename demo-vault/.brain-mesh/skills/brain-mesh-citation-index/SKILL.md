@@ -20,6 +20,17 @@ A brain mesh holds a few papers in full and cites hundreds it has never read. Th
 3. **Works on a high-priority concept**, from `literature` with the concept named.
 4. The rest, oldest ids first, so the index stays even.
 
+**Index what the brain is about, and let the tooling say which those are.** `python3 tools/mesh.py relevance`
+sorts every cited work by how far it overlaps this brain's subject, from two signals that fail in different ways: the
+topical concepts of its own abstract, and the topical concepts of the cards that cite it. The second needs no
+indexing, so it is available for a work nobody has read yet, and `relevance unknown` names the unindexed works that
+*are* cited from a card about the subject — index those before the rest.
+
+**A missing abstract is not evidence of irrelevance.** The one mistake to avoid here is treating "no concepts yet" as
+"nothing to do with the subject"; on the vault this was built for, that reading would have thrown out a third of the
+olfaction literature along with the machine-learning background. `relevance` keeps the two apart, and the band for an
+unindexed work is `unknown`, not `off-topic`.
+
 ## 2. Find the abstract
 
 In this order, stopping at the first that works:
@@ -52,7 +63,7 @@ Under `## What it claims`, two to eight lines, each one statement the abstract m
 - **The authors' claim, in your words, not theirs.** Compress; do not copy sentences out of the abstract.
 - **Only what the abstract actually says.** No inference, no filling in from what the brain already believes, no "this probably means".
 - **A number is worth more than an adjective.** "r = 0.8 across 150 molecules" beats "strongly predicts".
-- **Link only concepts that exist.** `python3 tools/mesh.py concept <name>` checks. If a work needs a concept the vault lacks, propose it (`propose <slug> "<definition>" --from <the citing source>`) and link the proposed name; the user decides. Propose rarely: the index is for cross-reference, not for growing the vocabulary.
+- **Link only concepts that exist.** `python3 tools/mesh.py concept <name>` checks. If a work needs a concept the vault lacks, propose it with its parent (`propose <slug> "<definition>" --from <the citing source> --broader <concept>`) and link the proposed name; the user decides. Propose rarely: the index is for cross-reference, not for growing the vocabulary.
 - **Respect the vault's rules.** A rule that bars a kind of concept (generic machine-learning or statistics terms, say) applies here too.
 
 ## 4. Codes
@@ -76,15 +87,24 @@ The reason is required. `check` then leaves the card alone and it reaches no hub
 
 ## 4a. Set its priority: this one is yours to judge
 
-A concept is the user's call, but **the priority of a cited work is the indexer's**. Set it as you index, with the reason on the card:
+A concept is the user's call, but **the priority of a cited work is the indexer's**. Set it as you index, with the reason on the card, and always with `--indexer`:
 
 ```
-python3 tools/mesh.py priority R0266 high "3,000 mouse sensory neurons against 125 odorants: the measurement the brain's combinatorial-code cards assume but do not rest on"
+python3 tools/mesh.py priority R0266 high "3,000 mouse sensory neurons against 125 odorants: the measurement the brain's combinatorial-code cards assume but do not rest on" --indexer
 ```
+
+`--indexer` writes `(indexer)` after the level on the card's `prioritised::` line. That is how the reading queue, `health`, `MAP.md` and `literature` tell your judgement from the user's word: the top tier of the queue, **Marked high by you**, and the **Focus** hold only what the user set, and your calls go in the tier below it, **Set high, not recorded as yours**, with your reason on each line. Without the flag the command records the user's word, which is right only when the user asked for that priority. `--indexer` is refused on anything but a reference card.
 
 - **high** — the work is significant in its field (a first measurement, a method everything else uses, a result others argue with), **or** central to what this vault is about, **or** it would fill a hole the brain plainly has: a concept carried by many cited works and few read sources, an open gap, a contradiction that turns on it, a finding stuck at single-source.
 - **low** — the brain cites it only for a method, a reagent or a passing fact, and reading it would change nothing.
 - **normal** — everything else; leave it alone rather than setting it.
+
+`python3 tools/mesh.py relevance --apply` does the **low** half of this in bulk and with the reason on each card: it
+sets low every work whose own abstract names no concept of this vault and that is cited from a card about the
+subject (a method, a tool, a piece of background the sources borrow), and every work with no topical signal anywhere.
+It never touches a work three or more sources cite, a work the brain holds as a source, or a work nobody has indexed.
+**It deletes nothing:** a reference card records that one of the brain's sources cited that work, so removing it
+would falsify the citation record, and `cite` would make it again on the next run.
 
 Be sparing with high: it is a reading list, not a bibliography. A handful per hundred works is right. Say which of the three reasons applies, in a few words, so the user can judge the call.
 

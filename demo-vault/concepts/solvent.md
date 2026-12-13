@@ -16,6 +16,7 @@ updated: 2026-11-20
 
 **Evidence: 12 cards from 3 sources** (observation 10, limitation 1, oddity 1)
 Evidence published 2021 to 2026; newest: [[P003-own-2026-heat-cool-cycle-results|P003 Own result (2026) Heat-then-cool cycle in water and acetonitrile, experiment E001]] (2026). `mesh.py chronology solvent` checks what has a shelf life.
+**Timeline:** 2020s: [[P001-smith-2021-temperature-binding-water|P001]] 2021 (5), [[P002-garcia-2023-binding-retained-acetonitrile|P002]] 2023 (3), [[P003-own-2026-heat-cool-cycle-results|P003]] 2026 (4). `mesh.py chronology solvent --arc` tells it year by year.
 - [[P001-003-capacity-4-2-at-25c-water|Binding capacity for analyte X is 4.2 at 25 °C in water]] · observation
 - [[P001-004-capacity-1-3-at-45c-water|Binding capacity for analyte X falls to 1.3 at 45 °C in water]] · observation
 - [[P001-005-film-thickens-18-percent|The film thickens by 18% between 25 and 45 °C in water]] · observation

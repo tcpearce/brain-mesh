@@ -97,3 +97,7 @@ Every concept adopted in the merge has been dated, linked on the indexed abstrac
 Then the next batch: phases 2 and 3 again. The vocabulary that later agents start from now includes every concept merged so far.
 
 **How large a batch.** Phase 3 is done by one session, so the merge, not the extraction, sets the pace: about 5 to 8 papers per batch. Each paper is set to `integrated` as it is done, so a resumed merge session sees where it stopped (`health` lists sources not yet integrated). While a batch runs, pause Obsidian Git's auto commit-and-sync on the user's machine, or give the agents their own worktrees, so half-written cards are not pushed.
+
+## Spaces in a batch (1.47.0)
+
+An extraction agent never writes a `space::` or `space_role::` line and never runs `spaces set`: placing a concept is the user's statement and a shared change. It says, in its paper's own proposal notes, which space and property a proposed concept would take. The session that launched the batch shows the user the proposals with those notes, and after the merge step reads the **Concepts in no space** line of `sync` and has the user place what is left before the next batch.

@@ -148,3 +148,14 @@ Without code execution the same route works by reading `MAP.md`, then the concep
 - Log every contradiction you find on the register (FORMATS.md, **Contradiction**); never resolve one by quietly dropping or rewording a side.
 - Keep prose and Codes in agreement on every card touched, and set its `updated` date.
 - If the vault is a git repository, every change ends up on GitHub: `python3 tools/mesh.py sync "<what changed>"` at the end of each completed operation, as `brain-mesh-access` says.
+
+## Spaces, where a vault names them (1.41.0 to 1.47.0)
+
+A vault's owner may name the representations the field's subject passes through (for olfaction: source, chemistry, perireceptor, receptor, neural, perceptual, language, behavioural), with levels inside a space. They are the user's statements, kept in `MESH.json`. On a concept card, in Codes:
+
+- `- space:: <space>` or `<space>/<level>`: the concept is in that space. Everything under it by `broader::` or `part_of::` takes the same place unless it has a line of its own.
+- `- space:: <from> -> <to>`: the concept is about the mapping between two spaces or levels. `<from> -> any` is for a phenomenon measured at more than one later stage; each card then counts where its own concepts say it was measured.
+- `- space:: none — <why>`: a species, a method, a statistic.
+- `- space_role:: <property>`: one of seven for a concept in a space (items, axis, distance, nominal-dimension, effective-dimension, geometry, statistics) or one of twelve for a concept about a mapping (selectivity, linearity, invariance, many-to-one, smoothness, dimension-change, noise, information, dynamics, plasticity, variation, alignment). A kind of the concept inherits it; a part does not.
+
+All four are written by `mesh.py spaces set`, `spaces role` and `spaces level`, on the user's word, never by hand in the generated block. `build` writes each concept's resolved place on its card. `mesh.py spaces` and `spaces grid` read them; `sync` and `health` say when concepts are in no space. The rules are in `brain-mesh-access`, the use in `brain-mesh-gaps`, the formats in `FORMATS.md`.

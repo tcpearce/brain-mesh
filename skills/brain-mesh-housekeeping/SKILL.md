@@ -73,7 +73,7 @@ Never delete a card file; other cards and the user's own notes may point at it.
 
 1. Decide which card survives: the older id, unless the newer card is clearly the better one.
 2. Move anything worth keeping into the survivor by hand: for a concept, its aliases and the lines of its article; for an evidence card, its anchors and any detail the survivor lacks.
-3. `python3 tools/mesh.py merge <keep> <drop>` redirects every link and retires the dropped card with a pointer to the survivor.
+3. `python3 tools/mesh.py merge <keep> <drop>` redirects every link and retires the dropped card with a pointer to the survivor. Merging two concepts carries the dropped one's `space::` and `space_role::` lines to the kept one where it has none, and says so when the two were placed differently (1.47.0): tell the user which stands.
 4. `build`.
 
 Two cards from different sources that say the same thing are not duplicates. They are independent evidence and stay separate, linked by `replicates`.
@@ -136,3 +136,14 @@ Where scheduled tasks are available and the vault is somewhere a scheduled run c
 ## Report
 
 Give the user a short account: errors fixed; duplicates merged; hubs refreshed; findings re-graded and why; searches repeated; anything they need to decide; and the audit result.
+
+## Keeping the spaces true (1.47.0)
+
+Where the vault names spaces, four things decay if nobody looks, and `health` lists each as a queue:
+
+- **Concepts in no space** (also said at the end of every `sync`). Show the user `python3 tools/mesh.py spaces` and place on their word.
+- **Concepts about a mapping with no property marked.** A theory or a model of the mapping needs none; a phenomenon does (`spaces role`).
+- **Variables in no space at normal priority.** A measured quantity that took "none" from a method or a condition above it in the hierarchy. It belongs in a space; a statistic that truly belongs in none is set to low priority, and is then left out of `parallels`.
+- **A concept that changed place without anyone placing it.** `build` says so once, when a parent link changed, or a concept above it was merged or retired. Tell the user; do not put it back yourself.
+
+Retiring a concept that carries a space line leaves everything under it in no space: move the line to its replacement first, on the user's word. A space or a level is not renamed: name the new one, re-set the concepts that carried the old, then take the old from `MESH.json` on the user's word; `check` warns of any line still naming it. After naming a space, `python3 tools/mesh.py spaces colours` gives it a colour in Obsidian's graph on that machine.

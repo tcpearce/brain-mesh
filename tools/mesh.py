@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.46.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.47.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -3615,6 +3615,8 @@ def cmd_build(root):
     cooc = {con.id: Counter(t for c in use.get(con.id, []) for t in m.terms(c) if t != con.id) for con in m.cards.values() if con.fam == "concept"}
     top15 = {k: [t for t, _n in ranked(v, 15)] for k, v in cooc.items()}
     sp_ = spaces_declared(m); sm_ = space_map(m)[0] if sp_ else {}; rm_ = role_map(m, sm_) if sp_ else {}   # 1.43.0: a concept card says where it sits
+    mv_ = spaces_moved(m)
+    if mv_: print(f"spaces: {len(mv_)} concept{'s' * (len(mv_) != 1)} changed place since the last build without a line of {'their' if len(mv_) != 1 else 'its'} own, by a changed parent, a merge or a retirement: " + "; ".join(f"{i} (was {a}, now {b})" for i, a, b in mv_[:12]) + (f"; and {len(mv_) - 12} more" if len(mv_) > 12 else "") + ". Tell the user; `mesh.py spaces set` puts one back.")
     for con in [c for c in m.cards.values() if c.fam == "concept"]:  # each concept card lists what uses it
         users, L, spill = use.get(con.id, []), space_card_lines(m, con, sp_, sm_, rm_), []
         pg, ev = sorted((c for c in users if c.fam == "page"), key=lambda c: c.id), [c for c in users if c.fam == "evidence"]
@@ -4531,6 +4533,7 @@ def cmd_health(m):
     """Housekeeping report: queues to work through, not errors."""
     regs = registrations(m.root)
     print(proposals_line(m))  # first, because every paper added while proposals wait is linked to names no hub holds (1.39.1)
+    if spaces_line(m): print(spaces_line(m))
     def sec(title, rows, cap=20):
         print(f"\n## {title} ({len(rows)})")
         for r in rows[:cap]: print("  " + r)
@@ -4543,6 +4546,19 @@ def cmd_health(m):
             for t in m.terms(c): use[t].append(c)
     con = sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: (PRANK[m.level(c.id)], c.id))
     f = m.focus(); lifted = Counter(cause for lvl, cause in f.values() if lvl == "elevated")
+    # 1.47.0: the structures that decay when nobody looks. Each is a queue with a command that works it.
+    con_ = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
+    sec("Concepts with no parent link (`mesh.py parents`; every parent is the user's call)", [c.id for c in sorted(con_, key=lambda c: c.id) if not concept_ups(m, c.id) and not c.get("no_parent") and not c.get("top")])
+    if spaces_declared(m):
+        sm_, _cl = space_map(m); rm_ = role_map(m, sm_)
+        sec("Concepts about a mapping between two spaces with no property marked (`mesh.py spaces role`, on the user's word; a theory or a model of the mapping needs none)", [f"{c.id} ({space_text(sm_[c.id])})" for c in sorted(con_, key=lambda c: c.id) if sm_.get(c.id, ("",))[0] == "link" and sm_[c.id][2] == c.id and c.id not in rm_])
+        sec("Variables in no space at normal priority: a measured quantity that took 'none' from a method or a condition above it (`mesh.py spaces set`, on the user's word)", [f"{c.id} (from {sm_[c.id][2]})" for c in sorted(con_, key=lambda c: c.id) if c.get("kind") == "variable" and sm_.get(c.id, ("",))[0] == "none" and sm_[c.id][2] != c.id and c.priority != "low"])
+    try:
+        pg_ = parallel_groups(m)[0]
+        sec("Parallel results nobody has judged, by quantity (`mesh.py parallels`)", [f"[[{g['var']}]]: {len(g['pairs'])} pairs in {len(g['cards'])} cards" for g in sorted(pg_, key=lambda g: -len(g['pairs']))])
+    except Exception as e_: print(f"\n## Parallel results: could not be counted ({type(e_).__name__})")
+    fl_ = forward_log(m).get("works") or {}; fa_ = forward_abstracts(m)
+    sec("Citing works with a DOI whose abstract no service has been asked for (`mesh.py forward abstracts`)", [f"{len([k_ for k_, w_ in fl_.items() if w_.get('doi') and k_ not in fa_ and not w_.get('abstract_tried')])} of {len(fl_)} citing works"] if any(w_.get("doi") and k_ not in fa_ and not w_.get("abstract_tried") for k_, w_ in fl_.items()) else [])
     sec("Focus: cards you set to high priority", [f"{row(c)} [{c.fam}; lifts {lifted[c.id]} cards]" for c in sorted(m.cards.values(), key=lambda c: c.id) if c.priority == "high" and prio_setter(c) == "you"], 40)
     jx = Counter(prio_setter(c) for c in m.cards.values() if c.priority == "high" and not c.get("retired") and prio_setter(c) != "you")  # 1.39.0
     if jx: print(f"  Not recorded as yours: {sum(jx.values())} set high (" + "; ".join(x for x in (f"{jx['indexer']} by the citation indexer" if jx["indexer"] else "", f"{jx['unrecorded']} before 1.39.0 recorded who sets a priority" if jx["unrecorded"] else "") if x) + "); the reading queue lists them with their reasons")
@@ -4629,6 +4645,12 @@ def cmd_merge(m, keep, drop):
         kr = rd(k.path); extra = [f"- {key}:: {v}" for key in ("cited_by", "suggested_by") for v in d.all(key) if v not in kc.all(key)]  # and every suggestion made for it (issue #56)
         if extra: wr(k.path, kr.rstrip("\n") + "\n" + "\n".join(extra) + "\n")
         wr(d.path, rd(d.path).replace("- cited_by::", "- was_cited_by::"))
+    if k.fam == "concept":  # 1.47.0: the kept concept takes the space and the property of the one folded in, where it has none of its own
+        kc = Card(k.path, k.fam, k.id); carried = []
+        for key in ("space", "space_role"):
+            if d.get(key) and not kc.get(key): wr(k.path, add_code_line(rd(k.path), "space" if key == "space_role" and Card(k.path, k.fam, k.id).get("space") else "kind", f"- {key}:: {d.get(key)}")); carried.append(f"{key}:: {d.get(key)}")
+            elif d.get(key) and kc.get(key) and " ".join(d.get(key).split()) != " ".join(kc.get(key).split()): print(f"merge: {d.id} says '{key}:: {d.get(key)}' and {k.id} says '{key}:: {kc.get(key)}'; {k.id}'s line stands. Tell the user if the other was the right one.")
+        if carried: print(f"merge: {k.id} takes {' and '.join(carried)} from {d.id}.")
     d = Card(d.path, d.fam, d.id)
     txt = d.raw.split("\n## Linked from")[0].rstrip("\n")
     if not d.get("retired"): wr(d.path, txt + f"\n- retired:: merged into [[{k.name}]]\n")
@@ -4997,6 +5019,41 @@ def handover_waiting(m):
             try: n += sum(1 for x in handover_items(m, c.id) if x[2] == "waiting")
             except Exception: pass  # a progress note the handover cannot read is `handover`'s to report, not this line's
     return n
+
+
+SPACES_INDEX = "spaces.json"   # index/: each concept's place at the last build, so a build can say what moved (1.47.0)
+
+
+def spaces_line(m):
+    """Said at the end of every sync and at the top of `health` where the vault names spaces (1.47.0), so concepts in no
+    space cannot pile up unseen as proposals once did."""
+    sp = spaces_declared(m)
+    if not sp: return ""
+    sm, clash = space_map(m); live = sorted(c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired"))
+    loose = [i for i in live if i not in sm]
+    if not loose and not clash: return f"Spaces: every one of the {len(live)} concepts is placed."
+    out = []
+    if loose: out.append(f"Concepts in no space: {len(loose)} ({', '.join(loose[:8])}{' …' if len(loose) > 8 else ''}). Show the user the list (`mesh.py spaces`) and place them on their word (`mesh.py spaces set <concept> <space | <from> to <to> | none>`); a concept that is a kind or a part of a placed one needs only its parent link.")
+    if clash: out.append(f"Under concepts of different spaces, so needing a line of their own: {len(clash)} ({', '.join(sorted(clash)[:8])}{' …' if len(clash) > 8 else ''}).")
+    return "\n".join(out)
+
+
+def spaces_moved(m, write=True):
+    """The concepts that take their place from a different concept than at the last build and have no line of their
+    own: a parent link changed, a concept was merged or retired, and nobody placed them. Writes index/spaces.json."""
+    sp = spaces_declared(m)
+    if not sp: return []
+    sm = space_map(m)[0]; rm = role_map(m, sm)
+    now = {i: [space_text(r), r[2], rm[i][0] if i in rm else ""] for i, r in sorted(sm.items())}
+    pth = J(m.root, "index", SPACES_INDEX); old = {}
+    try: old = json.loads(rd(pth)) if os.path.exists(pth) else {}
+    except ValueError: old = {}
+    moved = [(i, old[i][0], now[i][0]) for i in now if i in old and now[i][0] != old[i][0] and now[i][1] != i and old[i][1] != i and now[i][1] != old[i][1]]
+    lost = [(i, old[i][0], "no space") for i in old if i not in now and i in m.cards and not m.cards[i].get("retired")]
+    if write:
+        text = json.dumps(now, indent=0, sort_keys=True, ensure_ascii=False) + "\n"
+        if not os.path.exists(pth) or rd(pth) != text: os.makedirs(os.path.dirname(pth), exist_ok=True); wr(pth, text)
+    return moved + lost
 
 
 def proposals_line(m):
@@ -6129,7 +6186,7 @@ def cmd_spaces(m, args):
             ks = [k for k in d if k != name]; ks.insert(ks.index(before), name); d = {k: d[k] for k in ks}
         cfg["spaces"] = d
         wr(J(m.root, "MESH.json"), json.dumps(cfg, indent=1, ensure_ascii=False) + "\n")
-        print(f"spaces: {name} {'named' if new_ else 'described afresh'} ({len(d)} space{'s' * (len(d) != 1)}: {', '.join(d)}). `mesh.py spaces set <concept> {name}` places a concept and all under it.")
+        print(f"spaces: {name} {'named' if new_ else 'described afresh'} ({len(d)} space{'s' * (len(d) != 1)}: {', '.join(d)}). `mesh.py spaces set <concept> {name}` places a concept and all under it." + (" `mesh.py spaces colours` gives it a colour in Obsidian's graph." if new_ and os.path.isdir(J(m.root, ".obsidian")) else ""))
         return
     if args[:1] == ["colours"]:
         d_ = J(m.root, ".obsidian")
@@ -11031,7 +11088,7 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "")  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -11099,6 +11156,15 @@ or `--part-of`). Record a parent on each entry that lacks one (`staged parent <n
 tooling starts no new paper; only the user changes that number. After a new concept, `python3 tools/mesh.py scan <concept>`
 finds it in the papers already in the brain.
 
+**Spaces are the user's statements.** Where the vault names spaces (`python3 tools/mesh.py spaces`), every concept is
+in one of them, is about a mapping between two, or is said to be in none; a concept may sit at a level of its space
+and carry one property of it. A concept that is a kind or a part of a placed concept takes its place from it. When
+`sync` or `health` says **Concepts in no space**, show the user the list and place them on their word, before adding
+more papers. When proposing a concept, say which space and property it would take. Never name a space or a level,
+place a concept or mark a property without the user's word; never edit the generated **Space** line on a card.
+`python3 tools/mesh.py spaces grid` is the map of the field for a gap session: every space and every transformation
+between two, property by property.
+
 ## Never
 
 - Edit `sources/*/P*.pdf`, `*_text.md`, `*_annotations.json`, anything between `<!--AUTO:START-->` and `<!--AUTO:END-->`,
@@ -11117,7 +11183,7 @@ finds it in the papers already in the brain.
 `references/` cited works and `library.bib` · `contradictions/` and `ledger/contradictions.md` the contradictions
 register · `ledger/` changelog, reading queue, checksums, and discovery's history (routes record, outside checks,
 explored branches, `beyond.md` and the Wikipedia pages cached in `beyond/wiki/`) · `reports/` dated reports (`mesh.py report`) · `PROFILE.md` the user's research profile ·
-`notes/` the user's own.
+`MESH.json` settings, with the spaces and their levels · `notes/` the user's own.
 <!-- brain-mesh:end -->
 """
 

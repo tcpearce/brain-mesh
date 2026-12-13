@@ -4550,7 +4550,7 @@ python3 -c "import json; d=json.load(open('MESH.json'))['spaces']; assert list(d
 python3 tools/mesh.py spaces define none "not a space at all" > s2.txt 2>&1 && fail "a space was named 'none'" || pass "a space cannot be named none"
 python3 tools/mesh.py spaces set imprinted-polymer-film,film-thickness material > s3.txt 2>&1 && python3 tools/mesh.py spaces set binding-capacity,equilibration-time response >> s3.txt 2>&1 && python3 tools/mesh.py spaces set solvent,temperature medium >> s3.txt 2>&1 && python3 tools/mesh.py spaces set swelling medium to material "how the medium changes the film" >> s3.txt 2>&1 && python3 tools/mesh.py spaces set batch-rebinding-assay,quartz-crystal-microbalance none "a method" >> s3.txt 2>&1 || { cat s3.txt; fail "spaces set failed"; }
 grep -q "^- space:: material$" concepts/film-thickness.md && grep -q "^- space:: medium -> material — how the medium changes the film$" concepts/swelling.md && grep -q "^- space:: none — a method$" concepts/quartz-crystal-microbalance.md && grep -q "^swelling: about the mapping medium -> material" s3.txt && pass "spaces set writes the line on each concept named: a space, a mapping between two (typed 'to', written ->), or none with its reason" || { cat s3.txt; fail "spaces set"; }
-python3 tools/mesh.py spaces set water plastic > s4.txt 2>&1 && fail "a concept was put in a space the vault does not name" || { grep -q "'plastic' is not a space this vault names (medium, material, response, or none)" s4.txt && pass "spaces set refuses a space the vault does not name" || { cat s4.txt; fail "spaces set, unknown"; }; }
+python3 tools/mesh.py spaces set water plastic > s4.txt 2>&1 && fail "a concept was put in a space the vault does not name" || { grep -q "'plastic' is not a space this vault names (medium, material, response, or none; " s4.txt && pass "spaces set refuses a space the vault does not name" || { cat s4.txt; fail "spaces set, unknown"; }; }
 python3 tools/mesh.py spaces set swelling material to material > s5.txt 2>&1 && fail "a mapping inside one space was taken without saying what it maps" || { grep -q 'a mapping inside one space needs saying what it maps' s5.txt && pass "a mapping inside one space needs saying what it maps" || { cat s5.txt; fail "spaces set, inside one space"; }; }
 python3 - <<'PY'
 import re
@@ -4798,6 +4798,38 @@ Journal of Film Science 12 (2021) 103 ^b0203
 We thank the editors of the Journal of Film Science for the suggestion that a film left in water overnight be weighed again before it is heated, which is how the second series of measurements came to be made. ^b0204
 TXT
 python3 tools/mesh.py scan P001 > rh1.txt 2>&1; grep -q "^\[\[film-journal\]\] — 1 passage with no card about it" rh1.txt && grep -q "b0204" rh1.txt && ! grep -q "b020[123]" rh1.txt && pass "a short paragraph that recurs with only its numbers changing is a running head, and the concept scan leaves it out" || { cat rh1.txt | head -12; fail "scan: running heads"; }
+cd "$ROOT"
+
+# 1.46.0: a mapping measured at more than one later stage: each card counts in the transformation its own concepts show
+rm -rf "$T/an"; cp -r "$ROOT/demo-vault" "$T/an"; cd "$T/an"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null
+python3 tools/mesh.py spaces set solvent,temperature,water,acetonitrile medium > /dev/null && python3 tools/mesh.py spaces set imprinted-polymer-film,film-thickness material > /dev/null && python3 tools/mesh.py spaces set binding-capacity,equilibration-time response > /dev/null
+python3 tools/mesh.py spaces define any "everything at once" > an0.txt 2>&1 && fail "a space was named any" || pass "a space cannot be named any"
+python3 tools/mesh.py spaces set swelling medium to any > an1.txt 2>&1 && python3 tools/mesh.py spaces role swelling linearity >> an1.txt 2>&1 || { cat an1.txt; fail "spaces set <from> to any failed"; }
+grep -q "^- space:: medium -> any$" concepts/swelling.md && grep -q "^swelling: about the mapping medium -> any" an1.txt && pass "a concept can be about a mapping from a space to any later stage" || { cat an1.txt; fail "to any"; }
+python3 tools/mesh.py spaces set swelling any to medium > an2.txt 2>&1 && fail "a mapping was set from any" || pass "any is only the far end of a mapping"
+python3 tools/mesh.py spaces set film-thickness any > an3.txt 2>&1 && fail "a concept was placed in a space called any" || pass "a concept cannot be placed in any"
+python3 tools/mesh.py spaces grid > an4.txt 2>&1 || { cat an4.txt; fail "grid with a mapping to any failed"; }
+python3 - <<'PY' && pass "each card naming the concept counts in the transformation to each later space it names, and in none it does not name" || { grep -A3 "^### medium" an4.txt; fail "to any: the cells are wrong"; }
+import re, glob
+sp = {"imprinted-polymer-film": "material", "film-thickness": "material", "binding-capacity": "response", "equilibration-time": "response"}
+want = {"material": 0, "response": 0, "any": 0}
+for f in glob.glob("sources/P*/P*-[0-9][0-9][0-9]-*.md"):
+    t = open(f, encoding="utf-8").read()
+    if re.search(r"^- retired::", t, re.M): continue
+    names = set(re.findall(r"\[\[([^\]|#]+)", t.split("## Codes")[1].split("\n## ")[0]))
+    if "swelling" not in names: continue
+    later = {sp[x] for x in names if x in sp}
+    for s in (later or {"any"}): want[s] += 1
+out = open("an4.txt").read()
+for s, n in want.items():
+    mo = re.search(rf"^### medium -> {s}[^\n]*\n(?:  [^\n]*\n)*?  linearity: `swelling` · ([\d,]+) cards", out, re.M)
+    assert (int(mo.group(1).replace(",", "")) if mo else 0) == n, (s, n, mo and mo.group(1))
+assert want["material"] > 0 and want["response"] > 0, want
+PY
+auto() { awk '/<!--AUTO:START/{a=1} /<!--AUTO:END-->/{a=0} a' "$1"; }
+python3 tools/mesh.py build > /dev/null 2>&1; auto concepts/swelling.md | grep -q "^\*\*About the transformation:\*\* medium → any later space (each card says which, by the concepts it names) · linearity #space/transformation$" && python3 tools/mesh.py check > an5.txt 2>&1 && grep -q "^check: 0 errors" an5.txt && ! grep -q "swelling: its space line names" an5.txt && pass "the concept card says so, and check does not take any for an unknown space" || { auto concepts/swelling.md | head -3; grep swelling an5.txt; fail "to any: card line and check"; }
+python3 tools/mesh.py spaces medium response > an6.txt 2>&1; grep -q "^Concepts about this mapping: \`swelling\` (medium -> any)$" an6.txt && python3 tools/mesh.py spaces cell medium to response linearity | grep -q "^# medium -> response: linearity$" && pass "the link between two spaces lists a concept that maps to any, and its cell can be opened" || { cat an6.txt; fail "to any: pair view and cell"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

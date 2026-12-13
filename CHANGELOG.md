@@ -2,6 +2,18 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.48.0 (2026-12-13)
+
+The register of structures: nothing the tooling keeps goes in without a maintenance plan.
+
+An audit after 1.47.0 found the same fault three times over: a structure was added, validated by `check` and covered by tests, and then nobody was reminded to keep it up. A rule in prose would be forgotten the same way, so the rule is in the tests.
+
+- **`STRUCTURES` in `tools/mesh.py`**: an entry for each structure the tooling keeps for longer than one command. It says where the structure is stored, what writes it, what checks it, what reminds a session when work on it is owed, where it is documented, what happens to it on a merge, a retirement or an upgrade, and which test covers it. Ten are entered: the spaces and their levels, a concept's place, its property, the generated place, the graph colours, parent links, proposals, parallels and member conditions, the abstracts of citing works, and the proposition pilot.
+- **`structures`** prints the register. **`structures --verify`**, run by the test suite, checks that every entry is whole, that the commands, reminders, skills and tests it names exist, and that the tooling's own source keeps no file under `ledger/` or `index/`, no `MESH.json` setting and no card line that the register does not name. A change that adds one fails with "a new stored structure needs a maintenance plan".
+- **`STRUCTURES_BEFORE`**: what the tooling kept before the register, frozen, so the gate starts clean and bites on what is new. An item leaves it when its plan is written.
+- README, Changing the method: step 4. Skills: `brain-mesh`, `brain-mesh-housekeeping`.
+- Writing the register found three places where a skill did not mention the command that keeps its structure; they are corrected.
+
 ## 1.47.0 (2026-12-13)
 
 Keeping the spaces true. An audit of what 1.41.0 to 1.46.0 added found that the structures were validated and tested, and that nothing reminded anyone to keep them up: the same shape as the proposals that piled up before 1.39.1.

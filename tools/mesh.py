@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.43.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.43.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -367,6 +367,15 @@ def value_number(rest):
     A digit inside a name or label (pEC50, OR1A1, GCaMP6f, TM5, C6–C25, 6x55) is not a value, and nothing in the note
     is; a unit may follow the number (5 nM, 5nM, 25%). None when the value is given in words."""
     return OWN_NUMBER.search(re.split(r"[(\[]", plain(rest), maxsplit=1)[0])
+GREEK_LETTERS = dict(zip("αβγδεζηθικλμνξοπρστυφχψω", "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split()))
+def member_slug(name):
+    """A member's name as one key: lower case, every run of other characters a hyphen. The sign of an optical rotation
+    and a Greek letter are spelled out first, so (+)- and (−)-limonene, and α- and β-pinene, stay two members each,
+    and (-) and (−), α-pinene and alpha-pinene, are one (issue #165)."""
+    name = "".join(GREEK_LETTERS.get(ch, ch) for ch in unicodedata.normalize("NFKC", name).lower().replace("ς", "σ"))
+    k = re.sub(r"\((\+/-|\+/−|[+±\-−])\)", lambda mo: "(" + {"+": "plus", "±": "plus-minus"}.get(mo.group(1), "plus-minus" if "/" in mo.group(1) else "minus") + ")",
+               unicodedata.normalize("NFKC", name))
+    return re.sub(r"[^a-z0-9]+", "-", k.lower()).strip("-")
 def one(s, n=150):
     s = " ".join(str(s).split())
     return s if len(s) <= n else s[:n - 1] + "…"
@@ -1200,13 +1209,15 @@ class Mesh:
         """{entity concept: the members a card says it is about}, from `- when:: [[odorant]] = acetophenone` and the
         like: which odorant, which receptor, which cell line. A name is read without the note in brackets after it and
         whatever its case, and as the concept it is a name of where the brain holds one, so no concept is needed for
-        each member."""
+        each member. The note is what follows the name past a space: a bracket that begins a name or stands inside it is
+        part of the name, as in (R)-carvone, (+)-limonene or 2-(methylthio)ethanol, and the sign of a rotation is kept
+        (issue #165)."""
         if c.id not in s._members:
             out = defaultdict(set)
             for w, v, is_link in s.whens(c):
                 if not s.member_var(w): continue
-                k = " ".join(re.sub(r"\s*\(.*$", "", v).lower().split())
-                out[w].add(v if is_link else (s.alias.get(k) or re.sub(r"[^a-z0-9]+", "-", unicodedata.normalize("NFKC", k)).strip("-")))
+                k = " ".join(re.sub(r"\s+\(.*$", "", v.strip()).lower().split())
+                out[w].add(v if is_link else (s.alias.get(k) or member_slug(k)))
             s._members[c.id] = {w: frozenset(x for x in vs if x) for w, vs in out.items()}
         return s._members[c.id]
     def told_apart(s, a, b):

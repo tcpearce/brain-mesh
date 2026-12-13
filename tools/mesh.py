@@ -367,9 +367,12 @@ def value_number(rest):
     A digit inside a name or label (pEC50, OR1A1, GCaMP6f, TM5, C6–C25, 6x55) is not a value, and nothing in the note
     is; a unit may follow the number (5 nM, 5nM, 25%). None when the value is given in words."""
     return OWN_NUMBER.search(re.split(r"[(\[]", plain(rest), maxsplit=1)[0])
+GREEK_LETTERS = dict(zip("αβγδεζηθικλμνξοπρστυφχψω", "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split()))
 def member_slug(name):
     """A member's name as one key: lower case, every run of other characters a hyphen. The sign of an optical rotation
-    is spelled out first, so (+)- and (−)-limonene stay two members, and (-) and (−) are one (issue #165)."""
+    and a Greek letter are spelled out first, so (+)- and (−)-limonene, and α- and β-pinene, stay two members each,
+    and (-) and (−), α-pinene and alpha-pinene, are one (issue #165)."""
+    name = "".join(GREEK_LETTERS.get(ch, ch) for ch in unicodedata.normalize("NFKC", name).lower().replace("ς", "σ"))
     k = re.sub(r"\((\+/-|\+/−|[+±\-−])\)", lambda mo: "(" + {"+": "plus", "±": "plus-minus"}.get(mo.group(1), "plus-minus" if "/" in mo.group(1) else "minus") + ")",
                unicodedata.normalize("NFKC", name))
     return re.sub(r"[^a-z0-9]+", "-", k.lower()).strip("-")

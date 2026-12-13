@@ -4482,6 +4482,8 @@ paired "(R)-carvone (L-carvone)" "(R)-Carvone" && pass "the note after a name th
 paired "(-)-limonene" "(−)-limonene" && pass "a hyphen and a minus sign in a rotation sign are one name" || { grep -n "090" mbr.txt; fail "members: hyphen and minus sign"; }
 ! paired "2-(methylthio)ethanol" "2-(ethylthio)ethanol" && pass "a bracket inside a name is part of it: 2-(methylthio)ethanol and 2-(ethylthio)ethanol are two members" || { grep -n "090" mbr.txt; fail "members: a bracket inside a name"; }
 paired "compound A (lot 1)" "Compound A" && pass "a note after a plain name, past a space, is dropped as before" || { grep -n "090" mbr.txt; fail "members: a note after a plain name"; }
+! paired "α-pinene" "β-pinene" && pass "a Greek letter is part of a name: α- and β-pinene are two members" || { grep -n "090" mbr.txt; fail "members: Greek letters"; }
+paired "α-pinene" "alpha-Pinene" && pass "a Greek letter and its name in Latin letters are one name: α-pinene is alpha-pinene" || { grep -n "090" mbr.txt; fail "members: Greek letter spelled out"; }
 cd "$ROOT"
 
 # 1.40.0: the abstracts of the works that cite the brain's sources, by DOI (Crossref, Europe PMC, OpenAlex on the

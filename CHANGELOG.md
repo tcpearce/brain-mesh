@@ -10,6 +10,7 @@ A member's name keeps a bracket that begins it or stands inside it (issue #165).
 
 - **Only a note after the name, past a space, is dropped.** `(R)-carvone (L-carvone)` reads as `(R)-carvone`, and `compound A (lot 1)` still reads as `compound A`.
 - **The sign of an optical rotation is kept.** `(+)-limonene` and `(−)-limonene` are two members, not both `limonene`; `(-)` and `(−)` are one.
+- **A Greek letter is kept, spelled out.** `α-pinene` and `β-pinene` are two members, not both `pinene`; `α-pinene` and `alpha-pinene` are one.
 
 A vault needs nothing done: `build` reads every member line again.
 

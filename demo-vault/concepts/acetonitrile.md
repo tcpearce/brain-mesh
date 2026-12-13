@@ -16,6 +16,7 @@ updated: 2026-11-20
 
 **Evidence: 5 cards from 2 sources** (observation 4, claim 1)
 Evidence published 2023 to 2026; newest: [[P003-own-2026-heat-cool-cycle-results|P003 Own result (2026) Heat-then-cool cycle in water and acetonitrile, experiment E001]] (2026). `mesh.py chronology acetonitrile` checks what has a shelf life.
+**Timeline:** 2020s: [[P002-garcia-2023-binding-retained-acetonitrile|P002]] 2023 (4), [[P003-own-2026-heat-cool-cycle-results|P003]] 2026 (1). `mesh.py chronology acetonitrile --arc` tells it year by year.
 - [[P002-002-capacity-3-9-at-25c-acetonitrile|Binding capacity for analyte X is 3.9 at 25 °C in acetonitrile]] · observation
 - [[P002-003-capacity-3-7-at-45c-acetonitrile|Binding capacity for analyte X is 3.7 at 45 °C in acetonitrile]] · observation
 - [[P002-004-no-change-on-heating-in-acetonitrile|Heating from 25 to 45 °C does not change binding capacity in acetonitrile]] · observation
@@ -32,5 +33,4 @@ Evidence published 2023 to 2026; newest: [[P003-own-2026-heat-cool-cycle-results
 
 ## Linked from
 - mentioned_in:: [[H001-loss-is-reversible-swelling|The loss of binding capacity on heating in water is reversible swelling, not damage]]
-- mentioned_in:: [[P002-garcia-2023-binding-retained-acetonitrile|Garcia & Chen (2023) Imprinted polymer films retain analyte X binding at elevated tempera…]]
 - mentioned_in:: [[P002-claims|P002 claims: temperature alone does not degrade the imprinted cavities]]

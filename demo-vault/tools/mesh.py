@@ -4,10 +4,10 @@ Source of truth: tools/mesh.py in the brain-mesh repository. Vaults carry a copy
 Every card is a markdown note: a human-readable part first, then a `## Codes` list of `- key:: value` lines.
 Standard library only; PDF text needs one of PyMuPDF, pdftotext (poppler), pdfplumber, pypdf.
 Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists commands)"""
-import sys, os, re, json, glob, math, bisect, random, shutil, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
+import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.35.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.49.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -20,6 +20,22 @@ MISSING = ["method", "basis", "data", "statistics", "sample-size", "definition"]
 EVIDENCE_RELS = ["obtained_by", "based_on", "qualifies", "underlies", "supports", "contradicts", "replicates", "extends", "superseded_by", "uses_data", "uses_code"]
 ACCESS = ["open", "on-request", "restricted", "unavailable", "unknown"]
 PRIORITY = ["high", "normal", "low"]  # attention, never evidence: front matter `priority:`, absent = normal
+SETTER_NAMES = {"you": "by you", "indexer": "by the indexer", "unrecorded": "setter not recorded"}
+
+
+def prio_setter(c):
+    """Who set a card's priority, from its last `prioritised::` line (1.39.0): 'you', 'indexer' or 'unrecorded'.
+    Priority is the user's statement, except on a cited work, where the citation indexer may judge it with its reason
+    (brain-mesh-citation-index 4a). From 1.39.0 `priority` writes the setter after the level, '(you)' or '(indexer)'.
+    A line without one is the user's on any card the indexer may not touch, and a priority set by hand in Obsidian
+    (build's 'set without a reason' line) is the user's anywhere. On a reference card an older line that names no
+    setter could be either, and before 1.39.0 it was mostly the indexer's, so it is 'unrecorded', never 'you'."""
+    pl = c.all("prioritised")
+    last = pl[-1] if pl else ""
+    mo = re.match(r"\s*\S+\s+(?:high|normal|low)\s+\((you|indexer)\)", last)
+    if mo: return mo.group(1)
+    if c.fam != "reference" or "set without a reason" in last: return "you"
+    return "unrecorded"
 FOCUS_W = {"high": 2.0, "elevated": 1.5, "normal": 1.0, "low": 0.5}  # weight of a page a work bears on, by its effective priority
 SRC_W = {"high": 2.0, "elevated": 1.5, "normal": 1.0, "low": 0.25}  # weight of a citing source, by its effective priority
 REVIEW_THR = {"high": 0.25, "elevated": 0.3, "normal": 0.35, "low": 0.5}  # relevance at which a paper owes a gap or tension a decision
@@ -67,6 +83,7 @@ INVERSE = {"obtained_by": "used_to_obtain", "based_on": "basis_for", "qualifies"
            "uses_data": "data_for", "uses_code": "code_for", "used_by": "uses", "derived_from": "source_of", "depends_on": "dependency_of",
            "cites": "cited_in", "see_also": "see_also", "main_claim": "main_claim_of", "sub_claim": "sub_claim_of",
            "resolved_by": "resolves", "explained_by": "explains_tension", "tension": "includes_contradiction"}
+BACK_RELS = {INVERSE[r]: r for r in EVIDENCE_RELS if r in INVERSE}  # the generated inverse of an evidence relation -> the forward name; never a key to write by hand (issue #138)
 BACKLABELS = set(INVERSE.values()) | {"mentioned_in", "in_source", "used_in_source", "cited_in_its_paragraph", "key_reference_for", "listed_in", "cited_as", "declared_independent_in"}
 is_backlabel = lambda k: k in BACKLABELS or k.endswith("_of")  # labels of generated back-links; any other '- key::' line below '## Linked from' was written by hand
 STOP = set("a an the of in on at to for by with and or is are was were be as it its this that from into than not no does do did between about".split())
@@ -116,6 +133,71 @@ def section_bullets(raw, head):
     """The '- ' lines of a card's '## <head>' section, [] when there is none."""
     mo = re.search(r"(?m)^## " + re.escape(head) + r"\s*$(.*?)(?=^## |\Z)", raw, re.S)
     return [l.rstrip() for l in (mo.group(1).split("\n") if mo else []) if l.startswith("- ")]
+
+
+_SNAP = {}  # per vault: the text of its cards as last read
+SNAP_SETTLE_NS = 5_000_000_000
+def snap_open(root):
+    """The snapshot of a vault's card texts (1.39.4), on this computer only: index/.scratch/cache/cards.snapshot, which git
+    ignores. Every command used to open and read every card, some 18,000 files in a vault of 116 papers: a second on
+    Linux, minutes on Windows, where each open is slow. With the snapshot a command lists each folder once and reads
+    only the files that changed. Loaded once per run and saved at its end if anything was read. On by default on
+    Windows only: elsewhere opening files is fast and the snapshot gains nothing. MESH_SNAPSHOT=1 turns it on,
+    MESH_SNAPSHOT=0 off; MESH_SNAPSHOT=report turns it on and says at the end how many cards came from it."""
+    s = _SNAP.get(root)
+    if s is None:
+        gi = J(root, ".gitignore")
+        s = _SNAP[root] = {"file": J(root, "index", ".scratch", "cache", "cards.snapshot"), "cards": {}, "dirty": False,
+                           "on": os.environ.get("MESH_SNAPSHOT", "1" if os.name == "nt" else "0") != "0" and not (os.path.exists(gi) and "index/.scratch/" not in rd(gi))}  # never where git would pick it up
+        if s["on"]:
+            try:
+                with open(s["file"], encoding="utf-8") as h: d = json.load(h)
+                if d.get("format") == 1 and isinstance(d.get("cards"), dict): s["cards"] = d["cards"]
+            except Exception: s["cards"] = {}  # missing, cut short or not ours: read the files
+            atexit.register(snap_save, root)
+    s["dirs"], s["seen"], s["hits"], s["reads"] = {}, set(), 0, 0
+    return s
+
+
+def snap_text(s, root, path):
+    """A card file's text. From the snapshot only when the file has the size and modification time the snapshot holds
+    AND the snapshot read it at least five seconds after that modification: a file rewritten within the same tick of
+    the clock as an earlier write, to the same length, can then never be mistaken for the earlier text, because the
+    entry read that soon is not trusted and the file is read again. Anything else is read from the file."""
+    if not s["on"]: return rd(path)
+    d, b = os.path.split(path)
+    stats = s["dirs"].get(d)
+    if stats is None:
+        stats = {}
+        try:
+            with os.scandir(d) as it:  # one listing per folder: on Windows it carries each file's size and time, with no open
+                for e in it:
+                    if e.name.endswith(".md"):
+                        try: st = e.stat(); stats[e.name] = (st.st_size, st.st_mtime_ns)
+                        except OSError: pass
+        except OSError: pass
+        s["dirs"][d] = stats
+    key = stats.get(b); rel = path[len(root):].lstrip("/\\").replace("\\", "/") if path.startswith(root) else path
+    hit = s["cards"].get(rel); s["seen"].add(rel)
+    if key and hit and len(hit) == 4 and hit[0] == key[0] and hit[1] == key[1] and hit[2] - hit[1] >= SNAP_SETTLE_NS and isinstance(hit[3], str):
+        s["hits"] += 1; return hit[3]
+    raw = rd(path); s["reads"] += 1
+    if key: s["cards"][rel] = [key[0], key[1], time.time_ns(), raw]; s["dirty"] = True
+    return raw
+
+
+def snap_save(root):
+    """Write the snapshot at the end of the run, if any file was read; entries of files that are gone are dropped."""
+    s = _SNAP.get(root)
+    if not s or not s["on"]: return
+    if os.environ.get("MESH_SNAPSHOT") == "report": print(f"snapshot: {s['hits']} of {s['hits'] + s['reads']} cards from the snapshot", file=sys.stderr)
+    if not s["dirty"]: return
+    try:
+        keep = {k: v for k, v in s["cards"].items() if k in s["seen"]} if s["seen"] else s["cards"]
+        os.makedirs(os.path.dirname(s["file"]), exist_ok=True); tmp = s["file"] + f".{os.getpid()}.tmp"
+        with open(tmp, "w", encoding="utf-8") as h: json.dump({"format": 1, "cards": keep}, h, ensure_ascii=False)
+        os.replace(tmp, s["file"]); s["dirty"] = False
+    except Exception: pass  # a snapshot that cannot be written costs time, never correctness
 
 
 _BOOKS, _SHEETS, _TABLES, _CSVNUMS = {}, {}, {}, {}
@@ -184,13 +266,28 @@ def sheet_cells(path):
 def sheet_text(path):
     """A spreadsheet's text cells joined, kept between runs."""
     return kept(path, "celltext", lambda: sheet_cells(path)[0])
+def strip_thousands(t):
+    """'1,234.5' -> '1234.5'. A thousands separator sits between a digit and exactly three more. Never use this on a
+    delimited file: there the comma between two fields looks the same (issue #78); read such a file cell by cell."""
+    return re.sub(r"(?<=\d),(?=\d{3}\b)", "", t)
+def csv_cells(path):
+    """The cells of a .csv or .tsv, so that a field separator is never read as a thousands separator (issue #78)."""
+    import csv
+    try:
+        with open(path, newline="", encoding="utf-8", errors="replace") as f:
+            return [c for row in csv.reader(f, delimiter="\t" if path.lower().endswith(".tsv") else ",") for c in row]
+    except Exception: return rd(path).splitlines()
+# a number as it is written anywhere a value is checked against: a data file, a page, a card. The exponent part is
+# needed or "2.56E-08" in a cell is read as the two numbers 2.56 and 8, and the value that is there is reported missing
+# (issue #120)
+NUMBER_IN_TEXT = r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
 def file_numbers(path):
     """The numbers of a data file, sorted and kept between runs: a workbook's numeric cells, or every number in a .csv or .tsv."""
     return kept(path, "numbers", lambda: sorted(sheet_cells(path)[1] if path.lower().endswith((".xlsx", ".xlsm")) else csv_numbers(path)), floats=True)
 def csv_numbers(path):
     """The numbers of a deposited .csv or .tsv at full precision, read once per file and version (issue #30)."""
     key = (path, os.path.getmtime(path))
-    if key not in _CSVNUMS: _CSVNUMS[key] = [abs(float(x)) for x in re.findall(r"-?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", re.sub(r"(?<=\d),(?=\d{3}\b)", "", rd(path)))]
+    if key not in _CSVNUMS: _CSVNUMS[key] = [abs(float(x)) for c in csv_cells(path) for x in re.findall("-?" + NUMBER_IN_TEXT, strip_thousands(c))]
     return _CSVNUMS[key]
 def data_tables(path):
     """A data file as [(name, [header], [[cell …]])]: a .csv or .tsv, or every sheet of a .xlsx or .xlsm through
@@ -270,6 +367,15 @@ def value_number(rest):
     A digit inside a name or label (pEC50, OR1A1, GCaMP6f, TM5, C6–C25, 6x55) is not a value, and nothing in the note
     is; a unit may follow the number (5 nM, 5nM, 25%). None when the value is given in words."""
     return OWN_NUMBER.search(re.split(r"[(\[]", plain(rest), maxsplit=1)[0])
+GREEK_LETTERS = dict(zip("αβγδεζηθικλμνξοπρστυφχψω", "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split()))
+def member_slug(name):
+    """A member's name as one key: lower case, every run of other characters a hyphen. The sign of an optical rotation
+    and a Greek letter are spelled out first, so (+)- and (−)-limonene, and α- and β-pinene, stay two members each,
+    and (-) and (−), α-pinene and alpha-pinene, are one (issue #165)."""
+    name = "".join(GREEK_LETTERS.get(ch, ch) for ch in unicodedata.normalize("NFKC", name).lower().replace("ς", "σ"))
+    k = re.sub(r"\((\+/-|\+/−|[+±\-−])\)", lambda mo: "(" + {"+": "plus", "±": "plus-minus"}.get(mo.group(1), "plus-minus" if "/" in mo.group(1) else "minus") + ")",
+               unicodedata.normalize("NFKC", name))
+    return re.sub(r"[^a-z0-9]+", "-", k.lower()).strip("-")
 def one(s, n=150):
     s = " ".join(str(s).split())
     return s if len(s) <= n else s[:n - 1] + "…"
@@ -288,22 +394,77 @@ def sha(path):
         for chunk in iter(lambda: f.read(1 << 20), b""): h.update(chunk)
     return h.hexdigest()
 TEXT_DATA = (".csv", ".tsv", ".txt", ".json", ".xml", ".dat", ".tab", ".md", ".r", ".py", ".m")
+GIT_BINARY = tuple(l.split()[0][1:] for l in GITATTR.splitlines() if l.startswith("*.") and l.split()[1:2] == ["binary"])  # never converted
+EOL_READ_MAX = 300 << 20  # a file larger than this is checksummed as it is, never read whole to convert its line ends
+NONPRINT = bytes(c for c in range(32) if c not in (8, 9, 10, 12, 13, 27)) + b"\x7f"
+def git_text(b, name=""):
+    """Whether git takes these bytes for text under the vault's `* text=auto eol=lf`, and so keeps them with LF line ends
+    wherever they were added: not marked binary in .gitattributes, and by git's own test (convert.c) no NUL byte, no CR
+    outside a CRLF pair, and at most one control character for every 128 printable ones (a final ^Z not counted)."""
+    if name.lower().endswith(GIT_BINARY) or b"\0" in b or b.count(b"\r") != b.count(b"\r\n"): return False
+    ctrl = len(b) - len(b.translate(None, NONPRINT))
+    printable = len(b) - ctrl - b.count(b"\r") - b.count(b"\n")
+    return (printable >> 7) >= ctrl - b.endswith(b"\x1a")
+def git_bytes(b, name=""): return b.replace(b"\r\n", b"\n") if git_text(b, name) else b
+def git_sha(path):
+    """The checksum of a file as git keeps it, so the same on every copy of the vault (1.35.1): a text file's CRLF line
+    ends become LF when it is committed, and a clone gets the LF file."""
+    if path.lower().endswith(GIT_BINARY) or os.path.getsize(path) >= EOL_READ_MAX: return sha(path)
+    with open(path, "rb") as f: b = f.read()
+    return hashlib.sha256(git_bytes(b, path)).hexdigest()
 def sha_eol(path):
-    """The checksums a registered file may show and still be unchanged: as it is and, for a text data file, with its line
-    endings converted either way. The vault's .gitattributes keeps text in LF, so a file registered with CRLF endings comes
-    back from a clone differing only in its line ends."""
+    """The checksums a registered file may show and still be unchanged: as it is, as git keeps it, and for a text file
+    with its line ends all converted either way. The vault's .gitattributes keeps text in LF, so a file registered with
+    CRLF endings comes back from a clone differing only in its line ends. Text is what git takes for text, whatever the
+    extension (1.35.1: a supplementary .htm page was missed by the list of data extensions)."""
     out = {sha(path)}
-    if path.lower().endswith(TEXT_DATA) and os.path.getsize(path) < 300 << 20:
+    if not path.lower().endswith(GIT_BINARY) and os.path.getsize(path) < EOL_READ_MAX:
         with open(path, "rb") as f: b = f.read()
-        lf = b.replace(b"\r\n", b"\n"); out |= {hashlib.sha256(lf).hexdigest(), hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest()}
+        if path.lower().endswith(TEXT_DATA) or git_text(b, path):
+            lf = b.replace(b"\r\n", b"\n"); out |= {hashlib.sha256(lf).hexdigest(), hashlib.sha256(lf.replace(b"\n", b"\r\n")).hexdigest()}
     return out
-def checksums(root):  # ledger/checksums.txt: one "<file name> <sha256> <date>" line per registered source file
+def eol_unproven(path, line):
+    """A registered text file that no longer matches, where line ends alone may be why: its checksum line was written
+    before checksums were taken as git keeps a file (no `lf` mark), and the file now holds the LF text a clone gets. Git
+    has already converted it, so whether only the line ends changed can be told only against the original."""
+    if "lf" in line.split()[3:] or path.lower().endswith(GIT_BINARY) or os.path.getsize(path) >= EOL_READ_MAX: return False
+    with open(path, "rb") as f: b = f.read()
+    return b"\r" not in b and git_text(b, path)
+def checksums(root, lines=False):  # ledger/checksums.txt: one "<file name> <sha256> <date> [lf]" line per registered source file
     p = J(root, "ledger", "checksums.txt")
-    return {l.split()[0]: l.split()[1] for l in rd(p).splitlines() if len(l.split()) >= 2 and not l.startswith("#")} if os.path.exists(p) else {}
+    rows = [l for l in rd(p).splitlines() if len(l.split()) >= 2 and not l.startswith("#")] if os.path.exists(p) else []
+    return {l.split()[0]: (l if lines else l.split()[1]) for l in rows}
 def seal(root, path):
+    """Record a source file's checksum as git keeps it. A text file gets the mark `lf`: its checksum is of its LF text, so
+    a copy made on Windows, straight from a download or from a clone all match it."""
     p, name = J(root, "ledger", "checksums.txt"), os.path.basename(path)
     keep = [l for l in (rd(p).splitlines() if os.path.exists(p) else ["# Checksums of the source files as registered. The sources are the ground truth; they must never change."]) if l.split()[:1] != [name]]
-    wr(p, "\n".join(keep + [f"{name} {sha(path)} {TODAY}"]) + "\n")
+    if name.lower().endswith(GIT_BINARY) or os.path.getsize(path) >= EOL_READ_MAX: h, text = sha(path), False
+    else:
+        with open(path, "rb") as f: b = f.read()
+        text = git_text(b, name); h = hashlib.sha256(b.replace(b"\r\n", b"\n") if text else b).hexdigest()
+    wr(p, "\n".join(keep + [f"{name} {h} {TODAY}" + (" lf" if text else "")]) + "\n")
+def fixsums(root):
+    """Checksums written before 1.35.1 were of a file's bytes as they lay on the registering machine. A text file with CRLF
+    line ends there is kept by git with LF ends, so every other copy of the vault reported it changed, and only the copy
+    that registered it could not see why. Where a file still matches its checksum as it is and git would convert it,
+    record its checksum as git keeps it instead: the same file, verified now, so nothing about the source changes."""
+    p = J(root, "ledger", "checksums.txt")
+    if not os.path.exists(p): return []
+    out, done = [], []
+    for l in rd(p).splitlines():
+        f_ = l.split()
+        if len(f_) >= 3 and not l.startswith("#") and "lf" not in f_[3:] and not f_[0].lower().endswith(GIT_BINARY):
+            path = J(SRC(root, f_[0][:4]), f_[0])
+            if os.path.isfile(path) and os.path.getsize(path) < EOL_READ_MAX:
+                with open(path, "rb") as fh: b = fh.read()
+                if b"\r\n" in b and git_text(b, f_[0]) and hashlib.sha256(b).hexdigest() == f_[1]:
+                    l = f"{f_[0]} {hashlib.sha256(git_bytes(b, f_[0])).hexdigest()} {f_[2]} lf"; done.append(f_[0])
+        out.append(l)
+    if done:
+        wr(p, "\n".join(out) + "\n")
+        print(f"checksums: {len(done)} text file{'s' * (len(done) > 1)} registered with CRLF line ends now recorded as git keeps them (LF), so every copy of the vault matches: {', '.join(done[:6])}" + (" …" if len(done) > 6 else ""))
+    return done
 
 
 # Linked files: a source file over the vault's size limit is kept out of git (listed in .gitignore) and recorded in
@@ -454,8 +615,9 @@ NUMWORD = re.compile(r"(?<![\w.\-−])[-−]?\d+(?:[.,]\d+)*(?![\w\-])")
 def result_numbers(text):
     """Numbers in a card's prose that state a result: figure, table, page and reference numbers, years and card ids
     are left out, and so are digits inside names (C8, Ca2+, 2-deoxyglucose)."""
-    t = re.sub(r"\*\*(Source|Basis|Data|Citation):\*\*.*", " ", plain(text))
-    t = re.sub(r"\$\$.*?\$\$|\$[^$\n]+\$|!\[\[[^\]]*\]\]", " ", t, flags=re.S)  # equations and embedded images
+    t = re.sub(r"!\[\[[^\]]*\]\]", " ", text)  # embedded images, before plain() flattens the link away (issue #114)
+    t = re.sub(r"\*\*(Source|Basis|Data|Citation):\*\*.*", " ", plain(t))
+    t = re.sub(r"\$\$.*?\$\$|\$[^$\n]+\$", " ", t, flags=re.S)  # equations
     t = re.sub(r"\b(?:Supplementary\s+)?(?:Fig(?:ure)?s?|Tables?|refs?|Eqs?|pp?)\.?\s*S?\d+[A-Za-z]?(?:\s*(?:,|and|to|–|-)\s*S?\d*[A-Za-z]?)*", " ", t, flags=re.I)
     t = re.sub(r"\b(?:19|20)\d{2}\b|\b[PL" + PG + r"]\d{3}(?:-\d{3})?\b", " ", t)
     return NUMWORD.findall(t)
@@ -538,16 +700,22 @@ def ref_region(blocks):
         firsts = [k for k, b in enumerate(ids) if re.match(r"\s*1\.\s+[A-ZÀ-ɏ]", blocks[b][1]) and k > len(ids) * 0.4]
         starts = [firsts[0]] if firsts else []
     if not starts: return []
-    out, seen, done = [], set(), set()
+    out, seen, done, heads = [], set(), set(), set(starts)
     while starts:
         for start in starts:
             done.add(start)
-            for b in ids[start:]:
+            region = []
+            for j, b in enumerate(ids[start:], start):
                 if b in seen: continue
+                if j != start and j in heads: break  # the next reference heading starts its own region (issue #122)
                 t = soft(blocks[b][1])
                 if re.match(REF_STOP, t): break
                 if re.match(r"\s*(NATURE |©|ARTICLES\s*$|RESEARCH\s*\||Published online|\d{1,4}\s*$)", t): continue  # page furniture
-                seen.add(b); out.append((b, re.sub(REF_HEAD + r"\s+(?=\d{1,3}\.\s|" + AY_HEAD + ")", "", t, count=1)))
+                region.append((b, re.sub(REF_HEAD + r"\s+(?=\d{1,3}\.\s|" + AY_HEAD + ")", "", t, count=1)))
+            # A 'list' that runs over half the text up to a later reference heading is the paper's body, after the reference
+            # list of the preceding article bound into the same PDF (a scanned journal issue): it is not a reference list (issue #122)
+            if len(heads) > 1 and len(region) > len(ids) / 2: continue
+            for b, t in region: seen.add(b); out.append((b, t))
         # A numbered list the Methods interrupt with no second heading (Nature: '45. Staus, D. P. …' after the Methods)
         # resumes at the paragraph that starts with its next number (issue #52)
         out.sort(key=lambda r: r[0])
@@ -866,9 +1034,9 @@ def find_root():
 
 class Card:
     """fam is source | evidence | concept | page. Front matter: one `key: value` per line, lists as one-line JSON arrays."""
-    def __init__(s, path, fam, cid):
+    def __init__(s, path, fam, cid, raw=None):
         s.path, s.fam, s.id, s.name, s.fm = path, fam, cid, os.path.basename(path)[:-3], {}
-        s.raw = rd(path).replace("\r\n", "\n")
+        s.raw = (rd(path) if raw is None else raw).replace("\r\n", "\n")
         mo = re.match(r"---\n(.*?)\n---\n?(.*)", s.raw, re.S)
         body, key = (mo.group(2) if mo else s.raw), None
         for line in (mo.group(1).splitlines() if mo else []):
@@ -901,13 +1069,14 @@ class Card:
 class Mesh:
     def __init__(s, root):
         s.root, s.err, s.warn, s._blocks, s._terms, s.absent = root, [], [], {}, {}, []
-        s._hits, s._crx, s._clinks, s._citedat, s._proposed = {}, {}, {}, None, None
+        s._hits, s._crx, s._clinks, s._citedat, s._proposed, s._members = {}, {}, {}, None, None, {}
         s.cfg = json.loads(rd(J(root, "MESH.json")))
         _KEPT["dir"] = J(root, "index", ".scratch", "cache"); s._parts, s._xsorted, s._sifiles = {}, {}, {}
         s.cards, s.byname, s.alias = {}, {}, {}
+        snap = snap_open(root)
         def add(f, fam, cid):
             if cid in s.cards: s.err.append(f"{cid}: two files claim this id ({s.cards[cid].name}, {os.path.basename(f)})"); return
-            s.cards[cid] = c = Card(f, fam, cid); s.byname[c.name] = cid
+            s.cards[cid] = c = Card(f, fam, cid, snap_text(snap, root, f)); s.byname[c.name] = cid
         seen_ = {}
         for pid, d in source_dirs(root):
             if pid in seen_: s.err.append(f"{pid}: two folders, sources/{seen_[pid]} and sources/{os.path.basename(d)}; merge them into one"); continue
@@ -996,7 +1165,10 @@ class Mesh:
         if key not in s._parts:
             text = lambda: s.blocks(key[1])[key[2]][1] if key[0] == "b" else sheet_text(key[1]) if key[0] == "x" else rd(key[1])
             sq = lambda t: [bool(t.strip()), squeeze(t)]
-            nm = lambda t: sorted(float(x) for x in re.findall(r"\d+(?:\.\d+)?", re.sub(r"(?<=\d),(?=\d{3}\b)", "", t)))
+            prose = lambda t: sorted(float(x) for x in re.findall(NUMBER_IN_TEXT, strip_thousands(t)))
+            # a delimited file is read cell by cell, or its field separator is taken for a thousands separator and two
+            # fields join into one number: "pCI,3637.33,898.23" would hold 3637.33898 and not 3637.33 (issue #78)
+            nm = (lambda t: sorted(float(x) for c in csv_cells(key[1]) for x in re.findall(NUMBER_IN_TEXT, strip_thousands(c)))) if key[0] == "f" and key[1].lower().endswith((".csv", ".tsv")) else prose
             if key[0] == "b" or os.path.getsize(key[1]) < 200000: t = text(); s._parts[key] = sq(t) + [nm(t)]
             else: s._parts[key] = list(kept(key[1], "squeezed-" + key[0], lambda: sq(text()))) + [kept(key[1], "textnumbers-" + key[0], lambda: nm(text()), floats=True)]
         return s._parts[key]
@@ -1031,10 +1203,33 @@ class Mesh:
             for k, v in c.codes:
                 if k in LINK_KEYS: out += [(c.id, k if k not in CONCEPT_RELS or s.cards[t].fam == "concept" else k + ":basis", t) for t in s.ids(v)[0]]
         return out
-    def sig(s, c):  # what a result is about: (type, variable, sorted conditions); None when the card carries no value
+    def member_var(s, w):  # a condition on an entity concept says which member of that class a card is about (1.39.9)
+        return bool(w) and w in s.cards and s.cards[w].fam == "concept" and s.cards[w].get("kind") == "entity"
+    def members(s, c):
+        """{entity concept: the members a card says it is about}, from `- when:: [[odorant]] = acetophenone` and the
+        like: which odorant, which receptor, which cell line. A name is read without the note in brackets after it and
+        whatever its case, and as the concept it is a name of where the brain holds one, so no concept is needed for
+        each member. The note is what follows the name past a space: a bracket that begins a name or stands inside it is
+        part of the name, as in (R)-carvone, (+)-limonene or 2-(methylthio)ethanol, and the sign of a rotation is kept
+        (issue #165)."""
+        if c.id not in s._members:
+            out = defaultdict(set)
+            for w, v, is_link in s.whens(c):
+                if not s.member_var(w): continue
+                k = " ".join(re.sub(r"\s+\(.*$", "", v.strip()).lower().split())
+                out[w].add(v if is_link else (s.alias.get(k) or member_slug(k)))
+            s._members[c.id] = {w: frozenset(x for x in vs if x) for w, vs in out.items()}
+        return s._members[c.id]
+    def told_apart(s, a, b):
+        """Both cards say which member of a class they are about, and they name different ones: two odorants, two
+        receptors. Then they are not one quantity, whatever else they share. A card that does not say is told apart
+        from nothing, so no parallel result is hidden while the cards are being filled in."""
+        ma, mb = s.members(a), s.members(b)
+        return any(ma[w] and mb.get(w) and not (ma[w] & mb[w]) for w in ma)
+    def sig(s, c):  # what a result is about: (type, variable, sorted conditions); None when the card carries no value. Which member of a class it is about is not part of it (told_apart)
         var = s.pair(c.get("value"))[0] if c.get("value") else None
         if var and s.cards[var].get("kind") == "count": return None  # counts of different things (sample-size) are never compared
-        return (c.type, var, tuple(sorted((w or "?", v) for w, v, _t in s.whens(c)))) if var else None
+        return (c.type, var, tuple(sorted((w or "?", v) for w, v, _t in s.whens(c) if not s.member_var(w)))) if var else None
     def num(s, c):  # the value's first number that stands on its own: not a digit inside a name such as consOR1, TM3 or 6x55 (issue #34)
         mo = re.search(r"(?<![A-Za-z0-9.])[-+−]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?![A-Za-z0-9])", plain(s.pair(c.get("value"))[1])) if c.get("value") else None
         return mo.group(0) if mo else ""
@@ -1103,6 +1298,7 @@ class Mesh:
     def check(s, only=None):
         E, W, notes = s.err, s.warn, Counter()
         regs, plinks, pending = registrations(s.root), defaultdict(set), defaultdict(list)
+        gone_ = merged_refs(s)
         for c in s.cards.values():
             i, pid = c.id, c.id[:4]
             if only and not (c.fam in ("evidence", "source", "claims") and pid == only): continue
@@ -1111,12 +1307,16 @@ class Mesh:
             if not c.title: E.append(f"{i}: no '# Title' line")
             if c.fam != "reference" and len(squeeze(c.prose())) < 25: E.append(f"{i}: the human-readable part is missing or too thin")
             if c.name == i and c.fam not in ("concept", "claims"): W.append(f"{i}: file name has no meaningful slug")
+            if c.fam != "reference" and gone_:  # a link to a duplicate that merge retired (issue #140)
+                for r in sorted({x for x in s.ids(re.sub(r"<!--AUTO:START.*?<!--AUTO:END-->", "", c.raw.split("\n## Linked from")[0], flags=re.S))[0] if x in gone_}):
+                    W.append(f"{i}: links {r}, a reference card retired by merge into {gone_[r].id}; `build` redirects the link (issue #140)")
             if c.fm.get("priority") and c.priority not in PRIORITY: E.append(f"{i}: priority '{c.priority}' not in {PRIORITY}")
             pl = c.all("prioritised")
             if pl:
                 last = re.match(r"\s*(\d{4}-\d\d-\d\d)\s+(high|normal|low)\b", pl[-1])
                 if not last: W.append(f"{i}: 'prioritised::' lines read '<date> <high|normal|low> — <why>'")
                 elif last.group(2) != c.priority: W.append(f"{i}: priority is {c.priority} but its last 'prioritised::' line says {last.group(2)}; `build` records the change")
+                elif "(indexer)" in pl[-1].split(" — ", 1)[0] and c.fam != "reference": W.append(f"{i}: its last 'prioritised::' line says the indexer set it, but only a cited work's priority is the indexer's to judge; this card's is the user's: ask them, then `mesh.py priority {i} {c.priority} \"<their reason>\"`")
                 elif "set without a reason" in pl[-1] or len(reason(pl[-1]).split()) < 2: W.append(f"{i}: priority {c.priority} needs a reason: edit the last 'prioritised::' line, or run `mesh.py priority {i} {c.priority} \"<why>\"`")
                 elif c.priority == "high" and days_since(last.group(1)) > 90 and days_since(c.fm.get("updated")) > 90: W.append(f"{i}: high priority since {last.group(1)} with no change since; confirm it is still high, or set it back to normal")
             elif c.priority != "normal": W.append(f"{i}: priority {c.priority} has no 'prioritised::' line; `build` adds one")
@@ -1140,6 +1340,9 @@ class Mesh:
                 rep = sorted(t_ for t_ in {link_target(x) for x in items if x} if sum(1 for x in items if x and link_target(x) == t_) > 1) if items else []
                 if rep: W.append(f"{i}: '{k}::' repeats {', '.join(f'[[{t_}]]' for t_ in rep)}; `mesh.py tidy {pid if c.fam in ('evidence', 'source', 'claims') else i}` keeps each link once")
                 if k in LINK_KEYS and not s.ids(v)[0] and v and not (k == "cites" and re.match(r"none\b", v, re.I)) and not any(t.strip() in s.proposed() for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: '{k}::' has no card link")
+            # a date that is not a date is still read as one by the reports that sort on it (issue #116)
+            if c.fm.get("updated") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(c.fm["updated"]).strip()):
+                W.append(f"{i}: 'updated: {c.fm['updated']}' is not a date (YYYY-MM-DD)")
             prose_terms = {r for t, _a, _d in WIKI.findall(authored(c.human)) for r in [s.resolve(t)] if r and s.cards[r].fam == "concept"}
             if c.fam in ("evidence", "page") and prose_terms - s.terms(c): W.append(f"{i}: concepts linked in the prose but absent from Codes: {' '.join(sorted(prose_terms - s.terms(c)))}")
             if c.fam in ("evidence", "page") and not s.terms(c) and not any(t.strip() in s.proposed() for _k, v in c.codes for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: Codes link no concept card (add '- concepts:: [[...]]')")
@@ -1155,6 +1358,8 @@ class Mesh:
                     if ws: W.append(f"{i}: its passage cites {', '.join(f'{r.id} {short_cite(r)}' for r in ws[:5])}{' …' if len(ws) > 5 else ''}; add '- cites:: [[R…]] — what it supports' for each work the statement rests on, or '- cites:: none — <why>' (`mesh.py scan {pid}` shows the works cited in its own sentence)")
                 for k, _v in c.codes:
                     if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
+                    # an inverse name is what build writes under '## Linked from'; by hand in ## Codes it links nothing at all (issue #138)
+                    elif k in BACK_RELS: E.append(f"{i}: '{k}::' is the generated inverse of '{BACK_RELS[k]}::', not a link: write '- {BACK_RELS[k]}:: [[{i}]] — <why>' on the other card instead")
                 bl, parts, has_block, an, dfiles = s.blocks(pid), [], False, s.anchors(c), []  # parts: the pieces of anchored material, in anchor order
                 if not an: E.append(f"{i}: no '- anchor::' code")
                 for a in an:
@@ -1286,7 +1491,11 @@ class Mesh:
                 for f in files:
                     rec = s.sums().get(os.path.basename(f))
                     if not rec: W.append(f"{i}: no checksum recorded for {os.path.basename(f)}; run `mesh.py seal {i}`")
-                    elif rec not in sha_eol(f): E.append(f"{i}: {os.path.basename(f)} has changed since it was registered. The source is the ground truth; restore the original file")
+                    elif rec != sha(f) and rec not in sha_eol(f):
+                        nm = os.path.basename(f)
+                        if eol_unproven(f, checksums(s.root, lines=True).get(nm, "")):
+                            E.append(f"{i}: {nm} no longer matches its checksum, and it is a text file registered before checksums were taken as git keeps a file. If it had CRLF or mixed line ends where it was registered, git stored it with LF ends and only those changed: run `build` on the copy of the vault that registered it, which records the checksum git keeps; or, once the user has compared it with the original download and only the line ends differ, `mesh.py seal {i} --again {nm} --why \"<how it was checked>\"`. Otherwise the source is the ground truth; restore the original file")
+                        else: E.append(f"{i}: {nm} has changed since it was registered. The source is the ground truth; restore the original file")
                 if c.get("run_of"):
                     eid = next(iter(s.ids(c.get("run_of"))[0]), None)
                     rg, ran = regs.get(eid or ""), c.get("ran")[:10]
@@ -1365,6 +1574,18 @@ class Mesh:
                 if "<!--AUTO:START" not in c.raw: W.append(f"{i}: no AUTO block, so its list of cards cannot be maintained")
                 if c.get("retired"): continue
                 if c.get("kind") not in CONCEPT_KINDS: E.append(f"{i}: kind '{c.get('kind')}' not in {CONCEPT_KINDS}")
+                if c.get("space") and isinstance(s.cfg.get("spaces"), dict):  # 1.41.0
+                    lv_ = s.cfg.get("space_levels") if isinstance(s.cfg.get("space_levels"), dict) else {}
+                    for x in space_parse(c.get("space"))[2]:
+                        s_, _sl, l_ = x.partition("/")
+                        if x == SPACE_ANY: continue
+                        if s_ not in s.cfg["spaces"]: W.append(f"{i}: its space line names '{s_}', which is not a space this vault names ({', '.join(s.cfg['spaces'])}); `mesh.py spaces set {i} <space>` rewrites it")
+                        elif l_ and l_ not in (lv_.get(s_) or {}): W.append(f"{i}: its space line names the level '{l_}', which the {s_} space does not have; `mesh.py spaces level {s_} {l_} \"<what it holds>\"` names it, on the user's word")
+                if c.get("space_role"):
+                    ro = c.get("space_role").split()[0].lower(); kind_ = space_parse(c.get("space"))[0] if c.get("space") else None
+                    if ro == SPACE_ROLE_OLD: W.append(f"{i}: its space_role '{c.get('space_role')}' does not say which dimension: `mesh.py spaces role " + i + " nominal-dimension` (how many channels) or `effective-dimension` (how many dimensions its items occupy)")
+                    elif ro not in SPACE_ROLES and ro not in MAP_ROLES: W.append(f"{i}: its space_role '{c.get('space_role')}' is not a property of a space ({', '.join(SPACE_ROLES)}) or of a mapping ({', '.join(MAP_ROLES)})")
+                    elif kind_ in ("in", "link") and (ro in SPACE_ROLES) != (kind_ == "in"): W.append(f"{i}: its space_role '{ro}' is a property of a {'space' if ro in SPACE_ROLES else 'mapping'}, and its space line says it is {'about a mapping' if kind_ == 'link' else 'in a space'}")
                 if c.get("kind") == "variable" and not c.get("unit"): W.append(f"{i}: variable has no '- unit::' (use 1 or categorical)")
                 if "(to write: one sentence" in c.prose(): W.append(f"{i}: made by hand without a definition: write one sentence after **Definition.**")
                 miss = []
@@ -1434,6 +1655,12 @@ class Mesh:
                 if i[0] == "E" and c.status in ("proposed", "registered", "running"):
                     for t in [t for v in c.all("addresses") for t in s.ids(v)[0] if t[0] == "G" and s.cards[t].status in ("closed", "dropped") and t not in noted]:
                         W.append(f"{i}: addresses {t}, which is now {s.cards[t].status}: amend the design (under ## Amendments if registered) or abandon it, and record it with '- reviewed:: {TODAY} <P###> — {t} {s.cards[t].status}: <what changes>'")
+                if i[0] == "E" and c.status in AGENDA_OPEN["E"]:  # no experiment on a question nobody has searched (issue #90)
+                    se = experiment_search(s, c)
+                    if se[0] in ("never", "lead", "stale"):
+                        W.append(f"{i}: {c.status}, with no literature search on record for its question ({se[2]}). Search before designing further, so the experiment does not repeat a published one: `mesh.py prior-art {se[3][0] if se[3] else i}` (brain-mesh-prior-art)")
+                    elif se[0] == "found" and not any(v.strip()[:10] >= se[1] for v in c.all("reviewed") + c.all("graded")):
+                        W.append(f"{i}: {se[2]}, which may already answer its question. Read it (`mesh.py queue`) and record what it changes with '- reviewed:: {TODAY} <P### or the question's id> — <what changes>' before going further")
                 if i[0] == "H" and c.status in ("open", "supported"):
                     for t in [t for v in c.all("explains") for t in s.ids(v)[0] if t[0] == "X" and s.cards[t].status == "resolved" and t not in noted]:
                         W.append(f"{i}: explains {t}, which is now resolved: check the hypothesis against what resolved it and record the outcome in a graded:: line naming {t}")
@@ -1556,14 +1783,22 @@ class Mesh:
         files = [f for a in figs for f in glob.glob(J(SRC(s.root, pid), f"{pid}-{'S' if a.startswith('SI') else ''}{a.split('-')[-1]}*.csv"))]
         if figs and not files: W.append(f"{i}: values read from {', '.join(figs)} but there is no figure data file; read the panel with `mesh.py figure {pid} <page>`"); return
         rows = []
+        # a cell is read only when it is a number: '[\d.]+' admitted '3..3' and '[\d.eE+-]+' admitted '+-', and float() then raised (issue #137)
+        cell = lambda t: (t or "").strip().replace("\u2212", "-")
+        num = lambda t: float(cell(t)) if re.fullmatch(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", cell(t)) else None
+        # warned about only when it looks like a number mistyped ('3..3', '1,5', '+-2'): a name on a categorical axis ('ACE', 'olfr62') is a label, read as before (1.39.8)
+        typo = lambda t: bool(re.fullmatch(r"[\d.,eE+\-\s]*\d[\d.,eE+\-\s]*", cell(t)))
         for f in files:
             lines = [l for l in rd(f).splitlines() if l.strip() and not l.startswith("#")]
             head = lines[0].split(",") if lines else []
-            for l in lines[1:]:
+            for n, l in enumerate(lines[1:], 1):
                 r = dict(zip(head, l.split(",")))
-                err = float(r.get("read_error") or 0) if re.fullmatch(r"[\d.eE+-]+", r.get("read_error") or "") else 0
+                err = num(r.get("read_error"))
+                if err is None and typo(r.get("read_error")): W.append(f"{i}: {os.path.basename(f)} data row {n}, column read_error, holds '" + cell(r.get("read_error")) + "', which is not a number: the row was read without a reading error")
                 for k in ("y", "y_low", "y_high", "x"):
-                    if re.fullmatch(r"-?[\d.]+(?:[eE][-+]?\d+)?", r.get(k) or ""): rows.append((float(r[k]), err))
+                    v_ = num(r.get(k))
+                    if v_ is not None: rows.append((v_, err or 0))
+                    elif typo(r.get(k)): W.append(f"{i}: {os.path.basename(f)} data row {n}, column {k}, holds '" + cell(r.get(k)) + "', which is not a number: the reading was skipped")
         for _v, rest in vals:
             mo = re.search(r"[-+−]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?", plain(rest.split("±")[0]))
             if mo and rows:
@@ -1617,7 +1852,7 @@ class Mesh:
             for x in range(len(cs)):
                 for y in range(x + 1, len(cs)):
                     a_, b_ = cs[x], cs[y]
-                    if a_.id[:4] == b_.id[:4]: continue
+                    if a_.id[:4] == b_.id[:4] or s.told_apart(a_, b_): continue
                     (va, ua), (vb, ub) = s.numval(s.pair(a_.get("value"))[1]), s.numval(s.pair(b_.get("value"))[1])
                     if va is None or vb is None: continue
                     tol = 2 * math.sqrt((ua or 0) ** 2 + (ub or 0) ** 2) if (ua or ub) else 0.1 * max(abs(va), abs(vb))
@@ -1698,10 +1933,11 @@ class Mesh:
             for x in range(len(g)):
                 for y in range(x + 1, len(g)):
                     a, b = g[x], g[y]
+                    if s.told_apart(a, b): continue  # two odorants, two receptors: not one quantity (1.39.9)
                     if a.id[:4] == b.id[:4]:
                         if s.same_value(a, b) and not s.recomputes(a, b) and frozenset((a.id, b.id)) not in settled:  # a judged non-duplicate is recorded, not recoded (issue #50)
                             E.append(f"{b.id}: duplicates {a.id} (same source, variable, value and conditions); keep one card and add the second anchor to it, or, if the two state different things, record why: `mesh.py contradictions dismiss values:{'~'.join(sorted((a.id, b.id)))} \"<why>\"`")
-                    elif not s.linked(a, b) and frozenset((a.id, b.id)) not in settled: W.append(f"{b.id} and {a.id}: parallel results from different sources (same variable and conditions) are not linked; add replicates/contradicts/extends with a reason, or cite both in one finding")
+                    elif not s.linked(a, b) and frozenset((a.id, b.id)) not in settled: W.append(f"{b.id} and {a.id}: parallel results from different sources (same variable and conditions) are not linked; add replicates/contradicts/extends with a reason, or cite both in one finding. If they are about different odorants, receptors or other named things, say which on each card ('- when:: [[<the class>]] = <its name>'); `mesh.py parallels` lists them by quantity")
         for cs in by_src.values():
             for x in range(len(cs)):
                 for y in range(x + 1, len(cs)):
@@ -1867,7 +2103,64 @@ def cmd_upgrade(vault, quiet=False):
         if not quiet: print(f"recorded obsidian_vault = {cfg['obsidian_vault']} in MESH.json; change it if the vault has another name in Obsidian")
     if not quiet: print(f"tooling {old} -> {VERSION}" + ("; instructions copied to .brain-mesh/" if os.path.isdir(docs) and me != dst else "") + ". Now run `python3 tools/mesh.py build` in the vault.")
 
-def page_blocks(page):
+def glyph_cipher_maps(doc):
+    """{font name: {code: character}} for the subset fonts of a PDF whose /Differences encoding names its glyphs
+    /G<hex>, as older Windows typesetting tools produce (issue #75). PyMuPDF cannot resolve such a name and returns
+    the glyph's code instead, so the page's text comes out as a one-to-one substitution cipher: readable only by
+    accident, and quietly wrong everywhere downstream. The name carries the character it stands for, so the cipher
+    is exactly reversible: /G41 at code 0x24 means the page's '$' is an 'A'. A font whose names are of any other
+    kind is left alone, and so is a page that uses no such font."""
+    maps, seen = {}, set()
+    for pno in range(doc.page_count):
+        try: fonts = doc[pno].get_fonts(full=True)
+        except Exception: continue
+        for f in fonts:
+            xref, base = f[0], (f[3] or "").split("+")[-1]
+            if xref in seen or not base: continue
+            seen.add(xref)
+            try: enc = doc.xref_object(xref, compressed=True)
+            except Exception: continue
+            ind = re.search(r"/Encoding\s+(\d+)\s+0\s+R", enc)
+            if ind:
+                try: enc = doc.xref_object(int(ind.group(1)), compressed=True)
+                except Exception: continue
+            diff = re.search(r"/Differences\s*\[(.*?)\]", enc, re.S)
+            if not diff: continue
+            code, m = 0, {}
+            for tok in re.findall(r"\d+|/[^\s/\[\]<>()]+", diff.group(1)):
+                if tok[0] == "/":
+                    g = re.fullmatch(r"/G([0-9A-Fa-f]{2,4})", tok)
+                    if g: m[code] = chr(int(g.group(1), 16))
+                    code += 1
+                else: code = int(tok)
+            if m: maps.setdefault(base, {}).update(m)
+    return {base: m for base, m in maps.items() if still_in_codes(doc, base, m)}
+
+
+def still_in_codes(doc, base, m):
+    """Whether this PDF reader returns a /G<hex> font's text as the glyph codes, so that the map is wanted. Newer
+    PyMuPDF resolves such names itself and gives the characters; decoding them a second time scrambles the page,
+    and anchored text is permanent, so the map is applied only where the text is demonstrably still in codes.
+    The characters that tell the two apart are those that are a code of the map and not a character it produces,
+    against those that are a character it produces and not a code. Whichever kind the font's spans hold is what
+    the reader returned; a tie, or a map whose codes and characters are the same set, leaves the text alone."""
+    codes, chars = {chr(k) for k in m}, set(m.values())
+    only_code, only_char = codes - chars, chars - codes
+    if not only_code or not only_char: return False
+    nc = nx = 0
+    for pno in range(doc.page_count):
+        try: blocks = doc[pno].get_text("dict")["blocks"]
+        except Exception: continue
+        for bk in blocks:
+            for ln in (bk.get("lines", []) if bk.get("type") == 0 else []):
+                for sp in ln["spans"]:
+                    if (sp.get("font") or "").split("+")[-1] != base: continue
+                    nc += sum(1 for ch in sp["text"] if ch in only_code)
+                    nx += sum(1 for ch in sp["text"] if ch in only_char)
+        if nc + nx >= 200: break
+    return nc > nx
+
+def page_blocks(page, gmaps=None):
     """A page's text blocks in reading order (issue #47). PyMuPDF gives blocks in the order the page draws them; on a
     two-column page that draws its lines across the whole width, as Cell, Nature and Science did before about 2000,
     one block then holds lines of both columns in turn, and the anchored text splices them ('recent eviIsolation of
@@ -1877,9 +2170,14 @@ def page_blocks(page):
     between the lines that cross the gutter (a title, a caption across the page), which stay whole. Paragraphs are
     cut where the gap between lines widens or a short line is followed by an indented one. Any other page is read
     exactly as before, so a page whose blocks already follow its columns is not touched."""
-    plain = [b[4] for b in page.get_text("blocks") if b[6] == 0]
     blks = [bk for bk in page.get_text("dict")["blocks"] if bk.get("type") == 0]
-    lt = lambda ln: "".join(sp["text"] for sp in ln["spans"])
+    gm = lambda sp: (gmaps or {}).get((sp.get("font") or "").split("+")[-1])
+    dec = lambda sp: sp["text"].translate(gm(sp)) if gm(sp) else sp["text"]
+    lt = lambda ln: "".join(dec(sp) for sp in ln["spans"])
+    # a page set in a /G<hex> subset font is rebuilt from its spans, the only form that carries the font (issue #75)
+    if gmaps and any(gm(sp) for bk in blks for ln in bk.get("lines", []) for sp in ln["spans"]):
+        plain = ["\n".join(lt(ln) for ln in bk.get("lines", [])) + "\n" for bk in blks]
+    else: plain = [b[4] for b in page.get_text("blocks") if b[6] == 0]
     lines = [(k, *ln["bbox"], lt(ln)) for k, bk in enumerate(blks) for ln in bk.get("lines", []) if lt(ln).strip()]  # (block, x0, y0, x1, y1, text)
     if len(lines) < 10: return plain
     W, best = page.rect.width, None
@@ -1918,15 +2216,50 @@ def page_blocks(page):
             if l is not None: band.append(l)
     return out + paras([x for x in band if side(x) == "L"]) + paras([x for x in band if side(x) == "R"])
 
+def unreadable_text_layer(pages):
+    """True when an extracted text layer is glyph codes rather than characters (issue #104). A subset font that
+    carries neither a /ToUnicode map nor a /Differences encoding says nowhere what its codes stand for, so PyMuPDF
+    returns the codes themselves and the page comes out as control characters. Unlike the /G<hex> cipher of issue
+    #75 this one is not reversible from the file, so the only repair is another extractor. A sound document has
+    effectively no control characters outside whitespace; a ciphered one is full of them."""
+    text = "".join(b for pg in pages for b in pg)
+    if not text: return False
+    bad = sum(1 for c in text if ord(c) < 32 and c not in "\n\r\t\f")
+    return bad > len(text) // 20  # over 5 per cent
+
+def letter_share(pages):
+    """The share of an extracted text's non-space characters that are letters."""
+    tight = [c for pg in pages for b in pg for c in b if not c.isspace()]
+    return (sum(c.isalpha() for c in tight) / len(tight)) if tight else 1.0
+
+def weak_text_layer(pages):
+    """True when a text layer is long enough to judge and reads as a substitution cipher: a font encoding the
+    extractor could not resolve, which maps the codes onto printable characters rather than onto the control
+    characters of issue #104, so `unreadable_text_layer` says nothing (issue #106). It is the same 55 per cent
+    rule that `anchor` warns by, kept in one place: a page of prose is about 80 per cent letters, a ciphered one
+    well under half."""
+    tight = sum(len([c for c in b if not c.isspace()]) for pg in pages for b in pg)
+    return tight > 500 and letter_share(pages) < 0.55
+
 def pdf_pages(pdf):
+    ciphered, weak = False, None
     try:
         try: import pymupdf as fitz
         except ImportError: import fitz
-        return [page_blocks(pg) for pg in fitz.open(pdf)], "PyMuPDF"
+        doc = fitz.open(pdf); gmaps = glyph_cipher_maps(doc)
+        pages = [page_blocks(pg, gmaps) for pg in doc]
+        if not unreadable_text_layer(pages):
+            if not weak_text_layer(pages): return pages, "PyMuPDF"
+            weak = pages  # a cipher onto printable characters (issue #106): kept, in case nothing reads better
+        else: ciphered = True  # try another extractor: poppler reads such fonts where PyMuPDF cannot
     except ImportError: pass
+    def better(pages):  # replace a weak layer only with one that reads more like letters
+        return weak is None or letter_share(pages) > letter_share(weak)
     if shutil.which("pdftotext"):
         r = subprocess.run(["pdftotext", pdf, "-"], capture_output=True, text=True)
-        if r.returncode == 0 and r.stdout.strip(): return [re.split(r"\n\s*\n", pg) for pg in r.stdout.rstrip("\f\n ").split("\f")], "pdftotext"
+        if r.returncode == 0 and r.stdout.strip():
+            pages = [re.split(r"\n\s*\n", pg) for pg in r.stdout.rstrip("\f\n ").split("\f")]
+            if better(pages): return pages, "pdftotext"
     def paras(t):  # no layout information: break after a short line that ends a sentence
         lines = [l.rstrip() for l in (t or "").splitlines()]
         full = sorted(len(l) for l in lines if l)
@@ -1937,12 +2270,19 @@ def pdf_pages(pdf):
         return out + (["\n".join(cur)] if cur else [])
     try:
         import pdfplumber
-        with pdfplumber.open(pdf) as d: return [paras(pg.extract_text()) for pg in d.pages], "pdfplumber"
+        with pdfplumber.open(pdf) as d: pages = [paras(pg.extract_text()) for pg in d.pages]
+        if not (ciphered and unreadable_text_layer(pages)) and better(pages): return pages, "pdfplumber"
     except ImportError: pass
     try:
         from pypdf import PdfReader
-        return [paras(pg.extract_text()) for pg in PdfReader(pdf).pages], "pypdf"
-    except ImportError: sys.exit("No PDF text extractor: pip install pymupdf (or pdfplumber), or install poppler.")
+        pages = [paras(pg.extract_text()) for pg in PdfReader(pdf).pages]
+        if not (ciphered and unreadable_text_layer(pages)) and better(pages): return pages, "pypdf"
+    except ImportError: pass
+    if weak is not None: return weak, "PyMuPDF"  # nothing read it better; the warning then fires on what is written
+    if ciphered: sys.exit(f"{os.path.basename(pdf)}: its subset fonts say nowhere what their codes stand for, so every "
+                          "extractor here reads the text as glyph codes (issue #104). Install poppler, whose pdftotext "
+                          "reads such fonts, or supply the paper as a PDF with a sound text layer.")
+    sys.exit("No PDF text extractor: pip install pymupdf (or pdfplumber), or install poppler.")
 
 def anchor_correction(m, pid, srcs):
     """Register a published correction (erratum, corrigendum, notice). Each new one is appended to P###_correction.pdf
@@ -1976,7 +2316,9 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
     """Register a source file (or, with --si, its supplementary files) and write the paragraph-anchored text."""
     if not re.fullmatch(r"P\d{3}", pid): sys.exit("anchor: first argument is a source id such as P012")
     if correction: return anchor_correction(m, pid, srcs)
-    d = SRC(m.root, pid); os.makedirs(d, exist_ok=True)
+    d = SRC(m.root, pid)
+    if not si and not os.path.exists(J(d, pid + "_text.md")): proposal_gate(m, f"anchor {pid}"); space_gate(m, f"anchor {pid}")  # a new paper (1.39.1)
+    os.makedirs(d, exist_ok=True)
     part, letter = ("_SI", "s") if si else ("", "b")
     out = J(d, pid + part + "_text.md")
     if os.path.exists(out) and not force: sys.exit(f"{os.path.basename(out)} exists and anchors are permanent. --force only if no card cites it yet.")
@@ -2023,6 +2365,13 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
     wr(out, "\n".join(lines))
     print(f"{pid}{part}: {len(pages)} pages, {n} paragraph blocks, {chars} chars via {how} -> {relp(out, m.root)}")
     if chars < 200 * max(1, len(pages)): print("warn: very little text; probably scanned. OCR it, then re-run with --force.")
+    body = "".join(l for l in lines if not l.startswith("#"))
+    tight = [ch for ch in body if not ch.isspace()]
+    if chars > 500 and tight and sum(ch.isalpha() for ch in tight) < 0.55 * len(tight):
+        print("warn: fewer than 55% of the characters are letters, so this text may be a substitution cipher from a font"
+              "\n      encoding no extractor here could resolve (issues #75, #106); the others were tried and read it no"
+              "\n      better. Read a page of the PDF against the text before carding it; paragraph ids come from the page"
+              "\n      geometry, so `anchor --force` after a fix keeps them.")
 
 
 NUMLABEL = re.compile(r"[-−–]?\d+(?:\.\d+)?%?")
@@ -2557,19 +2906,110 @@ def cmd_latex(m, cid):
         plt.close(fig)
 
 
-def cmd_id(m, kind):
+def next_id(m, kind):
+    """The next free id of a kind: P, L, R, a page letter, or a source id such as P012 for its next card. One above
+    every id in use and every id in ledger/removed.md, so a removed id is never handed out again and gaps are not
+    filled. Every allocator goes through here (issue #102: `cite` once reused a removed reference id)."""
     gone = removed_ids(m.root)
-    nxt = lambda xs: max([int(x) for x in xs] + [int(re.sub(r"\D", "", g[len(kind):]) or 0) for g in gone if g.startswith(kind) and re.fullmatch(r"\d+", g[len(kind):].lstrip("-"))] + [0]) + 1
-    if re.fullmatch(r"P\d{3}", kind): print(f"{kind}-{nxt(c.id[5:] for c in m.cards.values() if c.fam == 'evidence' and c.id.startswith(kind + '-')):03d}")
-    elif kind == "P": print(f"P{nxt(pid[1:] for pid, _d in source_dirs(m.root)):03d}")  # folders renamed after their cards count too (issue #2)
-    elif kind == "L": print(f"L{nxt(l[1:] for l in m.lenses):03d}")
-    elif kind in PAGES: print(f"{kind}{nxt(c.id[1:] for c in m.pages(kind)):03d}")
-    elif kind == "R": print(f"R{nxt(c.id[1:] for c in m.cards.values() if c.fam == 'reference'):04d}")
-    else: sys.exit(f"id: give P, L, R or one of {', '.join(PAGES)} for the next free id, or a source id such as P012 for its next card id")
+    def nxt(xs):
+        return max([int(x) for x in xs if str(x).isdigit()] + [int(g[len(kind):].lstrip("-")) for g in gone
+                    if g.startswith(kind) and re.fullmatch(r"\d+", g[len(kind):].lstrip("-"))] + [0]) + 1
+    if re.fullmatch(r"P\d{3}", kind): return f"{kind}-{nxt(c.id[5:] for c in m.cards.values() if c.fam == 'evidence' and c.id.startswith(kind + '-')):03d}"
+    if kind == "P": return f"P{nxt([pid[1:] for pid, _d in source_dirs(m.root)] + [c.id[1:] for c in m.cards.values() if c.fam == 'source']):03d}"  # folders renamed after their cards count too (issue #2)
+    if kind == "L": return f"L{nxt(l[1:] for l in m.lenses):03d}"
+    if kind in PAGES: return f"{kind}{nxt(c.id[1:] for c in m.pages(kind)):03d}"
+    if kind == "R": return f"R{nxt(c.id[1:] for c in m.cards.values() if c.fam == 'reference'):04d}"
+    return None
+
+
+def cmd_id(m, kind):
+    nid = next_id(m, kind)
+    if not nid: sys.exit(f"id: give P, L, R or one of {', '.join(PAGES)} for the next free id, or a source id such as P012 for its next card id")
+    print(nid)
+
+def fill_card(m, pid, content, defaults, did):
+    """What `split` writes on an evidence card so that the agent need not (1.38.0). Each is a fact the card already
+    settles, and about a seventh of all card text on a 65-source vault was these lines written by hand:
+    - a bare paragraph id on `anchor::` (b0042, s0042, c0003) becomes the link to that paragraph;
+    - with a `loc::` phrase and no `anchor::`, the anchor is the one paragraph that holds the phrase;
+    - `- when:: default` becomes the conditions set at the top of the batch, less any variable the card gives itself;
+    - a card with no **Source:** line gets one from its anchors: who and when, figure or table, the page of the anchored
+      paragraph that holds the `loc::` phrase (the first anchored paragraph where none does), and the link to that page. Where the card also gives the figure's own page (`F2, p5`) and it differs, both are named: 'text p. 4; Fig. 2, p. 5' (#144). The section is left out: taken as the nearest standard heading above the
+      paragraph, it disagreed with the hand-written line on about one card in seven of that vault (papers with no
+      'Results' heading, methods set after the discussion). An agent that wants it writes the line;
+    - a missing `updated:` is today.
+    Nothing is guessed. A phrase found in two paragraphs or in none, or a default that was never set, refuses the card
+    with the reason. Returns (content, None), or (None, why)."""
+    bl, part_of_letter = m.blocks(pid), {v: k for k, v in PARTS.items()}
+    link = lambda a: f"[[{pid}{part_of_letter[a[0]]}_text#^{a}]]"
+    lines = content.split("\n")
+    is_default = lambda l: re.fullmatch(r"- when::\s*default\s*", l) is not None
+    var = lambda l: (WIKI.search(l).group(1).split("|")[0].strip() if WIKI.search(l) else "")
+    if any(is_default(l) for l in lines):
+        if not defaults: return None, "says '- when:: default', but the batch gives no '- when::' line before its first card"
+        own = {var(l) for l in lines if l.startswith("- when::") and not is_default(l)}
+        lines = [x for l in lines for x in ([d for d in defaults if var(d) not in own] if is_default(l) else [l])]
+        did["default conditions"] += 1
+    for i, l in enumerate(lines):
+        if l.startswith("- anchor::"):
+            toks = [t.strip() for t in re.split(r"[,;]\s*", l[len("- anchor::"):]) if t.strip()]
+            new = "- anchor:: " + ", ".join(link(t.lstrip("^")) if re.fullmatch(r"\^?[bsc]\d{4}", t) and t.lstrip("^") in bl else t for t in toks)
+            if new != l.rstrip(): lines[i] = new; did["anchor links"] += 1
+    if not any(l.startswith("- anchor::") for l in lines):
+        at = next((i for i, l in enumerate(lines) if l.startswith("- loc::")), None)
+        if at is not None:
+            q = squeeze(lines[at].split("::", 1)[1].strip().strip("\"'“”"))
+            hits = [k for k in sorted(bl) if q and q in m.part(("b", pid, k))[1]]
+            if not hits: return None, f"its loc phrase is in no paragraph of {pid}'s text: correct the phrase, or give '- anchor::' (a phrase that runs over two paragraphs needs both named)"
+            if len(hits) > 1: return None, f"its loc phrase is in {len(hits)} paragraphs ({', '.join(hits[:6])}{' …' if len(hits) > 6 else ''}): give '- anchor::', or a longer phrase"
+            lines.insert(at, "- anchor:: " + link(hits[0])); did["anchor from the loc phrase"] += 1
+    codes_at = next((i for i, l in enumerate(lines) if l.strip() == "## Codes"), len(lines))
+    if pid in m.cards and not any(l.startswith("**Source:**") for l in lines[:codes_at]):
+        toks = [a for l in lines if l.startswith("- anchor::") for a in anchor_tokens(l)]
+        texts = [t for t in toks if re.fullmatch(r"[bsc]\d{4}", t) and t in bl]
+        lq = squeeze(next((l.split("::", 1)[1].strip().strip("\"'“”") for l in lines if l.startswith("- loc::")), ""))
+        text = next((t for t in texts if lq and lq in m.part(("b", pid, t))[1]), texts[0] if texts else None)  # the page of the paragraph that holds the loc phrase: it is the passage `mark` highlights
+        pg = next((re.fullmatch(r"(SI-|CR-)?p(\d+)", t) for t in toks if re.fullmatch(r"(SI-|CR-)?p(\d+)", t)), None)
+        part, page = (part_of_letter[text[0]], bl[text][0]) if text else ({"SI-": "_SI", "CR-": "_correction"}.get(pg.group(1) or "", ""), int(pg.group(2))) if pg else (None, 0)
+        if page:
+            who = re.sub(r"\s*\((\d{4}[a-z]?|n\.d\.)\)", r" \1", short_cite(m.cards[pid]))
+            shown = []
+            for t in toks:
+                mo = re.fullmatch(r"(SI-)?(?:(F)(\d+[a-z]*)|(T)(\d+)|(eq)([0-9a-z]+))", t)  # the forms `check` accepts; SI-<name> is a data file, not a table
+                if mo: kind, num = next((mo.group(i), mo.group(i + 1)) for i in (2, 4, 6) if mo.group(i)); shown.append(("Supplementary " if mo.group(1) else "") + {"F": "Fig. ", "T": "Table ", "eq": "Eq. "}[kind] + num)
+            where = [who, {"_SI": "Supplementary material", "_correction": "Correction"}.get(part)] + shown + [f"p. {page}"]
+            fpart, fpage = ({"SI-": "_SI", "CR-": "_correction"}.get(pg.group(1) or "", ""), int(pg.group(2))) if pg else (part, page)
+            if text and shown and (fpart, fpage) != (part, page):  # the figure is on another page than the passage: name both, never a label beside a page that does not hold it (#144)
+                fl = {"_SI": "supplementary material ", "_correction": "correction "}.get(fpart, "")
+                where = [who, {"_SI": "Supplementary material", "_correction": "Correction"}.get(part), f"text p. {page}; " + ", ".join(shown) + f", {fl}p. {fpage}"]
+            src = "**Source:** " + ", ".join(x for x in where if x) + f" · [[{pid}{part}.pdf#page={page}|open page]]"
+            head = lines[:codes_at]
+            while head and not head[-1].strip(): head.pop()
+            lines = head + ([] if head and head[-1].startswith("**") else [""]) + [src, ""] + lines[codes_at:]
+            did["Source line"] += 1
+    content = "\n".join(lines)
+    fm = re.match(r"---\n(.*?)\n---\n", content, re.S)
+    if fm and not re.search(r"^updated:", fm.group(1), re.M): content = content[:fm.end(1)] + f"\nupdated: {TODAY}" + content[fm.end(1):]; did["date"] += 1
+    return content, None
+
+
+def anchor_tokens(line):
+    """The anchors on one `- anchor::` line, as `Mesh.anchors` reads them: b0042 for a paragraph link, p7 for a page link, else the token."""
+    out = []
+    for tok in [t.strip() for t in re.split(r"[,;]\s*", line.split("::", 1)[1])]:
+        b, pg = re.search(r"\^?([bsc]\d{4})\b", tok), re.search(r"(_SI|_correction)?\.pdf#page=(\d+)", tok)
+        out.append(b.group(1) if b else ({"_SI": "SI-p", "_correction": "CR-p"}.get(pg.group(1), "p") + pg.group(2)) if pg else tok)
+    return [a for a in out if a]
+
 
 def cmd_split(m, batch, update=False):
-    """Write many cards from one batch file. Each card starts with a line `=== <file name without .md>`."""
+    """Write many cards from one batch file. Each card starts with a line `=== <file name without .md>`. `- when::`
+    lines before the first card are the batch's default conditions: an evidence card takes them with `- when:: default`.
+    On an evidence card `split` also writes what the card already settles (`fill_card`)."""
     parts, made, skipped, fresh = re.split(r"^=== *(\S+?)(?:\.md)? *$", rd(batch), flags=re.M), 0, [], []
+    defaults, did = [l.rstrip() for l in parts[0].split("\n") if re.match(r"- when::\s*\S", l) and not re.fullmatch(r"- when::\s*default\s*", l)], Counter()
+    starts = sorted({mo.group(1) for nm in parts[1::2] for mo in [re.fullmatch(r"(P\d{3})-\d{3}-[a-z0-9-]+", nm)] if mo and not m.evidence(mo.group(1))})
+    if starts and not update: proposal_gate(m, f"split (the first cards of {', '.join(starts)})"); space_gate(m, f"split (the first cards of {', '.join(starts)})")  # a paper's extraction begins here (1.39.1)
     for name, content in zip(parts[1::2], parts[2::2]):
         ev, pg, cl = re.fullmatch(r"(P\d{3})(-\d{3})?-[a-z0-9-]+", name), re.fullmatch(r"([" + PG + r"])\d{3}-[a-z0-9-]+", name), re.fullmatch(r"(P\d{3})-claims", name)
         if cl: ev = None
@@ -2582,26 +3022,69 @@ def cmd_split(m, batch, update=False):
         path = J(m.root, folder, name + ".md")
         if os.path.exists(path) and not update: skipped.append(f"{name}: exists (use --update to overwrite)"); continue
         content = content.strip("\n") + "\n"
+        mine = Counter()
+        if ev and ev.group(2):
+            content, why = fill_card(m, ev.group(1), content, defaults, mine)
+            if why: skipped.append(f"{name}: {why}"); continue
         if ev and ev.group(2) and not update:  # new evidence card: same source, variable, value and conditions already carded?
             tmp = J(m.root, "index", f".new-{cid}-{os.getpid()}.md")  # one per process and card: agents split in parallel (issue #25)
             try: wr(tmp, content); new = Card(tmp, "evidence", cid)
             finally:
                 if os.path.exists(tmp): os.remove(tmp)
-            twin = next((c for c in m.evidence(ev.group(1)) + fresh if c.id[:4] == cid[:4] and m.sig(new) and m.sig(c) == m.sig(new) and m.same_value(c, new) and not m.recomputes(c, new)), None)
+            twin = next((c for c in m.evidence(ev.group(1)) + fresh if c.id[:4] == cid[:4] and m.sig(new) and m.sig(c) == m.sig(new) and not m.told_apart(c, new) and m.same_value(c, new) and not m.recomputes(c, new)), None)
             if twin: skipped.append(f"{name}: duplicates {twin.id} '{one(twin.title, 70)}' (add an anchor to that card instead)"); continue
             fresh.append(new)
         if "\n## Codes" not in "\n" + content: content += "\n## Codes\n"
         if not re.search(r"^- id::", content, re.M): content = re.sub(r"^## Codes[ \t]*\n", f"## Codes\n- id:: {cid}\n", content, count=1, flags=re.M)
-        wr(path, content); made += 1
-    print(f"{made} cards written" + "".join(f"\nskipped {x}" for x in skipped))
+        wr(path, content); made += 1; did.update(mine.keys())
+    print(f"{made} cards written" + ("; split filled in: " + ", ".join(f"{k} on {n}" for k, n in did.items()) if did else "") + "".join(f"\nskipped {x}" for x in skipped))
+
+def merged_refs(m):
+    """Reference cards retired by `merge` ('- retired:: merged into [[X]]'), each with the live card that now stands for
+    it, following a chain of merges (A into B, B into C). A chain that loops, or ends at a missing or otherwise retired
+    card, is left alone (issue #140)."""
+    into = {}
+    for c in m.cards.values():
+        mo = re.match(r"merged into (\[\[[^\]]+\]\])", c.get("retired") or "") if c.fam == "reference" else None
+        g = m.ids(mo.group(1))[0] if mo else []
+        if g and g[0] != c.id: into[c.id] = g[0]
+    out = {}
+    for rid in into:
+        k, seen = into[rid], {rid}
+        while k in into and k not in seen: seen.add(k); k = into[k]
+        if k not in seen and k in m.cards and not m.cards[k].get("retired"): out[rid] = m.cards[k]
+    return out
+
+def written_parts(txt, fn):
+    """Apply fn to the parts of a card that a person or an agent writes: not inside an AUTO block and not below
+    '## Linked from', both of which `build` regenerates."""
+    head, sep, tail = txt.partition("\n## Linked from")
+    parts = re.split(r"(<!--AUTO:START.*?<!--AUTO:END-->)", head, flags=re.S)
+    return "".join(x if x.startswith("<!--AUTO:START") else fn(x) for x in parts) + sep + tail
 
 def fixlinks(m):
-    """Expand links written with a bare id (or a stale slug) to the card's full file name, so Obsidian resolves them."""
+    """Expand links written with a bare id (or a stale slug) to the card's full file name, so Obsidian resolves them.
+    A link to a reference card that `merge` retired as a duplicate is redirected to the card that replaces it: merge
+    redirects the links that exist when it runs, and this catches those written after, as by an extraction agent
+    citing a reference card made at registration (issue #140)."""
     n, files = 0, [c.path for c in m.cards.values()] + [p for p in (J(m.root, "MAP.md"), J(m.root, "gaps", "RESEARCH-GAPS.md")) if os.path.exists(p)]
+    gone = merged_refs(m)
+    to = {m.cards[r].name: k.name for r, k in gone.items()}
+    pat = re.compile(r"\[\[(" + "|".join(sorted(map(re.escape, to), key=len, reverse=True)) + r")(?=[\]|#\\])") if to else None
+    redirect = {c.path for c in m.cards.values() if c.fam != "reference"} if pat else set()
+    moved, hit = 0, set()
     for path in files:
         txt = rd(path)
         new = IDLINK.sub(lambda mo: "[[" + m.cards[mo.group(1)].name if mo.group(1) in m.cards else mo.group(0), txt)
-        if new != txt: wr(path, new); n += sum(a != b for a, b in zip(IDLINK.findall(txt), IDLINK.findall(new)))
+        if new != txt: n += sum(a != b for a, b in zip(IDLINK.findall(txt), IDLINK.findall(new)))
+        if path in redirect:
+            def sub(part):
+                nonlocal moved
+                out, k = pat.subn(lambda mo: (hit.add(mo.group(1)), "[[" + to[mo.group(1)])[1], part)
+                moved += k; return out
+            new = written_parts(new, sub)
+        if new != txt: wr(path, new)
+    if moved: print(f"{moved} links to {len(hit)} reference cards retired by merge redirected to the cards that replace them (issue #140)")
     return n
 
 def textlines(page):
@@ -3012,10 +3495,44 @@ def write_backlinks(m):
         if new != c.raw: wr(c.path, new)
 
 
+def fix_inverse(root):
+    """An inverse relation written by hand in a card's Codes ('supersedes', 'qualified_by' and the rest) is what build
+    writes under '## Linked from'; as a Codes key it links nothing (issue #138). `check` reports it as an error, and a
+    vault that already holds such lines could not sync until every one was corrected by hand. So build corrects them
+    (1.39.8): the forward relation is written on the other card with the reason given, unless that card already has
+    it, and the hand-written line is removed. A line that names anything but live evidence cards is left for `check`."""
+    m = Mesh(root); add, drop, new_, dup = defaultdict(list), defaultdict(list), 0, 0
+    for c in m.evidence():
+        for k, v in (c.codes if c.has_codes else []):
+            if k not in BACK_RELS: continue
+            # the target is read by its name alone: a line copied from '## Linked from' carries the card's title as the link's label, and a title may hold a bracket ('HxxC[DE]') that ends a link early for any stricter reading
+            good = [m.resolve(x.strip()) for x in re.findall(r"\[\[([^\]|#\\]+)", v)]
+            if not good or any(t_ is None or t_ == c.id or m.cards[t_].fam != "evidence" or m.cards[t_].get("retired") for t_ in good): continue
+            fwd, why = BACK_RELS[k], reason(v)
+            for t_ in dict.fromkeys(good):
+                o = m.cards[t_]
+                if any(c.id in m.ids(x)[0] for x in o.all(fwd)) or any(c.id in m.ids(x.split("::", 1)[1])[0] for x in add[t_] if x.startswith(f"- {fwd}::")): dup += 1
+                else: add[t_].append(f"- {fwd}:: [[{c.name}]]" + (f" — {why}" if why else "")); new_ += 1
+            drop[c.id].append((k, v))
+    for cid in sorted(set(add) | set(drop)):
+        c = m.cards[cid]; raw = c.raw
+        if drop[cid]:
+            head, sep, tail = raw.partition("\n## Codes\n")
+            codes, more, rest = tail.partition("\n## ")
+            gone = set(drop[cid])
+            codes = "\n".join(l for l in codes.split("\n") if not ((mo := re.match(r"- ([a-z_]+)::[ \t]*(.*)$", l)) and (mo.group(1), mo.group(2).strip()) in gone))
+            raw = head + sep + codes + more + rest
+        for line in add[cid]: raw = add_code_line(raw, line[2:].split("::", 1)[0], line)
+        if raw != c.raw: wr(c.path, raw)
+    n = sum(len(v) for v in drop.values())
+    if n: print(f"{n} inverse relation{'s' * (n != 1)} written by hand in Codes turned into the link{'s' * (n != 1)} meant: {new_} forward link{'s' * (new_ != 1)} written on the other card, {dup} already there (issue #138)")
+    return n
+
+
 def cmd_build(root):
     for d in ["concepts", "sources", "references", "ledger", "index"] + [v[0] for v in PAGES.values()]: os.makedirs(J(root, d), exist_ok=True)  # git keeps no empty folders
-    fixconcepts(root); fixnames(root); fixfolders(root)
-    seed_grades(Mesh(root)); seed_priority(root)
+    fixconcepts(root); fixnames(root); fixfolders(root); fixsums(root)
+    seed_grades(Mesh(root)); seed_priority(root); fix_inverse(root)
     n = fixlinks(Mesh(root))
     m = Mesh(root)
     if str(m.cfg.get("auto_resolve", True)).lower() not in ("false", "0", "no") and not os.environ.get("BRAIN_MESH_NO_RESOLVE"):
@@ -3097,8 +3614,11 @@ def cmd_build(root):
             for t in {x for v in r.all("concepts") for x in m.ids(v)[0]}: refcon[t].append(r)
     cooc = {con.id: Counter(t for c in use.get(con.id, []) for t in m.terms(c) if t != con.id) for con in m.cards.values() if con.fam == "concept"}
     top15 = {k: [t for t, _n in ranked(v, 15)] for k, v in cooc.items()}
+    sp_ = spaces_declared(m); sm_ = space_map(m)[0] if sp_ else {}; rm_ = role_map(m, sm_) if sp_ else {}   # 1.43.0: a concept card says where it sits
+    mv_ = spaces_moved(m)
+    if mv_: print(f"spaces: {len(mv_)} concept{'s' * (len(mv_) != 1)} changed place since the last build without a line of {'their' if len(mv_) != 1 else 'its'} own, by a changed parent, a merge or a retirement: " + "; ".join(f"{i} (was {a}, now {b})" for i, a, b in mv_[:12]) + (f"; and {len(mv_) - 12} more" if len(mv_) > 12 else "") + ". Tell the user; `mesh.py spaces set` puts one back.")
     for con in [c for c in m.cards.values() if c.fam == "concept"]:  # each concept card lists what uses it
-        users, L, spill = use.get(con.id, []), [], []
+        users, L, spill = use.get(con.id, []), space_card_lines(m, con, sp_, sm_, rm_), []
         pg, ev = sorted((c for c in users if c.fam == "page"), key=lambda c: c.id), [c for c in users if c.fam == "evidence"]
         dc = [c for c in pg if c.id[0] in "DC"]
         disc = [c for c in pg if c.id[0] in "TAS"]
@@ -3112,6 +3632,8 @@ def cmd_build(root):
             if yrs:
                 newest = max(ev, key=lambda c: pub_year(m, c.id) or 0)
                 L.append(f"Evidence published {yrs[0]}" + (f" to {yrs[-1]}" if yrs[-1] != yrs[0] else "") + f"; newest: {lk(m.cards[newest.id[:4]]) if newest.id[:4] in m.cards else newest.id[:4]} ({yrs[-1]}). `mesh.py chronology {con.id}` checks what has a shelf life.")
+                for extra in (timeline_line(m, con.id, ev), superseded_line(m, ev)):  # the concept's history at a glance (issue #146)
+                    if extra: L.append(extra)
             ev.sort(key=lambda c: (rank.index(c.type) if c.type in rank else 99, c.id))
             rx = m.retracted()
             ctail = lambda c: (" · cites " + ", ".join(f"[[{w.name}|{short_cite(w)}]]" for w in works_cited(m, c)[:3]) + (" …" if len(works_cited(m, c)) > 3 else "")) if works_cited(m, c) else ""
@@ -3150,7 +3672,10 @@ def cmd_build(root):
     refs = sorted((c for c in m.cards.values() if c.fam == "reference" and not c.get("retired")), key=lambda c: c.id)
     srckeys = {k: c for c in m.cards.values() if c.fam == "source" for k in ref_keys(source_fields(c))}
     for k_, r in enumerate(refs):  # a cited, suggested or queued work that has since become a source in the brain is marked held
-        h = (next((srckeys[x] for x in ref_keys(r.fields()) if x in srckeys), None) or find_work(m, r.fields(), sources_only=True)) if r.status in ("not-held", "suggested", "queued") else None
+        if r.status not in ("not-held", "suggested", "queued"): continue
+        citing = {t for v in r.all("cited_by") for t in m.ids(v)[0]}  # a source cannot be a work it cites: a data paper citing its own deposit (issue #147)
+        h = next((srckeys[x] for x in ref_keys(r.fields()) if x in srckeys and srckeys[x].id not in citing), None) or find_work(m, r.fields(), sources_only=True)
+        if h and h.id in citing: h = None
         if h:
             wr(r.path, re.sub(r"^status: .*$", "status: held", r.raw, count=1, flags=re.M).replace("\n## Codes\n", f"\n## Codes\n- held:: [[{h.name}]]\n", 1))
             refs[k_] = m.cards[r.id] = Card(r.path, "reference", r.id); print(f"{r.id} is now a source in the brain ({h.id}): marked held")
@@ -3224,7 +3749,9 @@ def cmd_build(root):
     concepts = [c for c in m.cards.values() if c.fam == "concept"]
     wr(J(ix, "stats.json"), json.dumps({"sources": len(srcs), "evidence": len(ev), "by_type": types, "concepts": len(concepts), "pages": Counter(c.id[0] for c in m.pages(PG)), "errors": len(m.err), "warnings": len(m.warn)}, indent=1) + "\n")
     fo = m.focus(); highs = sorted((c for c in m.cards.values() if c.priority == "high" and not c.get("retired")), key=lambda c: c.id)
+    judged_ = [c for c in highs if prio_setter(c) != "you"]; highs = [c for c in highs if prio_setter(c) == "you"]  # 1.39.0: the focus is the user's word only
     focus_line = ["**Focus** (high priority, set by you): " + (" · ".join(f"[[{c.name}|{c.id}]]" for c in highs) if highs else "none yet; `mesh.py priority <id> high \"<why>\"` sets one")
+                  + (f". Set high but not recorded as yours: {len(judged_)} cited works ([[reading-queue]])" if judged_ else "")
                   + f". Elevated: {sum(1 for v in fo.values() if v[0] == 'elevated')} cards; low: {sum(1 for c in m.cards.values() if c.priority == 'low')}."
                   + f" Last forward search: {last_forward(m) or 'never'} (`mesh.py forward`; [[reading-queue]]).", ""]
     L = focus_line + [f"**Counts:** {len(srcs)} sources · {len(ev)} evidence cards ({', '.join(f'{k} {v}' for k, v in ranked(types))}) · {len(concepts)} concepts · " + " · ".join(f"{k} {len(m.pages(k))}" for k in PAGES if k in "KXGHE" or m.pages(k)), ""]
@@ -3951,9 +4478,19 @@ def cmd_concept(m, name):
     for nm, why in rj.items(): print(f"{nm}\tREJECTED by the user ({why}): do not propose it again")
     if not ids and not found: print(f'no existing or proposed concept resembles \'{name}\': propose it with `mesh.py propose <slug> "<definition>" --from P###`; the user makes it a card')
 
+NEIGHBOUR_CALLS = (("DUP", "same source, probably a duplicate: merge into one card"),
+                   ("LINK", "another source: link with a reason (replicates, contradicts, supports, extends, qualifies), or decide it is unrelated"),
+                   ("PAGE", "a finding, tension, gap or other page: does this card support, oppose or change it? If so add it to that card"),
+                   ("linked", "already linked: nothing to do"))
+
+
 def cmd_neighbours(m, target, top=5, floor=0.2):
     """For one card, or each evidence card of a source: likely duplicates in the same source, and the cards in other
-    sources most worth linking, ranked by the concepts they share with the rarest counting most."""
+    sources most worth linking, ranked by the concepts they share with the rarest counting most. One line for each
+    candidate: its score, the call it asks for, the card, and the concepts the two share. What each call asks is said
+    once, at the top, and a candidate's title is printed the first time it is listed (1.38.0): said under every
+    candidate, the calls were over a third of what a 97-card paper printed, and repeated titles a third of the rest.
+    The candidates and their order are as before; nothing is held back."""
     targets = m.evidence(target) if re.fullmatch(r"P\d{3}", target) else [need(m, target)]
     pool = [c for c in m.cards.values() if c.fam in ("evidence", "page") and not c.get("retired")]
     w = rarity(m)  # a concept on every card weighs almost nothing; a high-priority concept half as much again
@@ -3966,27 +4503,37 @@ def cmd_neighbours(m, target, top=5, floor=0.2):
         words = lambda c: toks(c.title) - STOP
         return round(0.75 * sum(w(t) for t in sa & sb) / den + 0.25 * jac(words(a), words(b)) + (0.1 if m.sig(a) and m.sig(a) == m.sig(b) else 0), 2)
     m.linked(targets[0], targets[0]) if targets else None
-    todo = 0
+    todo, blocks_, shown = 0, [], set()
+    def said(b):  # a candidate's kind and title, the first time it is listed; many of a paper's cards draw the same candidate
+        if b.id in shown: return "(above)"
+        shown.add(b.id); return f"[{b.type}] {one(b.title, 85)}"
     for a in targets:
         cand = {i for t in m.terms(a) for i in by_term[t]} - {a.id}
         out = []
         for b in sorted((m.cards[i] for i in cand if m.cards[i].fam == "evidence" and m.cards[i].id[:4] == a.id[:4]), key=lambda b: (-m.score(a, b), b.id)):
-            if m.score(a, b) >= 0.8: out.append(f"   {m.score(a, b):.2f}  {b.id} [{b.type}] {one(b.title, 85)}\n         -> SAME SOURCE: probably a duplicate; merge into one card")
+            if m.score(a, b) >= 0.8: out.append(f"   {m.score(a, b):.2f} DUP {b.id} {said(b)}")
         ranked_ = sorted(((rel(a, m.cards[i]), m.cards[i]) for i in cand if not (m.cards[i].fam == "evidence" and m.cards[i].id[:4] == a.id[:4])), key=lambda r: (-r[0], r[1].id))
         fl = min(floor, 0.15) if m.level(a.id) in ("high", "elevated") else floor
         for sc, b in [r for r in ranked_ if r[0] >= fl][:top]:
             shared = sorted(m.terms(a) & m.terms(b), key=lambda t: (-w(t), t))
-            if b.fam == "page": act = "already linked" if b.id in m._adj[a.id] else "does this card support, oppose or change it? If so add it to that card"
-            else: act = "already linked" if m.linked(a, b) else "OTHER SOURCE: link with a reason (replicates, contradicts, supports, extends, qualifies), or decide it is unrelated"
-            todo += act != "already linked"
-            out.append(f"   {sc:.2f}  {b.id} [{b.type}] {one(b.title, 85)}\n         shared: {', '.join(shared[:5])}\n         -> {act}")
-        if out: print(f"{a.id} [{a.type}] {one(a.title, 100)}\n" + "\n".join(out))
+            if b.fam == "page": act = "linked" if b.id in m._adj[a.id] else "PAGE"
+            else: act = "linked" if m.linked(a, b) else "LINK"
+            todo += act != "linked"
+            out.append(f"   {sc:.2f} {act} {b.id} {said(b)} · {', '.join(shared[:5])}")
+        if out: blocks_.append(f"{a.id} [{a.type}] {one(a.title, 100)}\n" + "\n".join(out))
+    if blocks_:
+        used = {l.split()[1] for b_ in blocks_ for l in b_.split("\n")[1:]}
+        again = " A card listed before is given by its id and '(above)'." if any(" (above)" in b_ for b_ in blocks_) else ""
+        print(f"Each line: score, call, card, then the concepts the two cards share, rarest first.{again} Calls: " + "; ".join(f"{k} = {v}" for k, v in NEIGHBOUR_CALLS if k in used) + ".")
+        print("\n".join(blocks_))
     print(f"{todo} candidate links to judge. Rare shared concepts are the strongest signal; read both cards before linking.")
 
 
 def cmd_health(m):
     """Housekeeping report: queues to work through, not errors."""
     regs = registrations(m.root)
+    print(proposals_line(m))  # first, because every paper added while proposals wait is linked to names no hub holds (1.39.1)
+    if spaces_line(m): print(spaces_line(m))
     def sec(title, rows, cap=20):
         print(f"\n## {title} ({len(rows)})")
         for r in rows[:cap]: print("  " + r)
@@ -3999,7 +4546,23 @@ def cmd_health(m):
             for t in m.terms(c): use[t].append(c)
     con = sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: (PRANK[m.level(c.id)], c.id))
     f = m.focus(); lifted = Counter(cause for lvl, cause in f.values() if lvl == "elevated")
-    sec("Focus: cards you set to high priority", [f"{row(c)} [{c.fam}; lifts {lifted[c.id]} cards]" for c in sorted(m.cards.values(), key=lambda c: c.id) if c.priority == "high"], 40)
+    # 1.47.0: the structures that decay when nobody looks. Each is a queue with a command that works it.
+    con_ = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
+    sec("Concepts with no parent link (`mesh.py parents`; every parent is the user's call)", [c.id for c in sorted(con_, key=lambda c: c.id) if not concept_ups(m, c.id) and not c.get("no_parent") and not c.get("top")])
+    if spaces_declared(m):
+        sm_, _cl = space_map(m); rm_ = role_map(m, sm_)
+        sec("Concepts about a mapping between two spaces with no property marked (`mesh.py spaces role`, on the user's word; a theory or a model of the mapping needs none)", [f"{c.id} ({space_text(sm_[c.id])})" for c in sorted(con_, key=lambda c: c.id) if sm_.get(c.id, ("",))[0] == "link" and sm_[c.id][2] == c.id and c.id not in rm_])
+        sec("Placements the cards do not bear out: typed as about a mapping to one space, used mostly at another (`mesh.py spaces doubts`; the user's call)", [f"{h} is typed {txt}; its cards name " + ", ".join(f"{a_} {b_}" for a_, b_ in sorted(n_.items(), key=lambda kv: -kv[1])) for h, txt, n_, _s in space_doubts(m, sm_)])
+        sec("Variables in no space at normal priority: a measured quantity that took 'none' from a method or a condition above it (`mesh.py spaces set`, on the user's word)", [f"{c.id} (from {sm_[c.id][2]})" for c in sorted(con_, key=lambda c: c.id) if c.get("kind") == "variable" and sm_.get(c.id, ("",))[0] == "none" and sm_[c.id][2] != c.id and c.priority != "low"])
+    try:
+        pg_ = parallel_groups(m)[0]
+        sec("Parallel results nobody has judged, by quantity (`mesh.py parallels`)", [f"[[{g['var']}]]: {len(g['pairs'])} pairs in {len(g['cards'])} cards" for g in sorted(pg_, key=lambda g: -len(g['pairs']))])
+    except Exception as e_: print(f"\n## Parallel results: could not be counted ({type(e_).__name__})")
+    fl_ = forward_log(m).get("works") or {}; fa_ = forward_abstracts(m)
+    sec("Citing works with a DOI whose abstract no service has been asked for (`mesh.py forward abstracts`)", [f"{len([k_ for k_, w_ in fl_.items() if w_.get('doi') and k_ not in fa_ and not w_.get('abstract_tried')])} of {len(fl_)} citing works"] if any(w_.get("doi") and k_ not in fa_ and not w_.get("abstract_tried") for k_, w_ in fl_.items()) else [])
+    sec("Focus: cards you set to high priority", [f"{row(c)} [{c.fam}; lifts {lifted[c.id]} cards]" for c in sorted(m.cards.values(), key=lambda c: c.id) if c.priority == "high" and prio_setter(c) == "you"], 40)
+    jx = Counter(prio_setter(c) for c in m.cards.values() if c.priority == "high" and not c.get("retired") and prio_setter(c) != "you")  # 1.39.0
+    if jx: print(f"  Not recorded as yours: {sum(jx.values())} set high (" + "; ".join(x for x in (f"{jx['indexer']} by the citation indexer" if jx["indexer"] else "", f"{jx['unrecorded']} before 1.39.0 recorded who sets a priority" if jx["unrecorded"] else "") if x) + "); the reading queue lists them with their reasons")
     sec("Priority hygiene: high for over 90 days with no change (confirm, or set back to normal)", [f"{row(c)} [{c.all('prioritised')[-1] if c.all('prioritised') else ''}]" for c in m.cards.values() if c.priority == "high" and c.all("prioritised") and days(re.match(r"\s*(\S+)", c.all("prioritised")[-1]).group(1)) > 90 and days(c.fm.get("updated")) > 90])
     hotc = {c.id for c in con if c.priority == "high"}
     if hotc:
@@ -4009,6 +4572,7 @@ def cmd_health(m):
     sec("Concept hubs older than the newest card that uses them (refresh 'What is known' and 'Relationships')", [f"{c.id} (hub {c.fm.get('updated', '?')}, newest card {max(str(u.fm.get('updated', '')) for u in use[c.id])})" for c in con if use[c.id] and str(c.fm.get("updated", "")) < max(str(u.fm.get("updated", "")) for u in use[c.id])])
     sec("Concept hubs that have grown long (split into narrower concepts)", [f"{c.id} ({len(c.prose().splitlines())} lines, {len(use[c.id])} cards)" for c in con if len(c.prose().splitlines()) > 120 or len(use[c.id]) > 300])
     sec("Concepts used by at most one card (merge into a broader concept, or wait for more sources)", [f"{c.id} ({len(use[c.id])})" for c in con if len(use[c.id]) <= 1])
+    sec("Concept hubs whose 'What is known' is not oldest first (`mesh.py tidy --facts` puts them in order)", [f"{cid}: {k} of {n_} facts out of place" for cid, k, n_ in hubs_out_of_order(m)])
     regrade = []
     for k in m.pages("K"):
         n = len({t[:4] for v in k.all("support") for t in m.ids(v)[0]}); a = len([t for v in k.all("against") for t in m.ids(v)[0]])
@@ -4028,6 +4592,7 @@ def cmd_health(m):
     rq = [r for r in m.cards.values() if r.fam == "reference" and r.status in ("not-held", "suggested", "queued")]
     sec("Cited works to consider reading (see ledger/reading-queue.md)", [f"{r.id} {one(r.title, 90)} [{r.status}; cited by {len(r.all('cited_by'))} sources]" for r in sorted(rq, key=lambda r: (-len(r.all("cited_by")), r.id)) if len(r.all("cited_by")) > 1], 15)
     print("\n" + queue_stale_line(m))  # issue #56: the queue cannot go stale unnoticed
+    print(agenda_line(m))  # issue #90: nor can an open question go unsearched
     _d, _l = resolve_connections(m, dry=True); print(coverage_line(m) + " " + resolve_line(_d, _l, dry=True))  # 1.34.0: what is left to mesh
     sec("Sources not yet integrated", [f"{row(c)} [{c.status}]" for c in m.cards.values() if c.fam == "source" and c.status != "integrated"])
     newest = lambda cs: max([str(e.fm.get("updated", ""))[:10] for e in m.evidence() if m.terms(e) & cs] or [""])
@@ -4047,9 +4612,14 @@ def cmd_health(m):
                 if d is not None and d.id[0] in "DC" and str(d.fm.get("updated", ""))[:10] > reg[1]:
                     moved.append(f"{row(e)} [sealed {reg[1]}; {d.id} changed {str(d.fm.get('updated', ''))[:10]}]")
     sec("Studies whose data or code card changed after they were sealed (check the study still runs on what it registered)", moved)
+    held_ix = [r for r in m.cards.values() if r.fam == "reference" and r.get("indexed") and not r.get("retired") and r.status == "held"]
+    carded = lambda r: [x for v in r.all("held") for x in m.ids(v)[0] if x in m.cards and m.cards[x].fam == "source" and m.evidence(x)]
     sec("Citation-index entries whose work has since been read (remove the index from the reference card; a read source supersedes an abstract)",
-        [f"{r.id} {one(plain(r.title or r.id), 80)} [indexed {str(r.get('indexed'))[:10]}; now {r.status}]"
-         for r in m.cards.values() if r.fam == "reference" and r.get("indexed") and not r.get("retired") and r.status == "held"])
+        [f"{r.id} {one(plain(r.title or r.id), 80)} [indexed {str(r.get('indexed'))[:10]}; read as {', '.join(carded(r))}]" for r in held_ix if carded(r)])
+    waiting = [r for r in held_ix if not carded(r)]  # 1.39.0: held by a source with no cards yet, so nothing has replaced the abstract
+    if waiting:
+        holders = sorted({x for r in waiting for v in r.all("held") for x in m.ids(v)[0]})
+        print(f"  Not yet: {len(waiting)} more are held by sources with no evidence cards ({', '.join(holders[:8])}{' …' if len(holders) > 8 else ''}); keep their index until the source is extracted, or the abstract's links to the hubs go with nothing in their place.")
     rj = judged(m)
     if rj: print(f"\nRejected signals on record: {len(rj)} (ledger/signals.md); `discover --recheck` lists any that new sources re-open.")
     print(f"\nRetired cards kept as pointers: {sum(1 for c in m.cards.values() if c.get('retired'))}. Run `check` for errors and duplicate warnings, `gaps` for research signals.")
@@ -4069,12 +4639,19 @@ def cmd_merge(m, keep, drop):
     n = 0
     for path in [c.path for c in m.cards.values() if c.id != d.id] + [J(m.root, "MAP.md")]:
         txt = rd(path); new = re.sub(r"\[\[" + re.escape(d.name) + r"(?=[\]|#\\])", "[[" + k.name, txt)
+        new = re.sub(r"\[\[" + re.escape(d.id) + r"(?=[\]|#\\])", "[[" + k.name, new)  # and links by bare id, [[R0099]] or [[R0099|alias]] (issue #123)
         if new != txt: wr(path, new); n += 1
     if k.fam == "reference":  # the kept card takes over every citation of the dropped one
         kc = Card(k.path, k.fam, k.id)
         kr = rd(k.path); extra = [f"- {key}:: {v}" for key in ("cited_by", "suggested_by") for v in d.all(key) if v not in kc.all(key)]  # and every suggestion made for it (issue #56)
         if extra: wr(k.path, kr.rstrip("\n") + "\n" + "\n".join(extra) + "\n")
         wr(d.path, rd(d.path).replace("- cited_by::", "- was_cited_by::"))
+    if k.fam == "concept":  # 1.47.0: the kept concept takes the space and the property of the one folded in, where it has none of its own
+        kc = Card(k.path, k.fam, k.id); carried = []
+        for key in ("space", "space_role"):
+            if d.get(key) and not kc.get(key): wr(k.path, add_code_line(rd(k.path), "space" if key == "space_role" and Card(k.path, k.fam, k.id).get("space") else "kind", f"- {key}:: {d.get(key)}")); carried.append(f"{key}:: {d.get(key)}")
+            elif d.get(key) and kc.get(key) and " ".join(d.get(key).split()) != " ".join(kc.get(key).split()): print(f"merge: {d.id} says '{key}:: {d.get(key)}' and {k.id} says '{key}:: {kc.get(key)}'; {k.id}'s line stands. Tell the user if the other was the right one.")
+        if carried: print(f"merge: {k.id} takes {' and '.join(carried)} from {d.id}.")
     d = Card(d.path, d.fam, d.id)
     txt = d.raw.split("\n## Linked from")[0].rstrip("\n")
     if not d.get("retired"): wr(d.path, txt + f"\n- retired:: merged into [[{k.name}]]\n")
@@ -4119,6 +4696,7 @@ def cmd_progress(m, pid):
     """Where the extraction of one source stands, computed from the vault, so a stopped or new session can resume."""
     if pid not in m.cards: print(f"{pid}: no source card yet (step 1 of brain-mesh-add-paper)"); return
     src, ev = m.cards[pid], m.evidence(pid)
+    if not ev: proposal_gate(m, f"progress {pid}"); space_gate(m, f"progress {pid}")  # asked before a paper is read, so the stop costs no reading (1.39.1)
     bl = m.blocks(pid); used = {a for c in ev for a in m.anchors(c)}
     m.err, m.warn = [], []; m.check(pid)
     print(f"{pid} [{src.status}] {one(src.title, 90)}")
@@ -4191,7 +4769,9 @@ def relink(m, old, new):
 
 def cmd_tidy(m, args):
     """Keep each link once and drop empty items on the link lists in Codes ('- concepts:: [[a]], [[a]], , [[b]]'),
-    for one card, a source's cards, or every card (issue #53). Nothing else on a card changes."""
+    for one card, a source's cards, or every card (issue #53). Nothing else on a card changes. `tidy --facts [concept ...]`
+    puts each hub's 'What is known' oldest first instead (issue #146)."""
+    if "--facts" in args: return tidy_facts(m, [a for a in args if not a.startswith("--")])
     scope, n = (args[0] if args else None), 0
     for c in sorted(m.cards.values(), key=lambda c: c.id):
         if scope and c.id != scope and not (re.fullmatch(r"P\d{3}", scope) and c.id[:4] == scope and c.fam in ("evidence", "source", "claims")): continue
@@ -4231,6 +4811,27 @@ def add_aliases(raw, names):
     return "---\n" + fm + "\n---\n" + (raw[mo.end():] if mo else raw)
 
 
+def drop_aliases(raw, names):
+    """Take names out of a card's aliases (front matter), case-insensitively. (raw, the names removed)"""
+    mo = re.match(r"---\n(.*?)\n---\n", raw, re.S)
+    cur = re.search(r"^aliases:\s*\[(.*?)\]\s*$", mo.group(1), re.M) if mo else None
+    if not cur: return raw, []
+    have = [x.strip().strip("'\"") for x in cur.group(1).split(",") if x.strip()]
+    gone = {" ".join(str(x).lower().split()) for x in names}
+    keep = [h for h in have if " ".join(h.lower().split()) not in gone]
+    if len(keep) == len(have): return raw, []
+    fm = mo.group(1); fm = fm[:cur.start()] + "aliases: [" + ", ".join(json.dumps(x, ensure_ascii=False) for x in keep) + "]" + fm[cur.end():]
+    return "---\n" + fm + "\n---\n" + raw[mo.end():], [h for h in have if h not in keep]
+
+
+def proposal_parent(body):
+    """The parent recorded on a proposal: (name, 'broader' | 'part_of'), or (None, '')."""
+    for rel in ("broader", "part_of"):
+        mo = re.search(r"\[\[([^\]|#]+)", block_code(body, rel))
+        if mo: return mo.group(1).strip(), rel
+    return None, ""
+
+
 def proposal_matches(m, names):
     """{proposal: (existing concepts it resembles, other proposals that look like its twins)}."""
     out, cw = {}, (lambda x: {w for w in x.split("-") if len(w) >= 4 and w not in STOP})
@@ -4254,12 +4855,22 @@ def alias_warnings(m, cid, names):
     return out
 
 def cmd_adopt(m, args):
-    """Settle a proposed concept. `adopt <name>` makes it a concept card from the fullest proposal, with every
-    proposing paper's names as aliases; an agent runs it only on the user's word, or where a vault rule tells it to.
+    """Settle a proposed concept. `adopt <name> --broader <concept>` (or `--part-of`) makes it a concept card from the
+    fullest proposal, with every proposing paper's names as aliases and its parent link; an agent runs it only on the
+    user's word, or where a vault rule tells it to. Every adoption gets a parent (1.39.2): one recorded on the proposal
+    serves, and `--top "<why>"` is the user's word that the brain holds none. `--low "<why>"` adopts at low priority.
     `adopt <name> into <concept>` folds it into an existing concept, or into another proposal (which stays a
-    proposal), adding its names as aliases and pointing every link at the target. `adopt --all` makes a card of each
-    proposal that has no twin and resembles no existing concept, and lists the rest for a decision."""
-    if not args: sys.exit("adopt: give <proposed name> [into <concept or proposal>], or --all")
+    proposal), adding its names as aliases and pointing every link at the target; refused when it would leave values
+    on something that is not that quantity, or join two kinds of thing without `--synonym`. `adopt --all` makes a
+    card of each proposal that has a parent, no twin and no look-alike among the concepts, and lists the rest."""
+    if not args: sys.exit("adopt: give <proposed name> --broader <concept> (or --part-of <concept>, or --top \"<why it has no parent>\"), or <name> into <concept or proposal>, or --all")
+    opt, pos, k = {}, [], 0
+    while k < len(args):  # 1.39.2: the parent every adoption carries, a low priority, and the user's word that a fold joins one thing
+        if args[k] in ("--broader", "--part-of", "--top", "--low", "--kind", "--unit") and k + 1 < len(args): opt[args[k][2:]] = args[k + 1]; k += 2
+        elif args[k] in ("--synonym", "--take-name"): opt[args[k][2:]] = True; k += 1
+        else: pos.append(args[k]); k += 1
+    args, tail_opts = pos, [x for key in ("broader", "part-of", "top", "low") if key in opt for x in ("--" + key, opt[key])]
+    if not args: sys.exit("adopt: give a proposed name")
     st = staged_blocks(m)
     if args[0] == "--all":
         if not st: print("adopt: no proposals"); return
@@ -4269,7 +4880,12 @@ def cmd_adopt(m, args):
             like = list(dict.fromkeys(m.alias[a] for a in m.alias if (len(a) > 3 and (k in a or a in k)) or difflib.SequenceMatcher(None, a, k).ratio() > 0.8))
             twins = mt[nm][1]
             if like or twins: left.append(f"{nm}: " + "; ".join(x for x in ((f"resembles {', '.join(like)}" if like else ""), (f"twin of {', '.join(twins)}" if twins else "")) if x)); continue
-            cmd_adopt(Mesh(m.root), [nm])
+            body_ = max(st[nm], key=lambda x: (len(x[2]), x[0]))[2]
+            if not (block_code(body_, "broader") or block_code(body_, "part_of") or tail_opts): left.append(f"{nm}: no parent recorded (`staged parent {nm} <concept>`; every adoption gets a parent link)"); continue
+            if values_on_non_variable(m, nm, block_code(body_, "kind").split()[0] if block_code(body_, "kind") else "concept"): left.append(f"{nm}: value or condition lines use it, and it is not proposed as a variable (`mesh.py staged` says what to do)"); continue
+            par_ = proposal_parent(body_)[0]
+            if par_ and not tail_opts and par_ in st: left.append(f"{nm}: its parent '{par_}' is itself a proposal (`mesh.py staged accept` takes the two in order)"); continue
+            cmd_adopt(Mesh(m.root), [nm] + tail_opts)
         if left: print("left for a decision (`adopt <name>`, `adopt <name> into <concept>` or `reject <name> \"<why>\"`):\n  " + "\n  ".join(left))
         return
     name, target = args[0], (args[2] if len(args) > 2 and args[1] == "into" else None)
@@ -4279,6 +4895,9 @@ def cmd_adopt(m, args):
     if target:
         tid = m.resolve(target) or m.alias.get(" ".join(target.lower().split()))
         if (not tid or m.cards[tid].fam != "concept") and target in st and target != name:
+            tb = max(st[target], key=lambda x: (len(x[2]), x[0]))[2]
+            no = fold_refusal(m, st, name, block_code(tb, "kind").split()[0] if block_code(tb, "kind") else "concept", block_code(tb, "unit"), f"the proposal '{target}'", opt.get("synonym"))
+            if no: sys.exit("adopt: " + no)
             f = max(st[target], key=lambda x: (len(x[2]), x[0]))[1]
             edit_block(f, target, lambda body: add_aliases(body, names))
             n = relink(m, name, target)
@@ -4287,6 +4906,9 @@ def cmd_adopt(m, args):
             return
         if not tid or m.cards[tid].fam != "concept": sys.exit(f"adopt: '{target}' is neither a concept nor another proposal")
         tc = m.cards[tid]
+        no = fold_refusal(m, st, name, tc.get("kind") or "concept", tc.get("unit") or "", f"[[{tid}]]", opt.get("synonym"))
+        if no: sys.exit("adopt: " + no)
+        if proposal_var_lines(m, {name})[name]: print(f"warn  adopt: the values recorded on '{name}' will now be read as values of [[{tid}]]: right only if they are the same quantity")
         for w_ in alias_warnings(m, tid, [x for x in names if " ".join(x.lower().split()) != name.replace("-", " ")]): print("warn  adopt: " + w_)
         wr(tc.path, add_aliases(rd(tc.path), names))
         n = relink(m, name, tc.name)
@@ -4296,12 +4918,54 @@ def cmd_adopt(m, args):
     if name in m.cards: sys.exit(f"adopt: a concept '{name}' already exists; use `adopt {name} into {name}` to fold the proposal into it")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or re.fullmatch(r"[pkxghelcdrtasv]\d{3}.*", name): sys.exit(f"adopt: '{name}' is not a valid concept slug")
     best = max(props, key=lambda x: (len(x[2]), x[0]))[2]
+    # 1.39.2, rule 1: what numbers or conditions hang on is a variable, and is adopted as one
+    kind_ = opt.get("kind") or (block_code(best, "kind").split()[0] if block_code(best, "kind") else "concept")
+    unit_ = opt.get("unit") or block_code(best, "unit")
+    if kind_ not in CONCEPT_KINDS: sys.exit(f"adopt: kind '{kind_}' not in {CONCEPT_KINDS}")
+    if kind_ == "variable" and not unit_: sys.exit("adopt: a variable needs --unit (a unit, 1, or categorical)")
+    no = values_on_non_variable(m, name, kind_)
+    if no: sys.exit(f"adopt: '{name}' cannot be adopted as {a_kind(kind_)}: " + no)
+    if opt.get("kind") or opt.get("unit"):
+        keep = [l for l in best.split("\n") if not re.match(r"- (?:kind|unit)::", l)]
+        at = next((k_ for k_, l in enumerate(keep) if l.strip() == "## Codes"), None)
+        if at is None: keep += ["", "## Codes"]; at = len(keep) - 1
+        keep[at + 1:at + 1] = [f"- kind:: {kind_}"] + ([f"- unit:: {unit_}"] if unit_ else [])
+        best = "\n".join(keep)
+    # 1.39.2, rule 4: every adoption carries a parent link, so a new concept never lands as one more island
+    rel = "broader" if "broader" in opt else "part_of" if "part-of" in opt else "broader" if block_code(best, "broader") else "part_of" if block_code(best, "part_of") else ""
+    want_parent = opt.get("broader") or opt.get("part-of") or (re.search(r"\[\[([^\]|#]+)", block_code(best, rel)) or [None, ""])[1].strip() if rel else ""
+    if not want_parent and not opt.get("top"):
+        sys.exit(f"adopt: every adoption gets a parent link, and '{name}' has none. Say what it is a kind of or part of: `mesh.py adopt {name} --broader <concept>` or `--part-of <concept>`. "
+                 f"If it sits with a concept but needs no card of its own, `mesh.py under {name} <concept>`. If it truly has no parent in this brain, `--top \"<why>\"`.")
+    pid_ = (m.resolve(want_parent) or m.alias.get(" ".join(want_parent.lower().split()))) if want_parent else None
+    if want_parent and (not pid_ or m.cards[pid_].fam != "concept"):
+        if want_parent in st: sys.exit(f"adopt: the parent '{want_parent}' is itself only proposed. Adopt it first (`mesh.py adopt {want_parent} --broader <concept>`), or record it as this proposal's parent "
+                                       f"(`mesh.py staged parent {name} {want_parent}`) and let `mesh.py staged accept` take the two in order")
+        sys.exit(f"adopt: the parent '{want_parent}' is not a concept in the brain; adopt it first, or name another")
+    # 1.39.3: two concepts never answer to one name. A name another concept already holds is the same thing (fold) or a different thing (the name leaves the other)
+    held = {}
+    for nm_ in dict.fromkeys([name.replace("-", " ")] + [t_ for _p, _f, _b, t_, _a in props] + [a.lstrip("=") for _p, _f, _b, _t, al in props for a in al]):
+        other = m.alias.get(" ".join(str(nm_).lower().split()))
+        if other and other != name and other in m.cards and m.cards[other].fam == "concept" and not m.cards[other].get("retired"): held.setdefault(other, []).append(nm_)
+    for other, nms in held.items():
+        if not opt.get("take-name"):
+            sys.exit(f"adopt: '{nms[0]}' is already a name of [[{other}]], so two concepts would answer to one name. If they are the same thing: `mesh.py adopt {name} into {other}`. "
+                     f"If they are different things, the name has to leave [[{other}]]: add `--take-name`, on the user's word that they differ")
+        oc = m.cards[other]; new_raw, gone = drop_aliases(oc.raw, nms)
+        if len(gone) < len({" ".join(x.lower().split()) for x in nms}): sys.exit(f"adopt: '{nms[0]}' is the title or the slug of [[{other}]], not one of its aliases, so it cannot be taken from it: rename the proposal, or `mesh.py adopt {name} into {other}`")
+        wr(oc.path, new_raw)
+        print(f"adopt: {', '.join(repr(g) for g in gone)} is no longer a name of [[{other}]]. Cards that link [[{other}]] are unchanged: `mesh.py scan {name}` finds the ones that meant this")
+    best = "\n".join(l for l in best.split("\n") if not re.match(r"- (?:broader|part_of)::", l)) if pid_ else best
     raw = best if best.startswith("---") else f"---\ntype: concept\nupdated: {TODAY}\n---\n" + best
     if not re.search(r"^type:\s*concept\s*$", raw.split("\n---\n", 1)[0], re.M): raw = set_fm(raw, "type", "concept")
     raw = add_aliases(raw, [t for _p, _f, _b, t, _a in props if t.lower() != name.replace("-", " ").lower()] + [a for _p, _f, _b, _t, al in props for a in al])  # not the slug's own words again (issue #54)
-    for w_ in alias_warnings(m, name, [t for _p, _f, _b, t, _a in props] + [a for _p, _f, _b, _t, al in props for a in al]): print("warn  adopt: " + w_)
+    for w_ in alias_warnings(m, name, [t for _p, _f, _b, t, _a in props] + [a for _p, _f, _b, _t, al in props for a in al]):
+        if not (held and "is already a name of" in w_): print("warn  adopt: " + w_)
     if "\n## Codes" not in raw: raw = raw.rstrip("\n") + "\n\n## Codes\n"
     if not re.search(r"^- id::", raw, re.M): raw = raw.replace("\n## Codes\n", f"\n## Codes\n- id:: {name}\n", 1)
+    if pid_: raw = raw.rstrip("\n") + f"\n- {rel}:: [[{pid_}]]\n"
+    else: raw = raw.rstrip("\n") + f"\n- no_parent:: {TODAY} — {opt['top']}\n"
+    if opt.get("low") and not re.search(r"^priority:\s*low", raw, re.M): raw = set_fm(raw, "priority", "low").rstrip("\n") + f"\n- prioritised:: {TODAY} low (you) — {opt['low']}\n"
     raw = raw.rstrip("\n") + f"\n- adopted:: {TODAY}\n"
     wr(J(m.root, "concepts", name + ".md"), raw)
     for _pid, f, _b, _t, _a in props: drop_proposal(f, name)
@@ -4309,15 +4973,1578 @@ def cmd_adopt(m, args):
           + (" (proposed as low priority; `build` records it)" if re.search(r"^priority:\s*low", raw, re.M) else "") + f". Look for it in the sources already in the brain: `mesh.py scan {name}`")
 
 
-def cmd_staged(m):
-    """Proposed concepts: which sources propose each, the existing concepts they resemble and their likely twins."""
+PROPOSAL_CEILING = 30  # MESH.json `proposal_ceiling`: with more proposals than this waiting from papers already in the brain, no new paper is started; 0 turns the pause off (1.39.1)
+PROPOSALS_REVIEW = "proposals.md"  # ledger/: the numbered review list `staged` writes; a proposal keeps its number until it is settled
+
+
+def proposal_links(m):
+    """{proposed name: ids of the cards whose text links it}: what `check` reports one proposal at a time."""
+    out = {n: set() for n in m.staged()}
+    if out:
+        for c in m.cards.values():
+            if "[[" in c.raw:
+                for t in {x.strip() for x in re.findall(r"\[\[([^\]|#\\]+)", c.raw)} & out.keys(): out[t].add(c.id)
+    return out
+
+
+def proposals_due(m):
+    """The proposals that count towards the ceiling: those of a paper already extracted or integrated, and those in
+    the ledger. A paper still being extracted does not count, so a batch of agents is never stopped half way."""
+    done = lambda p: p == "ledger" or (p in m.cards and m.cards[p].status in ("extracted", "integrated"))
+    return sorted(nm for nm, pids in m.staged().items() if any(done(p) for p in pids))
+
+
+def proposal_ceiling(m):
+    try: return max(0, int(m.cfg.get("proposal_ceiling", PROPOSAL_CEILING)))
+    except (TypeError, ValueError): return PROPOSAL_CEILING
+
+
+SPACE_CEILING = 10   # concepts in no space before no new paper is started, where the vault names spaces; `space_ceiling` in MESH.json moves it (1.49.0)
+
+
+def space_ceiling(m):
+    try: return max(0, int(m.cfg.get("space_ceiling", SPACE_CEILING)))
+    except (TypeError, ValueError): return SPACE_CEILING
+
+
+def space_gate(m, what):
+    """Refuse to start a new paper while more concepts sit in no space than the ceiling allows (1.49.0). A reminder at
+    every sync says; it does not stop. Where a vault's owner has named spaces, placing a concept is their statement,
+    so nothing but their answer clears the list, and without a stop it grows with every paper as proposals once did."""
+    if not spaces_declared(m): return
+    cap = space_ceiling(m)
+    if not cap: return
+    sm = space_map(m)[0]; loose = sorted(c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired") and c.id not in sm)
+    if len(loose) > cap:
+        sys.exit(f"{what}: stopped. {len(loose)} concepts are in no space, over the ceiling of {cap} (`space_ceiling` in MESH.json; only the user changes it): {', '.join(loose[:12])}{' …' if len(loose) > 12 else ''}. Show the user `mesh.py spaces` and place them on their word (`mesh.py spaces set`) before another paper is added.")
+
+
+def proposal_gate(m, what):
+    """Refuse to start a new paper while more proposed concepts wait for the user than the ceiling allows (1.39.1).
+    New concepts are the user's call, so nothing but their answer clears the list; without a stop, four days of
+    papers left 109 proposals on 1,456 cards that reached no hub. There is no flag: only `proposal_ceiling` moves it."""
+    cap = proposal_ceiling(m)
+    due = proposals_due(m) if cap else []
+    if cap and len(due) > cap:
+        sys.exit(f"{what}: stopped. {len(due)} proposed concepts from papers already in the brain are waiting for the user, over the ceiling of {cap} "
+                 "(`proposal_ceiling` in MESH.json). No new paper is started until they are answered: show the user the numbered review list "
+                 "(`mesh.py staged`) and act on the numbers they give (`mesh.py staged accept <numbers|all> [--except <numbers>]`, `adopt <n>`, "
+                 "`adopt <n> into <concept>`, `reject <n> \"<why>\"`). Only the user changes the ceiling.")
+
+
+def handover_waiting(m):
+    """How many handed-over hub facts, figures, links and contradictions wait on a concept still proposed."""
+    n = 0
+    for c in m.cards.values():
+        if c.fam == "source":
+            try: n += sum(1 for x in handover_items(m, c.id) if x[2] == "waiting")
+            except Exception: pass  # a progress note the handover cannot read is `handover`'s to report, not this line's
+    return n
+
+
+SPACES_INDEX = "spaces.json"   # index/: each concept's place at the last build, so a build can say what moved (1.47.0)
+
+
+def spaces_line(m):
+    """Said at the end of every sync and at the top of `health` where the vault names spaces (1.47.0), so concepts in no
+    space cannot pile up unseen as proposals once did."""
+    sp = spaces_declared(m)
+    if not sp: return ""
+    sm, clash = space_map(m); live = sorted(c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired"))
+    loose = [i for i in live if i not in sm]
+    if not loose and not clash: return f"Spaces: every one of the {len(live)} concepts is placed."
+    out = []
+    if loose: out.append(f"Concepts in no space: {len(loose)} ({', '.join(loose[:8])}{' …' if len(loose) > 8 else ''}). Show the user the list (`mesh.py spaces`) and place them on their word (`mesh.py spaces set <concept> <space | <from> to <to> | none>`); a concept that is a kind or a part of a placed one needs only its parent link.")
+    if clash: out.append(f"Under concepts of different spaces, so needing a line of their own: {len(clash)} ({', '.join(sorted(clash)[:8])}{' …' if len(clash) > 8 else ''}).")
+    return "\n".join(out)
+
+
+def spaces_moved(m, write=True):
+    """The concepts that take their place from a different concept than at the last build and have no line of their
+    own: a parent link changed, a concept was merged or retired, and nobody placed them. Writes index/spaces.json."""
+    sp = spaces_declared(m)
+    if not sp: return []
+    sm = space_map(m)[0]; rm = role_map(m, sm)
+    now = {i: [space_text(r), r[2], rm[i][0] if i in rm else ""] for i, r in sorted(sm.items())}
+    pth = J(m.root, "index", SPACES_INDEX); old = {}
+    try: old = json.loads(rd(pth)) if os.path.exists(pth) else {}
+    except ValueError: old = {}
+    moved = [(i, old[i][0], now[i][0]) for i in now if i in old and now[i][0] != old[i][0] and now[i][1] != i and old[i][1] != i and now[i][1] != old[i][1]]
+    lost = [(i, old[i][0], "no space") for i in old if i not in now and i in m.cards and not m.cards[i].get("retired")]
+    if write:
+        text = json.dumps(now, indent=0, sort_keys=True, ensure_ascii=False) + "\n"
+        if not os.path.exists(pth) or rd(pth) != text: os.makedirs(os.path.dirname(pth), exist_ok=True); wr(pth, text)
+    return moved + lost
+
+
+TOOLING_REPO = "tcpearce/brain-mesh"   # where the method and this file live; a vault carries a copy
+
+
+def tooling_line():
+    """Said at the end of every sync (1.49.0): whether this copy of the tooling is behind the repository's. A vault sat
+    four releases behind for a day with nothing to say so (issue #111). Asks GitHub for one small file; silent when
+    there is no network, when BRAIN_MESH_NO_VERSION_CHECK is set, and when the copy is current."""
+    if os.environ.get("BRAIN_MESH_NO_VERSION_CHECK"): return ""
+    try:
+        r = web_json(f"https://api.github.com/repos/{TOOLING_REPO}/contents/VERSION", timeout=6)
+        import base64
+        latest = base64.b64decode((r or {}).get("content") or "").decode("utf-8", "replace").strip()
+    except Exception: return ""
+    num = lambda v: tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+    if not re.fullmatch(r"\d+\.\d+\.\d+", latest) or num(latest) <= num(VERSION): return ""
+    return f"Tooling: this vault runs brain-mesh {VERSION} and the repository is at {latest}. Upgrade before other work: pull {TOOLING_REPO}, run `python3 tools/mesh.py upgrade <this vault>` from the clone, then `build` here. What the newer tooling checks and reminds of is not being done until then."
+
+
+def proposals_line(m):
+    """Said at the end of every sync and at the top of `health` (1.39.1), so proposals cannot pile up unseen."""
     st = m.staged()
-    if not st: print("no proposed concepts"); return
-    names = sorted(st); mt = proposal_matches(m, names)
-    for nm in names:
-        like, twins = mt[nm]
-        print(f"{nm}  (from {', '.join(st[nm])})" + (f"\n   existing: {', '.join(like)}" if like else "") + (f"\n   staged twins: {', '.join(twins)}" if twins else ""))
-    print(f"{len(names)} proposed concepts. Fold a twin or a near match with `adopt <name> into <concept or other proposal>` (rewrites every link); the user makes the rest cards with `adopt <name>` (or `adopt --all` for those with no match), or turns one down with `reject <name> \"<why>\"`.")
+    if not st: return "Proposals: no proposed concept is waiting for the user."
+    use = proposal_links(m); cards = set().union(*use.values())
+    srcs = {i[:4] for i in cards if re.match(r"P\d{3}-", i)}
+    hw, cap, due = handover_waiting(m), proposal_ceiling(m), len(proposals_due(m))
+    line = (f"Proposals waiting for the user: {len(st)} proposed concept{'s' * (len(st) != 1)}, linked by {len(cards)} card{'s' * (len(cards) != 1)} in {len(srcs)} source{'s' * (len(srcs) != 1)}"
+            + (f"; {hw} handed-over item{'s' * (hw != 1)} (hub facts, figures) wait{'s' * (hw == 1)} on them" if hw else "")
+            + ". Show the user the numbered review list (`mesh.py staged`, kept in ledger/" + PROPOSALS_REVIEW + ") and act on the numbers they give.")
+    if cap and due > cap: line += f" OVER THE CEILING of {cap} (`proposal_ceiling` in MESH.json): no new paper can be started until they are answered."
+    return line
+
+
+class ProposedConcept:
+    """A proposal as the concept scan sees a concept (its slug, title and aliases), so that the same names are looked
+    for in the sources' text as will be once it is a card."""
+    def __init__(s, name, titles, aliases): s.id, s.title, s.fm = name, (titles[0] if titles else name.replace("-", " ")), {"aliases": list(titles[1:]) + list(aliases)}
+    def get(s, k, d=None): return d
+
+
+def source_wholes(m):
+    """{source: its anchored text with the reference lists left out}, read once."""
+    if getattr(m, "_wholes", None) is None:
+        m._wholes = {}
+        for c in m.cards.values():
+            if c.fam == "source" and not c.get("retired"):
+                blocks = m.blocks(c.id)
+                if not blocks: continue
+                skip = {b for part in "bsc" for b in ref_paras({k: v for k, v in blocks.items() if k[0] == part})}
+                m._wholes[c.id] = "\n".join(t for b, (_pg, t) in blocks.items() if b not in skip)
+    return m._wholes
+
+
+def block_code(body, key):
+    mo = re.search(r"^- " + re.escape(key) + r"::\s*(.+)$", body, re.M)
+    return mo.group(1).strip() if mo else ""
+
+
+def proposal_var_lines(m, names):
+    """{proposal: how many value:: and when:: lines have it as their variable}. A number or a condition hangs on such
+    a name, so it must stay a variable (rule 1 of 1.39.2)."""
+    out = Counter()
+    for c in m.cards.values():
+        for k, v in c.codes:
+            if k in ("value", "when"):
+                mo = re.match(r"\s*\[\[([^\]|#\\]+)", v)
+                if mo and mo.group(1).strip() in names: out[mo.group(1).strip()] += 1
+    return out
+
+
+def proposal_var_cards(m, name):
+    """The cards whose value:: or when:: lines have this proposal as their variable."""
+    return sorted(c.id for c in m.cards.values() if any(k in ("value", "when") and (re.match(r"\s*\[\[([^\]|#\\]+)", v) or [None, ""])[1].strip() == name for k, v in c.codes))
+
+
+def values_on_non_variable(m, name, kind, n=None):
+    """Why a proposal that value or condition lines use cannot be settled as anything but a variable (rule 1), with
+    the two ways on; '' when it is a variable or no such line uses it."""
+    nvar = proposal_var_lines(m, {name})[name]
+    if not nvar or kind in ("variable", "count"): return ""
+    ids = proposal_var_cards(m, name)
+    return (f"{nvar} value or condition line{'s' * (nvar != 1)} use{'s' * (nvar == 1)} it as the variable (on {', '.join(ids[:4])}{' …' if len(ids) > 4 else ''}), but it is proposed as {a_kind(kind)}, and a number cannot hang on that. "
+            f"If it is a quantity, adopt it as one: `mesh.py adopt {n or name} --kind variable --unit <unit> --broader <concept>` (or `--part-of`). "
+            "If it is not, those lines name the wrong variable: correct them on their cards, and `mesh.py staged` sorts it again")
+
+
+def proposal_facts(m, st):
+    """What a decision on each proposal rests on (1.39.2): {name: dict(kind, unit, low, definition, cards, sources,
+    var, named, parent, rel, parent_from)}. `var` is the value and condition lines that use it as their variable;
+    `named` the sources whose own text names it, by the names the scan would look for; `parent` the concept recorded
+    as its parent on the proposal (`propose --broader`, `staged parent`), else the concept its name ends with."""
+    use, var, wholes = proposal_links(m), proposal_var_lines(m, set(st)), source_wholes(m)
+    con = {c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired")}
+    out = {}
+    for nm, props in st.items():
+        body = max(props, key=lambda x: (len(x[2]), x[0]))[2]
+        titles = list(dict.fromkeys(t for _p, _f, _b, t, _a in props)); aliases = list(dict.fromkeys(a for _p, _f, _b, _t, al in props for a in al))
+        rx, _keys = concept_rx(ProposedConcept(nm, titles, aliases))
+        d = re.search(r"^\*\*Definition\.\*\*\s*(.+)$", body, re.M)
+        cards = use.get(nm, set())
+        rel = "broader" if block_code(body, "broader") else "part_of" if block_code(body, "part_of") else ""
+        pm = re.search(r"\[\[([^\]|#]+)", block_code(body, rel)) if rel else None
+        parent, pfrom = (pm.group(1).strip(), "recorded on the proposal") if pm else (None, "")
+        if not parent:
+            sfx = max((cid for cid in con if nm.endswith("-" + cid)), key=len, default=None)
+            if sfx: parent, rel, pfrom = sfx, "broader", "its name ends with it"
+        out[nm] = dict(kind=block_code(body, "kind").split()[0] if block_code(body, "kind") else "concept", unit=block_code(body, "unit"),
+                       low=bool(re.search(r"^priority:\s*low\s*$", body, re.M)), definition=one(plain(d.group(1)), 240) if d else "(no definition given)",
+                       cards=len(cards), sources=sorted({i[:4] for i in cards if re.match(r"P\d{3}-", i)}), var=var[nm],
+                       named=sorted(pid for pid, t in wholes.items() if rx and rx.search(t)), parent=parent, rel=rel or "broader", parent_from=pfrom,
+                       proposers=sorted({x[0] for x in props}))
+    return out
+
+
+def a_kind(kind):
+    """'an entity', 'a variable': the kind of a concept with its article."""
+    return ("an " if str(kind)[:1] in "aeiou" else "a ") + str(kind)
+
+
+def fold_refusal(m, st, name, tkind, tunit, tlabel, synonym=False):
+    """Why making proposal `name` another name of the target would be wrong, or '' (1.39.2). A fold says the two are
+    one thing. A name that numbers or conditions hang on can be one thing only with a variable of the same unit; and
+    a technique is never another name for a phenomenon, nor a variable for a method."""
+    body = max(st[name], key=lambda x: (len(x[2]), x[0]))[2]
+    kind = block_code(body, "kind").split()[0] if block_code(body, "kind") else "concept"
+    unit, nvar = block_code(body, "unit"), proposal_var_lines(m, {name})[name]
+    same_unit = " ".join(str(unit or "").lower().split()) == " ".join(str(tunit or "").lower().split())
+    if nvar and (tkind not in ("variable", "count") or not same_unit):
+        return (f"'{name}' is the variable of {nvar} value or condition line{'s' * (nvar != 1)}, and {tlabel} is " + (f"{a_kind(tkind)}, not a variable" if tkind not in ("variable", "count") else f"measured in '{tunit}', not '{unit}'")
+                + f": folding would leave numbers on something that is not that quantity. Keep it a variable: `mesh.py adopt {name} --part-of <concept>` (or `--broader`), "
+                  "or fold it into a variable of the same quantity and unit")
+    if kind != tkind and not synonym:
+        return (f"'{name}' is proposed as {a_kind(kind)} and {tlabel} is {a_kind(tkind)}: a fold makes one a name of the other, and every mention of the one would count as the other. "
+                f"If the cards should simply sit with that concept, `mesh.py under {name} <concept>` links them to it with no new concept and no alias; "
+                f"if it is its own thing, `mesh.py adopt {name} --broader <concept>`; if the user says they are truly one thing, add `--synonym`")
+    return ""
+
+
+def _pnorm(s):
+    """A name as the review compares it: lower case, spaces for hyphens, one spelling, singular words."""
+    s = re.sub(r"[-_\s]+", " ", str(s).lower()).strip().replace("odour", "odor").replace("colour", "color").replace("isation", "ization").replace("ising", "izing")
+    return " ".join(w[:-1] if len(w) > 3 and w.endswith("s") and not w.endswith("ss") else w for w in s.split())
+
+
+def review_numbers(m):
+    """The numbers the review list has given out: ({name: n}, next free n), from the last line of ledger/proposals.md."""
+    d = review_record(m)
+    of = {k: int(v) for k, v in (d.get("of") or {}).items()}
+    return of, max([int(d.get("next") or 1)] + [v + 1 for v in of.values()])
+
+
+def review_record(m):
+    """What the last line of ledger/proposals.md records of the list as it was shown: the number of each proposal
+    ('of'), the recommendation printed beside it ('rec': adopt, fold:<concept> or call) and the next free number."""
+    p = J(m.root, "ledger", PROPOSALS_REVIEW)
+    mo = re.search(r"<!-- numbers: (\{.*\}) -->", rd(p)) if os.path.exists(p) else None
+    try: return json.loads(mo.group(1)) if mo else {}
+    except ValueError: return {}
+
+
+
+
+def proposal_review(m):
+    """The review list (1.39.1; by the four rules from 1.39.2): one entry for each proposed concept with what a
+    decision on it rests on, and the outcome the rules give.
+
+    1. A proposal that value:: or when:: lines use as their variable stays a variable: it is adopted (at low priority
+       when a single paper uses it), or merged only into a variable of the same unit that bears its name.
+    2. One that three or more sources name in their own text is adopted.
+    3. Any other gets no card: its cards are filed under a parent concept and the word stays in their prose.
+    4. Every adoption carries a parent link (broader or part_of). An entry with no parent recorded is not ready:
+       `staged parent <n> <concept>` records one, and `staged accept` leaves it until then.
+    Merging (a fold) is recommended only where the name is an existing concept's but for spelling or number, and the
+    two are the same kind of thing. [dict(n, name, verb, target, parent, rel, ready, low, why, note, ...)]"""
+    st = staged_blocks(m)
+    if not st: return []
+    facts = proposal_facts(m, st)
+    con = {c.id: c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")}
+    ex = {}
+    for a_, cid in m.alias.items():
+        if cid in con: ex.setdefault(_pnorm(a_), cid)
+    for cid in sorted(con): ex.setdefault(_pnorm(cid), cid)
+    last = lambda nm: nm.rsplit("-", 1)[-1] if "-" in nm else ""
+    tail = Counter(last(nm) for nm in st if last(nm))
+    kids = {}  # the proposals recorded under each proposal (1.39.4)
+    for nm_, f_ in facts.items():
+        if f_["parent"] and f_["parent"] in st and f_["parent"] not in con and f_["parent"] != nm_: kids.setdefault(f_["parent"], []).append(nm_)
+    rows = []
+    for nm, props in st.items():
+        f = facts[nm]
+        names = {_pnorm(nm)} | {_pnorm(t) for _p, _f, _b, t, _a in props} | {_pnorm(a_.lstrip("=")) for _p, _f, _b, _t, al in props for a_ in al}
+        twin = next((ex[k] for k in sorted(names) if k in ex), None)
+        like = sorted(o for o in st if o != nm and (_pnorm(o) == _pnorm(nm) or difflib.SequenceMatcher(None, o, nm).ratio() > 0.75))
+        fam = sorted(o for o in st if last(o) == last(nm)) if last(nm) and tail[last(nm)] >= 4 and last(nm) not in con else []
+        single = len(set(f["sources"]) | set(f["named"])) <= 1
+        verb, target, why, low_new = "", None, "", False
+        if twin:
+            no = fold_refusal(m, st, nm, con[twin].get("kind") or "concept", con[twin].get("unit") or "", f"[[{twin}]]")
+            if no: verb, why = "call", f"its name is already a name of [[{twin}]], but they are not the same kind of thing: rename the proposal or correct one of them"
+            else: verb, target = "fold", twin
+        elif f["var"] and f["kind"] not in ("variable", "count"): verb, why = "call", "values on a non-variable"  # worded once its number is known
+        elif f["var"]: verb, low_new = "adopt", single and not f["low"]
+        elif len(f["named"]) >= 3: verb = "adopt"
+        elif kids.get(nm): verb, why = "call", "a parent of proposals"  # a grouping proposed so that others can hang from it: rule 3 would file it away, and they would wait for ever
+        else: verb = "under"
+        r = dict(f, kids=sorted(kids.get(nm, [])), name=nm, verb=verb, target=target, why=why, low_new=low_new, like=like, fam=fam, group=("fold" if verb == "fold" else "call" if verb == "call" else "variable" if verb == "adopt" and f["var"] else verb))
+        r["ready"] = False  # settled below, once every entry is known: a parent may itself be a proposal (1.39.3)
+        rows.append(r)
+    by = {r["name"]: r for r in rows}
+    def chain(r, seen_=()):
+        """(ready, depth, why not): an entry is ready when its parent is a concept, or a proposal that will itself be adopted and is ready."""
+        if r["verb"] == "fold": return True, 0, ""
+        if r["verb"] not in ("adopt", "under") or not r["parent"]: return False, 0, ""
+        if r["parent"] in con: return True, 0, ""
+        p_ = by.get(r["parent"])
+        if not p_ or p_["name"] in seen_ or p_["name"] == r["name"]: return False, 0, "is not a concept or a proposal"
+        if p_["verb"] == "call": return False, 1, "is your call"
+        if p_["verb"] == "fold": return False, 1, f"is to be merged into [[{p_['target']}]], so this goes under that concept instead"
+        if p_["verb"] != "adopt": return False, 1, "is not to be adopted itself"
+        ok, d_, _w = chain(p_, seen_ + (r["name"],))
+        return ok, d_ + 1, ("" if ok else "has no parent yet" if not p_["parent"] else "is not ready itself")
+    for r in rows:
+        r["ready"], r["depth"], r["parent_wait"] = chain(r)
+        r["parent_proposed"] = bool(r["parent"]) and r["parent"] not in con and r["parent"] in by
+    rank = {"fold": 0, "variable": 1, "adopt": 2, "under": 3, "call": 4}
+    of, nxt = review_numbers(m)
+    for r in sorted(rows, key=lambda r: (rank[r["group"]], -r["cards"], r["name"])):
+        if r["name"] not in of: of[r["name"]] = nxt; nxt += 1
+        r["n"] = of[r["name"]]
+    for r in rows:
+        if r["why"] == "values on a non-variable": r["why"] = values_on_non_variable(m, r["name"], r["kind"], r["n"])
+        if r["why"] == "a parent of proposals":
+            ks = sorted(r["kids"], key=lambda o: of[o]); k_ = len(ks)
+            r["why"] = (f"{k_} proposal{'s' * (k_ != 1)} would go under it (no{'s' * (k_ != 1)}. {', '.join(str(of[o]) for o in ks)}), but no number hangs on it and fewer than three sources name it, so by the rules it would get no card. "
+                        f"If it is the grouping they need, adopt it: `mesh.py adopt {r['n']}" + ("`" if r["parent"] in con else " --broader <concept>`") + f", or `mesh.py adopt {r['n']} --top \"<why>\"` on your word that it sits at the top level. "
+                        "If it is not, give them another parent (`mesh.py staged parent <n> <concept>`)")
+        notes = []
+        if r["like"]: notes.append("looks like " + ", ".join(f"no. {of[o]} `{o}`" for o in r["like"][:4]) + ": one idea under two names?")
+        if r["fam"]: notes.append(f"one of {len(r['fam'])} proposals ending in '{last(r['name'])}' (nos. " + ", ".join(str(of[o]) for o in sorted(r["fam"], key=lambda o: of[o])) + "): decide them together.")
+        r["note"] = " ".join(notes)
+    rows.sort(key=lambda r: (rank[r["group"]], r["n"]))
+    return rows
+
+
+def rec_key(r):
+    """The outcome the list shows for an entry, as `staged accept` compares it: what it would do, to what, and whether it is ready."""
+    return ":".join([r["verb"], r["target"] or (r["parent"] if r["verb"] in ("adopt", "under") else "") or "", r["rel"] if r["verb"] == "adopt" else "", "low" if r.get("low_new") else "", "ready" if r["ready"] else "wait"])
+
+
+def review_lines(m, rows):
+    """The review list as text: what `staged` prints and writes to ledger/proposals.md."""
+    n = Counter(r["group"] for r in rows); wait = sum(1 for r in rows if not r["ready"] and r["verb"] in ("adopt", "under") and not r["parent_proposed"])
+    held = sum(1 for r in rows if not r["ready"] and r["verb"] in ("adopt", "under") and r["parent_proposed"]); num = {r["name"]: r["n"] for r in rows}
+    L = [f"# Proposed concepts waiting for you: {len(rows)} (review list of {TODAY})", "",
+         f"By the rules: merge {n['fold']} into a concept the brain has, adopt {n['variable']} as variables and {n['adopt']} that three or more papers name, file {n['under']} under a parent with no new concept, your call {n['call']}."
+         + (f" {wait} of the entries to adopt or file ha{'s' if wait == 1 else 've'} no parent yet: every adoption gets a parent link, so they wait until one is recorded (`mesh.py staged parent <n> <concept>`; the parent may be another proposal, by its number)." if wait else "")
+         + (f" {held} wait{'s' * (held == 1)} for a parent that is itself a proposal not yet ready." if held else ""), "",
+         "Answer by number. `mesh.py staged accept all` carries out every entry that is ready; `--except 3,7` leaves some out; `staged accept 4-20` takes a range. One at a time: "
+         "`adopt 12 --broader <concept>` (or `--part-of`), `adopt 12 into <concept>` (the same thing under another name), `under 12 <concept>` (no new concept: the cards link the parent, the word stays in the prose), "
+         "`reject 15 \"<why>\"`. A number stays with its proposal until it is settled."]
+    heads = {"fold": "Merge: the same thing under another name", "variable": "Adopt as a variable: numbers or conditions hang on it", "adopt": "Adopt: three or more papers name it",
+             "under": "No new concept: file its cards under a parent", "call": "Your call"}
+    relword = {"broader": "a kind of", "part_of": "part of"}
+    for g in ("fold", "variable", "adopt", "under", "call"):
+        sel = [r for r in rows if r["group"] == g]
+        if not sel: continue
+        L += ["", f"## {heads[g]} ({len(sel)})", ""]
+        for r in sel:
+            where = (f"{r['cards']} card{'s' * (r['cards'] != 1)} in {len(r['sources'])} source{'s' * (len(r['sources']) != 1)} ({', '.join(r['sources'][:6])}{' …' if len(r['sources']) > 6 else ''})"
+                     if r["cards"] else f"no card links it yet (proposed by {', '.join(r['proposers'])})")
+            ev = f"value or condition lines: {r['var']} · named in the text of {len(r['named'])} source{'s' * (len(r['named']) != 1)}"
+            pn = num.get(r["parent"])
+            ptxt = (f"the proposed `{r['parent']}` (no. {pn}; {r['parent_from']})" if r["parent_proposed"] else f"[[{r['parent']}]] ({r['parent_from']})") if r["parent"] else ""
+            par = f"{relword[r['rel']]} {ptxt}" if r["parent"] else ""
+            need = (f" WAITS FOR ITS PARENT: no. {pn} `{r['parent']}` {r['parent_wait']}." if r["parent_proposed"] else f" NEEDS A PARENT: `mesh.py staged parent {r['n']} <concept>`.")
+            kn = sorted(num[o] for o in r.get("kids", []) if o in num)
+            if kn and not r["parent"]: need += f" {len(kn)} proposal{'s' * (len(kn) != 1)} wait{'s' * (len(kn) == 1)} for it (no{'s' * (len(kn) != 1)}. {', '.join(map(str, kn))}). If it sits at the top level, that takes your word: `mesh.py adopt {r['n']} --top \"<why>\"`."
+            if g == "fold": rec = f"Merge into [[{r['target']}]] as another of its names. If they are different things: `mesh.py adopt {r['n']} --broader <concept> --take-name`."
+            elif g == "call": rec = f"Your call: {r['why']}."
+            elif r["verb"] == "adopt":
+                rec = ("Adopt as a variable" if r["var"] else "Adopt") + (f", {par}" if par else "") + (", at low priority as proposed" if r["low"] else ", at low priority: one paper uses it" if r["low_new"] else "") + "." + ("" if r["ready"] else need)
+            else: rec = "No new concept: file its cards under " + (ptxt if r["parent"] and (r["ready"] or r["parent_proposed"]) else "a parent") + "." + ("" if r["ready"] else need)
+            L += [f"{r['n']}. `{r['name']}` · {r['kind']}" + (f" ({r['unit']})" if r["unit"] else "") + f" · {where} · {ev}",
+                  f"   {rec}" + (f" Note: {r['note']}" if r["note"] else "") + f" Definition: {r['definition']}"]
+    return L
+
+
+def write_review(m, rows):
+    of, nxt = review_numbers(m)
+    keep = {r["name"]: r["n"] for r in rows}
+    nxt = max([nxt] + [v + 1 for v in keep.values()])
+    head = "<!-- Generated by `mesh.py staged`: the review list of proposed concepts. Never edit it; answer it by number (`staged accept`, `adopt <n>`, `reject <n>`). -->"
+    body = review_lines(m, rows) if rows else [f"# Proposed concepts waiting for you: none ({TODAY})"]
+    os.makedirs(J(m.root, "ledger"), exist_ok=True)
+    wr(J(m.root, "ledger", PROPOSALS_REVIEW), "\n".join([head, ""] + body + ["", "<!-- numbers: " + json.dumps({"next": nxt, "of": keep, "rec": {r["name"]: rec_key(r) for r in rows}}, sort_keys=True) + " -->"]) + "\n")
+
+
+def proposal_ref(m, tok, what):
+    """A proposal named by its number in the review list, or by name: the name."""
+    if not re.fullmatch(r"\d+", str(tok)): return tok
+    of, _nxt = review_numbers(m)
+    hit = [k for k, v in of.items() if v == int(tok)]
+    if not hit: sys.exit(f"{what}: no proposal is numbered {tok} in the review list; `mesh.py staged` prints it")
+    if hit[0] not in m.staged(): sys.exit(f"{what}: no. {tok} ('{hit[0]}') is settled already")
+    return hit[0]
+
+
+def number_spec(tokens, what):
+    out = []
+    for tok in re.split(r"[,\s]+", " ".join(tokens)):
+        if not tok: continue
+        mo = re.fullmatch(r"(\d+)(?:-(\d+))?", tok)
+        if not mo: sys.exit(f"{what}: '{tok}' is not a number or a range such as 3-9")
+        a, b = int(mo.group(1)), int(mo.group(2) or mo.group(1)); out += list(range(min(a, b), max(a, b) + 1))
+    return out
+
+
+def after_adopt(root, before):
+    """What follows every adoption: the date (1.35.0), the links on the cards and indexed abstracts that already name
+    the concept (1.34.0), and the sweep owed for it. Returns the concepts made."""
+    m2 = Mesh(root)
+    new_ = sorted(k for k, v in m2.cards.items() if v.fam == "concept" and k not in before)
+    for cid in new_:
+        c_ = m2.cards[cid]
+        if not c_.get("adopted"): wr(c_.path, add_code_line(c_.raw, "adopted", f"- adopted:: {TODAY}"))
+    m2 = Mesh(root)
+    for cid in new_: backfill_concept(m2, cid)
+    if new_ and forward_log(m2)["works"]:
+        log_ = forward_log(m2)
+        if forward_about_all(m2, log_, forward_abstracts(m2), only=set(new_)): write_forward_log(m2, log_)
+    if new_: print(sweep_line(Mesh(root)))
+    if new_ and isinstance(m2.cfg.get("spaces"), dict) and m2.cfg["spaces"]:  # 1.41.0
+        m3 = Mesh(root); sm_ = space_map(m3)[0]; loose = [i for i in new_ if i not in sm_]
+        if loose: print(f"In no space yet: {', '.join(loose)}. `mesh.py spaces set <concept> <space | <from> to <to> | none>` places one, on the user's word (`mesh.py spaces` lists the spaces).")
+    return new_
+
+
+def cmd_staged(m, args=()):
+    """`staged`: the numbered review list of proposed concepts, printed and written to ledger/proposals.md: for each
+    its kind, the cards and sources that link it, the value lines that use it, the sources that name it, its parent,
+    the outcome the rules give and its definition.
+    `staged parent <n|name> <concept> [--part-of]` records the parent a proposal would be adopted or filed under.
+    `staged accept <numbers|all> [--except <numbers>]` carries out the entries that are ready, as the list showed
+    them; an agent runs it only on the user's word, as with `adopt`."""
+    args = list(args)
+    if args and args[0] == "parent":
+        if len(args) < 3: sys.exit("staged parent: give <number or name> <concept> [--part-of]")
+        name = proposal_ref(m, args[1], "staged parent"); st = staged_blocks(m)
+        if name not in st: sys.exit(f"staged parent: no proposal named '{name}' (see `mesh.py staged`)")
+        tid = m.resolve(args[2]) or m.alias.get(" ".join(args[2].lower().split()))
+        proposed = False
+        if not tid or m.cards[tid].fam != "concept":  # 1.39.3: the parent may itself be a proposal; `staged accept` adopts it first
+            pname = proposal_ref(m, args[2], "staged parent") if re.fullmatch(r"\d+", args[2]) else args[2]
+            if pname not in st: sys.exit(f"staged parent: '{args[2]}' is neither a concept in the brain nor a proposal waiting (name it, or give its number in the review list)")
+            if pname == name: sys.exit(f"staged parent: '{name}' cannot be its own parent")
+            up, seen_ = pname, set()
+            while up in st and up not in seen_:
+                seen_.add(up); up = proposal_parent(max(st[up], key=lambda x: (len(x[2]), x[0]))[2])[0]
+                if up == name: sys.exit(f"staged parent: '{pname}' already sits under '{name}', so that would make a circle")
+            tid, proposed = pname, True
+        rel = "part_of" if "--part-of" in args else "broader"
+        def put(body):
+            body = "\n".join(l for l in body.split("\n") if not re.match(r"- (?:broader|part_of)::", l))
+            return add_code_line(body, rel, f"- {rel}:: [[{tid}]]")
+        for _pid, f, _b, _t, _a in st[name]: edit_block(f, name, put)
+        print(f"staged parent: '{name}' would be {'part of' if rel == 'part_of' else 'a kind of'} " + (f"the proposed concept '{tid}', which has to be adopted first: `mesh.py staged accept` takes the two in that order" if proposed else f"[[{tid}]]")
+              + "; `mesh.py staged` prints the list again for the user")
+        return
+    rows = proposal_review(m)
+    if not args:
+        write_review(m, rows)
+        if not rows: print("no proposed concepts"); return
+        print("\n".join(review_lines(m, rows)))
+        cap, due = proposal_ceiling(m), len(proposals_due(m))
+        print(f"\n{len(rows)} proposed concepts; the list is kept in ledger/{PROPOSALS_REVIEW}." + (f" Over the ceiling of {cap}: no new paper can be started until the user has answered." if cap and due > cap else ""))
+        return
+    if args[0] != "accept": sys.exit("staged: `staged` prints the review list; `staged parent <n> <concept>` records a parent; `staged accept <numbers|all> [--except <numbers>]` carries out the entries that are ready")
+    rest = args[1:]
+    exc = set(number_spec(rest[rest.index("--except") + 1:], "staged accept")) if "--except" in rest else set()
+    take = rest[:rest.index("--except")] if "--except" in rest else rest
+    if not take: sys.exit("staged accept: give the numbers to accept (3,7 or 4-20), or all")
+    shown = review_record(m).get("rec") or {}  # only what the list showed is accepted, and only as it was shown
+    if not shown: sys.exit("staged accept: no review list yet; run `mesh.py staged` and show it to the user first")
+    byn = {r["n"]: r for r in rows if r["name"] in shown}; byname = {r["name"]: r["n"] for r in rows}
+    unseen = sorted(r["name"] for r in rows if r["name"] not in shown)
+    want = sorted(byn) if take == ["all"] else number_spec(take, "staged accept")
+    gone = [] if take == ["all"] else sorted({int(t) for t in re.split(r"[,\s]+", " ".join(take)) if re.fullmatch(r"\d+", t) and int(t) not in byn})
+    todo = [byn[n] for n in want if n in byn and n not in exc]
+    moved = [r for r in todo if shown[r["name"]] != rec_key(r)]  # the brain changed since the list was printed: left for a fresh list
+    todo = [r for r in todo if shown[r["name"]] == rec_key(r)]
+    left = [r for r in todo if r["verb"] == "call"]
+    wait = [r for r in todo if r["verb"] in ("adopt", "under") and not r["ready"]]
+    do = [r for r in todo if r["ready"]]
+    before = {k for k, v in m.cards.items() if v.fam == "concept"}
+    done, failed, late = Counter(), [], []
+    for r in sorted(do, key=lambda r: (r["verb"] != "fold", r["depth"], {"fold": 0, "adopt": 1, "under": 2}[r["verb"]])):  # merges, then each level of parents before its children (1.39.3)
+        mm = m
+        if r["parent_proposed"]:  # its parent was a proposal when the list was printed, and has to be a concept by now
+            if not os.path.exists(J(m.root, "concepts", r["parent"] + ".md")): late.append(r); continue
+            mm = Mesh(m.root)
+        try:
+            if r["verb"] == "fold": cmd_adopt(mm, [r["name"], "into", r["target"]])
+            elif r["verb"] == "under": cmd_under(mm, [r["name"], r["parent"], "the review list: not a variable, and fewer than three sources name it"])
+            else: cmd_adopt(mm, [r["name"], "--part-of" if r["rel"] == "part_of" else "--broader", r["parent"]] + (["--low", "a variable one paper uses: kept so its values stay comparable"] if r["low_new"] else []))
+            done[r["verb"]] += 1
+        except SystemExit as e: failed.append(f"{r['n']} ({e})")
+    made = after_adopt(m.root, before) if done["adopt"] else []
+    print(f"staged accept: {len(made)} adopted, {done['fold']} merged, {done['under']} filed under a parent" + (f"; left as your call: {', '.join(str(r['n']) for r in left)}" if left else "")
+          + (f"; waiting for a parent (`staged parent <n> <concept>`): {', '.join(str(r['n']) for r in wait)}" if wait else "")
+          + (f"; waiting for a parent to be adopted first: {', '.join(str(r['n']) + ' (after no. ' + str(byname[r['parent']]) + ')' for r in late)}" if late else "")
+          + (f"; changed since the list was printed, so left: {', '.join(str(r['n']) for r in moved)}" if moved else "")
+          + (f"; refused: {'; '.join(failed)}" if failed else "")
+          + (f"; not in the list or settled already: {', '.join(map(str, gone))}" if gone else "") + "."
+          + (" Now run `mesh.py build` (or `sync`): it writes the handed-over hub facts and figures that waited on these names." if sum(done.values()) else "")
+          + (f" {len(unseen)} proposal{'s have' if len(unseen) != 1 else ' has'} arrived since the list was printed ({', '.join(unseen[:5])}{' …' if len(unseen) > 5 else ''}): `mesh.py staged` lists them." if unseen else ""))
+    m2 = Mesh(m.root); write_review(m2, [r for r in proposal_review(m2) if r["name"] in shown])  # what is left of the list as shown; a newer proposal waits for the next `staged`
+    print(proposals_line(m2))
+
+
+PILOT_DIR = "pilot-propositions"  # ledger/: the proposition pilot's worklist, lines, seal and result (1.39.5)
+STANCES = ("asks", "cannot", "assumes", "asserts", "shows")
+PILOT_RULE = ("two cards join when a proposition line of each names the same two things, in either order, or the same single thing; "
+              "two names are the same when they are one concept or one is a parent of the other (broader or part_of); "
+              "and their systems agree: the same, one a parent of the other, or either left out")
+PILOT_ORDER = "pilot-propositions|"
+
+
+def pilot_links(m):
+    """The answers the brain already knows: (posing card, answering card) for every `superseded_by` line that points
+    at an evidence card of another source."""
+    ev = {c.id: c for c in m.evidence()}
+    out = set()
+    for c in ev.values():
+        for v in c.all("superseded_by"):
+            for i in m.ids(v)[0]:
+                if i in ev and i[:4] != c.id[:4]: out.add((c.id, i))
+    return sorted(out)
+
+
+def pilot_vocabulary(m):
+    """A checksum of what the joining rule reads besides the lines: the concepts, their names, their parent links and
+    the names proposed. Sealed with the pilot (1.39.7), so the brain cannot be reshaped between the seal and the
+    score into one where more lines join."""
+    con = sorted(c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired"))
+    return hashlib.sha256(json.dumps([con, sorted((k, v) for k, v in m.alias.items()), sorted((c, p_, k) for c in con for p_, k in concept_ups(m, c)), sorted(m.staged())]).encode()).hexdigest()
+
+
+def pilot_items(links):
+    """{item number: card id}: every card of a known answer, once, in an order that no link, source or id decides."""
+    ids = sorted({a for a, _b in links} | {b for _a, b in links})
+    order = sorted(ids, key=lambda i: hashlib.sha256((PILOT_ORDER + i).encode()).hexdigest())
+    return {f"{k + 1:03d}": cid for k, cid in enumerate(order)}
+
+
+def pilot_card_text(c):
+    """A card as the recoder sees it: its type, title, prose and its own value, condition and concept lines. No id, no
+    source line, no link to another card, so nothing says which cards belong together."""
+    body = re.sub(r"\A---\n.*?\n---\n", "", c.raw, flags=re.S).split("\n## Codes", 1)[0]
+    body = re.sub(r"<!--AUTO:START-->.*?<!--AUTO:END-->", "", body, flags=re.S)
+    body = "\n".join(l for l in body.split("\n") if not l.startswith("**Source:**") and not l.startswith("# "))
+    body = re.sub(r"\[\[[^\]|]*\|([^\]]*)\]\]", r"\1", body); body = re.sub(r"\[\[([^\]]*)\]\]", r"\1", body)
+    body = re.sub(r"\bP\d{3}-\d{3}(?:-[a-z0-9-]+)?\b", "another card", body)
+    body = re.sub(r"\n{3,}", "\n\n", body).strip()
+    keep = [f"- {k}:: {v}" for k, v in c.codes if k in ("when", "value", "stat", "concepts")]
+    return "\n".join([f"**{c.title}** ({c.type})", "", body, ""] + keep)
+
+
+def pilot_paths(m):
+    d = J(m.root, "ledger", PILOT_DIR)
+    return d, J(d, "worklist.md"), J(d, "lines.md"), J(d, "seal.json"), J(d, "result.md")
+
+
+def pilot_lines(path):
+    """{item: ([proposition text], none reason or None)} from lines.md."""
+    out, cur = {}, None
+    for l in (rd(path).split("\n") if os.path.exists(path) else []):
+        mo = re.match(r"## (\d{3})\s*$", l)
+        if mo: cur = mo.group(1); out[cur] = ([], None); continue
+        if cur is None: continue
+        mp, mn = re.match(r"- proposition::\s*(.*)$", l), re.match(r"- none::\s*(.*)$", l)
+        if mp and mp.group(1).strip(): out[cur][0].append(mp.group(1).strip())
+        elif mn and mn.group(1).strip(): out[cur] = (out[cur][0], mn.group(1).strip())
+    return out
+
+
+def pilot_parse(m, st, text):
+    """One proposition line: (dict(stance, a, b, sys, unknown), '') or (None, why it cannot be read). a, b and sys are
+    concept ids; a name the brain does not hold is kept as '?name' and listed in `unknown`."""
+    mo = re.match(r"(\w+)\s+(.*)$", text.strip())
+    if not mo or mo.group(1) not in STANCES: return None, "it must start with one of " + ", ".join(STANCES)
+    rest, sysn = mo.group(2).strip(), None
+    ms = re.search(r"\s+in\s+\[\[([^\]]+)\]\]\s*$", rest)
+    if ms: sysn, rest = ms.group(1), rest[:ms.start()].strip()
+    parts = [p.strip() for p in rest.split("->")]
+    if not 1 <= len(parts) <= 2: return None, "one arrow at most"
+    names = []
+    for p_ in parts:
+        ml = re.fullmatch(r"\[\[([^\]]+)\]\]", p_)
+        if not ml: return None, "each side of the arrow is one [[concept]], and the system comes last as `in [[system]]`"
+        names.append(ml.group(1))
+    unknown = []
+    def res(nm):
+        nm = nm.split("|")[0].strip(); k = " ".join(nm.lower().split())
+        cid = m.resolve(nm) or m.alias.get(k) or m.alias.get(k.replace("-", " "))
+        if cid and cid in m.cards and m.cards[cid].fam == "concept": return cid
+        if nm in st: return nm
+        unknown.append(nm); return "?" + k.replace(" ", "-")
+    a = res(names[0]); b = res(names[1]) if len(names) == 2 else None
+    if b is not None and a == b: return None, "the two sides are the same thing"
+    return dict(stance=mo.group(1), a=a, b=b, sys=res(sysn) if sysn else None, unknown=unknown), ""
+
+
+def pilot_score(m, links, items, parsed):
+    """Count the known answers the proposition lines recover, by the sealed rule and by two others shown beside it,
+    and what the same cards' concept lines recover. parsed: {card id: [line dict]}."""
+    up = {}
+    def anc(x):
+        if x not in up:
+            up[x] = set(); todo = [x]
+            while todo:
+                y = todo.pop()
+                for k in ("broader", "part_of"):
+                    for v in (m.cards[y].all(k) if y in m.cards else []):
+                        for z in m.ids(v)[0]:
+                            if z not in up[x] and z != x: up[x].add(z); todo.append(z)
+        return up[x]
+    same = lambda x, y: x == y or (x in m.cards and y in m.cards and (x in anc(y) or y in anc(x)))
+    sysok = lambda p_, q_: p_["sys"] is None or q_["sys"] is None or same(p_["sys"], q_["sys"])
+    def primary(p_, q_):
+        if (p_["b"] is None) != (q_["b"] is None): return False
+        if p_["b"] is None: return same(p_["a"], q_["a"]) and sysok(p_, q_)
+        return ((same(p_["a"], q_["a"]) and same(p_["b"], q_["b"])) or (same(p_["a"], q_["b"]) and same(p_["b"], q_["a"]))) and sysok(p_, q_)
+    strict = lambda p_, q_: p_["a"] == q_["a"] and p_["b"] == q_["b"] and (p_["sys"] is None or q_["sys"] is None or p_["sys"] == q_["sys"])
+    loose = lambda p_, q_: bool({p_["a"], p_["b"]} - {None} & {q_["a"], q_["b"]})
+    anyj = lambda rule, x, y: any(rule(p_, q_) for p_ in parsed.get(x, []) for q_ in parsed.get(y, []))
+    posing, answering = sorted({a for a, _b in links}), sorted({b for _a, b in links})
+    known = set(links)
+    out = {"n": len(links), "posing": len(posing), "answering": len(answering)}
+    for name, rule in (("primary", primary), ("strict", strict), ("loose", loose)):
+        hit = [l for l in links if anyj(rule, *l)]
+        per = [sum(1 for y in answering if y[:4] != x[:4] and anyj(rule, x, y)) for x in posing]
+        out[name] = {"hit": hit, "per": sorted(per), "median": sorted(per)[len(per) // 2] if per else 0,
+                     "extra": sorted((x, y) for x in posing for y in answering if y[:4] != x[:4] and (x, y) not in known and anyj(rule, x, y))}
+    ev = m.evidence(); ns = len({c.id[:4] for c in ev}) or 1; use = defaultdict(set)
+    for c in ev:
+        for t_ in m.terms(c): use[t_].add(c.id[:4])
+    common = {t_ for t_, s_ in use.items() if len(s_) >= 0.25 * ns}
+    T = {cid: m.terms(m.cards[cid]) - common for cid in items.values()}
+    base = lambda x, y: len(T[x] & T[y]) >= 2
+    per = sorted(sum(1 for y in answering if y[:4] != x[:4] and base(x, y)) for x in posing)
+    out["concepts"] = {"hit": [l for l in links if base(*l)], "median": per[len(per) // 2] if per else 0}
+    return out
+
+
+def cmd_pilot(m, args):
+    """The proposition pilot (1.39.5): can a proposition line, written for each card without sight of the others,
+    recover the answers the brain already knows? `pilot prepare` lists every card of a known answer (a card that a
+    card of another source supersedes, and that card), shuffled and stripped of ids and links, in
+    ledger/pilot-propositions/worklist.md, with lines.md to fill. `pilot seal --pass <n> [--max-joins <k>]` fixes, on
+    the user's word and before any line is written, how many of the known answers the lines must recover and how many
+    answering cards a posing card may join at the median. `pilot score` counts, once every item has its line, and
+    writes result.md. `pilot status` says where it stands."""
+    d, wl, ln, sealp, resp = pilot_paths(m)
+    sub = args[0] if args else "status"
+    links = pilot_links(m); items = pilot_items(links)
+    lsha = hashlib.sha256(json.dumps(links).encode()).hexdigest()
+    filled = pilot_lines(ln)
+    nfilled = sum(1 for k in items if filled.get(k, ([], None))[0] or filled.get(k, ([], None))[1])
+    seal = json.loads(rd(sealp)) if os.path.exists(sealp) else None
+    if sub == "status":
+        print(f"pilot: {len(links)} known answers ({len({a for a, _b in links})} posing cards, {len({b for _a, b in links})} answering cards, {len(items)} items)")
+        print("  worklist: " + ("written" if os.path.exists(wl) else "not written (`mesh.py pilot prepare`)"))
+        print("  seal: " + (f"pass mark {seal['pass']} of {seal['of']}, at most {seal['max_joins']} answering cards joined per posing card at the median, sealed {seal['sealed']}" if seal else "not sealed (`mesh.py pilot seal --pass <n>`, on the user's word, before any line is written)"))
+        print(f"  lines: {nfilled} of {len(items)} items filled")
+        print("  result: " + ("written (ledger/" + PILOT_DIR + "/result.md)" if os.path.exists(resp) else "not scored"))
+        return
+    if sub == "prepare":
+        if seal: sys.exit(f"pilot prepare: this pilot was sealed on {seal['sealed']}; its worklist stands. A second pilot is a new decision of the user's: move ledger/{PILOT_DIR}/ aside on their word first")
+        if nfilled: sys.exit(f"pilot prepare: {nfilled} items in lines.md are already filled; a new worklist would orphan them")
+        if not links: sys.exit("pilot prepare: the brain holds no `superseded_by` line that points into another source, so there are no known answers to recover")
+        L = ["<!-- Generated by `mesh.py pilot prepare`. Never edit it: `pilot score` refuses a worklist changed after sealing. -->", "",
+             f"# Proposition pilot: worklist ({len(items)} cards)", "",
+             "Each item is one card, shown without its id, its source line and its links to other cards. For each item, write in `lines.md`, under the same number, the proposition the card is about:", "",
+             "    - proposition:: <stance> [[what is varied or compared]] -> [[what is measured or explained]] in [[system]]", "",
+             "- **stance**, the card's own attitude to the proposition: `asks` (poses it as open), `cannot` (says the study could not settle it), `assumes` (takes it for granted), `asserts` (states it without showing it here), `shows` (reports evidence for or against it).",
+             "- **the two sides** are concepts of the brain (`mesh.py concept \"<name>\"` finds one): the most specific concept the card is really about, not the paper's general topic. One name with no arrow when the card is about a single quantity or thing.",
+             "- **`in [[system]]`** is the species, preparation or material the card holds for. Leave it out when the card does not restrict it.",
+             "- Up to three lines for a card about more than one proposition. `- none:: <why>` for a card that states none.", "",
+             "Work from this file alone. Do not open the cards, the hubs or the index while recoding, and do not try to work out which items belong together: the pilot measures what a line written for one card on its own can do.", ""]
+        for k, cid in items.items(): L += [f"## {k}", "", pilot_card_text(m.cards[cid]), ""]
+        os.makedirs(d, exist_ok=True); wr(wl, "\n".join(L) + "\n")
+        wr(ln, "\n".join(["# Proposition pilot: lines", "", "One to three `- proposition::` lines under each number, or `- none:: <why>`. The format is at the top of worklist.md.", ""] + [x for k in items for x in (f"## {k}", "- proposition:: ", "")]) + "\n")
+        print(f"pilot prepare: {len(links)} known answers, {len(items)} cards, in ledger/{PILOT_DIR}/worklist.md; lines.md is ready to fill.")
+        print("Next: the user fixes the pass mark (`mesh.py pilot seal --pass <n>`), before any line is written.")
+        return
+    if sub == "seal":
+        if not os.path.exists(wl): sys.exit("pilot seal: no worklist yet (`mesh.py pilot prepare`)")
+        if seal: sys.exit(f"pilot seal: already sealed on {seal['sealed']}, pass mark {seal['pass']} of {seal['of']}. A pass mark is not changed once fixed")
+        if nfilled: sys.exit(f"pilot seal: {nfilled} items are already filled. The pass mark is fixed before the recode starts: empty lines.md (`mesh.py pilot prepare` writes it again once it is empty) and seal first")
+        if "--pass" not in args or args.index("--pass") + 1 >= len(args) or not args[args.index("--pass") + 1].isdigit(): sys.exit("pilot seal: give the pass mark, `--pass <n>`: how many of the known answers the lines must recover. It is the user's to set")
+        n = int(args[args.index("--pass") + 1]); k = int(args[args.index("--max-joins") + 1]) if "--max-joins" in args and args.index("--max-joins") + 1 < len(args) and args[args.index("--max-joins") + 1].isdigit() else 3
+        if not 0 < n <= len(links): sys.exit(f"pilot seal: the pass mark must be between 1 and {len(links)}, the number of known answers")
+        seal = {"sealed": TODAY, "pass": n, "of": len(links), "max_joins": k, "rule": PILOT_RULE, "items": len(items), "worklist_sha256": hashlib.sha256(rd(wl).encode()).hexdigest(), "links_sha256": lsha, "vocabulary_sha256": pilot_vocabulary(m), "tooling": VERSION}
+        wr(sealp, json.dumps(seal, indent=1) + "\n")
+        print(f"pilot seal: sealed. The lines pass if they recover at least {n} of the {len(links)} known answers AND a posing card joins at most {k} answering cards at the median (so a rule that joins everything cannot pass).")
+        print("The rule: " + PILOT_RULE + ".")
+        print(f"Next: fill ledger/{PILOT_DIR}/lines.md from worklist.md alone, then `mesh.py pilot score`. Until it is scored, adopt, merge or file no concept and write no parent link: the score is taken against the concepts as sealed.")
+        return
+    if sub == "score":
+        if not seal: sys.exit("pilot score: not sealed. The pass mark is fixed first, on the user's word: `mesh.py pilot seal --pass <n>`")
+        if hashlib.sha256(rd(wl).encode()).hexdigest() != seal["worklist_sha256"]: sys.exit("pilot score: worklist.md has changed since it was sealed, so the lines no longer answer the sealed worklist")
+        if lsha != seal["links_sha256"]: sys.exit("pilot score: the brain's `superseded_by` lines have changed since the pilot was sealed, so the known answers are no longer the sealed ones. Score from the commit it was sealed at")
+        if seal.get("vocabulary_sha256") and seal["vocabulary_sha256"] != pilot_vocabulary(m): sys.exit("pilot score: the brain's concepts, their names or their parent links have changed since the pilot was sealed, and the joining rule reads them. Score from the commit it was sealed at, before any concept was adopted, merged, filed or given a parent")
+        empty = [k for k in items if not (filled.get(k, ([], None))[0] or filled.get(k, ([], None))[1])]
+        if empty: sys.exit(f"pilot score: {len(empty)} of {len(items)} items have no line yet ({', '.join(empty[:8])}{' …' if len(empty) > 8 else ''}). Every item gets a proposition line or `- none:: <why>` before anything is counted")
+        st = staged_blocks(m); parsed, bad, unknown, none = {}, [], Counter(), []
+        for k, cid in items.items():
+            texts, why = filled[k]
+            if len(texts) > 3: bad.append(f"{k}: {len(texts)} lines; three at most")
+            if why and not texts: none.append(k)
+            for t_ in texts:
+                p_, no = pilot_parse(m, st, t_)
+                if no: bad.append(f"{k}: `{t_}`: {no}")
+                else: parsed.setdefault(cid, []).append(p_); unknown.update(p_["unknown"])
+        if bad: sys.exit("pilot score: these lines cannot be read; correct their form (not their content) and score again:\n  " + "\n  ".join(bad[:30]))
+        r = pilot_score(m, links, items, parsed); P = r["primary"]
+        ok = len(P["hit"]) >= seal["pass"] and P["median"] <= seal["max_joins"]
+        num = {cid: k for k, cid in items.items()}; stance = {"posing": Counter(), "answering": Counter()}
+        for role, ids_ in (("posing", {a for a, _b in links}), ("answering", {b for _a, b in links})):
+            for cid in ids_: stance[role].update({p_["stance"] for p_ in parsed.get(cid, [])})
+        show = lambda cid: "; ".join(f"{p_['stance']} {p_['a']}" + (f" -> {p_['b']}" if p_["b"] else "") + (f" in {p_['sys']}" if p_["sys"] else "") for p_ in parsed.get(cid, [])) or "none"
+        L = [f"<!-- Generated by `mesh.py pilot score` on {TODAY}. -->", "", "# Proposition pilot: result", "",
+             f"**{'PASS' if ok else 'FAIL'}.** The lines recover {len(P['hit'])} of the {r['n']} known answers (pass mark {seal['pass']}, sealed {seal['sealed']}), and a posing card joins {P['median']} answering card{'s' * (P['median'] != 1)} at the median (at most {seal['max_joins']}).", "",
+             f"- The same cards' concept lines (two or more concepts in common that fewer than a quarter of the sources use) recover {len(r['concepts']['hit'])} of {r['n']}, joining {r['concepts']['median']} at the median.",
+             f"- Joins the lines make that the brain does not record: {len(P['extra'])}. Each is an answer nobody linked or a false join; judge a sample before trusting the pass.",
+             f"- By a stricter rule (the same two concepts in the same direction, no parents): {len(r['strict']['hit'])} of {r['n']}. By a looser one (any one concept in common): {len(r['loose']['hit'])} of {r['n']}, joining {r['loose']['median']} at the median.",
+             "- Stance of the posing cards: " + (", ".join(f"{k_} {v_}" for k_, v_ in sorted(stance['posing'].items())) or "none") + ". Of the answering cards: " + (", ".join(f"{k_} {v_}" for k_, v_ in sorted(stance['answering'].items())) or "none") + ".",
+             f"- Cards with no proposition (`none`): {len(none)} of {len(items)}. Names the brain does not hold: {len(unknown)}" + (" (" + ", ".join(f"{k_} ×{v_}" for k_, v_ in ranked(unknown, 12)) + ")" if unknown else "") + ".",
+             "", "The rule, as sealed: " + seal["rule"] + ".", "", f"## Known answers the lines missed ({r['n'] - len(P['hit'])})", ""]
+        for a, b in links:
+            if (a, b) not in P["hit"]: L += [f"- [[{m.cards[a].name}|{a}]] (item {num[a]}): {show(a)}", f"  - answered by [[{m.cards[b].name}|{b}]] (item {num[b]}): {show(b)}"]
+        L += ["", f"## Joins the brain does not record ({len(P['extra'])}; the first 40)", ""]
+        for a, b in P["extra"][:40]: L += [f"- [[{m.cards[a].name}|{a}]]: {show(a)}", f"  - joins [[{m.cards[b].name}|{b}]]: {show(b)}"]
+        wr(resp, "\n".join(L) + "\n")
+        print("\n".join(L[4:12])); print(f"\nThe missed answers and the unrecorded joins are listed in ledger/{PILOT_DIR}/result.md.")
+        return
+    sys.exit("pilot: prepare | seal --pass <n> [--max-joins <k>] | score | status")
+
+
+PARENTS_REVIEW = "parents.md"  # ledger/: the numbered list of concepts that hang from nothing (1.39.6)
+
+
+def concept_ups(m, cid):
+    """A concept's parents as its card records them: [(parent id, 'broader' | 'part_of')]."""
+    c = m.cards.get(cid)
+    return [(i, k) for k in ("broader", "part_of") for v in (c.all(k) if c else []) for i in m.ids(v)[0] if i in m.cards and m.cards[i].fam == "concept"]
+
+
+def parents_record(m):
+    p = J(m.root, "ledger", PARENTS_REVIEW)
+    mo = re.search(r"<!-- numbers: (\{.*\}) -->\s*\Z", rd(p)) if os.path.exists(p) else None
+    try: return json.loads(mo.group(1)) if mo else {}
+    except ValueError: return {}
+
+
+def parents_review(m, sug=None):
+    """The concepts with no parent: no `broader`, `part_of` or `no_parent` line. For each, what a decision rests on and
+    the parent proposed for it: one the session recorded (`parents suggest`), or the concept its own name ends with.
+    Every parent link is the user's call; `parents accept` writes the ones they approve by number."""
+    con = {c.id: c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")}
+    rec = parents_record(m); sug = dict(rec.get("sug") or {}) if sug is None else sug
+    use = defaultdict(set)
+    for c in m.evidence():
+        for t_ in m.terms(c): use[t_].add(c.id)
+    kids = Counter(p_ for cid in con for p_, _k in concept_ups(m, cid))
+    def above(x, extra):
+        seen, todo = set(), [x]
+        while todo:
+            y = todo.pop()
+            for z in [p_ for p_, _k in concept_ups(m, y)] + ([extra[y]] if y in extra else []):
+                if z not in seen: seen.add(z); todo.append(z)
+        return seen
+    rows = []
+    for cid in sorted(con):
+        c = con[cid]
+        if concept_ups(m, cid) or c.all("no_parent"): continue
+        s_ = sug.get(cid); parent, rel, why, frm = None, "", "", ""
+        if s_ and s_[1] == "top": rel, why, frm = "top", s_[2], "suggested"
+        elif s_ and s_[0] in con: parent, rel, frm = s_[0], s_[1], "suggested"
+        else:
+            ends = [o for o in con if o != cid and cid.endswith("-" + o)]
+            if ends: parent, rel, frm = max(ends, key=len), "broader", "its name ends with it"
+        rows.append(dict(name=cid, kind=c.get("kind") or "concept", unit=c.get("unit") or "", low=c.priority == "low", cards=len(use[cid]), sources=len({i[:4] for i in use[cid]}),
+                         kids=kids[cid], parent=parent, rel=rel, why=why, frm=frm))
+    extra = {r["name"]: r["parent"] for r in rows if r["parent"]}
+    for r in rows:
+        r["circle"] = bool(r["parent"]) and (r["parent"] == r["name"] or r["name"] in above(r["parent"], extra))
+        r["ready"] = (r["rel"] == "top") or (bool(r["parent"]) and not r["circle"])
+        r["group"] = "top" if r["rel"] == "top" else "ready" if r["ready"] else "low" if r["low"] else "none"
+    rank = {"ready": 0, "top": 1, "none": 2, "low": 3}
+    of = {k: int(v) for k, v in (rec.get("of") or {}).items()}; nxt = max([int(rec.get("next") or 1)] + [v + 1 for v in of.values()])
+    for r in sorted(rows, key=lambda r: (rank[r["group"]], -r["cards"], r["name"])):
+        if r["name"] not in of: of[r["name"]] = nxt; nxt += 1
+        r["n"] = of[r["name"]]
+    rows.sort(key=lambda r: (rank[r["group"]], r["n"]))
+    return rows, sug, nxt
+
+
+def parents_key(r):
+    return ":".join([r["group"], r["parent"] or "", r["rel"], r["why"]])
+
+
+def parents_lines(rows):
+    n = Counter(r["group"] for r in rows)
+    L = [f"# Concepts with no parent: {len(rows)} (list of {TODAY})", "",
+         f"With a parent proposed: {n['ready']}. Proposed as top level: {n['top']}. No parent yet: {n['none']}, and {n['low']} more at low priority. A parent link is your call: answer by number. "
+         "`mesh.py parents accept <numbers|all> [--except <numbers>]` writes the links shown here; `mesh.py parents suggest <n> <concept> [--part-of]` proposes or changes one; `mesh.py parents top <n> \"<why>\"` proposes that a concept sits at the top level.", ""]
+    heads = {"ready": "A parent is proposed", "top": "Proposed as top level", "none": "No parent yet", "low": "Low priority, no parent yet"}
+    word = {"broader": "a kind of", "part_of": "part of"}
+    for g in ("ready", "top", "none", "low"):
+        rs = [r for r in rows if r["group"] == g]
+        if not rs: continue
+        L += [f"## {heads[g]} ({len(rs)})", ""]
+        for r in rs:
+            ev = (f"{r['cards']} card{'s' * (r['cards'] != 1)} in {r['sources']} source{'s' * (r['sources'] != 1)}" if r["cards"] else "no card uses it") + (f" · {r['kids']} concept{'s' * (r['kids'] != 1)} under it" if r["kids"] else "")
+            out = (f"top level: {r['why']} ({r['frm']})" if g == "top" else f"{word[r['rel']]} [[{r['parent']}]] ({r['frm']})" if g == "ready"
+                   else (f"NEEDS A PARENT: [[{r['parent']}]] would make a circle" if r["circle"] else "NEEDS A PARENT"))
+            L.append(f"{r['n']}. `{r['name']}` · {r['kind']}" + (f" ({r['unit']})" if r["unit"] else "") + f" · {ev} → {out}")
+        L.append("")
+    return L
+
+
+def parents_write(m, rows, sug, nxt, shown=None):
+    """Write the list. `shown` keeps what the user last saw for each entry (after `accept`), so an entry changed since
+    then still waits to be shown again; without it the list is being printed, and what it says is what was shown."""
+    live = {r["name"] for r in rows}
+    data = {"next": nxt, "of": {r["name"]: r["n"] for r in rows}, "sug": {k: v for k, v in sug.items() if k in live},
+            "rec": {r["name"]: (parents_key(r) if shown is None else shown.get(r["name"], "")) for r in rows}}
+    head = "<!-- Generated by `mesh.py parents`: the concepts that hang from nothing. Never edit it; answer it by number (`parents accept`, `parents suggest`, `parents top`). -->"
+    os.makedirs(J(m.root, "ledger"), exist_ok=True)
+    wr(J(m.root, "ledger", PARENTS_REVIEW), "\n".join([head, ""] + (parents_lines(rows) if rows else ["# Concepts with no parent: none", ""]) + ["<!-- numbers: " + json.dumps(data, sort_keys=True, ensure_ascii=False) + " -->"]) + "\n")
+
+
+def cmd_parents(m, args):
+    """`parents` prints the numbered list of concepts with no parent link and keeps it in ledger/parents.md.
+    `parents suggest <n|concept> <parent> [--part-of] [<n|concept> <parent> [--part-of] ...]` records the parent a
+    session proposes, any number of pairs in one call. `parents top <n|concept> "<why>"` proposes that one sits at
+    the top level. `parents accept <numbers|all> [--except <numbers>]`, on the user's word, writes the links the list
+    showed onto the concept cards: `- broader::`, `- part_of::`, or `- no_parent:: <date> — <why>`."""
+    rows, sug, nxt = parents_review(m)
+    byname = {r["name"]: r for r in rows}; byn = {r["n"]: r for r in rows}
+    con = {c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired")}
+    def which(tok, what):
+        if re.fullmatch(r"\d+", tok):
+            if int(tok) not in byn: sys.exit(f"parents {what}: no concept is numbered {tok} in the list (`mesh.py parents` prints it)")
+            return byn[int(tok)]["name"]
+        cid = m.resolve(tok) or m.alias.get(" ".join(tok.lower().split()))
+        if cid not in byname: sys.exit(f"parents {what}: '{tok}' is not a concept waiting for a parent" + (" (it has one, or is recorded as top level)" if cid in con else ""))
+        return cid
+    if not args:
+        parents_write(m, rows, sug, nxt)
+        if not rows: print("parents: every concept has a parent, or is recorded as top level."); return
+        print("\n".join(parents_lines(rows))); print(f"{len(rows)} concepts; the list is kept in ledger/{PARENTS_REVIEW}.")
+        return
+    if args[0] == "suggest":
+        toks, pairs, k = args[1:], [], 0
+        while k < len(toks):
+            if k + 1 >= len(toks) or toks[k].startswith("--") or toks[k + 1].startswith("--"): sys.exit('parents suggest: give pairs, each `<n|concept> <parent>` with `--part-of` after it for a part: `mesh.py parents suggest 12 odorant 15 olfactory-bulb --part-of`')
+            part = k + 2 < len(toks) and toks[k + 2] == "--part-of"
+            pairs.append((toks[k], toks[k + 1], "part_of" if part else "broader")); k += 3 if part else 2
+        if not pairs: sys.exit("parents suggest: <n|concept> <parent> [--part-of] ...")
+        done, no = 0, []
+        for a, b, rel in pairs:
+            try: cid = which(a, "suggest")
+            except SystemExit as e: no.append(str(e)); continue
+            pid = m.resolve(b) or m.alias.get(" ".join(b.lower().split()))
+            if re.fullmatch(r"\d+", b) and int(b) in byn: pid = byn[int(b)]["name"]
+            if pid not in con: no.append(f"parents suggest: '{b}' (for {cid}) is not a concept in the brain; a parent that does not exist yet is proposed first (`mesh.py propose`)"); continue
+            if pid == cid: no.append(f"parents suggest: '{cid}' cannot be its own parent"); continue
+            sug[cid] = [pid, rel]; done += 1
+        parents_save_sug(m, sug); rows, sug, nxt = parents_review(m)
+        circ = [r["name"] for r in rows if r["circle"]]
+        print(f"parents suggest: {done} recorded" + (f", {len(no)} refused" if no else "") + ". `mesh.py parents` prints the list again for the user.")
+        for x in no: print("  " + x)
+        if circ: print("  would make a circle, so not ready: " + ", ".join(circ))
+        if no: sys.exit(1)
+        return
+    if args[0] == "top":
+        if len(args) < 3 or not args[2].strip(): sys.exit('parents top: <n|concept> "<why it sits at the top level>"')
+        cid = which(args[1], "top"); sug[cid] = ["", "top", " ".join(args[2:]).strip()]
+        parents_save_sug(m, sug)
+        print(f"parents top: '{cid}' is proposed as top level; `mesh.py parents` prints the list again for the user.")
+        return
+    if args[0] == "accept":
+        rec = parents_record(m); shown = rec.get("rec") or {}
+        if not shown: sys.exit("parents accept: no list has been printed yet: `mesh.py parents` first, and show it to the user")
+        rest = args[1:]
+        exc = set(number_spec(rest[rest.index("--except") + 1:], "parents accept")) if "--except" in rest else set()
+        take = rest[:rest.index("--except")] if "--except" in rest else rest
+        if not take: sys.exit("parents accept: <numbers|all> [--except <numbers>], such as `parents accept all --except 3,7` or `parents accept 1-20`")
+        want = set(byn) if take == ["all"] else set(number_spec(take, "parents accept"))
+        unknown = sorted(n_ for n_ in want | exc if n_ not in byn)
+        if unknown: sys.exit(f"parents accept: no concept is numbered {', '.join(map(str, unknown))} in the list")
+        todo = [byn[n_] for n_ in sorted(want - exc)]
+        moved = [r for r in todo if shown.get(r["name"]) != parents_key(r)]
+        left = [r for r in todo if r not in moved and not r["ready"]]
+        do = [r for r in todo if r not in moved and r["ready"]]
+        made = Counter()
+        for r in do:
+            c = m.cards[r["name"]]
+            if r["rel"] == "top": wr(c.path, add_code_line(c.raw, "no_parent", f"- no_parent:: {TODAY} — {r['why']}")); made["top"] += 1
+            else: wr(c.path, add_code_line(c.raw, r["rel"], f"- {r['rel']}:: [[{r['parent']}]]")); made["link"] += 1
+        m2 = Mesh(m.root); rows2, sug2, nxt2 = parents_review(m2); parents_write(m2, rows2, sug2, nxt2, shown)
+        print(f"parents accept: {made['link']} parent link{'s' * (made['link'] != 1)} written, {made['top']} recorded as top level"
+              + (f"; no parent proposed, so left: {', '.join(str(r['n']) for r in left)}" if left else "")
+              + (f"; changed since the list was printed, so left: {', '.join(str(r['n']) for r in moved)} (`mesh.py parents` shows them again)" if moved else "")
+              + f". {len(rows2)} concept{'s' * (len(rows2) != 1)} still with no parent. Run `mesh.py build`.")
+        return
+    sys.exit('parents: (no argument) | suggest <n|concept> <parent> [--part-of] ... | top <n|concept> "<why>" | accept <numbers|all> [--except <numbers>]')
+
+
+def parents_save_sug(m, sug):
+    """Keep the suggestions without touching what the list showed: the entry reads as changed until `parents` prints it again."""
+    p = J(m.root, "ledger", PARENTS_REVIEW); rec = parents_record(m); rec["sug"] = sug
+    body = re.sub(r"\n?<!-- numbers: \{.*\} -->\s*\Z", "", rd(p)) if os.path.exists(p) else ""
+    os.makedirs(J(m.root, "ledger"), exist_ok=True)
+    wr(p, (body.rstrip("\n") + "\n" if body.strip() else "") + "<!-- numbers: " + json.dumps(rec, sort_keys=True, ensure_ascii=False) + " -->\n")
+
+
+PARALLELS_LIST = "parallels.md"  # ledger/: results of different sources on one variable under the same conditions, by quantity (1.39.9)
+
+
+SPACE_NONE = "none"
+SPACE_ANY = "any"   # 1.46.0: the far end of a mapping that is measured at more than one stage: each card says which, by the concepts it names
+SPACE_ROLES = {"items": "its items, the points of the space", "axis": "an axis its items vary along, such as strength or time", "distance": "its measure of how alike two items are", "nominal-dimension": "how many separate channels or coordinates it has", "effective-dimension": "how many dimensions its items actually occupy", "geometry": "its shape: clusters, categories, curvature", "statistics": "how its items are distributed: what is common, what occurs together"}
+# 1.42.0: a transformation between two spaces (or two levels of one) has properties of its own, the same list for each
+MAP_ROLES = {"selectivity": "how narrowly an output depends on the input: tuning", "linearity": "whether the output for a sum of inputs is the sum of the outputs: mixtures", "invariance": "what the output ignores in the input", "many-to-one": "whether different inputs give the same output", "smoothness": "whether near inputs give near outputs, or there are cliffs", "dimension-change": "whether it compresses or expands: convergence, divergence", "noise": "how reliably the same input gives the same output", "information": "how much the output tells about the input, and the capacity", "dynamics": "how the output unfolds and changes in time", "plasticity": "how experience changes it", "variation": "how it differs between individuals or species", "alignment": "whether distance in the input predicts distance in the output"}
+MAP_ITSELF = "the mapping itself"   # a concept about a transformation that names no one property of it: a theory, a model
+CARD_GROUPS = (("measured", ("observation",)), ("asserted", ("claim", "cited", "definition", "model")), ("open", ("question", "limitation", "assumption", "oddity")))
+SPACE_ROLE_OLD = "dimensionality"   # 1.41.0 had one mark for both; a number of channels and the dimension of the subspace in use are different things
+
+
+def spaces_declared(m):
+    """The representation spaces the vault's owner has named, in order: MESH.json "spaces": {name: what it holds}."""
+    sp = m.cfg.get("spaces")
+    return {str(k): str(v) for k, v in sp.items()} if isinstance(sp, dict) else {}
+
+
+def space_levels(m):
+    """{space: {level: what it holds}}: the descriptions inside a space that the vault's owner has named (1.42.0), as a
+    receptor has a sequence, a structure and a response. MESH.json "space_levels"."""
+    lv = m.cfg.get("space_levels")
+    return {str(s): {str(k): str(v) for k, v in d.items()} for s, d in lv.items() if isinstance(d, dict)} if isinstance(lv, dict) else {}
+
+
+def space_parse(v):
+    """A concept's space line as (kind, spaces, as written): ("in", (space,), (space or space/level,)); ("link",
+    (from, to), ...) for a concept about the mapping between two spaces or two levels of one; ("none", (), ()) for one
+    that belongs to no space, as a species, a method or a statistic does."""
+    v = re.split(r"\s+[—-]\s+", v.strip(), maxsplit=1)[0].strip().lower()
+    if v == SPACE_NONE: return ("none", (), ())
+    mo = re.fullmatch(r"([a-z0-9/-]+)\s*->\s*([a-z0-9/-]+)", v)
+    full = (mo.group(1), mo.group(2)) if mo else (v,)
+    return ("link" if mo else "in", tuple(x.split("/")[0] for x in full), full)
+
+
+def space_map(m):
+    """({concept: (kind, spaces, the concept whose line says so, as written with any level)}, {concept: the nearest
+    concepts above it that disagree}). A concept takes the space on its own card, or else that of the nearest concept
+    above it (1.41.0)."""
+    if getattr(m, "_space_map", None) is not None: return m._space_map
+    live = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
+    own = {c.id: space_parse(c.get("space")) for c in live if c.get("space")}
+    out, clash = {}, {}
+    for c in live:
+        if c.id in own: out[c.id] = own[c.id][:2] + (c.id, own[c.id][2]); continue
+        level, seen = [c.id], {c.id}
+        while level:
+            level = sorted({p_ for x in level for p_, _k in concept_ups(m, x) if p_ not in seen}); seen.update(level)
+            hit = [p_ for p_ in level if p_ in own]
+            if hit:
+                if len({own[p_][:2] for p_ in hit}) > 1: clash[c.id] = hit
+                full = own[hit[0]][2] if len({own[p_] for p_ in hit}) == 1 else own[hit[0]][1]   # parents in two levels of one space: the space, no level
+                out[c.id] = own[hit[0]][:2] + (hit[0], full); break
+    m._space_map = (out, clash)
+    return m._space_map
+
+
+def space_role_of(c):
+    """A concept's own property line as (property, of what), or None."""
+    if not c.get("space_role"): return None
+    v = re.split(r"\s+[—-]\s+", c.get("space_role").strip(), maxsplit=1)
+    return (v[0].split()[0].lower(), v[1].strip() if len(v) > 1 else "")
+
+
+def role_map(m, sm):
+    """{concept: (property, of what, the concept whose line says so)}. A concept takes the property on its own card, or
+    that of the nearest concept it is a kind of (`broader::`), while both sit in the same space or the same mapping:
+    a kind of distance is a distance; a part of a receptor is not a receptor (1.42.0)."""
+    if getattr(m, "_role_map", None) is not None: return m._role_map
+    own = {c.id: space_role_of(c) for c in m.cards.values() if c.fam == "concept" and not c.get("retired") and c.get("space_role") and c.id in sm}
+    ok = lambda i: (sm[i][0] == "in" and own[i][0] in SPACE_ROLES) or (sm[i][0] == "link" and own[i][0] in MAP_ROLES)
+    own = {i: v for i, v in own.items() if ok(i)}
+    out = {}
+    for i in sm:
+        if i in own: out[i] = own[i] + (i,); continue
+        level, seen = [i], {i}
+        while level:
+            level = sorted({p_ for x in level for p_, k_ in concept_ups(m, x) if k_ == "broader" and p_ not in seen and p_ in sm and sm[p_][0] == sm[i][0] and sm[p_][3] == sm[i][3]}); seen.update(level)
+            hit = [p_ for p_ in level if p_ in own]
+            if hit: out[i] = own[hit[0]] + (hit[0],); break
+    m._role_map = out
+    return out
+
+
+def space_grid(m, sm):
+    """The grid: {("space", name, property) or ("map", (from, to), property or MAP_ITSELF): {"concepts": set, "cards":
+    set}}. A card falls in a cell when its Codes name a concept that has the cell's property."""
+    rm = role_map(m, sm); cells = defaultdict(lambda: {"concepts": set(), "cards": set()})
+    def key(i):
+        r = sm[i]
+        if r[0] == "in": return ("space", r[1][0], rm[i][0]) if i in rm else None
+        if r[0] == "link": return ("map", r[3], rm[i][0] if i in rm else MAP_ITSELF)
+        return None
+    keys = {i: key(i) for i in sm}; keys = {i: k for i, k in keys.items() if k}
+    wild = {i for i, k in keys.items() if k[0] == "map" and k[1][1] == SPACE_ANY}; order = list(spaces_declared(m))
+    for i, k in keys.items():
+        if i not in wild: cells[k]["concepts"].add(i)
+    for c in m.evidence():
+        named = {i for _k, v in c.codes if "[[" in v for i in m.ids(v)[0] if i in sm}
+        stages = {sm[i][1][0] for i in named if sm[i][0] == "in"}
+        for i in named & set(keys):
+            k = keys[i]
+            if i not in wild: cells[k]["cards"].add(c.id); continue
+            s0 = k[1][0].split("/")[0]  # the stages the card itself names that come after the mapping's near end, in the order the vault gives its spaces
+            later = [s_ for s_ in order if s_ in stages and s0 in order and order.index(s_) > order.index(s0)] or [SPACE_ANY]
+            for s_ in later:
+                k2 = ("map", (k[1][0], s_), k[2]); cells[k2]["cards"].add(c.id); cells[k2]["concepts"].add(i)
+    return cells
+
+
+SPACE_COLOURS = [0x4E79A7, 0xF28E2B, 0xE15759, 0x76B7B2, 0x59A14F, 0xEDC948, 0xB07AA1, 0xFF9DA7, 0x9C755F, 0x86BCB6, 0xD37295, 0xA0CBE8]
+SPACE_ARROWS = ("affects", "measured_by", "related")
+
+
+def space_end(r): return r[3][0] if r[0] == "in" else f"[{r[3][0]} → {r[3][1]}]"
+
+
+def space_arrows(m, sm):
+    """[(concept, relation, concept)] for every relation one concept card states to another (affects, measured by,
+    related) whose two ends are placed and not in the same place: the arrows the brain already holds between spaces,
+    between levels, and to and from the concepts about a transformation (1.43.0)."""
+    out = []
+    for c in m.cards.values():
+        if c.fam != "concept" or c.get("retired") or sm.get(c.id, ("none",))[0] == "none": continue
+        for k in SPACE_ARROWS:
+            for v in c.all(k):
+                for i in m.ids(v)[0]:
+                    b = sm.get(i)
+                    if b and b[0] != "none" and i != c.id and (sm[c.id][0], sm[c.id][3]) != (b[0], b[3]): out.append((c.id, k, i))
+    return sorted(set(out))
+
+
+def space_card_lines(m, con, sp, sm, rm):
+    """What a concept card says of itself in its generated block (1.43.0): its space and level, or the transformation
+    it is about; its property; the concept it takes them from when the lines are not its own; a tag Obsidian's graph
+    can colour by; and the step each relation it states makes from one space to another."""
+    if not sp: return []
+    r = sm.get(con.id)
+    if not r: return ["**Space:** not placed yet (`mesh.py spaces set`, on the user's word)", ""]
+    src = "" if r[2] == con.id else f" · from [[{r[2]}]]"; prop = ""
+    if con.id in rm:
+        p_, of, head = rm[con.id]
+        prop = f" · {p_}" + (f" ({of})" if of else "") + ("" if head in (con.id, r[2]) else f", as a kind of [[{head}]]")
+    if r[0] == "none":
+        why = (re.split(r"\s+[—-]\s+", m.cards[r[2]].get("space") or "", maxsplit=1) + [""])[1]
+        L = [f"**Space:** none" + (f" ({why})" if why else "") + src + " #space/none"]
+    elif r[0] == "in":
+        s_, _sl, l_ = r[3][0].partition("/"); L = [f"**Space:** {s_}" + (f", level {l_}" if l_ else "") + prop + src + f" #space/{s_}"]
+    else: L = [f"**About the transformation:** {r[3][0]} → " + ("any later space (each card says which, by the concepts it names)" if r[3][1] == SPACE_ANY else r[3][1]) + prop + src + " #space/transformation"]
+    steps = [f"{k.replace('_', ' ')} [[{i}]] ({space_end(r)} → {space_end(sm[i])})" for k in SPACE_ARROWS for v in con.all(k) for i in m.ids(v)[0]
+             if r[0] != "none" and sm.get(i) and sm[i][0] != "none" and i != con.id and (r[0], r[3]) != (sm[i][0], sm[i][3])]
+    if steps: L.append("**Across spaces:** " + "; ".join(dict.fromkeys(steps)))
+    return L + [""]
+
+
+def space_doubts(m, sm=None):
+    """[(concept, the mapping it is typed to, {later space: cards}, sources)] for each concept whose line says it is
+    about a mapping to one named space while its cards, and the cards of the concepts that take their place from it,
+    mostly name a concept of a different later space (1.49.0). The concept's own branch, its parents and all under them,
+    is left out of the count: a mixture concept filed under "mixtures" is not thereby measured where "mixtures" is filed. A line can be well formed and wrong: on the working
+    vault mixture suppression was typed to perception while 97 of its cards named a receptor and 53 a percept. The
+    check cannot say which is right; it says where to look."""
+    sp = spaces_declared(m)
+    if not sp: return []
+    sm = sm or space_map(m)[0]; order = list(sp); heads = defaultdict(set)
+    for i, r in sm.items():
+        if r[0] == "link" and r[3][1] != SPACE_ANY and r[1][0] in order and r[1][1] in order and r[1][0] != r[1][1]: heads[r[2]].add(i)
+    if not heads: return []
+    by = {h: (Counter(), defaultdict(set)) for h in heads}; of = {i: h for h, s_ in heads.items() for i in s_}
+    kids = defaultdict(set)
+    for i in sm:
+        for p_, _k in concept_ups(m, i): kids[p_].add(i)
+    def family(h):  # the concept's parents and all under them: its own branch says nothing about where it is measured
+        out, todo = set(), [p_ for p_, _k in concept_ups(m, h)]
+        while todo:
+            x = todo.pop()
+            if x not in out: out.add(x); todo.extend(kids[x])
+        return out | {h}
+    fam = {h: family(h) for h in heads}
+    for c in m.evidence():
+        named = {i for _k, v in c.codes if "[[" in v for i in m.ids(v)[0] if i in sm}
+        hs = {of[i] for i in named if i in of}
+        for h in hs:
+            s0 = sm[h][1][0]
+            for s_ in {sm[i][1][0] for i in named - fam[h] if sm[i][0] == "in"}:
+                if order.index(s_) > order.index(s0): by[h][0][s_] += 1; by[h][1][s_].add(c.id[:4])
+    out = []
+    for h, (n, srcs) in sorted(by.items()):
+        far = sm[h][1][1]; other = [(s_, k) for s_, k in n.most_common() if s_ != far]
+        if other and other[0][1] >= 5 and len(srcs[other[0][0]]) >= 2 and other[0][1] >= 1.5 * max(n[far], 1): out.append((h, space_text(sm[h]), dict(n), len(srcs[other[0][0]])))
+    return out
+
+
+def cell_counts(m, ids):
+    n = Counter(next((g for g, ts in CARD_GROUPS if m.cards[i].type in ts), "other") for i in ids)
+    return f"{len(ids):,} cards" + (": " + ", ".join(f"{n[g]:,} {g}" for g, _ts in CARD_GROUPS if n[g]) if ids else "")
+
+
+def cmd_spaces_grid(m, args, sp, sm):
+    """`spaces grid` prints every space and every transformation, property by property; `spaces grid <space>` or
+    `spaces grid <from> <to>` one of them; `spaces cell <space> <property>` or `spaces cell <from> to <to> [<property>]`
+    lists the cards of one cell."""
+    cells = space_grid(m, sm); lv = space_levels(m); rm = role_map(m, sm); num = lambda n: f"{n:,}"
+    def names(k):
+        cs = cells[k]["concepts"]; heads = sorted(i for i in cs if (rm[i][2] == i if i in rm else sm[i][2] == i)) or sorted(cs)   # the concepts the lines are on; those under them are counted
+        lab = lambda h: f"`{h}`" + (f" ({rm[h][1]})" if h in rm and rm[h][1] else "")
+        return ", ".join(lab(h) for h in heads[:6]) + (f" and {len(heads) - 6} more" if len(heads) > 6 else "") + (f" · {len(cs)} concepts" if len(cs) > len(heads) else "")
+    maps = sorted({k[1] for k in cells if k[0] == "map"}, key=lambda ft: tuple((list(sp).index(x.split("/")[0]) if x.split("/")[0] in sp else 99, x) for x in ft))
+    if args[:1] == ["cell"]:
+        a = [x for x in args[1:] if x not in ("to", "->")]
+        if len(a) == 2 and a[1] in SPACE_ROLES and a[0] in sp: k = ("space", a[0], a[1])
+        elif len(a) in (2, 3) and (a[0], a[1]) in maps and (len(a) == 2 or a[2] in MAP_ROLES): k = ("map", (a[0], a[1]), a[2] if len(a) == 3 else MAP_ITSELF)
+        else: sys.exit("spaces cell: give <space> <" + " | ".join(SPACE_ROLES) + "> or <from> to <to> [<" + " | ".join(MAP_ROLES) + ">], for a mapping the grid lists")
+        if k not in cells: print(f"Nothing is named for this cell: no concept of the brain is marked as {k[2]} here (`mesh.py spaces role <concept> {k[2] if k[2] != MAP_ITSELF else '<property>'}`, on the user's word)."); return
+        ids = sorted(cells[k]["cards"], key=lambda i: (next((n_ for n_, (g, ts) in enumerate(CARD_GROUPS) if m.cards[i].type in ts), 9), i))
+        print(f"# {k[1] if k[0] == 'space' else ' -> '.join(k[1])}: {k[2]}\n\nConcepts: {names(k)}\n{cell_counts(m, ids)}\n")
+        for g, ts in CARD_GROUPS + (("other", ()),):
+            part = [i for i in ids if (m.cards[i].type in ts) == bool(ts) and (ts or not any(m.cards[i].type in t2 for _g, t2 in CARD_GROUPS))]
+            if not part: continue
+            print(f"## {g} ({len(part)})")
+            for i in part[:40]: print(f"- [[{m.cards[i].name}|{i}]] · {m.cards[i].type} · {m.cards[i].title}")
+            if len(part) > 40: print(f"- … and {len(part) - 40} more")
+        return
+    def space_block(a):
+        mine = [i for i, r in sm.items() if r[0] == "in" and r[1][0] == a]
+        print(f"\n### {a}: {sp[a]}")
+        if lv.get(a):
+            per = Counter(sm[i][3][0].split("/")[1] for i in mine if "/" in sm[i][3][0])
+            print("  levels: " + "; ".join(f"{l} ({per[l]} concepts)" for l in lv[a]) + f"; no level said: {len(mine) - sum(per.values())} concepts")
+        empty = []
+        for pr in SPACE_ROLES:
+            k = ("space", a, pr)
+            if k in cells: print(f"  {pr}: {names(k)} · {cell_counts(m, cells[k]['cards'])}")
+            else: empty.append(pr)
+        if empty: print("  nothing named: " + ", ".join(empty))
+        return len(empty)
+    def map_block(ft):
+        print(f"\n### {' -> '.join(ft)}" + (" (cards that name no concept of a later space)" if ft[1] == SPACE_ANY else "")); empty = []
+        k = ("map", ft, MAP_ITSELF)
+        if k in cells: print(f"  {MAP_ITSELF}: {names(k)} · {cell_counts(m, cells[k]['cards'])}")
+        for pr in MAP_ROLES:
+            k = ("map", ft, pr)
+            if k in cells: print(f"  {pr}: {names(k)} · {cell_counts(m, cells[k]['cards'])}")
+            else: empty.append(pr)
+        if len(empty) == len(MAP_ROLES): print("  no property of it is named yet")
+        elif empty: print("  nothing named: " + ", ".join(empty))
+        return len(empty)
+    a = args[1:]
+    if len(a) == 1:
+        if a[0] not in sp: sys.exit(f"spaces grid: '{a[0]}' is not a space this vault names ({', '.join(sp)})")
+        print(f"# The grid: the {a[0]} space"); space_block(a[0])
+        for ft in maps:
+            if a[0] in (ft[0].split("/")[0], ft[1].split("/")[0]): map_block(ft)
+        return
+    if len(a) == 2:
+        got = [ft for ft in maps if {ft[0].split("/")[0], ft[1].split("/")[0]} == {x.split("/")[0] for x in a} and (("/" not in a[0] and "/" not in a[1]) or set(ft) == set(a))]
+        if not got: print(f"No concept of the brain is about a mapping between {a[0]} and {a[1]} (`mesh.py spaces set <concept> {a[0]} to {a[1]}`, on the user's word). `mesh.py spaces {a[0].split('/')[0]} {a[1].split('/')[0]}` shows the cards that name both."); return
+        print(f"# The grid: {a[0]} and {a[1]}")
+        for ft in got: map_block(ft)
+        return
+    if a: sys.exit("spaces grid: (no argument) | <space> | <from> <to>")
+    print(f"# The grid: {len(sp)} spaces and {len(maps)} transformations between them\n\nA cell is one property of a space, or of a transformation between two. The properties are the same for every space ({len(SPACE_ROLES)}) and for every transformation ({len(MAP_ROLES)}), so a cell with nothing named is a statement: the brain holds no concept for it. A card falls in a cell when its Codes name a concept marked with the cell's property, or a kind of one. measured: observation cards. asserted: claims, cited statements, definitions and models. open: questions, limitations, assumptions and oddities.\n\n## Spaces")
+    e1 = sum(space_block(a_) for a_ in sp)
+    print("\n## Transformations")
+    e2 = sum(map_block(ft) for ft in maps)
+    arrows = [(a_, k, b_) for a_, k, b_ in space_arrows(m, sm) if sm[a_][0] == "in" and sm[b_][0] == "in" and sm[a_][1] != sm[b_][1]]
+    if arrows:
+        order = list(sp); by = defaultdict(list)
+        for a_, k, b_ in arrows:
+            x, y = sm[a_][1][0], sm[b_][1][0]
+            if k == "related" and order.index(x) > order.index(y): a_, b_, x, y = b_, a_, y, x
+            by[(x, y)].append((a_, k, b_))
+        print(f"\n## Relations the concept cards state from one space to another ({len(arrows)})\n\nAn `affects`, `measured_by` or `related` line on a concept card whose two ends lie in different spaces. These are stated relations, where the cards above are mentions.")
+        for (x, y), rs in sorted(by.items(), key=lambda kv: (order.index(kv[0][0]), order.index(kv[0][1]))):
+            n_ = Counter(k for _a, k, _b in rs)
+            print(f"- {x} -> {y}: {len(rs)} (" + ", ".join(f"{k.replace('_', ' ')} {n_[k]}" for k in SPACE_ARROWS if n_[k]) + "): " + "; ".join(f"`{a_}` {k.replace('_', ' ')} `{b_}`" for a_, k, b_ in rs[:4]) + (f"; and {len(rs) - 4} more" if len(rs) > 4 else ""))
+        back = [(a_, b_) for (x, y), rs in by.items() if order.index(x) > order.index(y) for a_, k, b_ in rs if k == "affects"]
+        if back: print("\nRunning back along the sequence (feedback, or a link to check): " + "; ".join(f"`{a_}` affects `{b_}`" for a_, b_ in back[:12]) + (f"; and {len(back) - 12} more" if len(back) > 12 else ""))
+    ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}; have = {frozenset(x.split("/")[0] for x in ft) for ft in maps}; nm = list(sp); rows = []
+    for x in range(len(nm)):
+        for y in range(x + 1, len(nm)):
+            if frozenset((nm[x], nm[y])) not in have:
+                cs = [i for i, d in per.items() if nm[x] in d and nm[y] in d]
+                if cs: rows.append((len(cs), len({i[:4] for i in cs}), nm[x], nm[y]))
+    if rows:
+        print("\n## Pairs of spaces with cards and no concept about the mapping between them\n\nCards name a concept of each, and nothing in the brain is marked as being about how one maps to the other: a relationship the field studies without a name the brain holds, or one nobody has framed.")
+        for n, s_, x, y in sorted(rows, reverse=True): print(f"- {x} + {y}: {num(n)} cards in {s_} sources")
+    tot1, tot2 = len(sp) * len(SPACE_ROLES), len(maps) * len(MAP_ROLES)
+    print(f"\n## In all\n\nSpaces: {tot1 - e1} of {tot1} cells have a concept. Transformations: {tot2 - e2} of {tot2}. `mesh.py spaces cell <space> <property>` or `mesh.py spaces cell <from> to <to> [<property>]` lists the cards of one. A cell with nothing named is where to look first: `mesh.py forward about <concept> <concept>` and prior art say whether the field has it and the brain has not read it.")
+
+
+def card_spaces(m, c, sm):
+    """{space: the concepts of it that a card's Codes name}. A concept with no space, or one about a mapping, adds none."""
+    out = defaultdict(set)
+    for _k, v in c.codes:
+        if "[[" not in v: continue
+        for i in m.ids(v)[0]:
+            r = sm.get(i)
+            if r and r[0] == "in": out[r[1][0]].add(i)
+    return out
+
+
+def space_text(r): return SPACE_NONE if r[0] == "none" else " -> ".join(r[-1])
+
+
+def space_roles(m, sm):
+    """{space: {property: [(concept, of what)]}}: the concepts marked with a property of a space (`- space_role::`).
+    What makes a space more than a topic, so one with none named is shown as such."""
+    out = defaultdict(lambda: defaultdict(list))
+    for c in m.cards.values():
+        if c.fam == "concept" and not c.get("retired") and c.get("space_role") and sm.get(c.id, ("",))[0] == "in":
+            v = space_role_of(c); out[sm[c.id][1][0]][v[0]].append((c.id, v[1]))
+    return out
+
+
+def space_role_lines(a, roles, use, num):
+    r = roles.get(a, {}); one = lambda x: f"`{x[0]}` ({x[1] + ', ' if x[1] else ''}{num(use[x[0]])} cards)"
+    out = [f"  {SPACE_ROLES[k].split(',')[0]}: " + ("; ".join(one(x) for x in sorted(r[k], key=lambda x: -use[x[0]])) if r.get(k) else "none named") for k in SPACE_ROLES]
+    if r.get(SPACE_ROLE_OLD): out.append("  a dimension, not said which: " + "; ".join(one(x) for x in r[SPACE_ROLE_OLD]) + " (`mesh.py spaces role <concept> nominal-dimension | effective-dimension`)")
+    return out
+
+
+def cmd_spaces(m, args):
+    """The representation spaces of the field, as the vault's owner names them, and how the brain's cards connect them.
+    `spaces` prints the table: the concepts and cards of each space, the cards that name concepts of two spaces (a
+    pair with few is a thin link, or one nobody has read about), the concepts that are about a mapping between two
+    spaces, and the concepts not placed yet. `spaces <space>` prints one space; `spaces <space> <space>` the link
+    between two. `spaces define <name> "<what it holds>" [--before <space>]` names a space (the user's statement, kept in MESH.json,
+    in the order the field's own sequence runs).
+    `spaces set <concept[,concept...]> <space | <from> to <to> | none> ["<why>"]` writes the line on a concept, which every concept
+    under it inherits; `spaces clear <concept>` takes it off. `<from> to any` (1.46.0) is for a concept about a mapping
+    that is measured at more than one later stage, as mixture suppression is at the receptor, in the bulb and in
+    perception: each card then counts in the transformation its own concepts show. A mapping may lie inside one space (`<space> to <same space> "<what it
+    maps>"`): a space can hold more than one description of its items, as a receptor has a sequence and a response.
+    `spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]`
+    marks the part a concept plays in its space: what its points are, an axis they vary along, a measure of how alike
+    two are (and of what: two measures of one space are not the same measure), how many channels it has, or how many
+    dimensions its items actually occupy. 1.42.0: `spaces level <space> <level> "<what it holds>"` names a description
+    inside a space, and a concept may be placed at `<space>/<level>`; a concept about a mapping takes a property of
+    mappings (`spaces role`: selectivity, linearity, invariance, many-to-one, smoothness, dimension-change, noise,
+    information, dynamics, plasticity, variation, alignment); `spaces grid [<space> | <from> <to>]` prints every space
+    and transformation property by property, and `spaces cell ...` the cards of one cell."""
+    sp = spaces_declared(m)
+    if args[:1] == ["define"]:
+        rest = args[1:]; before = None
+        if "--before" in rest:
+            k = rest.index("--before"); before = rest[k + 1].lower() if k + 1 < len(rest) else ""; rest = rest[:k] + rest[k + 2:]
+        name = rest[0].strip().lower() if rest else ""; what = " ".join(" ".join(rest[1:]).split())
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or name in (SPACE_NONE, SPACE_ANY, "to") or len(what.split()) < 2: sys.exit('spaces define: give <name> "<what it holds>" [--before <space>], the name in lower case with hyphens')
+        cfg = json.loads(rd(J(m.root, "MESH.json"))); d = cfg.get("spaces") if isinstance(cfg.get("spaces"), dict) else {}
+        if before is not None and (before not in d or before == name): sys.exit(f"spaces define --before: '{before}' is not another space this vault names ({', '.join(d) or 'none yet'})")
+        new_ = name not in d; d[name] = what
+        if before is not None:  # the order is the order the field's own sequence runs in, and the order every table prints in
+            ks = [k for k in d if k != name]; ks.insert(ks.index(before), name); d = {k: d[k] for k in ks}
+        cfg["spaces"] = d
+        wr(J(m.root, "MESH.json"), json.dumps(cfg, indent=1, ensure_ascii=False) + "\n")
+        print(f"spaces: {name} {'named' if new_ else 'described afresh'} ({len(d)} space{'s' * (len(d) != 1)}: {', '.join(d)}). `mesh.py spaces set <concept> {name}` places a concept and all under it." + (" `mesh.py spaces colours` gives it a colour in Obsidian's graph." if new_ and os.path.isdir(J(m.root, ".obsidian")) else ""))
+        return
+    if args[:1] == ["colours"]:
+        d_ = J(m.root, ".obsidian")
+        if not os.path.isdir(d_): sys.exit("spaces colours: this vault has no .obsidian folder yet. Open it in Obsidian once, then run this again.")
+        gp = J(d_, "graph.json"); g = {}
+        try: g = json.loads(rd(gp)) if os.path.exists(gp) else {}
+        except ValueError: sys.exit("spaces colours: .obsidian/graph.json cannot be read as JSON; it is left as it is")
+        keep = [x for x in (g.get("colorGroups") or []) if not str(x.get("query", "")).startswith("tag:#space/")]
+        mine = [{"query": f"tag:#space/{s_}", "color": {"a": 1, "rgb": SPACE_COLOURS[k % len(SPACE_COLOURS)]}} for k, s_ in enumerate(list(sp) + ["transformation"])]
+        g["colorGroups"] = keep + mine; wr(gp, json.dumps(g, indent=2) + "\n")
+        print(f"spaces: Obsidian's graph has a colour for each of the {len(sp)} spaces and one for the concepts about a transformation ({len(keep)} groups of your own are kept). Close and reopen the graph view to see them; `mesh.py build` writes the tags the colours go by.")
+        return
+    if args[:1] == ["level"]:
+        if len(args) < 4 or args[1] not in sp or not re.fullmatch(r"[a-z][a-z0-9-]*", args[2].lower()) or len(" ".join(args[3:]).split()) < 2: sys.exit(f'spaces level: give <space> <level> "<what it holds>", for a space this vault names ({", ".join(sp) or "none yet"})')
+        cfg = json.loads(rd(J(m.root, "MESH.json"))); d = cfg.get("space_levels") if isinstance(cfg.get("space_levels"), dict) else {}
+        d.setdefault(args[1], {})[args[2].lower()] = " ".join(" ".join(args[3:]).split()); cfg["space_levels"] = d
+        wr(J(m.root, "MESH.json"), json.dumps(cfg, indent=1, ensure_ascii=False) + "\n")
+        print(f"spaces: the {args[1]} space has the level {args[2].lower()} ({', '.join(d[args[1]])}). `mesh.py spaces set <concept> {args[1]}/{args[2].lower()}` places a concept and all under it.")
+        return
+    if not sp: sys.exit('spaces: this vault names no spaces yet. A space is one representation of the field\'s subject, with its own items and its own measure of how alike two of them are. On the user\'s word: `mesh.py spaces define <name> "<what it holds>"`.')
+    if args[:1] == ["clear"]:
+        if len(args) != 2: sys.exit("spaces clear: give <concept>")
+        c = need(m, args[1])
+        if not c.get("space"): sys.exit(f"spaces clear: {c.id} has no space line of its own")
+        wr(c.path, re.sub(r"(?m)^- space::.*\n", "", c.raw, count=1)); print(f"{c.id}: its space line is taken off; it takes the space of the concept above it. Run `mesh.py sync` to send it to GitHub.")
+        return
+    if args[:1] == ["role"]:
+        if len(args) > 2 and args[2] == SPACE_ROLE_OLD: sys.exit("spaces role: say which dimension. nominal-dimension is how many separate channels or coordinates the space has (the number of receptor types); effective-dimension is how many dimensions its items actually occupy.")
+        if len(args) < 3 or args[2] not in list(SPACE_ROLES) + list(MAP_ROLES) + ["clear"]: sys.exit(f"spaces role: give <concept> <property | clear> [\"<of what>\"]. Of a space: {' | '.join(SPACE_ROLES)}. Of a mapping between two: {' | '.join(MAP_ROLES)}.")
+        c = need(m, args[1]); r = space_map(m)[0].get(c.id); of = " ".join(" ".join(args[3:]).split())
+        if c.fam != "concept" or not r or r[0] == "none": sys.exit(f"spaces role: {c.id} is in no space yet (`mesh.py spaces set {c.id} <space>` first): a role is the part a concept plays in its space")
+        if args[2] != "clear" and (args[2] in SPACE_ROLES) != (r[0] == "in"):
+            sys.exit(f"spaces role: {c.id} is " + (f"in the {r[1][0]} space, and {args[2]} is a property of a mapping between two. If the concept is about a mapping, say so first: `mesh.py spaces set {c.id} <from> to <to>`. The properties of a space: {', '.join(SPACE_ROLES)}." if r[0] == "in" else f"about the mapping {space_text(r)}, and {args[2]} is a property of a space. The properties of a mapping: {', '.join(MAP_ROLES)}."))
+        raw = re.sub(r"(?m)^- space_role::.*\n", "", c.raw)
+        if args[2] == "clear": wr(c.path, raw); print(f"{c.id}: its role is taken off. Run `mesh.py sync` to send it to GitHub."); return
+        wr(c.path, add_code_line(raw, "space" if c.get("space") else "kind", f"- space_role:: {args[2]}" + (f" — {of}" if of else "")))
+        m._role_map = None
+        if r[0] == "in": print(f"{c.id}: marked as the {r[1][0]} space's {args[2].replace('-', ' ')}" + (f", {of}" if of else "") + f" ({SPACE_ROLES[args[2]]}). Run `mesh.py sync` to send it to GitHub.")
+        else: print(f"{c.id}: marked as the {args[2].replace('-', ' ')} of the mapping {space_text(r)}" + (f", {of}" if of else "") + f" ({MAP_ROLES[args[2]]}). Run `mesh.py sync` to send it to GitHub.")
+        return
+    if args[:1] == ["set"]:
+        rest = args[1:]
+        if len(rest) < 2: sys.exit('spaces set: give <concept> <space | <from> to <to> | none> ["<why>"]')
+        cs = [need(m, x) for x in rest[0].split(",") if x.strip()]  # several concepts, with commas and no spaces, take one space
+        for c in cs:
+            if c.fam != "concept": sys.exit(f"spaces set: {c.id} is not a concept")
+        if len(rest) >= 4 and rest[2] in ("to", "->"): val, why = f"{rest[1]} -> {rest[3]}", rest[4:]  # "to" on the command line: a shell reads -> as a redirection
+        else: val, why = rest[1], rest[2:]
+        r = space_parse(val); why = " ".join(" ".join(why).split())
+        bad = [x for k_, x in enumerate(r[1]) if x not in sp and not (x == SPACE_ANY and r[0] == "link" and k_ == 1 and r[2][1] == SPACE_ANY)]
+        if bad: sys.exit(f"spaces set: '{bad[0]}' is not a space this vault names ({', '.join(sp)}, or none; `<from> to any` for a mapping measured at more than one later stage). `mesh.py spaces define` names one, on the user's word.")
+        lv_ = space_levels(m)
+        for x in r[2]:
+            s_, _sl, l_ = x.partition("/")
+            if l_ and l_ not in lv_.get(s_, {}): sys.exit(f"spaces set: '{l_}' is not a level of the {s_} space ({', '.join(lv_.get(s_, {})) or 'it has none yet'}). `mesh.py spaces level {s_} {l_} \"<what it holds>\"` names one, on the user's word.")
+        if r[0] == "link" and r[2][0] == r[2][1] and not why: sys.exit(f"spaces set: a mapping inside one space needs saying what it maps, as in `{r[1][0]} to {r[1][0]} \"sequence to function\"`")
+        line = f"- space:: {space_text(r)}" + (f" — {why}" if why else "")
+        for c in cs:
+            wr(c.path, add_code_line(re.sub(r"(?m)^- space::.*\n", "", c.raw), "kind", line))
+            c.codes = [(k, v) for k, v in c.codes if k != "space"] + [("space", line[len("- space:: "):])]
+        m._space_map = None; m._role_map = None; sm = space_map(m)[0]
+        for c in cs:
+            below = sum(1 for i, x in sm.items() if x[2] == c.id and i != c.id)
+            print(f"{c.id}: {'about the mapping ' + space_text(r) if r[0] == 'link' else 'in no space' if r[0] == 'none' else 'in the ' + r[1][0] + ' space' + (', at the level ' + r[2][0].split('/')[1] if '/' in r[2][0] else '')}" + (f", and so are the {below} concepts under it that have no line of their own" if below else ""))
+        print("Run `mesh.py sync` to send it to GitHub.")
+        return
+    sm, clash = space_map(m); live = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
+    if args[:1] in (["grid"], ["cell"]): return cmd_spaces_grid(m, args, sp, sm)
+    if args[:1] == ["doubts"]:
+        ds = space_doubts(m, sm)
+        if not ds: print("spaces: no concept about a mapping is typed to one space while its cards mostly name another."); return
+        print(f"# Placements the cards do not bear out ({len(ds)})\n\nEach concept below is typed as about a mapping to one space, and its cards (with those of the concepts under it) more often name a concept of a different later space. A line can be well formed and wrong. Read the cards; then, on the user's word, leave it, move it, or set it `<from> to any` if the phenomenon is measured at several stages.\n")
+        for h, txt, n, s_ in ds: print(f"- `{h}` is typed {txt}; its cards name: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items(), key=lambda kv: -kv[1])))
+        return
+    if args[:1] == ["relations"]:
+        a = [x for x in args[1:] if x not in ("to", "->")]
+        if len(a) != 2 or a[0] == a[1] or any(x.split("/")[0] not in sp for x in a): sys.exit(f"spaces relations: give <from> to <to>, two spaces or levels this vault names ({', '.join(sp)})")
+        at = lambda i, x: sm[i][0] == "in" and (sm[i][3][0] == x or ("/" not in x and sm[i][1][0] == x))
+        A = {i for i in sm if at(i, a[0])}; B = {i for i in sm if at(i, a[1])}
+        stated = {frozenset((c.id, i)) for c in m.cards.values() if c.fam == "concept" and not c.get("retired") for k in CONCEPT_RELS for v in c.all(k) for i in m.ids(v)[0]}
+        meas, allc = defaultdict(list), Counter()
+        for c in m.evidence():
+            named = {i for _k, v in c.codes if "[[" in v for i in m.ids(v)[0] if i in sm}
+            for x in named & A:
+                for y in named & B:
+                    allc[(x, y)] += 1
+                    if c.type == "observation": meas[(x, y)].append(c.id)
+        have = sorted(pr for pr in allc if frozenset(pr) in stated)
+        cand = sorted((pr for pr, ids in meas.items() if frozenset(pr) not in stated and len(ids) >= 3 and len({i[:4] for i in ids}) >= 2), key=lambda pr: (-len(meas[pr]), pr))
+        print(f"# Relations to write: {a[0]} to {a[1]}\n\nPairs of concepts, one of each, that three or more observation cards from two or more sources name together, and between which no concept card states a relation. {len(have)} pairs of the two already have one. {len(cand)} do not:\n")
+        for x, y in cand[:40]: print(f"- `{x}` · `{y}`: {len(meas[(x, y)])} observation cards in {len({i[:4] for i in meas[(x, y)]})} sources ({allc[(x, y)]} cards in all): " + ", ".join(sorted(meas[(x, y)])[:8]) + (" …" if len(meas[(x, y)]) > 8 else ""))
+        if len(cand) > 40: print(f"- … and {len(cand) - 40} more")
+        print(f"\nNaming two concepts on one card does not relate them. Read the cards of a pair. Where they show that one depends on the other, write on the card of the concept that does the affecting `- affects:: [[<the other>]] — tested: <what the cards show, and in what>, [[<card>]], [[<card>]]` (or `— proposed, not tested, [[<card>]]` where the cards only claim it); where they show only that the two go together, `- related:: [[<the other>]] — <how>, [[<card>]]`. An affects line cites the cards it rests on. A pair the cards do not relate gets no line. `mesh.py build` then shows the step on both cards and `mesh.py spaces grid` counts it.")
+        return
+    ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}
+    num = lambda n: f"{n:,}"; srcs = lambda ids: len({i[:4] for i in ids})
+    roles = space_roles(m, sm); used = Counter(x for d in per.values() for xs in d.values() for x in xs)
+    lv_ = space_levels(m); unknown = sorted(i for i, r in sm.items() if r[2] == i and any(x != SPACE_ANY and (x.split("/")[0] not in sp or ("/" in x and x.split("/")[1] not in lv_.get(x.split("/")[0], {}))) for x in r[3]))
+    for a in args:
+        if a not in sp: sys.exit(f"spaces: '{a}' is not a space this vault names ({', '.join(sp)})")
+    if len(args) == 1:
+        a = args[0]; mine = sorted(i for i, r in sm.items() if r[0] == "in" and r[1][0] == a); heads = [i for i in mine if sm[i][2] == i]
+        cards_ = [i for i, d in per.items() if a in d]; alone = [i for i in cards_ if len(per[i]) == 1]
+        use = Counter(x for i in cards_ for x in per[i][a])
+        print(f"# The {a} space: {sp[a]}\n\n{num(len(mine))} concepts; {num(len(cards_))} cards in {srcs(cards_)} sources name one, {num(len(alone))} of them no concept of another space.\n\nSet on (each with the concepts under it that inherit it, and the cards naming any of them):")
+        for h in sorted(heads, key=lambda h: -sum(use[i] for i in mine if sm[i][2] == h)):
+            under_ = [i for i in mine if sm[i][2] == h]
+            print(f"- `{h}` · {len(under_) - 1} under it · {num(len([i for i in cards_ if per[i][a] & set(under_)]))} cards")
+        print("\nWhat makes it a space:\n" + "\n".join(space_role_lines(a, roles, used, num)))
+        if lv_.get(a):
+            per_l = Counter(sm[i][3][0].split("/")[1] for i in mine if "/" in sm[i][3][0])
+            print("\nIts levels: " + "; ".join(f"{l} ({lv_[a][l]}): {per_l[l]} concepts" for l in lv_[a]) + f". No level said: {len(mine) - sum(per_l.values())} concepts.")
+        inner = sorted(i for i, r in sm.items() if r[0] == "link" and r[1] == (a, a) and r[2] == i)
+        if inner:
+            under_ = {i: {x for x, r in sm.items() if r[0] == "link" and r[2] == i} for i in inner}; n_ = Counter()
+            for c in ev:
+                got = {x for _k, v in c.codes if "[[" in v for x in m.ids(v)[0]}
+                for i in inner: n_[i] += bool(got & under_[i])
+            why_ = lambda i: (re.split(r"\s+[—-]\s+", m.cards[i].get("space"), maxsplit=1) + [""])[1] or space_text(sm[i])
+            print("\nMappings inside this space (between two of its descriptions):\n" + "\n".join(f"- `{i}`: {why_(i)} · {num(n_[i])} cards" for i in inner))
+        print(f"\nMost used: " + "; ".join(f"{i} ({num(n)})" for i, n in use.most_common(12)) + f"\n\n`mesh.py zoom <concept>` opens one. `mesh.py spaces {a} <another space>` shows the link between two.")
+        return
+    if len(args) == 2:
+        a, b = args
+        if a == b: sys.exit("spaces: give two different spaces")
+        both = [i for i, d in per.items() if a in d and b in d]; pairs, psrc = Counter(), defaultdict(set)
+        for i in both:
+            for x in per[i][a]:
+                for y in per[i][b]: pairs[(x, y)] += 1; psrc[(x, y)].add(i[:4])
+        maps = sorted(i for i, r in sm.items() if r[0] == "link" and (set(r[1]) == {a, b} or (r[1][1] == SPACE_ANY and r[1][0] in (a, b))))
+        print(f"# {a} and {b}\n\n{num(len(both))} cards in {srcs(both)} sources name a concept of each. That a card names both does not say it relates them: open the cards to see what each asserts.\n")
+        if maps: print("Concepts about this mapping: " + ", ".join(f"`{i}` ({space_text(sm[i])})" for i in maps if sm[i][2] == i) + (f", and {sum(1 for i in maps if sm[i][2] != i)} under them" if any(sm[i][2] != i for i in maps) else "") + "\n")
+        if pairs:
+            print(f"The pairs of concepts most often named together ({a} · {b}):")
+            for (x, y), n in pairs.most_common(15): print(f"- {x} · {y}: {num(n)} cards in {len(psrc[(x, y)])} sources")
+            ua, ub = {x for x, _y in pairs}, {y for _x, y in pairs}
+            na = sorted(i for i, r in sm.items() if r[0] == "in" and r[1][0] == a and i not in ua); nb = sorted(i for i, r in sm.items() if r[0] == "in" and r[1][0] == b and i not in ub)
+            print(f"\nNever named with the other space: {len(na)} {a} concepts" + (f" ({', '.join(na[:8])}{' …' if len(na) > 8 else ''})" if na else "") + f"; {len(nb)} {b} concepts" + (f" ({', '.join(nb[:8])}{' …' if len(nb) > 8 else ''})" if nb else "") + ".")
+        else: print("No card names a concept of each. Either nobody has studied the link, or the brain has not read those who did: `mesh.py forward about <concept> <concept>` asks the works citing the brain's sources.")
+        return
+    if args: sys.exit('spaces: (no argument) | <space> | <space> <space> | define <name> "<what it holds>" | set <concept> <space | <from> to <to> | none> ["<why>"] | clear <concept> | role <concept> <role | clear>')
+    cnt = Counter(r[1][0] for r in sm.values() if r[0] == "in"); names = list(sp)
+    print(f"# Spaces: {len(sp)}, as the vault's owner names them\n\nA concept takes the space set on its card, or that of the nearest concept above it. A card touches a space when its Codes name a concept of it.\n")
+    w_ = max(len(a) for a in names)
+    print(f"{'space'.ljust(w_)}  concepts   cards  sources  cards of this space alone")
+    for a in names:
+        cs = [i for i, d in per.items() if a in d]
+        print(f"{a.ljust(w_)}  {str(cnt[a]).rjust(8)}  {num(len(cs)).rjust(6)}  {str(srcs(cs)).rjust(7)}  {num(sum(1 for i in cs if len(per[i]) == 1)).rjust(8)}")
+    print(f"\n{num(sum(1 for d in per.values() if len(d) > 1))} of the {num(len(ev))} evidence cards name concepts of two or more spaces; {num(sum(1 for d in per.values() if not d))} name none.\n\nCards naming a concept of each of two spaces, thinnest first (a card may count in several rows):")
+    rows = []
+    for x in range(len(names)):
+        for y in range(x + 1, len(names)):
+            cs = [i for i, d in per.items() if names[x] in d and names[y] in d]; rows.append((len(cs), srcs(cs), names[x], names[y]))
+    for n, s_, a, b in sorted(rows): print(f"- {a} + {b}: {num(n)} cards in {s_} sources")
+    print("A thin pair is a link few of the sources study, or one whose literature the brain has not read: it does not say which. `mesh.py spaces <space> <space>` shows what a pair holds. `mesh.py spaces grid` shows every space and every transformation property by property.")
+    print("\nWhat makes each a space (`mesh.py spaces role <concept> <" + " | ".join(SPACE_ROLES) + ">`, on the user's word):")
+    for a in names: print(f"- {a}: {sp[a]}\n" + "\n".join(space_role_lines(a, roles, used, num)))
+    maps = sorted(i for i, r in sm.items() if r[0] == "link" and r[2] == i)
+    if maps: print(f"\nConcepts about a mapping between two spaces ({len(maps)}, with {sum(1 for r in sm.values() if r[0] == 'link') - len(maps)} under them): " + "; ".join(f"`{i}` {space_text(sm[i])}" for i in maps))
+    print(f"\nIn no space, and said so (a species, a method, a statistic): {sum(1 for r in sm.values() if r[0] == 'none')} concepts.")
+    loose = [c.id for c in live if c.id not in sm]
+    if loose:
+        top = Counter()
+        for i in loose:
+            x, seen = i, {i}
+            while True:
+                ups = [p_ for p_, _k in concept_ups(m, x) if p_ not in seen]
+                if not ups: break
+                x = sorted(ups)[0]; seen.add(x)
+            top[x] += 1
+        print(f"\nNot placed yet: {len(loose)} concepts, under {len(top)} with nothing above them. Placing one places all under it (`mesh.py spaces set <concept> <space | <from> to <to> | none>`, on the user's word):")
+        for i, n in sorted(top.items(), key=lambda kv: (-kv[1], kv[0]))[:60]: print(f"- `{i}`" + (f" · {n - 1} under it" if n > 1 else ""))
+        if len(top) > 60: print(f"- … and {len(top) - 60} more")
+    else: print("\nEvery concept is placed.")
+    if clash: print(f"\nUnder concepts of different spaces, so needing a line of their own ({len(clash)}): " + "; ".join(f"`{i}` (under {', '.join(v)})" for i, v in sorted(clash.items())[:20]))
+    if unknown: print(f"\nA space line names a space this vault does not: " + ", ".join(f"`{i}` ({space_text(sm[i])})" for i in unknown))
+
+
+def parallel_groups(m):
+    """The parallel results nobody has judged, grouped by what they measure: one group for each variable under each
+    set of conditions that cards of two or more sources report without being linked, dismissed or told apart."""
+    by = defaultdict(list)
+    for c in m.evidence():
+        sg = m.sig(c)
+        if sg: by[sg].append(c)
+    settled = {frozenset(k.split(":", 1)[1].split("~")) for k in dismissed_contradictions(m.root) if k.startswith("values:")}
+    out = []; sm_ = space_map(m)[0] if spaces_declared(m) else {}; m._parallels_left_out = Counter()
+    for sg, g in by.items():
+        if len({c.id[:4] for c in g}) < 2: continue
+        if sm_.get(sg[1], ("",))[0] == "none" and sg[1] in m.cards and m.cards[sg[1]].priority == "low":  # 1.45.0: variance explained by two models of two data sets is not one quantity. In no space and set low, both the user's statements: a generic statistic
+            m._parallels_left_out[sg[1]] += 1; continue
+        g = sorted(g, key=lambda c: c.id)
+        prs = [(a, b) for i, a in enumerate(g) for b in g[i + 1:] if a.id[:4] != b.id[:4] and not m.told_apart(a, b) and not m.linked(a, b) and frozenset((a.id, b.id)) not in settled]
+        if not prs: continue
+        ids = sorted({c.id for pr in prs for c in pr})
+        out.append(dict(key=hashlib.sha1(json.dumps([sg[0], sg[1], [list(x) for x in sg[2]]]).encode()).hexdigest()[:10], type=sg[0], var=sg[1], conds=sg[2],
+                        cards=[m.cards[i] for i in ids], pairs=prs, agree=sum(1 for a, b in prs if m.same_value(a, b)), bare=sum(1 for i in ids if not m.members(m.cards[i]))))
+    p = J(m.root, "ledger", PARALLELS_LIST)
+    mo = re.search(r"<!-- numbers: (\{.*\}) -->\s*\Z", rd(p)) if os.path.exists(p) else None
+    try: rec = json.loads(mo.group(1)) if mo else {}
+    except ValueError: rec = {}
+    of = {k: int(v) for k, v in (rec.get("of") or {}).items()}; nxt = max([int(rec.get("next") or 1)] + [v + 1 for v in of.values()])
+    for g in sorted(out, key=lambda g: (-len(g["pairs"]), g["var"], g["key"])):
+        if g["key"] not in of: of[g["key"]] = nxt; nxt += 1
+        g["n"] = of[g["key"]]
+    out.sort(key=lambda g: g["n"])
+    return out, nxt, of  # a quantity keeps its number for good: one that leaves the list and comes back with a new pair is the same entry
+
+
+def parallel_card_line(m, c, width):
+    mem = "; ".join(f"{w}: {', '.join(sorted(vs))}" for w, vs in sorted(m.members(c).items()))
+    return f"- {c.id} · " + (mem if mem else "does not say which") + " · " + one(plain(m.pair(c.get("value"))[1]), width)
+
+
+def cmd_parallels(m, args):
+    """`parallels` lists, by quantity, the results of different sources that share a variable and its conditions and
+    are not yet judged, and keeps the list in ledger/parallels.md. Most such groups are not one quantity at all: the
+    cards are about different odorants, receptors or data sets, and no card says which. `parallels <n>` prints one
+    group in full, for the cards to be given the line that says which (`- when:: [[<the class>]] = <its name>`), a
+    corrected variable, or a link where they really are the same measurement. `parallels dismiss <n> "<why>"`, on
+    the user's word, records every pair still open in a group as not one quantity."""
+    groups, nxt, of = parallel_groups(m); byn = {g["n"]: g for g in groups}
+    lo = getattr(m, "_parallels_left_out", None)
+    if lo and not args: print(f"Left out: {sum(lo.values())} groups on {len(lo)} low-priority variables that belong to no space ({', '.join(sorted(lo)[:8])}{' …' if len(lo) > 8 else ''}). A statistic of a model or a sample is not a quantity two sources can agree or differ on. `mesh.py spaces set <variable> <space>` or a normal priority brings one back.\n")
+    cond = lambda g: "; ".join(f"{w} = {v}" for w, v in g["conds"]) or "no conditions given"
+    head = lambda g: (f"{g['n']}. [[{g['var']}]] ({g['type']}) · {cond(g)} · {len(g['cards'])} cards from {len({c.id[:4] for c in g['cards']})} sources · {len(g['pairs'])} pair{'s' * (len(g['pairs']) != 1)} not judged"
+                      + (f", {g['agree']} with the same value" if g["agree"] else "") + (f" · {g['bare']} of its cards do not say which named thing they are about" if g["bare"] else ""))
+    if args and re.fullmatch(r"\d+", args[0]):
+        g = byn.get(int(args[0]))
+        if not g: sys.exit(f"parallels: no group is numbered {args[0]} (`mesh.py parallels` prints the list)")
+        print(head(g)); print("\n".join(parallel_card_line(m, c, 170) for c in g["cards"]))
+        print("\nFor each card: if it is about one odorant, receptor or other named thing, add `- when:: [[<the class>]] = <its name>` (the class is an entity concept, the name plain text). If its value is not this variable at all, correct the variable. "
+              "If two cards really measure the same thing, link them (`replicates`, `contradicts`, `extends`). What is left and is not one quantity: `mesh.py parallels dismiss " + args[0] + ' "<why>"`, on the user\'s word.')
+        return
+    if args and args[0] == "dismiss":
+        if len(args) < 3 or not re.fullmatch(r"\d+", args[1]) or not " ".join(args[2:]).strip(): sys.exit('parallels dismiss: <n> "<why these are not one quantity>"')
+        g = byn.get(int(args[1]))
+        if not g: sys.exit(f"parallels dismiss: no group is numbered {args[1]} (`mesh.py parallels` prints the list)")
+        why = " ".join(args[2:]).strip(); p = J(m.root, "ledger", "contradictions.md"); t_ = rd(p) if os.path.exists(p) else REGISTER_HEAD
+        lines = "".join(f"- values:{'~'.join(sorted((a.id, b.id)))} — {TODAY}: {why}\n" for a, b in g["pairs"])
+        t_ = t_.replace("\n## The register", "\n" + lines + "\n## The register", 1) if "\n## The register" in t_ else t_.rstrip("\n") + "\n" + lines
+        wr(p, re.sub(r"\n{3,}", "\n\n", t_))
+        print(f"parallels dismiss: {len(g['pairs'])} pair{'s' * (len(g['pairs']) != 1)} of group {g['n']} ([[{g['var']}]]) recorded as not one quantity: {why}")
+        return
+    if args: sys.exit('parallels: (no argument) | <n> | dismiss <n> "<why>"')
+    npairs = sum(len(g["pairs"]) for g in groups)
+    L = [f"# Parallel results not yet judged: {npairs} pair{'s' * (npairs != 1)} in {len(groups)} quantit{'ies' if len(groups) != 1 else 'y'} (list of {TODAY})", "",
+         "Each entry is one variable under one set of conditions that cards of different sources report. Where the cards are about different odorants, receptors or other named things, the entry is not one quantity: "
+         "say which on each card (`- when:: [[<the class>]] = <its name>`) and it leaves the list by itself. `mesh.py parallels <n>` prints an entry in full; `mesh.py parallels dismiss <n> \"<why>\"` settles what is left of one.", ""]
+    for g in groups:
+        L.append(head(g)); L += ["   " + parallel_card_line(m, c, 110) for c in g["cards"][:4]]
+        if len(g["cards"]) > 4: L.append(f"   … and {len(g['cards']) - 4} more (`mesh.py parallels {g['n']}`)")
+    os.makedirs(J(m.root, "ledger"), exist_ok=True)
+    wr(J(m.root, "ledger", PARALLELS_LIST), "\n".join(["<!-- Generated by `mesh.py parallels`. Never edit it. -->", ""] + (L if groups else ["# Parallel results not yet judged: none", ""]) + ["", "<!-- numbers: " + json.dumps({"next": nxt, "of": of}, sort_keys=True) + " -->"]) + "\n")
+    if not groups: print("parallels: no parallel results wait to be judged."); return
+    print("\n".join(L)); print(f"\n{len(groups)} quantit{'ies' if len(groups) != 1 else 'y'}; the list is kept in ledger/{PARALLELS_LIST}.")
+
+
+def cmd_under(m, args):
+    """`under <name|n> <concept> ["<why>"]` (1.39.2): the third outcome for a proposal. No concept card is made and the
+    name does not become an alias: every card that linked the proposal links the parent concept instead, keeping the
+    reader's words in the prose, and the name is recorded so it is not proposed again. For a term one or two papers
+    use, which a card of its own would leave as a hub nothing fills. Refused for a name that value:: or when:: lines
+    use as their variable: that one must stay a variable."""
+    if len(args) < 2: sys.exit('under: give <proposed name or number> <concept> ["<why>"]')
+    name, why = args[0], " ".join(args[2:]).strip()
+    st = staged_blocks(m)
+    if name not in st: sys.exit(f"under: no proposal named '{name}' (see `mesh.py staged`)")
+    tid = m.resolve(args[1]) or m.alias.get(" ".join(args[1].lower().split()))
+    if not tid or m.cards[tid].fam != "concept":
+        if args[1] in st: sys.exit(f"under: '{args[1]}' is itself only proposed. Adopt it first, or record it as the parent (`mesh.py staged parent {name} {args[1]}`) and let `mesh.py staged accept` take the two in order")
+        sys.exit(f"under: '{args[1]}' is not a concept in the brain")
+    nvar = proposal_var_lines(m, {name})[name]
+    if nvar: sys.exit(f"under: '{name}' is the variable of {nvar} value or condition line{'s' * (nvar != 1)} (on {', '.join(proposal_var_cards(m, name)[:4])}); it must stay a variable: `mesh.py adopt {name} --part-of {tid}` (or `--broader`). "
+                      "If those lines name the wrong variable, correct them on their cards first")
+    n = relink(m, name, m.cards[tid].name)
+    for _pid, f, _b, _t, _a in st[name]: drop_proposal(f, name)
+    p = J(m.root, "ledger", "rejected-concepts.md")
+    old = rd(p) if os.path.exists(p) else "# Concepts the user turned down\n\nProposals rejected with `mesh.py reject`; `propose` refuses these names.\n\n"
+    wr(p, old.rstrip("\n") + f"\n- {name} — {TODAY}: filed under [[{tid}]], with no card of its own" + (f": {why}" if why else "") + "\n")
+    print(f"under: '{name}' (proposed by {', '.join(sorted({x[0] for x in st[name]}))}) has no card of its own; {n} file{'s' * (n != 1)} now link [[{tid}]] and keep the word in their prose; recorded in ledger/rejected-concepts.md")
 
 
 # ---- 1.11.0: concept scan, proposals, hand-made concepts, citations behind facts ----
@@ -4355,7 +6582,7 @@ def concept_rx(con, deep=False):
         s_ = re.sub(r"(?<=[a-z]{2})([iy])[sz](?=(?:e|ed|es|ing|ation|ations|er|ers)$)", lambda mo: mo.group(1) + "\x01", w)
         s_ = s_.replace("our", "\x02").replace("or", "\x02")
         suf = ""
-        if deep and len(w) >= 7: s_, suf = s_[:max(5, len(s_) - 3)], "[a-z]*"
+        if deep and len(w) >= 7: s_, suf = s_[:max(7, len(s_) - 3)], "[a-z]*"  # never below seven letters: bioph[a-z]* finds Biophysical (issue #112)
         elif last: s_, suf = (s_[:-1], "(?:y|ies)") if s_.endswith("y") else (s_, "(?:es)?" if s_.endswith("s") else "(?:s|es)?")
         return s_.replace("\x01", "[sz]").replace("\x02", "ou?r") + suf
     acro = lambda p: re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9\-]{1,9}", p) and sum(ch.isupper() for ch in p) >= 2
@@ -4384,7 +6611,10 @@ def ref_paras(blocks):
         if re.match(r"\s*(ACKNOWLEDG|Acknowledg|AUTHOR CONTRIBUTIONS|Author contributions|SUPPLEMENTARY MATERIALS|Supplementary (Materials|Information|Figures)\s*$|(?:Article\s+)?(?:Methods|METHODS)\s*$|Online Methods\s*$|ONLINE METHODS)", blocks[b][1]): break  # the Methods after the list are text (issue #52)
         out.add(b)
     ab = next((k for k, b in enumerate(ids[:8]) if re.match(r"\s*(Abstract|ABSTRACT|Summary|SUMMARY)\b", blocks[b][1])), None)
-    return out | set(ids[:ab] if ab else [])  # the title block before an Abstract heading: title, authors, journal
+    out |= set(ids[:ab] if ab else [])  # the title block before an Abstract heading: title, authors, journal
+    key = lambda b: re.sub(r"\d+", "#", " ".join(blocks[b][1].split()).lower())  # 1.45.0: a running head or foot: a short paragraph that recurs, page numbers apart
+    short = [b for b in ids if len(blocks[b][1]) <= 140]; seen = Counter(key(b) for b in short)
+    return out | {b for b in short if seen[key(b)] >= 3}
 
 
 def concept_hits(m, pid, only=None):
@@ -4857,18 +7087,35 @@ def handover_items(m, pid):
                     if not figs: out.append((head, line, "unreadable", "no figure file named")); continue
                     out.append((head, line, "applied" if figs[0] in hub.raw else "ready", dict(concept=cons[0], fig=figs[0], evs=evs, refs=refs, fact=handover_fact(line))))
             elif head == "Links to papers in this batch":
-                rel = next((r_ for r_ in EVIDENCE_RELS if re.search(r"\b" + r_.replace("_", "[_ ]") + r"\b", line)), None)
+                # an inverse name is read and turned round: 'A qualified_by B' is 'B qualifies A' (issue #138). Longest
+                # name first, so 'superseded_by' is not read as the inverse 'supersedes' and swapped.
+                names = sorted(list(EVIDENCE_RELS) + list(BACK_RELS), key=len, reverse=True)
+                rel = next((r_ for r_ in names if re.search(r"\b" + r_.replace("_", "[_ ]") + r"\b", line)), None)
                 if len(evs) < 2 or not rel: out.append((head, line, "unreadable", "needs two evidence cards and a relation (" + ", ".join(EVIDENCE_RELS[2:9]) + ")")); continue
-                a, b = evs[0], evs[1]
-                done_ = any(b in m.ids(v)[0] for v in m.cards[a].all(rel))
+                a, b = (evs[1], evs[0]) if rel in BACK_RELS else (evs[0], evs[1])
+                rel = BACK_RELS.get(rel, rel)
+                # already written either way round: the forward line on a, or the inverse build generates for it on b
+                done_ = any(b in m.ids(v)[0] for v in m.cards[a].all(rel)) or (b in m.cards and any(a in m.ids(v)[0] for v in m.cards[b].all(INVERSE.get(rel, rel))))
                 out.append((head, line, "applied" if done_ else "ready", dict(a=a, b=b, rel=rel, why=reason(line) or "")))
             else:
-                cards = [i for i in ids if i in m.cards and m.cards[i].fam != "concept"]
-                if len(cards) < 2: out.append((head, line, "unreadable", "needs two cards")); continue
+                # only a bullet that starts with its cards is a contradiction: '- [[A]] ~ [[B]] — <the clash>' ('against',
+                # 'contradicts', 'vs' also join them); prose that merely links cards is not (issue #101)
+                lead = re.match(r"-\s*((?:\[\[[^\]]+\]\])(?:\s*(?:~|<->|↔|,|and|against|contradicts|vs\.?|versus|clashes with)\s*\[\[[^\]]+\]\])+)", line)
+                sides = [m.resolve(t.strip()) or t.strip() for t, _a, _d in WIKI.findall(lead.group(1))] if lead else []
+                cards = [i for i in sides if i in m.cards and m.cards[i].fam != "concept"]
+                if len(cards) < 2: out.append((head, line, "unreadable", "not in the form '- [[A]] ~ [[B]] — <the clash>'")); continue
+                if re.search(r"\b(?:not (?:a |one |)(?:real )?contradiction|not (?:one )?to (?:be )?log|none (?:is|are) real|no (?:real )?contradiction|internal inconsistenc|false (?:pair|positive))", line, re.I):
+                    out.append((head, line, "unreadable", "says it is not a contradiction")); continue
+                if len({re.match(r"P\d{3}", i).group(0) if re.match(r"P\d{3}-", i) else i for i in cards}) < 2:
+                    out.append((head, line, "unreadable", "every card is from one source: an inconsistency inside a paper is an oddity card")); continue
                 against, _f = logged_pairs(m)
                 done_ = cards[1] in against.get(cards[0], ()) or cards[0] in against.get(cards[1], ())
-                last = list(WIKI.finditer(line))
-                clash = reason(line) or (re.sub(r"^[\s:;,.)\]*—-]+", "", line[last[-1].end():]).strip() if last else "")  # 'A against B: the clash' too
+                clash = reason(line) or re.sub(r"^[\s:;,.)\]*—-]+", "", line[lead.end():]).strip()  # 'A against B: the clash' too
+                extra = next((mo for mo in WIKI.finditer(clash) if (m.resolve(mo.group(1).strip()) or mo.group(1).strip()) not in cards), None)
+                if extra:  # a later sentence about other cards is not part of the clash (issue #131)
+                    cut = clash.rfind(". ", 0, extra.start())
+                    clash = clash[:cut + 1].strip() if cut >= 0 else clash[:extra.start()].rstrip(" ,;:(")
+                if clash.startswith("("): out.append((head, line, "unreadable", "the clash is a fragment")); continue
                 out.append((head, line, "applied" if done_ else ("ready" if clash else "unreadable"), dict(a=cards[0], b=cards[1:], clash=clash)))
     return out
 
@@ -4876,6 +7123,16 @@ def handover_items(m, pid):
 def section_text(raw, head):
     mo = re.search(r"(?m)^## " + re.escape(head) + r"\s*$(.*?)(?=^## |\Z)", raw, re.S)
     return mo.group(1) if mo else ""
+
+
+def link_text(s):
+    # text with its links made plain: an embedded image dropped, a link replaced by its alias, else by a card's bare id,
+    # else by its target; a reason written on a cites:: line must link nothing but the line's own target (issue #130)
+    def one_link(mo):
+        if mo.group(3): return mo.group(3)[1:]
+        t = mo.group(1).strip(); i = re.match(r"(?:P\d{3}-\d{3}|[A-Z]\d{3,4})(?![\d])", t)
+        return i.group(0) if i else t
+    return WIKI.sub(one_link, re.sub(r"!\[\[[^\]]*\]\]", "", s))
 
 
 def handover_fact(line):
@@ -4914,13 +7171,13 @@ def handover_apply(m, pid):
             if works: cite += "; " + ", ".join(f"[[{w.name}|{short_cite(w).replace(' (', ' ').rstrip(')')}]]" for w in works.values())
             raw = hub.raw
             if head == "Hub facts":
-                raw = insert_in_section(raw, "What is known", f"- {d['fact'].rstrip('.')} ({cite})")
+                raw = insert_fact(m, raw, f"- {d['fact'].rstrip('.')} ({cite})")  # at its year, so the section stays oldest first (issue #146)
             else:
                 cap = d["fact"] or (one(ev[0].title, 120) if ev else d["fig"])
                 raw = insert_in_section(raw, "Key equations and figures", f"- **{one(cap, 140)}** ({cite})\n  ![[{d['fig']}|400]]", before=("How it is measured", "Where it appears", "Codes"))
             have = {t for v in hub.all("cites") for t in m.ids(v)[0]}
             for w in works.values():
-                if w.id not in have: raw = add_code_line(raw, "cites", f"- cites:: [[{w.id}]] — {one(d['fact'] or d.get('fig', ''), 90)}"); have.add(w.id)
+                if w.id not in have: raw = add_code_line(raw, "cites", f"- cites:: [[{w.id}]] — {one(link_text(d['fact'] or d.get('fig', '')), 90)}"); have.add(w.id)  # the fact's links made plain (issue #130)
             wr(hub.path, set_fm(raw, "updated", TODAY)); done[head] += 1
         elif head == "Links to papers in this batch":
             c = Mesh(root).cards[d["a"]] if done else m.cards[d["a"]]
@@ -5246,10 +7503,10 @@ def cmd_propose(m, args):
     """Propose a concept card for the user to adopt: `propose <name> "<definition>" [--from P012] [--kind k]
     [--unit u] [--title "T"] [--alias "a; b"] [--low "<why>"]`. Written to the source's P###_concepts.md, or to
     ledger/concept-proposals.md without --from."""
-    if len(args) < 2: sys.exit('propose: give <name> "<one-sentence definition>" [--from P012] [--kind entity|variable|count|technique|concept] [--unit u] [--title "T"] [--alias "a; b"] [--low "<why>"]')
+    if len(args) < 2: sys.exit('propose: give <name> "<one-sentence definition>" [--from P012] [--kind entity|variable|count|technique|concept] [--unit u] [--broader <concept> | --part-of <concept>] [--title "T"] [--alias "a; b"] [--low "<why>"]')
     name, definition, rest, o, aliases, k = args[0], args[1], args[2:], {}, [], 0
     while k < len(rest):
-        if rest[k] in ("--from", "--kind", "--unit", "--low", "--title") and k + 1 < len(rest): o[rest[k][2:]] = rest[k + 1]; k += 2
+        if rest[k] in ("--from", "--kind", "--unit", "--low", "--title", "--broader", "--part-of") and k + 1 < len(rest): o[rest[k][2:]] = rest[k + 1]; k += 2
         elif rest[k] == "--alias" and k + 1 < len(rest): aliases += [a.strip() for a in rest[k + 1].split(";") if a.strip()]; k += 2
         else: sys.exit(f"propose: unknown option '{rest[k]}'")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name) or re.fullmatch(r"[pkxghelcdrtasv]\d{3}.*", name): sys.exit(f"propose: '{name}' is not a concept slug (lower case, hyphens, not like an id)")
@@ -5269,7 +7526,13 @@ def cmd_propose(m, args):
     path = J(SRC(m.root, pid), pid + "_concepts.md") if pid else J(m.root, "ledger", "concept-proposals.md")
     title_alias = title.lower() != name.replace("-", " ").lower() and title.lower() not in {a.lower().lstrip("=").strip() for a in aliases}  # only the names given, and a title in other words than the slug (issue #54)
     fm = ["---", "type: concept"] + (["priority: low"] if o.get("low") else []) + ["aliases: " + json.dumps(([title] if title_alias else []) + aliases, ensure_ascii=False), f"updated: {TODAY}", "---"]
-    codes = [f"- kind:: {kind}"] + ([f"- unit:: {o['unit']}"] if o.get("unit") else []) + ([f"- prioritised:: {TODAY} low — {o['low']}"] if o.get("low") else []) + [f"- proposed:: {pid or 'ledger'} {TODAY}"]
+    par = o.get("broader") or o.get("part-of")
+    if par:  # the concept it would be a kind of, or part of: the proposer knows, and every adoption needs one (1.39.2)
+        ptid = m.resolve(par) or m.alias.get(" ".join(par.lower().split()))
+        if not ptid or m.cards[ptid].fam != "concept":
+            if par in st and par != name: ptid = par  # a parent that is itself proposed (1.39.3): `staged accept` adopts the parent first
+            else: sys.exit(f"propose: the parent '{par}' is neither a concept in the brain nor a name already proposed")
+    codes = [f"- kind:: {kind}"] + ([f"- unit:: {o['unit']}"] if o.get("unit") else []) + ([f"- {'broader' if o.get('broader') else 'part_of'}:: [[{ptid}]]"] if par else []) + ([f"- prioritised:: {TODAY} low — {o['low']}"] if o.get("low") else []) + [f"- proposed:: {pid or 'ledger'} {TODAY}"]
     block = [f"=== {name}"] + fm + [f"# {title}", "", f"**Definition.** {definition.strip()}", "", "## Where it appears", "<!--AUTO:START-->", "<!--AUTO:END-->", "", "## Codes"] + codes
     os.makedirs(os.path.dirname(path), exist_ok=True)
     old = rd(path).rstrip("\n") + "\n\n" if os.path.exists(path) else ""
@@ -5725,6 +7988,11 @@ def dependence(m):
         if d.get("retired") or d.get("role").strip().lower() == "lookup": continue  # a lookup resource (PubChem, a catalogue) groups nobody (issue #40)
         for v in d.all("used_by"): users[d.id] |= {t[:4] for t in m.ids(v)[0] if re.match(r"P\d{3}", t)}
         for v in d.all("derived_from"): parents[d.id] |= {t for t in m.ids(v)[0] if t[0] == "D"}
+    for c in m.evidence():  # an evidence card's uses_data:: makes its source a user, whether or not the data-set card lists it (issue #124)
+        for v in c.all("uses_data"):
+            for t in m.ids(v)[0]:
+                dc = m.cards.get(t)
+                if dc is not None and t[0] == "D" and not dc.get("retired") and dc.get("role").strip().lower() != "lookup": users[t].add(c.id[:4])
     for _round in range(2):  # the users of a derived data set also use what it was derived from
         for d, ps in parents.items():
             for p in ps:
@@ -5860,6 +8128,10 @@ def cmd_chronology(m, args):
     lists those claims oldest first, with the sources added since that bear on the same concepts: the candidates that
     may already have answered them. Settle each with '- superseded_by:: [[card]] - <what changed>', which says the claim
     was right when written and later work overtook it, not that anyone was wrong."""
+    if "--arc" in args or "--brain" in args:  # one concept's history, by the field's years or by the brain's dates (issue #146)
+        cid = next((concept_arg(m, a) for a in args if not a.startswith("--") and concept_arg(m, a)), None)
+        if not cid: sys.exit("chronology --arc: name a concept, e.g. `chronology odour-intensity --arc` (add --brain for when the brain learnt it)")
+        print("\n".join(concept_arc(m, m.cards[cid], brain="--brain" in args))); return
     stale = int(m.cfg.get("chronology_stale_years", 8))
     now = int(TODAY[:4])
     only = [a for a in args if not a.startswith("--")]
@@ -5922,7 +8194,270 @@ def cmd_chronology(m, args):
         for mine_, p, newer in sorted(behind, key=lambda r: (r[0], r[1].id))[:15]:
             print(f"  {p.id} [{p.status}] newest evidence {mine_} — {one(p.title, 66)}")
             print(f"      read since: {', '.join(f'{s} ({y})' for y, s in newer[:5])}" + (" …" if len(newer) > 5 else ""))
-    print("\nA claim with a shelf life is not a fault: it is knowledge with a date. What is a fault is asserting it as if it had none.")
+    oo = [] if only else hubs_out_of_order(m)
+    if oo:
+        print(f"\n## Concept hubs whose 'What is known' is not oldest first ({len(oo)}): `mesh.py tidy --facts` puts them in order")
+        for cid, k, n_ in sorted(oo, key=lambda r: -r[1])[:12]: print(f"  {cid}: {k} of {n_} facts out of place")
+    print("\nOne concept's history year by year: `mesh.py chronology <concept> --arc`; when the brain learnt it: `--brain`; the whole brain in time: `mesh.py report chronology`.")
+    print("A claim with a shelf life is not a fault: it is knowledge with a date. What is a fault is asserting it as if it had none.")
+
+
+def fact_year(m, text):
+    """The year a hub fact entered the field: the earliest claim year (`pub_year`: the source's year, or `asof::`) of
+    the evidence cards it links, else of the cited works or sources it links; None when it links none (issue #146)."""
+    ids = [i for i in m.ids(text)[0] if m.cards.get(i) is not None]
+    for fams in (("evidence",), ("reference", "source")):
+        ys = [y for y in (pub_year(m, i) for i in ids if m.cards[i].fam in fams) if y]
+        if ys: return min(ys)
+    ys = [y for i in ids if m.cards[i].fam == "page" for y in page_years(m, m.cards[i])[:1]]  # a fact resting on a finding: when its evidence begins
+    return min(ys) if ys else None
+
+
+def fact_blocks(body):
+    """A section's lines as blocks, [is_fact, text]: a top-level bullet and the indented lines under it are one fact;
+    any other line (blank, prose, an image) is a block of its own and keeps its place."""
+    blocks = []
+    for ln in body.split("\n"):
+        if ln.startswith("- "): blocks.append([True, ln])
+        elif blocks and blocks[-1][0] and ln[:1] in (" ", "\t") and ln.strip(): blocks[-1][1] += "\n" + ln
+        else: blocks.append([False, ln])
+    return blocks
+
+
+def order_facts(m, body):
+    """A section's facts put oldest first by `fact_year`, run by run: prose and blank lines stay where they are, a fact
+    with no dated link stays after the fact before it, and facts of one year keep their order (issue #146)."""
+    out, run = [], []
+    def flush():
+        if not run: return
+        ys = [fact_year(m, t) for t in run]
+        last, keys = min([y for y in ys if y] or [0]), []
+        for y in ys:
+            last = y or last; keys.append(last)
+        out.extend(t for _k, _i, t in sorted(zip(keys, range(len(run)), run)))
+        run.clear()
+    for is_fact, t in fact_blocks(body):
+        if is_fact: run.append(t)
+        else: flush(); out.append(t)
+    flush()
+    return "\n".join(out)
+
+
+def facts_out_of_order(m, raw, head="What is known"):
+    """(facts `order_facts` would move, facts in the section) for one hub."""
+    body = section_text(raw, head)
+    a = [t for f, t in fact_blocks(body) if f]
+    if len(a) < 2: return 0, len(a)
+    b = [t for f, t in fact_blocks(order_facts(m, body)) if f]
+    return sum(1 for x, y in zip(a, b) if x != y), len(a)
+
+
+def insert_fact(m, raw, text, head="What is known"):
+    """Put a hub fact in its section at its year, before the first fact of a later year, so the section stays oldest
+    first (FORMATS.md, Knowledge has a date; issue #146). A fact with no dated link, or later than all, goes last."""
+    y = fact_year(m, text)
+    mo = re.search(r"(?m)^## " + re.escape(head) + r"\s*$(.*?)(?=^## |\Z)", raw, re.S)
+    if y is not None and mo:
+        blocks = fact_blocks(mo.group(1))
+        for k, (is_fact, t) in enumerate(blocks):
+            ty = fact_year(m, t) if is_fact else None
+            if ty is not None and ty > y:
+                blocks.insert(k, [True, text])
+                return raw[:mo.start(1)] + "\n".join(t for _f, t in blocks) + raw[mo.end(1):]
+    return insert_in_section(raw, head, text)
+
+
+def hubs_out_of_order(m):
+    """[(concept id, facts out of place, facts)] for the hubs whose 'What is known' is not oldest first."""
+    rows = []
+    for c in sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: c.id):
+        k, n = facts_out_of_order(m, rd(c.path))
+        if k: rows.append((c.id, k, n))
+    return rows
+
+
+def tidy_facts(m, want):
+    """`tidy --facts [concept ...]`: put each hub's 'What is known' oldest first (issue #146). Only the order changes:
+    no fact is added, dropped or reworded."""
+    n = 0
+    for c in sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: c.id):
+        if want and c.id not in want: continue
+        raw = rd(c.path)
+        mo = re.search(r"(?m)^## What is known\s*$(.*?)(?=^## |\Z)", raw, re.S)
+        if not mo: continue
+        new = order_facts(m, mo.group(1))
+        if new == mo.group(1): continue
+        k, tot = facts_out_of_order(m, raw)
+        wr(c.path, raw[:mo.start(1)] + new + raw[mo.end(1):]); n += 1
+        print(f"ordered {c.id}: {k} of {tot} facts moved")
+    print(f"tidy --facts: {n} hub{'s' * (n != 1)} put oldest first" + (". Run `mesh.py build`." if n else ""))
+
+
+def timeline_line(m, con_id, ev, cap=6):
+    """A hub's evidence as a timeline, for its generated block: the sources by decade of publication, oldest first,
+    each with its year and its number of cards on the concept."""
+    n = Counter(c.id[:4] for c in ev)
+    yr = {s: pub_year(m, s) for s in n}
+    dec = defaultdict(list)
+    for s in sorted(n, key=lambda s: (yr[s] or 0, s)):
+        if yr[s]: dec[yr[s] // 10 * 10].append(s)
+    if not dec: return ""
+    lab = lambda s: (f"[[{m.cards[s].name}|{s}]]" if s in m.cards else s) + f" {yr[s]} ({n[s]})"
+    return ("**Timeline:** " + " · ".join(f"{d}s: " + ", ".join(lab(s) for s in ss[:cap]) + (f" and {len(ss) - cap} more" if len(ss) > cap else "") for d, ss in sorted(dec.items()))
+            + f". `mesh.py chronology {con_id} --arc` tells it year by year.")
+
+
+def superseded_line(m, ev, cap=5):
+    """A hub's claims that later work overtook, oldest first: '<card> (year) by <card> (year)'."""
+    rows = []
+    for c in sorted((c for c in ev if c.all("superseded_by")), key=lambda c: (pub_year(m, c.id) or 0, c.id)):
+        by = [x for v in c.all("superseded_by") for x in m.ids(v)[0] if x in m.cards]
+        if by: rows.append(f"[[{c.name}|{c.id}]] ({pub_year(m, c.id) or '?'}) by " + ", ".join(f"[[{m.cards[x].name}|{x}]] ({pub_year(m, x) or '?'})" for x in by))
+    return ("**Superseded:** " + " · ".join(rows[:cap]) + (f" and {len(rows) - cap} more" if len(rows) > cap else "")) if rows else ""
+
+
+def page_years(m, p):
+    """The claim years of the evidence a finding, tension, gap, hypothesis or contradiction rests on."""
+    ids = {x for k in ("support", "against", "sides", "from", "cites") for v in p.all(k) for x in m.ids(v)[0]}
+    return sorted(y for y in (pub_year(m, x) for x in ids if m.cards.get(x) is not None and m.cards[x].fam == "evidence") if y)
+
+
+def concept_arc(m, con, brain=False, links=False):
+    """A concept's history, as lines. By year of publication (the field's time): each source as it arrives, the hub's
+    facts at their year, claims of their day (absence, firsts, limits of the time), claims later overtaken (at the year
+    of the work that overtook them), and contradictions (at the year of their later side); then the findings, tensions,
+    gaps and hypotheses on it with their grades over time. With brain=True, by the dates the brain recorded, which say
+    when the brain learnt each thing: registrations, reading passes, grades and review decisions. With links=True each
+    card is a wiki link and a fact keeps its links, for a report."""
+    lk = (lambda i: f"[[{m.cards[i].name}|{i}]]" if i in m.cards else i) if links else (lambda i: i)
+    use = [c for c in m.cards.values() if c.fam in ("evidence", "page") and not c.get("retired") and con.id in m.terms(c)]
+    ev = [c for c in use if c.fam == "evidence"]
+    pages = sorted((c for c in use if c.fam == "page" and c.id[0] in "KXGHV"), key=lambda c: c.id)
+    n = Counter(c.id[:4] for c in ev)
+    srcs = sorted(n, key=lambda s: (pub_year(m, s) or 0, s))
+    title = con.title or con.id
+    datev = lambda v: (re.match(r"\s*(\d{4}-\d\d-\d\d)", str(v)) or [None, ""])[1]
+    grade_of = lambda v: (re.match(r"\s*\S+\s+([a-z-]+)", v) or [None, "?"])[1]
+    if brain:
+        evs = []
+        for s in srcs:
+            c = m.cards.get(s)
+            if c is None: continue
+            if datev(c.get("registered")): evs.append((datev(c.get("registered")), "registered", f"{lk(s)} {one(plain(c.title), 110)}"))
+            for v in c.all("pass"):
+                if datev(v): evs.append((datev(v), "read", f"{lk(s)} {short_cite(c)}: " + ", ".join(x.strip() for x in v.split("|")[1:3] if x.strip()) + " (a reading pass)"))
+        for p in pages:
+            for v in p.all("graded"):
+                if datev(v): evs.append((datev(v), "graded", f"{lk(p.id)} " + one(plain(v[len(datev(v)):].strip()), 160)))
+            for v in p.all("reviewed"):
+                if datev(v): evs.append((datev(v), "reviewed", f"{lk(p.id)} " + one(plain(v[len(datev(v)):].strip()), 160)))
+        L = [f"# {title}: what the brain learnt, and when", "",
+             f"By the dates the brain recorded: {len(srcs)} sources registered and read, and the grades and review decisions of {len(pages)} findings, tensions, gaps, hypotheses and contradictions on it.", ""]
+        for d in sorted({e[0] for e in evs}):
+            L.append(d)
+            rank = {"registered": 0, "read": 1, "graded": 2, "reviewed": 3}
+            L += [f"  {k.ljust(10)} {t}" for dd, k, t in sorted(evs, key=lambda e: (rank[e[1]], e[2])) if dd == d]
+        return L if evs else L + ["Nothing dated yet."]
+    by = defaultdict(list)
+    for s in srcs:
+        y = pub_year(m, s); c = m.cards.get(s)
+        if y and c is not None: by[y].append(("source", f"{lk(s)} {one(plain(c.title), 110)} ({n[s]} card{'s' * (n[s] != 1)} on it)"))
+    for t in [t for f, t in fact_blocks(section_text(rd(con.path), "What is known")) if f]:
+        y = fact_year(m, t)
+        if y: by[y].append(("fact", t[2:].replace("\n", " ") if links else one(plain(t[2:]), 220)))
+    evset = {c.id for c in ev}
+    for yr, kind, c, _later in perishable_claims(m):
+        if c.id in evset: by[yr].append(("of its day", f"{lk(c.id)} ({kind}): {one(plain(c.title), 160)}"))
+    for c in ev:
+        for v in c.all("superseded_by"):
+            for x in m.ids(v)[0]:
+                if x in m.cards: by[pub_year(m, x) or pub_year(m, c.id) or 0].append(("overtook", f"{lk(x)} ({pub_year(m, x) or '?'}) overtook {lk(c.id)} ({pub_year(m, c.id) or '?'}): {one(plain(reason(v)), 140)}"))
+    for v in [p for p in pages if p.id[0] == "V"]:
+        ys = sorted({(pub_year(m, x) or 0, x) for key in ("sides", "from") for val in v.all(key) for x in m.ids(val)[0]})
+        ys = [p for p in ys if p[0]]
+        if ys: by[ys[-1][0]].append(("clash", f"{lk(v.id)} [{v.status}]: " + " against ".join(f"{lk(x)} ({y})" for y, x in ys) + f" — {one(plain(v.title), 110)}"))
+    yrs = sorted(y for y in by if y)
+    L = [f"# {title}: how knowledge developed, by year of publication", "",
+         (f"{len(srcs)} sources from {yrs[0]} to {yrs[-1]}. " if yrs else "") + "A claim's year is its source's, or its `asof::` where a review reports an older state of play. "
+         "'Of its day' marks a claim with a shelf life (`mesh.py chronology`); 'overtook' a later result that superseded one; 'clash' a contradiction, at the year of its later side.", ""]
+    for y in yrs:
+        L.append(str(y))
+        order = {"source": 0, "fact": 1, "of its day": 2, "overtook": 3, "clash": 4}
+        L += [f"  {k.ljust(10)} {t}" for k, t in sorted(by[y], key=lambda r: order[r[0]])]
+    kx = [p for p in pages if p.id[0] in "KXGH"]
+    if kx:
+        L += ["", f"## Findings, tensions, gaps and hypotheses on it ({len(kx)})"]
+        for p in kx:
+            ys = page_years(m, p)
+            L.append(f"  {lk(p.id)} [{p.status}]" + (f" evidence {ys[0]}" + (f" to {ys[-1]}" if ys[-1] != ys[0] else "") if ys else "") + f" — {one(plain(p.title), 110)}")
+            gl = [f"{datev(v)} {grade_of(v)}" for v in p.all("graded") if datev(v)]
+            if gl: L.append("      grades: " + " → ".join(gl))
+    return L
+
+
+def report_chronology(m, focus=None, top=25):
+    """The chronology report: with --focus, one concept's history both ways (`concept_arc`); without, the brain's
+    knowledge laid out in time: sources by decade, claims overtaken, contradictions spanning years, each concept's span
+    of evidence, concepts gone quiet, hubs not yet oldest first, and when the brain learnt what."""
+    if focus:
+        con = m.cards[focus]
+        kinds = ("of its day", "source", "fact", "overtook", "clash", "registered", "read", "graded", "reviewed")
+        def md(lines):  # the arc's plain-text layout as markdown: a heading per year or date, a bullet per event
+            out = []
+            for ln in lines:
+                s = ln.strip()
+                if re.fullmatch(r"\d{4}(-\d\d-\d\d)?", s): out += ["", f"### {s}"]
+                elif ln.startswith("      "): out.append(f"  - {s}")
+                elif ln.startswith("  "):
+                    k = next((k for k in kinds if s.startswith(k + " ")), None)
+                    out.append(f"- **{k}** {s[len(k):].strip()}" if k else f"- {s}")
+                else: out.append(ln)
+            return out
+        field, brain = concept_arc(m, con, links=True), concept_arc(m, con, brain=True, links=True)
+        return con.id, ["## By year of publication"] + md(field[1:]) + ["", "## " + brain[0][2:]] + md(brain[1:]), con.title or con.id
+    stale, now = int(m.cfg.get("chronology_stale_years", 8)), int(TODAY[:4])
+    srcs = sorted((c for c in m.cards.values() if c.fam == "source" and not c.get("retired") and pub_year(m, c.id)), key=lambda c: (pub_year(m, c.id), c.id))
+    L = ["## Sources by decade of publication", ""]
+    dec = defaultdict(list)
+    for c in srcs: dec[pub_year(m, c.id) // 10 * 10].append(c)
+    L += [f"- **{d}s ({len(cs)}):** " + ", ".join(f"{rl(c)} {pub_year(m, c.id)}" for c in cs) for d, cs in sorted(dec.items())] + [""]
+    sup = sorted(((pub_year(m, c.id) or 0, c) for c in m.evidence() if c.all("superseded_by") and not c.get("retired")), key=lambda r: (r[0], r[1].id))
+    L += [f"## Claims later work overtook ({len(sup)})", ""] + ([f"- {rl(c)} ({y}) {one(plain(c.title), 100)}: by " + ", ".join(f"{rl(m.cards[x])} ({pub_year(m, x) or '?'})" for v in c.all('superseded_by') for x in m.ids(v)[0] if x in m.cards) for y, c in sup] or ["None recorded yet."]) + [""]
+    span = []
+    for v in m.pages("V"):
+        if v.get("retired"): continue
+        ys = [pub_year(m, x) or 0 for key in ("sides", "from") for val in v.all(key) for x in m.ids(val)[0]]
+        ys = [y for y in ys if y]
+        if len(ys) > 1 and max(ys) - min(ys) >= stale: span.append((max(ys) - min(ys), v, min(ys), max(ys)))
+    L += [f"## Contradictions whose sides are {stale} years apart or more ({len(span)}): progress, or a real clash?", ""] + [f"- {rl(v)} [{v.status}] {lo} against {hi}: {one(plain(v.title), 110)}" for _g, v, lo, hi in sorted(span, key=lambda r: (-r[0], r[1].id))[:top]] + (["None."] if not span else []) + [""]
+    use = defaultdict(list)
+    for c in m.evidence():
+        if not c.get("retired"):
+            for t in m.terms(c): use[t].append(c)
+    cons = sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired") and use.get(c.id)), key=lambda c: (-len({e.id[:4] for e in use[c.id]}), c.id))
+    L += [f"## How far back each concept's evidence reaches (the {min(top, len(cons))} with the most sources)", ""]
+    for c in cons[:top]:
+        ys = sorted(y for y in (pub_year(m, e.id) for e in use[c.id]) if y)
+        if not ys: continue
+        d = Counter(pub_year(m, s) // 10 * 10 for s in {e.id[:4] for e in use[c.id]} if pub_year(m, s))
+        L.append(f"- {rl(c)}: {ys[0]} to {ys[-1]}; sources by decade " + ", ".join(f"{k}s {v}" for k, v in sorted(d.items())))
+    quiet = sorted(((max(y for y in (pub_year(m, e.id) for e in use[c.id]) if y), c) for c in cons if any(pub_year(m, e.id) for e in use[c.id])), key=lambda r: (r[0], r[1].id))
+    quiet = [(y, c) for y, c in quiet if now - y >= stale]
+    L += ["", f"## Concepts whose evidence stops {stale} years ago or more ({len(quiet)})", ""] + [f"- {rl(c)}: newest evidence {y}" for y, c in quiet[:top]] + (["None."] if not quiet else []) + [""]
+    oo = hubs_out_of_order(m)
+    L += [f"## Hubs whose 'What is known' is not oldest first ({len(oo)})", "", ("`mesh.py tidy --facts` puts them in order. " if oo else "None.") + ", ".join(f"{rl(m.cards[cid])} ({k} of {n_})" for cid, k, n_ in oo[:40]) + (" …" if len(oo) > 40 else ""), ""]
+    datev = lambda v: (re.match(r"\s*(\d{4}-\d\d)", str(v)) or [None, ""])[1]
+    mon = defaultdict(Counter)
+    for c in srcs:
+        for v in c.all("pass")[:1]:
+            if datev(v): mon[datev(v)]["sources read"] += 1
+    for p in m.pages("KXGHV"):
+        for v in p.all("graded"):
+            if datev(v): mon[datev(v)]["grades set"] += 1
+        for v in p.all("reviewed"):
+            if datev(v): mon[datev(v)]["review decisions"] += 1
+    L += ["## When the brain learnt it, by month", ""] + [f"- {k}: " + ", ".join(f"{v} {w}" for w, v in sorted(mon[k].items())) for k in sorted(mon)] + [""]
+    return "", L, ""
 
 
 SYNTH = "KXGVH"  # the synthesis layer: findings, tensions, gaps, contradictions, hypotheses
@@ -6091,11 +8626,13 @@ def cmd_literature(m, args):
     hot = sorted((r for r in m.cards.values() if r.fam == "reference" and not r.get("retired") and r.status != "held" and r.priority == "high"),
                  key=lambda r: (-len(r.all("cited_by")), r.id))
     if hot:
-        print(f"\nCited works set high priority while indexing ({len(hot)}): read these first")
+        who = Counter(prio_setter(r) for r in hot)  # 1.39.0: the user's word and the indexer's judgement are told apart
+        hot.sort(key=lambda r: (prio_setter(r) != "you", -len(r.all("cited_by")), r.id))
+        print(f"\nCited works set high priority ({len(hot)}: " + ", ".join(f"{who[k]} {v}" for k, v in SETTER_NAMES.items() if who[k]) + "): read these first")
         for r in hot[:15]:
             why = (r.all("prioritised") or [""])[-1]
             tail = one(why.split("—", 1)[-1].strip(), 110) if "—" in why else ""
-            print(f"  {r.id} {one(r.title, 76)}" + (f"\n      {tail}" if tail else ""))
+            print(f"  {r.id} {one(r.title, 76)} [{SETTER_NAMES[prio_setter(r)]}]" + (f"\n      {tail}" if tail else ""))
     if "--gaps" in args:
         covered = {x for g in m.pages("G") if not g.get("retired") for x in m.terms(g)}
         gmin, grat = int(m.cfg.get("literature_gap_min", 8)), float(m.cfg.get("literature_gap_ratio", 3))
@@ -6469,6 +9006,7 @@ REPORT_KINDS = {
     "robustness": ("Robustness audit", "What do we believe on thin evidence?"),
     "methods": ("Methods and data landscape", "What could be done with what already exists?"),
     "novelty": ("Novelty check", "Is this idea new?"),
+    "chronology": ("Chronology", "How did knowledge of each concept develop, and what has moved on?"),
     "changes": ("What-changed digest", "What moved in the brain?"),
 }
 BASIS_RANK = {"tested": 0, "data": 1, "correlational": 2, "proposed": 3, "inferred": 4, "unstated": 5}
@@ -7019,7 +9557,7 @@ def report_changes(m, since=None):
 def cmd_report(m, args):
     """Assemble a dated report from the cards into reports/: `report <kind> [target] [--focus concept] [--since date|P###]
     [--top n]`. Kinds: frontier, contradictions [V001 X001 ...], theories, causal, robustness, methods,
-    novelty "<idea>"|<S001|H001> [--concepts a b], changes. `report all` writes every kind that needs no argument;
+    novelty "<idea>"|<S001|H001> [--concepts a b], chronology [concept], changes. `report all` writes every kind that needs no argument;
     `report` alone lists the kinds and the reports already written."""
     o, rest, k = {"focus": None, "since": None, "top": "25"}, [], 0
     while k < len(args):
@@ -7037,7 +9575,7 @@ def cmd_report(m, args):
         focus = concept_arg(m, o["focus"])
         if not focus: sys.exit(f"report: --focus '{o['focus']}' is not a concept")
     if kind == "all":
-        for kd in ("changes", "frontier", "contradictions", "theories", "causal", "robustness", "methods"): cmd_report(Mesh(m.root), [kd] + (["--since", o["since"]] if o["since"] and kd == "changes" else []))
+        for kd in ("changes", "frontier", "contradictions", "theories", "causal", "robustness", "methods", "chronology"): cmd_report(Mesh(m.root), [kd] + (["--since", o["since"]] if o["since"] and kd == "changes" else []))
         return
     if kind not in REPORT_KINDS: sys.exit(f"report: kind '{kind}' is not one of {', '.join(REPORT_KINDS)} (or all)")
     if kind == "frontier": slug, L, subj = report_frontier(m, focus, int(o["top"]))
@@ -7047,6 +9585,7 @@ def cmd_report(m, args):
     elif kind == "robustness": slug, L, subj = report_robustness(m)
     elif kind == "methods": slug, L, subj = report_methods(m)
     elif kind == "novelty": slug, L, subj = report_novelty(m, rest)
+    elif kind == "chronology": slug, L, subj = report_chronology(m, focus or (concept_arg(m, rest[0]) if rest else None), int(o["top"]))
     else: slug, L, subj = report_changes(m, o["since"])
     write_report(m, kind, slug, L, subj)
 
@@ -7224,8 +9763,21 @@ def cite_places(m, pid, main, top, pos=None, part=""):
         # Trust the fonts only if they found citations for a fair share of the list; a paper that cites in square
         # brackets gives almost nothing here, and one stray superscript used to suppress the fallback (issue #44)
         if len(at) >= max(3, top // 10): return {n: {b for b in bs} for n, bs in at.items()}
+    # A paper cites in one kind of bracket, not both. Round brackets are allowed for the journals that use them, but
+    # in a paper that cites as [1] every round-bracketed number in the body was traced as a citation too: a score
+    # range "(0-5)", an enumeration "(1) ... (2) ...", a table footnote (issue #80). Count both over the body and
+    # read only the kind that dominates; a tie keeps both, as before.
+    NUMS = r"(\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)"
+    body = " ".join(t for _b, (_pg, t) in main.items())
+    sq = len(re.findall(r"(?<![A-Za-z0-9])\[" + NUMS + r"\]", body))
+    rd = len(re.findall(r"(?<![A-Za-z0-9])\(" + NUMS + r"\)", body))
+    cls = r"[(\[]%s[)\]]" if sq == rd else r"\[%s\]" if sq > rd else r"\(%s\)"
+    # a citation's bracket follows a space or punctuation; a statistic's follows its test letter and a journal
+    # issue follows the volume digits, so 'F(3,36)', 't(18)' and 'Mol Biol Evol 3(4)' are not citations (issue #77)
+    pat = re.compile(r"(?<![A-Za-z0-9])" + cls % NUMS)
     for b, (_pg, t) in main.items():
-        for mo in re.finditer(r"[(\[](\d{1,3}(?:\s*[,–-]\s*\d{1,3})*)[)\]]", t):  # square brackets too: PLOS, Elsevier, IEEE (issue #44)
+        for mo in pat.finditer(t):
+            if mo.group(1).lstrip().startswith("0"): continue  # there is no reference 0: a range or a scale (issue #80)
             nums = expand_nums(mo.group(1), top)
             for n in nums: at[n].add(b)
             if pos is not None and nums: pos[b].append((mo.start(), set(nums)))
@@ -7252,6 +9804,17 @@ def read_refs(path):
     return out
 
 
+def ref_conflict(a, b):
+    """True when two reference field sets plainly name different works: different DOIs, or first surnames or years that
+    both are given and differ (issue #134). Missing or garbled fields never conflict: a registration card made from a
+    mangled entry may lack them."""
+    doi = lambda x: re.sub(r"^(https?://(dx\.)?doi\.org/|doi:)", "", (x.get("doi") or "").strip().lower())
+    if doi(a) and doi(b): return doi(a) != doi(b)
+    sur = lambda x: re.sub(r"[^a-z]", "", re.sub(r"^(von|van|de|der|den|del|della|di|da|le|la|du) +", "", ascii_fold(first_surname(x.get("authors"))).strip().lower()))[:4]
+    yr = lambda x: (re.match(r"\s*(\d{4})", x.get("year") or "") or [None, ""])[1]
+    return bool(sur(a) and sur(b) and sur(a) != sur(b)) or bool(yr(a) and yr(b) and yr(a) != yr(b))
+
+
 def ref_title(f):
     """The heading of a reference card: 'Surname et al. (year) Title'."""
     sur = ascii_fold(first_surname(f.get("authors"))).strip() or "anon"
@@ -7260,7 +9823,7 @@ def ref_title(f):
     return f"{who} ({f.get('year') or 'n.d.'}) " + (f.get("title") or (("in " + f["booktitle"]) if f.get("booktitle") else "") or " ".join(x for x in (f.get("journal"), f.get("volume"), (f.get("pages") or "").split("--")[0]) if x) or f.get("raw", "")[:80])
 
 
-def cmd_cite(m, pid, update=False):
+def cmd_cite(m, pid, update=False, force=False):
     """Turn a source's checked reference list into reference cards: one card per cited work, shared by every source
     that cites it, matched by DOI, arXiv id, first author + year + volume + page, or first author + year + title.
     Without --update, fields a card already has are never overwritten. With --update (after the list has been checked,
@@ -7271,6 +9834,11 @@ def cmd_cite(m, pid, update=False):
     ...`, written where the cards came before the reference cards) are linked to the cards."""
     path = J(SRC(m.root, pid), pid + "_refs.md")
     if not os.path.exists(path): sys.exit(f"cite: no {pid}_refs.md; run `mesh.py refs {pid}` first")
+    runon = re.findall(r"(?m)^(.*\S)(## S?\d+)[ \t]*$", rd(path))  # an entry heading run onto the line before it (issue #134)
+    if runon: sys.exit(f"cite: {pid}_refs.md has {len(runon)} entry headings run onto the line before them, so those entries are read as one with the entry above: " + "; ".join(f"'{a[-30:]}{h}'" for a, h in runon[:5]) + ("; ..." if len(runon) > 5 else "") + ". Put each '## N' on a line of its own, after a blank line, and run cite again.")
+    entries = read_refs(path); nums = [n for n, _f in entries]
+    twice = sorted({n for n in nums if nums.count(n) > 1}, key=lambda n: (n[0] == "S", int(n.lstrip("S"))))
+    if twice: sys.exit(f"cite: {pid}_refs.md numbers {', '.join(twice)} more than once; give each entry the number it has in the printed list and run cite again (issue #134)")
     index, byref = defaultdict(list), {}
     for r in [c for c in m.cards.values() if c.fam == "reference" and not c.get("retired")]:
         for k in ref_keys(r.fields()): index[k].append(r)
@@ -7282,13 +9850,33 @@ def cmd_cite(m, pid, update=False):
     def drop_line(c, n):  # take this source's citation of ref n off a card
         t = rd(c.path); t2 = re.sub(r"(?m)^- cited_by:: \[\[" + pid + r"(?:-[^\]|]*)?(?:\|[^\]]*)?\]\] ref " + str(n) + r"\b[^\n]*\n?", "", t)
         if t2 != t: wr(c.path, t2); c.raw = t2
-    nxt = max([int(c.id[1:]) for c in m.cards.values() if c.fam == "reference"] or [0]) + 1
-    made, merged, fixed, retired, refused, placed = 0, 0, 0, 0, [], {}
+    if update:  # a checked list whose entries plainly disagree with the cards holding their numbers is most likely shifted (issue #134)
+        shifted = [(n, f, byref[(pid, n)]) for n, f in entries if (pid, n) in byref and ref_conflict(f, byref[(pid, n)].fields())]
+        if len(shifted) > 2 and not force:
+            sys.exit(f"cite: {len(shifted)} entries of {pid}_refs.md name another work than the card that holds their number, so the list is most likely shifted against the cards (an entry split, joined or renumbered), and nothing was written:\n"
+                     + "\n".join(f"  ref {n}: {ref_title(f)[:60]} | on {c.id} {c.title[:60]}" for n, f, c in shifted[:12]) + ("\n  ..." if len(shifted) > 12 else "")
+                     + f"\nCheck the numbering against the printed list. If every entry is right and the cards were wrong, run `cite {pid} --update --force`.")
+    nxt = int(next_id(m, "R")[1:])  # above removed ids too (issue #102)
+    made, merged, fixed, retired, refused, placed, kept = 0, 0, 0, 0, [], {}, []
+    claimed, notes = {}, []  # card id -> (entry number, fields) of the entry of this list that took it in this run (issue #127)
+    def clash(f, g):  # two entries that cannot be one work: different DOIs, or a different volume or first page (issue #127)
+        d1, d2 = [(x.get("doi") or "").lower().rstrip(".") for x in (f, g)]
+        if d1 and d2: return d1 != d2
+        p1, p2 = [re.match(r"[A-Za-z.]*(\d+)", x.get("pages") or "") for x in (f, g)]
+        return bool(f.get("volume") and g.get("volume") and p1 and p2) and (f["volume"].strip(), p1.group(1)) != (g["volume"].strip(), p2.group(1))
+    def now(c): return Card(c.path, c.fam, c.id).fields()  # a card's fields as this run has left them
     os.makedirs(J(m.root, "references"), exist_ok=True)
-    for n, f in read_refs(path):
+    for n, f in entries:
+        if (f.get("kind") or "").strip().lower() == "note":  # the authors' own note or a funding note, not a cited work (issue #128)
+            notes.append(n); old = byref.get((pid, n))
+            if update and old is not None:
+                drop_line(old, n)
+                if not ref_cites(Card(old.path, old.fam, old.id)) and not old.get("held") and old.status != "held" and not old.get("retired"):
+                    t = rd(old.path); wr(old.path, t.rstrip("\n") + f"\n- retired:: not a cited work: {pid}'s reference list entry {n} is a note (issue #128)\n"); retired += 1
+            continue
         line = f"- cited_by:: [[{pid}]] ref {n}" + (f" — {f['cited_at']}" if f.get("cited_at") else "")
         keys = ref_keys(f)
-        cands = [c for k in keys for c in index.get(k, [])]
+        cands = [c for k in keys for c in index.get(k, []) if not clash(f, now(c))]  # a title match with another DOI or page is another work (issue #127)
         keyhit = next((c for c in cands if not only_ours(c)), None) or (cands[0] if cands else None)
         old = byref.get((pid, n))
         selfish = (ownkeys & set(keys)) or (keyhit is not None and pid in (keyhit.get("held") or ""))
@@ -7297,14 +9885,18 @@ def cmd_cite(m, pid, update=False):
             if update and old is not None: drop_line(old, n)
             continue
         hit = keyhit or old
+        if hit is not None and hit.id in claimed and claimed[hit.id][0] != n and clash(f, claimed[hit.id][1]):
+            hit = None  # an earlier entry of this list took that card for another work: this one gets a card of its own (issue #127)
         if update and old is not None and hit is not old:  # the corrected entry is another card's work
             drop_line(old, n)
-            if not ref_cites(Card(old.path, old.fam, old.id)) and not old.get("held") and old.status != "held":
-                cmd_merge(m, hit.id, old.id); retired += 1
+            if hit is not None and not ref_cites(Card(old.path, old.fam, old.id)) and not old.get("held") and old.status != "held":
+                if ref_conflict(old.fields(), hit.fields()): kept.append((n, old, hit))  # another work: never retire it into this one (issue #134)
+                else: cmd_merge(m, hit.id, old.id); retired += 1
         held = next((srcs[k] for k in keys if k in srcs), None)
         if hit:
             mine = update and only_ours(Card(hit.path, hit.fam, hit.id))
-            raw = rd(hit.path); codes = [l for l in raw.split("\n## Codes", 1)[1].split("\n") if l.startswith(f"- cited_by:: [[{pid}") or l.startswith(f"- cited_by:: [[{pid}-")] if "\n## Codes" in raw else []
+            mine_n = re.compile(r"- cited_by:: \[\[" + pid + r"(?:-[^\]|]*)?(?:\|[^\]]*)?\]\] ref " + n + r"\b")  # this entry's own line only (issue #127)
+            raw = rd(hit.path); codes = [l for l in raw.split("\n## Codes", 1)[1].split("\n") if mine_n.match(l)] if "\n## Codes" in raw else []
             new = raw
             for l in codes: new = new.replace(l + "\n", "", 1)
             if mine:  # rewrite the card's fields and heading from the checked entry
@@ -7319,7 +9911,7 @@ def cmd_cite(m, pid, update=False):
                         new = new.replace("\n## Codes\n", f"\n## Codes\n- {k}:: {v}\n", 1)
             new = new.rstrip("\n") + "\n" + line + "\n"
             if new != raw: wr(hit.path, new); hit.raw = new
-            placed[n] = hit.name; merged += 1
+            placed[n] = hit.name; merged += 1; claimed[hit.id] = (n, f)
             continue
         rid = f"R{nxt:04d}"; nxt += 1
         sur = ascii_fold(first_surname(f.get("authors"))).strip() or "anon"
@@ -7332,7 +9924,7 @@ def cmd_cite(m, pid, update=False):
         wr(J(m.root, "references", name + ".md"), f"---\ntype: reference\nstatus: {status}\nupdated: {TODAY}\n---\n# {ref_title(f)}\n\n<!--AUTO:START-->\n<!--AUTO:END-->\n\n## Notes\n\n## Codes\n" + "\n".join(codes) + "\n")
         card = m.cards.setdefault(rid, Card(J(m.root, "references", name + ".md"), "reference", rid))
         for k in keys: index[k].append(card)
-        placed[n] = name; made += 1
+        placed[n] = name; made += 1; claimed[rid] = (n, f)
     conv, left = 0, 0
     for c in [c for c in m.cards.values() if c.id.startswith(pid + "-") and not c.get("retired")]:  # every card of the source, cited cards too: `- cites:: ref 12 — why` becomes a link to ref 12's card
         t = rd(c.path)
@@ -7340,10 +9932,12 @@ def cmd_cite(m, pid, update=False):
         left += len(re.findall(r"(?m)^- cites:: ref S?\d+\b", t2))
         if t2 != t: wr(c.path, t2); conv += k_ - len(re.findall(r"(?m)^- cites:: ref S?\d+\b", t2))
     print(f"{pid}: {made} new reference cards, {merged} references matched to existing cards"
-          + (f"; {fixed} cards rewritten from the checked list, {retired} duplicates merged into the card of the same work" if update else "")
+          + (f"; {fixed} cards rewritten from the checked list, {retired} duplicates merged into the card of the same work or retired" if update else "")
+          + (f"; {len(notes)} notes skipped (kind:: note, not cited works)" if notes else "")
           + (f"; {conv} 'cites:: ref N' lines linked" if conv else "") + ". Run `mesh.py build` to write the BibTeX and the reading queue.")
     if refused: print(f"cite: {pid} refs {', '.join(map(str, refused))} carry {pid}'s own identifiers (DOI or card), so they were not cited: most likely a page footer swallowed into the entry (issue #26). Correct {pid}_refs.md and run `cite {pid} --update`.")
     if left: print(f"cite: {left} 'cites:: ref N' lines in {pid}'s cards name references that have no card; check their numbers against {pid}_refs.md")
+    for n, old, hit in kept: print(f"cite: ref {n} moved from {old.id} ({old.title[:50]}) to {hit.id} ({hit.title[:50]}); {old.id} names another work, so it was kept, not merged, and now nothing cites it: retire it by hand if it is not wanted (issue #134)")
 
 
 def concept_refs(m, con, at, top=6):
@@ -7396,7 +9990,7 @@ def reading_queue(m):
         if lv(d.id) in ("high", "elevated"):
             for v in d.all("cites"):
                 for t in m.ids(v)[0]: dc_cites[t].append(d)
-    tiers = {k: [] for k in ("mine", "star", "high", "direct", "near", "multi", "classic")}
+    tiers = {k: [] for k in ("mine", "judged", "star", "high", "direct", "near", "multi", "classic")}
     for r in refs:
         if r.status in ("held", "skip") or r.id in shown_ids: continue
         cites = ref_cites(r)
@@ -7437,7 +10031,10 @@ def reading_queue(m):
         tail = (" ⌛ foundational" if found and age > half else "") + (f" ◆ {' '.join(marks)}" if marks else "") + f" (score {score:.1f})"
         key = (-score, r.id)
         line_ = lambda pre, extra: f"{box}{pre}{label} — cited by {by}" + (f"; {extra}" if extra else "") + tail
-        if r.priority == "high": tiers["mine"].append((key, line_("", why(hits))))
+        if r.priority == "high":  # 1.39.0: the user's highs and the indexer's in their own tiers, each line saying who and why
+            st_ = prio_setter(r); said = reason((r.all("prioritised") or [""])[-1])
+            said = f" · high {SETTER_NAMES[st_]}" + (f": {one(plain(said), 160)}" if said else "")
+            tiers["mine" if st_ == "you" else "judged"].append(((st_ != "indexer", *key), line_("", why(hits)) + said))
         elif star: tiers["star"].append((key, line_("★ ", "bears on " + why(star + direct))))
         elif classic: tiers["classic"].append((key, line_("", ("bears on " + why(direct + near)) if hits else "")))
         elif why_high: tiers["high"].append((key, line_("", ("bears on " + why(direct + near)) if hits else "")))
@@ -7465,7 +10062,9 @@ def reading_queue(m):
     if not fr: L.append("None yet. `mesh.py forward` asks OpenAlex for the works citing each source." if not last else "None that the brain neither holds nor has decided on.")
     L += ["", "## Backward: what the brain's sources cite", "",
           f"_`2×` means cited in two paragraphs; ◆ names the high-priority cards that lift a work; each list is sorted by score. `priority: high` on a reference card puts it at the top. Recent work comes first: a score halves with every {half:g} years of age unless the work is foundational, marked ⌛ when it is older than that (cited by two or more sources, in two or more paragraphs where one source's methods or results rest on it, marked high, or carrying `foundational::` or a `cited_count::` of {fcites} or more). A work foundational only by the counts keeps half its score once older than {2 * half:g} years, and is listed with the classics._", ""]
+    nj = Counter(prio_setter(r) for r in refs if r.priority == "high" and r.status not in ("held", "skip") and r.id not in shown_ids)
     for k, title, cap in (("mine", "Marked high by you: read these first", 50),
+                          ("judged", "Set high, not recorded as yours: the citation indexer's judgement, each with its reason", 50),
                           ("star", "★ Bearing on research gaps (gaps/RESEARCH-GAPS.md)", 50),
                           ("high", "◆ From high-priority sources: cited in two or more paragraphs, or in their methods or results", 50),
                           ("direct", "Cited where the brain's open gaps, tensions and high-priority findings rest", 50),
@@ -7473,8 +10072,10 @@ def reading_queue(m):
                           ("multi", "Cited by more than one source in the brain", 50),
                           ("classic", "⌛ Classics the brain cites but has not read (top 15)", 15)):
         rows = [x[-1] for x in sorted(tiers[k])]
-        if k == "mine" and not rows: continue
-        L += [f"### {title} ({len(rows)})"] + (rows[:cap] or ["None yet."]) + ([f"…and {len(rows) - cap} more"] if len(rows) > cap else []) + [""]
+        if k in ("mine", "judged") and not rows: continue
+        note = ([f"_{nj['unrecorded']} of these were set before 1.39.0, which did not record who set a priority, so any of them may be yours: `mesh.py priority <R id> high \"<why>\"` records one as yours._", ""]
+                if k == "judged" and nj["unrecorded"] else [])
+        L += [f"### {title} ({len(rows)})"] + note + (rows[:cap] or ["None yet."]) + ([f"…and {len(rows) - cap} more"] if len(rows) > cap else []) + [""]
     L += [f"Already in the brain: {held} cited works. Research gaps are gap cards with status confirmed or planned; open gaps become research gaps once a literature search finds no answer."]
     return L
 
@@ -7498,16 +10099,31 @@ def web_json(url, timeout=30):
         table = json.loads(rd(fx))
         key = max((k for k in table if k in url), key=len, default=None)
         if key is None: raise NoNetwork(f"no fixture for {url}")
+        if isinstance(table[key], dict) and "__http__" in table[key]: raise NoNetwork(http_refusal(url, int(table[key]["__http__"])))  # a fixture can answer with an HTTP error
         return table[key]
     if os.environ.get("BRAIN_MESH_OFFLINE"): raise NoNetwork("BRAIN_MESH_OFFLINE is set")
     import urllib.request, urllib.error
+    if url.startswith(OPENALEX) and openalex_key(): url += ("&" if "?" in url else "?") + "api_key=" + urllib.parse.quote(openalex_key())  # the user's own key; never printed
     try:
         req = urllib.request.Request(url, headers={"User-Agent": "brain-mesh/" + VERSION + " (https://github.com/tcpearce/brain-mesh; research vault tooling)", "Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as r: return json.loads(r.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         if e.code == 404: return None
-        raise NoNetwork(f"HTTP {e.code}")
-    except Exception as e: raise NoNetwork(str(e))
+        raise NoNetwork(http_refusal(url, e.code))
+    except Exception as e: raise NoNetwork(str(e).replace(openalex_key() or "\0", "<key>"))
+
+
+def openalex_key(): return (os.environ.get("OPENALEX_API_KEY") or "").strip()
+
+
+def http_refusal(url, code):
+    """An HTTP error in words. OpenAlex answers 401, 403 or 429 when its allowance is spent or a request needs a key
+    (since February 2026: a small shared daily allowance with no key, ten times that with a free one, and no paging past
+    a first page without one). That is a refusal, not an outage, and reads as one (issues #93, #117)."""
+    if url.startswith(OPENALEX) and code in (401, 403, 429):
+        return (f"OpenAlex refused the request (HTTP {code}): " + ("its allowance for today is spent or the request needs more than a free key gives; it resets at midnight UTC" if openalex_key()
+                else "without a key it gives a small shared daily allowance and no paging past a first page. Set OPENALEX_API_KEY to the user's own free key (openalex.org/settings/api; the tooling never asks for one), or try again after midnight UTC"))
+    return f"HTTP {code}"
 
 
 def clean_doi(s):
@@ -7632,8 +10248,7 @@ def work_meta(m, doi):
 
 def new_ref_card(m, f, status):
     """A reference card for a work no source in the brain cites (yet): the queue's own cards."""
-    nums = [int(c.id[1:]) for c in m.cards.values() if c.fam == "reference" and c.id[1:].isdigit()] + [int(g[1:]) for g in removed_ids(m.root) if re.fullmatch(r"R\d+", g)]
-    rid = f"R{max(nums + [0]) + 1:04d}"
+    rid = next_id(m, "R")
     f = dict(f); f.setdefault("kind", "article" if f.get("journal") else "misc")
     sur = ascii_fold(first_surname(f.get("authors"))).strip() or "anon"
     words = [w for w in re.findall(r"[a-z0-9]+", ascii_fold(f.get("title") or f.get("journal") or "").lower()) if w not in STOP][:4]
@@ -7710,6 +10325,137 @@ def queue_add(m, item, by, why, high=False, given=None, fetch=True):
     out = suggest(m, card, by, why, high)
     if made: out = out.replace(": suggested;", ": new reference card, suggested;", 1) + ("" if card.get("title") else f". Its title is not known (no network?): give --title, --authors and --year, or run `queue add {card.id}` again online")
     return out
+
+
+FORWARD_ABSTRACTS = "forward-abstracts.json"  # ledger/: the abstract of each citing work in forward.json that has one, by its W id (1.40.0)
+ABSTRACT_MIN = 150  # characters: shorter than this is a teaser or a caption, not an abstract
+
+
+def forward_abstracts(m):
+    """ledger/forward-abstracts.json: {W id: {text, from, date}}. An abstract is the authors' summary of a work the
+    brain has not read: it says the work exists and what it claims to be about. It is never evidence."""
+    if getattr(m, "_fwdabs", None) is None:
+        p = J(m.root, "ledger", FORWARD_ABSTRACTS)
+        try: m._fwdabs = json.loads(rd(p)) if os.path.exists(p) else {}
+        except ValueError: m._fwdabs = {}
+    return m._fwdabs
+
+
+def write_forward_abstracts(m, d):
+    """One work a line, sorted, so two sessions' fetches merge in git line by line."""
+    if not d and not os.path.exists(J(m.root, "ledger", FORWARD_ABSTRACTS)): return
+    body = ",\n".join(f" {json.dumps(k)}: {json.dumps(v, ensure_ascii=False, sort_keys=True)}" for k, v in sorted(d.items()))
+    wr(J(m.root, "ledger", FORWARD_ABSTRACTS), "{\n" + body + ("\n" if body else "") + "}\n"); m._fwdabs = d
+
+
+def abstract_text(s):
+    """An abstract as plain text: the publisher's markup and its 'Abstract' heading gone, the words untouched."""
+    import html
+    s = re.sub(r"<jats:title>\s*(?:abstract|summary)\s*</jats:title>", " ", str(s or ""), flags=re.I)
+    s = html.unescape(re.sub(r"<[^>]+>", " ", s))
+    return re.sub(r"^(?:abstract|summary)\s*[:.]?\s+(?=[A-Z])", "", " ".join(s.split()), flags=re.I)
+
+
+def abstracts_crossref(dois):
+    """{doi: abstract} for the DOIs Crossref holds an abstract for; one request for the batch."""
+    d = web_json("https://api.crossref.org/works?filter=" + ",".join("doi:" + urllib.parse.quote(x, safe="/") for x in dois) + f"&select=DOI,abstract&rows={len(dois)}") or {}
+    return {clean_doi(it.get("DOI") or ""): abstract_text(it.get("abstract")) for it in ((d.get("message") or {}).get("items") or []) if it.get("abstract")}
+
+
+def abstracts_europepmc(dois):
+    """{doi: abstract} from Europe PMC, which holds most of the biomedical literature; one request for the batch."""
+    q = urllib.parse.quote(" OR ".join(f'DOI:"{x}"' for x in dois))
+    d = web_json(f"https://www.ebi.ac.uk/europepmc/webservices/rest/search?query={q}&resultType=core&format=json&pageSize={max(25, len(dois))}") or {}
+    return {clean_doi(r.get("doi") or ""): abstract_text(r.get("abstractText")) for r in ((d.get("resultList") or {}).get("result") or []) if isinstance(r, dict) and r.get("abstractText") and r.get("doi")}
+
+
+def abstracts_openalex(dois):
+    """{doi: abstract} from OpenAlex; asked only with the user's key."""
+    d = web_json(f"{OPENALEX}/works?filter=doi:" + "|".join(urllib.parse.quote(x, safe="/") for x in dois) + f"&select=doi,abstract_inverted_index&per-page={len(dois)}") or {}
+    return {clean_doi(w.get("doi") or ""): " ".join(oa_abstract(w).split()) for w in (d.get("results") or []) if w.get("abstract_inverted_index")}
+
+
+def forward_about_all(m, log, abs_, only=None):
+    """Record on each citing work the concepts its title and abstract name: what `forward about` and the reading queue
+    read. `only`: just these concepts are looked for, and added (a concept newly adopted)."""
+    cons = [(c.id, concept_rx(c)[0]) for c in m.cards.values() if c.fam == "concept" and not c.get("retired") and m.level(c.id) != "low" and (only is None or c.id in only)]
+    n = 0
+    for k, w in log["works"].items():
+        seen_ = (w.get("title") or "") + " \n " + (abs_.get(k) or {}).get("text", "")
+        hit = {t_ for t_, rx in cons if rx and rx.search(seen_)}
+        new = sorted(hit | set(w.get("about") or [])) if only is not None else sorted(hit)
+        if new != (w.get("about") or []): w["about"] = new; n += 1
+    return n
+
+
+def forward_fetch_abstracts(m, args):
+    """`forward abstracts [--max N] [--again]`: the abstracts of the citing works in ledger/forward.json, by DOI.
+    Crossref first (free, no key), then Europe PMC, then OpenAlex if the user's key is set. A service is asked once
+    for a work; --again asks every service anew. Only DOIs leave the machine. Each work then records the concepts its
+    title and abstract name."""
+    log, abs_ = forward_log(m), forward_abstracts(m)
+    cap = int(args[args.index("--max") + 1]) if "--max" in args and args.index("--max") + 1 < len(args) and args[args.index("--max") + 1].isdigit() else None
+    again = "--again" in args
+    if [a for a in args if a not in ("--max", "--again") and not a.isdigit()]: sys.exit("forward abstracts: [--max N] [--again]")
+    has_doi = {k: clean_doi(w.get("doi") or "") for k, w in log["works"].items() if clean_doi(w.get("doi") or "")}
+    services = [("crossref", abstracts_crossref, 25), ("europepmc", abstracts_europepmc, 20)] + ([("openalex", abstracts_openalex, 50)] if openalex_key() else [])
+    got, asked, stopped = Counter(), Counter(), []
+    quiet = bool(os.environ.get("BRAIN_MESH_FIXTURES"))
+    for name, fn, size in services:
+        need = [k for k in sorted(has_doi) if k not in abs_ and (again or name not in (log["works"][k].get("abstract_tried") or []))]
+        if cap is not None: need = need[:cap]
+        for i in range(0, len(need), size):
+            batch = need[i:i + size]
+            res = None
+            for wait in (0, 5, 30):  # a service that says 'too many requests' is asked again, more slowly, before it is given up for this run
+                if wait and not quiet: time.sleep(wait)
+                try: res = fn([has_doi[k] for k in batch]); break
+                except NoNetwork as e:
+                    err = str(e)
+                    if "429" not in err or quiet: break
+            if res is None: stopped.append(f"{name}: {err}"); break
+            for k in batch:
+                t_ = res.get(has_doi[k]) or ""
+                asked[name] += 1
+                if len(t_) >= ABSTRACT_MIN: abs_[k] = {"text": t_, "from": name, "date": TODAY}; got[name] += 1
+                log["works"][k]["abstract_tried"] = sorted(set(log["works"][k].get("abstract_tried") or []) | {name})
+            if (i // size) % 10 == 9: write_forward_log(m, log); write_forward_abstracts(m, abs_)  # a long run keeps what it has
+            if not quiet: time.sleep(0.3)
+    changed = forward_about_all(m, log, abs_)
+    write_forward_log(m, log); write_forward_abstracts(m, abs_)
+    held = sum(1 for k in log["works"] if k in abs_); n = len(log["works"])
+    print(f"forward abstracts: {sum(got.values())} fetched" + (" (" + ", ".join(f"{k} {v}" for k, v in got.items()) + ")" if got else "") + f". Abstracts are now held for {held} of the {n} citing works; {n - len(has_doi)} ha{'s' if n - len(has_doi) == 1 else 've'} no DOI to ask by.")
+    for s_ in stopped: print("  stopped: " + s_ + ". What was fetched is kept; run it again later.")
+    if not openalex_key() and held < len(has_doi): print("  OpenAlex was not asked: it needs the user's own free key in OPENALEX_API_KEY (openalex.org/settings/api) to answer at this volume.")
+    print(f"  The concepts named were recorded afresh on {changed} work{'s' * (changed != 1)}. `mesh.py forward about <concept> [<concept> ...]` lists the works that name them; `mesh.py build` re-ranks the reading queue.")
+
+
+def forward_about(m, args):
+    """`forward about <concept> [<concept> ...] [--since YEAR]`: the works citing the brain's sources whose title or
+    abstract names every concept given, newest first. It answers 'has a later paper taken this up?' from what is on
+    file: a work listed is one to read or to index, never evidence; and nothing listed is not 'nobody has done it',
+    only 'none of the works that cite these sources says so in its title or abstract'."""
+    since = int(args[args.index("--since") + 1]) if "--since" in args and args.index("--since") + 1 < len(args) and args[args.index("--since") + 1].isdigit() else 0
+    names = [a for k_, a in enumerate(args) if a != "--since" and not (k_ > 0 and args[k_ - 1] == "--since")]
+    if not names: sys.exit("forward about: <concept> [<concept> ...] [--since YEAR]")
+    ids = []
+    for nm in names:
+        cid = m.resolve(nm) or m.alias.get(" ".join(nm.lower().split())) or m.alias.get(" ".join(nm.lower().replace("-", " ").split()))
+        if not cid or m.cards[cid].fam != "concept": sys.exit(f"forward about: '{nm}' is not a concept in the brain")
+        ids.append(cid)
+    log, abs_ = forward_log(m), forward_abstracts(m)
+    rows = [(k, w) for k, w in log["works"].items() if set(ids) <= set(w.get("about") or []) and int(year4(w) or 0) >= since]
+    rows.sort(key=lambda x: (-int(year4(x[1]) or 0), -len(x[1].get("cites") or []), x[0]))
+    held = sum(1 for k in log["works"] if k in abs_); n = len(log["works"])
+    low = [i for i in ids if m.level(i) == "low"]
+    print(f"{len(rows)} of the {n} works citing the brain's sources name " + " and ".join(f"[[{i}]]" for i in ids) + (f" since {since}" if since else "") + f". Abstracts are on file for {held} of the {n}; the rest are matched on their titles alone.")
+    if low: print(f"  ({', '.join(low)} is at low priority, and low-priority concepts are not looked for in titles and abstracts.)")
+    for k, w in rows[:40]:
+        hit = find_work(m, w)
+        state = "held" if hit is not None and hit.fam == "source" else (hit.id + " " + hit.status) if hit is not None else "not in the brain"
+        print(f"- {year4(w) or '?'} · {one(ref_title(w), 110)}" + (f" · doi:{w.get('doi')}" if w.get("doi") else "") + f" · cites {', '.join(w.get('cites') or [])} · {'abstract' if k in abs_ else 'title only'} · {state}")
+    if len(rows) > 40: print(f"… and {len(rows) - 40} more; add a concept or --since to narrow it.")
+    if not rows: print("  None on file. That is not 'nobody has done it': it is 'no work citing these sources says so in its title or abstract'. `mesh.py prior-art` searches beyond the works that cite the brain.")
 
 
 def forward_log(m):
@@ -7910,17 +10656,21 @@ def queue_found(m, found, by, why):
 
 
 def cmd_forward(m, args):
-    """`forward [P### ...] [--since YEAR] [--max N] [--all]`: the works that cite the brain's sources, from OpenAlex (free,
-    no key; only DOIs and OpenAlex ids leave the machine). With no source named it searches those never searched, or
+    """`forward [P### ...] [--since YEAR] [--max N] [--all]`: the works that cite the brain's sources, from OpenAlex (only
+    DOIs and OpenAlex ids leave the machine; OPENALEX_API_KEY, the user's own free key, lifts its small keyless
+    allowance). `forward abstracts [--max N] [--again]` fetches the abstracts of the works found, by DOI, and records
+    the concepts each names; `forward about <concept> ... [--since YEAR]` lists the works that name them (1.40.0). With no source named it searches those never searched, or
     searched more than QUEUE_STALE_DAYS days ago; --all searches every source with a DOI. Each source's search is
     stamped with its date in ledger/forward.json, which syncs; `build` ranks the works in the reading queue's Forward
     section by the sources they cite, the concepts their titles name and their recency."""
+    if args and args[0] == "abstracts": return forward_fetch_abstracts(m, args[1:])
+    if args and args[0] == "about": return forward_about(m, args[1:])
     opt, ids, it = {}, [], iter(args)
     for a_ in it:
         if a_ in ("--since", "--max"): opt[a_[2:]] = next(it, "")
         elif a_ == "--all": opt["all"] = True
         elif re.fullmatch(r"P\d{3}", a_): ids.append(a_)
-        else: sys.exit(f"forward: unknown argument '{a_}' (give source ids, --since YEAR, --max N or --all)")
+        else: sys.exit(f"forward: unknown argument '{a_}' (give source ids, --since YEAR, --max N or --all; or `forward abstracts`, `forward about <concept>`)")
     if any(not v.isdigit() for k, v in opt.items() if k in ("since", "max")): sys.exit("forward: --since takes a year and --max a number")
     cap, log = int(opt.get("max") or 200), forward_log(m)
     srcs = sorted((c for c in m.cards.values() if c.fam == "source" and not c.get("retired")), key=lambda c: (PRANK[m.level(c.id)], c.id))
@@ -7943,7 +10693,8 @@ def cmd_forward(m, args):
         byoa = {w: p for p, w in log["openalex"].items() if w}
         now, back = int(TODAY[:4]), int(m.cfg.get("forward_years", FORWARD_YEARS))
         cons = [(con.id, concept_rx(con)[0]) for con in m.cards.values() if con.fam == "concept" and not con.get("retired") and m.level(con.id) != "low"]
-        sel = "id,doi,title,display_name,publication_year,authorships,primary_location,referenced_works,type,biblio"
+        sel = "id,doi,title,display_name,publication_year,authorships,primary_location,referenced_works,type,biblio" + (",abstract_inverted_index" if openalex_key() else "")  # abstracts with the search only on the user's key: they are most of what a request costs (issue #117)
+        abs_ = forward_abstracts(m)
         for c in todo:
             wid = log["openalex"].get(c.id)
             if not wid:
@@ -7963,15 +10714,18 @@ def cmd_forward(m, args):
                 f = oa_fields(w); old = log["works"].get(k) or {}
                 refd = {x.rsplit("/", 1)[-1] for x in w.get("referenced_works") or []}
                 cites = sorted({byoa[x] for x in refd if x in byoa} | {c.id} | set(old.get("cites", [])))
-                about = sorted(t for t, rx in cons if rx and rx.search(f.get("title", "")))
+                text = " ".join(oa_abstract(w).split())
+                if len(text) >= ABSTRACT_MIN and k not in abs_: abs_[k] = {"text": text, "from": "openalex", "date": TODAY}
+                seen_ = f.get("title", "") + " \n " + (abs_.get(k) or {}).get("text", "")
+                about = sorted(t for t, rx in cons if rx and rx.search(seen_))
                 new += not old
-                log["works"][k] = {**f, "cites": cites, "about": about, "found": old.get("found", TODAY)}
+                log["works"][k] = {**{x: y for x, y in old.items() if x == "abstract_tried"}, **f, "cites": cites, "about": about, "found": old.get("found", TODAY)}
             log["searched"][c.id] = {"date": TODAY, "since": since, "found": min(len(got), cap), "total": total if total is not None else len(got)}
-            write_forward_log(m, log)
+            write_forward_log(m, log); write_forward_abstracts(m, abs_)
             print(f"{c.id}: {min(len(got), cap)} work{'' if min(len(got), cap) == 1 else 's'} citing it since {since}" + (f" (of {total}; raise --max to see more)" if total and total > cap else "") + f", {new} new to the log")
     except NoNetwork as e:
         write_forward_log(m, log)
-        sys.exit(f"forward: OpenAlex cannot be reached from here ({e}). What was found so far is kept in ledger/{FORWARD_LOG}; run it where there is a network, then sync.")
+        sys.exit((f"forward: {e}. " if "refused" in str(e) else f"forward: OpenAlex cannot be reached from here ({e}). ") + f"What was found so far is kept in ledger/{FORWARD_LOG}" + ("." if "refused" in str(e) else "; run it where there is a network, then sync."))
     rows = forward_rows(m)
     print(f"\n{len(rows)} works citing the brain's sources that it neither holds nor has decided on. The best:")
     for sc, k, w, cites, about in rows[:10]:
@@ -8035,15 +10789,115 @@ def cmd_priority(m, args):
                 print(f"  {c.id} {one(c.title, 80)}" + (f" — lifts {lifted[c.id]} cards" if lvl == "high" else "") + (f"\n      {pl[-1]}" if pl else ""))
         print(f"elevated (one link from a high card): {sum(1 for v in f.values() if v[0] == 'elevated')} cards")
         return
-    if len(args) < 2 or args[1] not in PRIORITY: sys.exit('priority: give <id> <high|normal|low> "<why>" [--sync], or nothing to list')
-    c = need(m, args[0]); lvl = args[1]; why = " ".join(a for a in args[2:] if a != "--sync").strip()
+    if len(args) < 2 or args[1] not in PRIORITY: sys.exit('priority: give <id> <high|normal|low> "<why>" [--indexer] [--sync], or nothing to list')
+    c = need(m, args[0]); lvl = args[1]; why = " ".join(a for a in args[2:] if a not in ("--sync", "--indexer")).strip()
+    ix = "--indexer" in args
+    if ix and c.fam != "reference": sys.exit(f"priority --indexer: only a cited work's priority is the indexer's to judge (brain-mesh-citation-index, section 4a); {c.id}'s is the user's")
     if len(why.split()) < 2: sys.exit("priority: say why, in a few words; the reason is kept on the card")
     raw = set_fm(c.raw, "priority", None if lvl == "normal" else lvl)
-    raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} {lvl} — {why}")
+    raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} {lvl} ({'indexer' if ix else 'you'}) — {why}")  # 1.39.0: who set it
     wr(c.path, raw)
-    print(f"{c.id}: priority {c.priority} -> {lvl}")
+    print(f"{c.id}: priority {c.priority} -> {lvl}" + (" (the indexer's judgement)" if ix else ""))
     if "--sync" in args: cmd_sync(m.root, f"priority {c.id} {lvl}: {why}")
     else: print("Run `mesh.py sync` to send it to GitHub.")
+
+
+# ---- is a cited work about this brain's subject? (issue #82) ----
+
+RELEVANCE_BANDS = ("core", "topical", "tool", "off-topic", "unknown")
+
+
+def topical_concepts(m):
+    """The concepts that carry topical information: every concept card except the ones the user has set low and the
+    categorical condition variables (species, preparation and the like), which every source names whatever it is about.
+    Rarity is deliberately not used: in a vault built on one subject the commonest concepts are the subject's own."""
+    return {c.id for c in m.cards.values()
+            if c.fam == "concept" and c.priority != "low" and c.get("unit") != "categorical" and not c.get("retired")}
+
+
+def reference_relevance(m):
+    """Per live reference card, how far it overlaps this brain's subject, by two signals that fail in different ways:
+
+    own     the topical concepts of its own indexed abstract. **Undefined, not empty, while it is unindexed** — the
+            commonest mistake here is to read a missing abstract as evidence of irrelevance and throw away the
+            literature the brain has not got to yet.
+    via     the topical concepts of the evidence cards that cite it. Free: it needs no indexing and no network, so it
+            is the signal available the moment `cite` makes the card.
+
+    Returns {R id: dict(band, own, via, sources, indexed)}. A work three or more of the brain's sources cite is kept
+    whatever its abstract says, and a work the brain holds as a source is not judged at all."""
+    top, out = topical_concepts(m), {}
+    citing = defaultdict(set)
+    for c in m.cards.values():
+        if c.fam != "evidence": continue
+        for v in c.all("cites"):
+            for t in m.ids(v)[0]:
+                if t[:1] == "R": citing[t].add(c.id)
+    for r in m.cards.values():
+        if r.fam != "reference" or r.get("retired") or r.status == "held": continue
+        own = sorted({t for v in r.all("concepts") for t in m.ids(v)[0] if t in top})
+        via = sorted({t for cid in citing.get(r.id, ()) for v in m.cards[cid].all("concepts")
+                      for t in m.ids(v)[0] if t in top})
+        srcs = sorted({x for v in r.all("cited_by") for x in re.findall(r"P\d{3}", v)})  # a line may name more than one source
+        indexed = bool(r.all("indexed"))
+        if len(srcs) >= 3: band = "core"
+        elif own: band = "topical"
+        elif not indexed: band = "unknown"
+        elif via: band = "tool"
+        else: band = "off-topic"
+        out[r.id] = dict(band=band, own=own, via=via, sources=srcs, indexed=indexed)
+    return out
+
+
+def relevance_reason(v):
+    """The sentence written onto a card when a band is applied, which has to say what the judgement rests on."""
+    if v["band"] == "tool":
+        return ("a method, tool or background work the brain's sources borrow: its own abstract names no concept of "
+                "this vault, and the card that cites it is about " + ", ".join(v["via"][:3])
+                + ". Kept as a citation; not for reading")
+    return ("no concept of this vault in its own abstract, and none on the card that cites it"
+            + (" (cited by %s)" % ", ".join(v["sources"]) if v["sources"] else "")
+            + ". Kept as a citation; not for reading")
+
+
+def cmd_relevance(m, args):
+    """How far each cited work overlaps this brain's subject, and the low priorities that follow from it."""
+    apply_, show = "--apply" in args, next((a for a in args if a in RELEVANCE_BANDS), None)
+    rel = reference_relevance(m)
+    by = Counter(v["band"] for v in rel.values())
+    print(f"{len(rel)} live cited works (a work the brain holds as a source is not judged):")
+    for b in RELEVANCE_BANDS:
+        note = {"core": "cited by three or more of the brain's sources, so kept whatever its abstract says",
+                "topical": "its own abstract names a concept of this vault",
+                "tool": "nothing topical of its own, but the card citing it is about the subject",
+                "off-topic": "nothing topical of its own and nothing on the card that cites it",
+                "unindexed": ""}.get(b, "not indexed, so not judged: index it before deciding")
+        print(f"  {b:<10} {by.get(b, 0):>5}   {note}")
+    todo = [i for i, v in rel.items() if v["band"] in ("tool", "off-topic") and m.cards[i].priority != "low"]
+    unk = [i for i, v in rel.items() if v["band"] == "unknown"]
+    with_via = [i for i in unk if rel[i]["via"]]
+    print(f"\n{len(with_via)} of the {len(unk)} unindexed works are cited from a card about the subject: index those first.")
+    if show:
+        for i in sorted(i for i, v in rel.items() if v["band"] == show):
+            v = rel[i]
+            print(f"  {i} {one(m.cards[i].title, 70)}"
+                  + (f"\n      via {', '.join(v['via'][:4])}" if v["via"] else "")
+                  + (f"\n      own {', '.join(v['own'][:4])}" if v["own"] else ""))
+    if not apply_:
+        print(f"\n{len(todo)} works in the tool and off-topic bands are not yet set low. "
+              f"`mesh.py relevance --apply` sets them, with the reason on each card; "
+              f"`mesh.py relevance tool` lists one band.")
+        return
+    n = 0
+    for i in sorted(todo):
+        c, v = m.cards[i], rel[i]
+        raw = set_fm(c.raw, "priority", "low")
+        raw = add_code_line(raw, "relevance", f"- relevance:: {TODAY} {v['band']} — {relevance_reason(v)}")
+        raw = add_code_line(raw, "prioritised", f"- prioritised:: {TODAY} low (indexer) — {relevance_reason(v)}")
+        wr(c.path, raw); n += 1
+    print(f"\nset low, with the reason on the card: {n}. Nothing was deleted: a reference card records that one of "
+          f"the brain's sources cited that work, and `cite` would make it again.")
+    print("Run `mesh.py build`, then `mesh.py sync`.")
 
 
 def review_due(m, only=None):
@@ -8109,12 +10963,30 @@ MENTION_DATA = re.compile(r"\b(data ?sets?|databases?|corpus|corpora|benchmarks?
 MENTION_CODE = re.compile(r"\b(github|gitlab|bitbucket|sourceforge|code (?:is |are )?(?:available|can be obtained|deposited)|source code|software|package|library|toolkit|python|matlab|R package|scikit-learn|sklearn|pytorch|tensorflow|jax|keras|rdkit|dragon|openbabel|open babel|gaussian|cran|pypi|conda|docker|jupyter|vizier)\b", re.I)
 
 
+def mention_name_rx(name):
+    """The pattern `mentions` looks for a data set's or code base's name by: the whole name, on word boundaries, and
+    case-sensitively when the name is an acronym, so that PAST does not match "past" (issue #108). A name shorter than
+    three characters is left out altogether, because a one-letter alias such as R matches every paragraph there is."""
+    name = name.strip()
+    if len(name) < 3: return None
+    acronym = name == name.upper() and re.search(r"[A-Z]", name)
+    return re.compile(r"(?<![\w-])" + re.escape(name) + r"(?![\w-])", 0 if acronym else re.I)
+
+
+def mention_match(c):
+    """What `mentions` matches a data-set or code card on: its identifiers, found anywhere in a paragraph, and its name
+    and aliases, found as whole words (issue #108)."""
+    ids = [str(x).lower() for x in (c.get("url"), c.get("doi"), c.get("repo"), c.get("accession")) if x]
+    rxs = [r for r in (mention_name_rx(str(n_)) for n_ in [c.get("name")] + aliases(c) if n_) if r]
+    return ids, rxs
+
+
 def cmd_mentions(m, pid):
     """Where a source names data sets and code: the paragraphs that do, the links and accessions in them, the works it
     cites that look like databases or software, and the data-set and code cards already in the brain that match."""
     bl = m.blocks(pid)
     if not bl: sys.exit(f"mentions: {pid} has no anchored text")
-    known = [(c, [x for x in [c.get("name"), c.get("url"), c.get("doi"), c.get("repo"), c.get("accession")] + [str(a) for a in aliases(c)] if x]) for c in m.pages("DC")]
+    known = [(c,) + mention_match(c) for c in m.pages("DC")]
     for title, rx in (("Data sets", MENTION_DATA), ("Code and software", MENTION_CODE)):
         hits = [(b, t) for b, (_pg, t) in bl.items() if rx.search(t)]
         print(f"\n## {title}: {len(hits)} paragraphs")
@@ -8122,8 +10994,9 @@ def cmd_mentions(m, pid):
             mo = rx.search(t); a = max(0, mo.start() - 90)
             links = re.findall(r"(https?://\S+|10\.\d{4,9}/\S+|\bG[SP][EM]\d+|\bPRJ[NE]A\d+)", t)
             print(f"  {b}: …{' '.join(t[a:mo.end() + 110].split())}…" + (f"\n      links: {' '.join(dict.fromkeys(x.rstrip('.,;)') for x in links))}" if links else ""))
-            for c, names in known:
-                if any(n_ and n_.lower() in t.lower() for n_ in names): print(f"      already in the brain: {c.id} {c.get('name') or one(c.title, 60)}")
+            for c, ids, rxs in known:
+                if any(i_ in t.lower() for i_ in ids) or any(r.search(t) for r in rxs):
+                    print(f"      already in the brain: {c.id} {c.get('name') or one(c.title, 60)}")
     refs = [r for r in m.cards.values() if r.fam == "reference" and any(pid == x for x, _n, _b in ref_cites(r))]
     looks = [r for r in refs if r.get("url") or re.search(r"\b(database|data ?set|atlas|information system|repository|software|package|toolkit|library|laboratory)\b", (r.get("title") or "") + " " + (r.get("journal") or ""), re.I)]
     if looks:
@@ -8298,7 +11171,7 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [tooling_line()] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -8357,8 +11230,25 @@ own files for that session to make.
 **New concepts are the user's call.** An agent proposes one (`python3 tools/mesh.py propose <slug> "<definition>"
 --from P012`) and links the proposed name; it becomes a card when the user adopts it (`adopt`), or when the user makes
 it by hand as a note in `concepts/`, which `build` turns into a card. An agent makes a concept card itself only on the
-user's word, or where a vault rule below tells it to. After a new concept, `python3 tools/mesh.py scan <concept>`
+user's word, or where a vault rule below tells it to. Proposals must not pile up: when `sync` or `health` says
+**Proposals waiting for the user**, show the user the numbered review list (`python3 tools/mesh.py staged`) and act on
+the numbers they give, before any other work. The list applies four rules and the commands enforce them: a proposal
+that numbers or conditions hang on stays a variable; one that three or more papers name is adopted; any other gets no
+card, and its cards are filed under a parent concept (`under`); and every adoption carries a parent link (`--broader`
+or `--part-of`). Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
+tooling starts no new paper; only the user changes that number. After a new concept, `python3 tools/mesh.py scan <concept>`
 finds it in the papers already in the brain.
+
+**Spaces are the user's statements.** Where the vault names spaces (`python3 tools/mesh.py spaces`), every concept is
+in one of them, is about a mapping between two, or is said to be in none; a concept may sit at a level of its space
+and carry one property of it. A concept that is a kind or a part of a placed concept takes its place from it. When
+`sync` or `health` says **Concepts in no space**, show the user the list and place them on their word, before adding
+more papers; over the ceiling (10, `space_ceiling`) no new paper can be started. `python3 tools/mesh.py spaces doubts`
+lists placements the cards do not bear out; show those to the user too. When proposing a concept, say which space and
+property it would take. Never name a space or a level,
+place a concept or mark a property without the user's word; never edit the generated **Space** line on a card.
+`python3 tools/mesh.py spaces grid` is the map of the field for a gap session: every space and every transformation
+between two, property by property.
 
 ## Never
 
@@ -8378,7 +11268,7 @@ finds it in the papers already in the brain.
 `references/` cited works and `library.bib` · `contradictions/` and `ledger/contradictions.md` the contradictions
 register · `ledger/` changelog, reading queue, checksums, and discovery's history (routes record, outside checks,
 explored branches, `beyond.md` and the Wikipedia pages cached in `beyond/wiki/`) · `reports/` dated reports (`mesh.py report`) · `PROFILE.md` the user's research profile ·
-`notes/` the user's own.
+`MESH.json` settings, with the spaces and their levels · `notes/` the user's own.
 <!-- brain-mesh:end -->
 """
 
@@ -9716,6 +12606,320 @@ def cmd_outside(m, args):
     if prev: print("Checked before: " + "; ".join(f"{d_} {v}" + (f" ({one(r_, 80)})" if r_ else "") for d_, v, r_ in prev[-3:]))
     print(f"\nRecord what comes back: `mesh.py outside add {need_} nothing|answered|partly|lead --where \"<where>\" --query \"<queries>\" --found \"<DOIs>\" --note \"<what it means>\"`.")
     print("What you know without a source is a `lead`. The DOIs given with --found go on the reading queue by themselves; any other paper worth reading goes on it with `mesh.py queue add`. Nothing from outside goes onto an evidence card, a hub or a finding until its source is carded (brain-mesh-add-paper).")
+
+
+# The search agenda (1.37.0, issue #90): every open question the brain holds, and whether the literature has been asked.
+# An open question is a card that says something is not known, not settled or not yet done: a gap, an experiment not yet
+# run, an open hypothesis, tension or contradiction, a finding one group holds, a seed. Each may already be answered in a
+# paper the brain has not read, and an experiment designed on an unsearched question may repeat a published one.
+AGENDA_OPEN = {"E": ("proposed", "registered"), "G": ("open", "fillable", "confirmed", "planned"), "H": ("open",), "X": ("open",), "V": ("open",),
+               "K": ("single-source", "tentative"), "S": ("new", "developing")}
+AGENDA_ASK = {"E": "has this experiment, or one that answers its question, already been published?", "G": "is this answered in the literature?",
+              "H": "has this been tested?", "X": "has this disagreement been settled?", "V": "has a later paper said which side holds?",
+              "K": "has an independent group reported this?", "S": "has this been done?"}
+SEARCH_ROUTES = {"forward": "the works citing the papers the question rests on, since it was posed",
+                 "authors": "later work by the people who posed it",
+                 "keywords": "the question's terms and their other names, in a literature database",
+                 "reviews": "recent reviews of the topic",
+                 "preprints": "preprint servers",
+                 "cited": "the works the brain's own sources cite on it and nobody here has read"}
+
+
+def question_evidence(m, c, depth=0, seen=None):
+    """The evidence cards an open question rests on, followed through the pages it links: an experiment through what
+    it tests and addresses, a hypothesis through what it explains. A card that links none in its Codes gives those its text names."""
+    seen = seen if seen is not None else set(); out = []
+    if c.id in seen: return out
+    seen.add(c.id)
+    for k_ in PAGES[c.id[0]][3] + UNIVERSAL:
+        for v in c.all(k_):
+            for t in m.ids(v)[0]:
+                d = m.cards.get(t)
+                if d is None: continue
+                if d.fam == "evidence": out.append(t)
+                elif d.fam == "page" and depth < 2 and d.id[0] in "KXVGHTS": out += question_evidence(m, d, depth + 1, seen)
+    if not out and depth == 0: out = [t for t in m.ids(card_parts(c)[0])[0] if t in m.cards and m.cards[t].fam == "evidence"]
+    return list(dict.fromkeys(out))
+
+
+def question_posed(m, c):
+    """When a question was last known to be open, and by whom: (year or '', the sources it rests on, newest first).
+    A question is open as of the newest source behind it; anything published later may have answered it."""
+    srcs = sorted({t[:4] for t in question_evidence(m, c)} & set(m.cards), key=lambda p: (year4(source_fields(m.cards[p])), p), reverse=True)
+    ys = [int(y) for y in (year4(source_fields(m.cards[p])) for p in srcs) if y]
+    return (str(max(ys)) if ys else ""), srcs
+
+
+def search_state(m, c):
+    """Whether the literature has been asked about one open question: (state, date, text). state is 'never', 'lead'
+    (only what Claude believes, no search), 'stale' (searched longer ago than the limit for its priority), 'nothing'
+    (searched, no answer found) or 'found' (answered or partly answered: there are works to read). A gap's own
+    searched:: line and the record in ledger/outside.md both count; the later one speaks."""
+    if getattr(m, "_outside", None) is None: m._outside = outside_log(m)
+    recs = m._outside.get(c.id) or []
+    last = recs[-1] if recs else None
+    mo = re.match(r"\s*(\d{4}-\d\d-\d\d)", c.get("searched") or "") if c.id[0] == "G" else None
+    if mo:
+        v = {"fillable": "partly", "confirmed": "nothing", "planned": "nothing"}.get(c.status)
+        if v and (last is None or mo.group(1) >= last[0]): last = (mo.group(1), v, "its Search log")
+    if last is None: return "never", "", "never searched"
+    date, verdict, rest = last
+    if verdict == "lead": return "lead", date, f"a lead only ({date}), from what Claude knows: not a search"
+    lv = m.level(c.id); lim = STALE_DAYS.get(lv if lv in STALE_DAYS else "normal", 180)
+    if days_since(date) > lim: return "stale", date, f"last searched {date}, over {lim} days ago"
+    if verdict == "nothing": return "nothing", date, f"searched {date}: no answer found"
+    return "found", date, f"searched {date}: {verdict}" + (f" ({one(rest, 110)})" if rest and rest != "its Search log" else "")
+
+
+def experiment_search(m, e):
+    """The search behind an experiment: (state, date, text, the unsearched questions it stands on). Its own search
+    counts. Without one, its question is carried by what it tests (the hypotheses), or, where it tests nothing, by the
+    gaps it addresses, or failing those by whatever it addresses: each of those must have a search. The findings,
+    tensions and contradictions an experiment merely addresses are context, and are not asked for."""
+    own = search_state(m, e)
+    if own[0] in ("nothing", "found"): return own + ([],)
+    links = lambda k_: [m.cards[t] for v in e.all(k_) for t in m.ids(v)[0] if t in m.cards and m.cards[t].fam == "page" and t[0] in "GHXVKS"]
+    qs = links("tests") or [q_ for q_ in links("addresses") if q_.id[0] == "G"] or links("addresses")
+    if not qs: return own + ([],)
+    sts = [(q_, search_state(m, q_)) for q_ in qs]
+    bad = [(q_.id, s_) for q_, s_ in sts if s_[0] in ("never", "lead", "stale")]
+    if bad: return ("stale" if all(s_[0] == "stale" for _i, s_ in bad) else "never", "", "it stands on " + ", ".join(f"{i_} ({s_[2]})" for i_, s_ in bad), [i_ for i_, _s in bad])
+    found = [(q_.id, s_) for q_, s_ in sts if s_[0] == "found"]
+    date = max(s_[1] for _q, s_ in sts)
+    if found: return "found", max(s_[1] for _i, s_ in found), "a search of " + ", ".join(f"{i_} on {s_[1]}" for i_, s_ in found) + " found work to read", []
+    return "nothing", date, f"its question ({', '.join(q_.id for q_, _s in sts)}) was searched, the latest on {date}: no answer found", []
+
+
+def agenda_rows(m):
+    """Every open question with its search state: [(card, state, date, text, year posed, sources, the experiments waiting on it)],
+    and the contradictions that lie inside one source, which no other paper can settle."""
+    waits = defaultdict(list)
+    for e in m.pages("E"):
+        if e.status in AGENDA_OPEN["E"] and not e.get("retired"):
+            for k_ in ("addresses", "tests"):
+                for v in e.all(k_):
+                    for t in m.ids(v)[0]:
+                        if t in m.cards and m.cards[t].fam == "page": waits[t].append(e.id)
+    rows, inside = [], []
+    for c in sorted(m.pages("".join(AGENDA_OPEN)), key=lambda c: c.id):
+        if c.get("retired") or c.status not in AGENDA_OPEN[c.id[0]]: continue
+        year, srcs = question_posed(m, c)
+        if c.id[0] == "V" and len(srcs) < 2: inside.append(c.id); continue
+        st = experiment_search(m, c)[:3] if c.id[0] == "E" else search_state(m, c)
+        rows.append((c, st[0], st[1], st[2], year, srcs, sorted(set(waits.get(c.id, [])))))
+    return rows, inside
+
+
+def agenda_line(m):
+    """One line for health and the close of sync, so an unsearched question cannot sit unnoticed."""
+    rows, _in = agenda_rows(m)
+    if not rows: return "Search agenda: no open questions."
+    never = [r for r in rows if r[1] in ("never", "lead")]; stale = [r for r in rows if r[1] == "stale"]
+    exps = [r[0].id for r in rows if r[0].id[0] == "E" and r[1] in ("never", "lead", "stale")]
+    if not never and not stale: return f"Search agenda: all {len(rows)} open questions have a literature search on record."
+    return (f"Search agenda: {len(never)} of {len(rows)} open questions never searched in the literature" + (f", {len(stale)} searched too long ago" if stale else "")
+            + (f"; {len(exps)} experiment{'s' if len(exps) != 1 else ''} not yet run stand{'s' if len(exps) == 1 else ''} on them ({', '.join(exps[:6])}{' …' if len(exps) > 6 else ''})" if exps else "") + " (`mesh.py agenda`).")
+
+
+def cmd_agenda(m, args):
+    """`agenda [--due] [--all]`: the search agenda. Every open question the brain holds (gaps, experiments not yet run,
+    open hypotheses, tensions and contradictions between sources, findings one group holds, seeds), each with the year
+    it was last known open, what waits on it, and whether the literature has been asked. Ordered by risk: an experiment
+    standing on a question nobody has searched comes first. --due lists only what needs a search now; --all prints every row."""
+    bad = [a for a in args if a not in ("--due", "--all")]
+    if bad: sys.exit(f"agenda: unknown argument '{bad[0]}' (use --due or --all; `mesh.py prior-art <id>` plans the search for one question)")
+    due, every = "--due" in args, "--all" in args
+    rows, inside = agenda_rows(m)
+    if not rows: print("No open questions: no gap, experiment, hypothesis, tension, contradiction, one-group finding or seed is open."); return
+    kind = lambda c: PAGES[c.id[0]][1]
+    def line(r):
+        c, st, _d, text, year, srcs, w = r
+        return (f"- {c.id} [{kind(c)}, {c.status}, {m.level(c.id)}]" + (f" open as of {year}" if year else "") + f" · {one(plain(c.title), 110)}"
+                + (f" — waited on by {', '.join(w)}" if w else "") + f" — {text}")
+    rank = lambda r: (PRANK[m.level(r[0].id)], -len(r[6]), r[0].id)
+    groups = [("Experiments not yet run, on questions nobody has searched", [r for r in rows if r[0].id[0] == "E" and r[1] in ("never", "lead", "stale")],
+               "Search before designing further: an experiment must not repeat a published one."),
+              ("Never searched", [r for r in rows if r[0].id[0] != "E" and r[1] in ("never", "lead")], "Each may already be answered in a paper the brain has not read."),
+              ("Searched too long ago", [r for r in rows if r[0].id[0] != "E" and r[1] == "stale"], "The literature has moved since: search again."),
+              ("A search found work to read first", [r for r in rows if r[1] == "found"], "The answer may exist: read what was found (`mesh.py queue`) before proposing anything on these."),
+              ("Searched, no answer found", [r for r in rows if r[1] == "nothing"], "Open as far as a dated search can tell.")]
+    n_due = sum(len(g[1]) for g in groups[:3])
+    print(f"Search agenda: {len(rows)} open questions; {n_due} need a literature search now.")
+    for title, rs, note in groups[:3] if due else groups:
+        if not rs: continue
+        rs = sorted(rs, key=rank); cap = len(rs) if every or due else 12
+        print(f"\n{title} ({len(rs)}). {note}")
+        for r in rs[:cap]: print(line(r))
+        if len(rs) > cap: print(f"- … {len(rs) - cap} more (`agenda --all`)")
+    if inside and not due: print(f"\n{len(inside)} open contradictions lie inside one source ({', '.join(inside[:8])}{' …' if len(inside) > 8 else ''}): no other paper can settle those, only its authors or its data.")
+    first = next((r[0].id for g in groups[:3] for r in sorted(g[1], key=rank)), None)
+    if first: print(f"\nPlan the search for one: `mesh.py prior-art {first}` (brain-mesh-prior-art). Record what it finds: `mesh.py prior-art add {first} …`.")
+
+
+def oa_abstract(w):
+    """The abstract of an OpenAlex work, which arrives as an inverted index of word positions."""
+    inv = (w or {}).get("abstract_inverted_index") or {}
+    pos = sorted((p, word) for word, ps in inv.items() for p in ps)
+    return " ".join(word for _p, word in pos)
+
+
+def prior_art_terms(m, c, evs):
+    """What the question is about, rarest concept first: (concepts, the variables among them, its systems). The card's
+    own concepts and conditions say it; the concepts of the evidence behind it are used only where the card names none,
+    since a card rests on evidence about much else besides."""
+    L = lens(m); w = rarity(m)
+    usable = lambda t: t in m.cards and m.cards[t].fam == "concept" and not m.cards[t].get("retired") and m.level(t) != "low" and t not in L.sysv
+    own = {t for t in m.terms(c) if usable(t)}
+    if not own:
+        for i in evs[:40]: own |= {t for t in m.terms(m.cards[i]) if usable(t)}
+    Q = sorted(own, key=lambda t: (-w(t), t))
+    vs = [t for t in Q if m.cards[t].get("kind") == "variable" and m.cards[t].get("unit") != "categorical"]
+    systems = [v_ for w_, v_, linked in m.whens(c) if linked and w_ in L.sysv and v_ in m.cards]
+    return Q, vs, list(dict.fromkeys(systems))
+
+
+def cmd_prior_art(m, args):
+    """`prior-art <id> [--search] [--max N]`: the search plan for one open question, built to find an answer: the question
+    dated, what would count as an answer, and the routes in the order to take them (the works citing the papers it rests
+    on, the later work of the people who posed it, keywords, reviews, preprints, the unread works the brain's own
+    sources cite). --search asks OpenAlex for the first route: the works citing those papers since the question was
+    posed, ranked by how many of the question's terms each names (only DOIs and OpenAlex ids leave the machine).
+    `prior-art add <id> nothing|answered|partly --routes <route,route> --where "<where>" --query "<queries>"
+    [--found "<DOIs>"] [--note "<what it means>"]` records a search for any kind of question, and for a gap writes its
+    Search log, searched:: line and status too. 'nothing' needs two routes, one of them forward where the question has
+    a paper with a DOI behind it. `prior-art` alone is the agenda."""
+    if not args: return cmd_agenda(m, [])
+    if args[0] == "add":
+        if len(args) < 3 or args[2] not in ("nothing", "answered", "partly"):
+            sys.exit("prior-art add: use `prior-art add <id> nothing|answered|partly --routes <route,route> --where \"<where>\" --query \"<queries>\" [--found \"<DOIs>\"] [--note \"<text>\"]` (what Claude believes without a search is a lead: `mesh.py outside add <id> lead --note ...`)")
+        c, verdict, opt, it = need(m, args[1]), args[2], {}, iter(args[3:])
+        for a in it:
+            if a in ("--routes", "--where", "--query", "--found", "--note"): opt[a[2:]] = " ".join(next(it, "").split())
+            else: sys.exit(f"prior-art add: unknown option '{a}'")
+        if c.fam != "page" or c.id[0] not in AGENDA_OPEN: sys.exit(f"prior-art add: {c.id} is not an open question (a gap, experiment, hypothesis, tension, contradiction, finding or seed)")
+        routes = [r_ for r_ in re.split(r"[,;\s]+", opt.get("routes", "")) if r_]
+        if not routes or any(r_ not in SEARCH_ROUTES for r_ in routes):
+            sys.exit("prior-art add: say which routes were searched with --routes, from: " + "; ".join(f"{k} ({v})" for k, v in SEARCH_ROUTES.items()))
+        if not opt.get("where"): sys.exit("prior-art add: say where you searched with --where (the databases and services)")
+        _year, srcs = question_posed(m, c)
+        anchored = any(clean_doi(m.cards[p].get("doi") or "") for p in srcs)
+        if verdict == "nothing":
+            if len(set(routes)) < 2 or (anchored and "forward" not in routes):
+                sys.exit("prior-art add: 'nothing' needs at least two routes searched" + (f", one of them forward, the works citing the papers this rests on (`mesh.py prior-art {c.id} --search`)" if anchored else "")
+                         + ". One search that finds nothing is not yet an absence.")
+            if not opt.get("query"): sys.exit("prior-art add: give the exact queries with --query, so the search can be repeated")
+        elif not opt.get("found"): sys.exit("prior-art add: name what was found with --found (DOIs, links or reference cards)")
+        p = J(m.root, "ledger", OUTSIDE_LOG)
+        line = f"- {TODAY} | {c.id} | {verdict} | routes: {', '.join(dict.fromkeys(routes))} | " + " | ".join(f"{k}: {opt[k]}" for k in ("where", "query", "found", "note") if opt.get(k))
+        wr(p, (rd(p) if os.path.exists(p) else OUTSIDE_HEAD).rstrip("\n") + "\n" + line + "\n")
+        said = (f"no answer found in {opt['where']} on {TODAY}" if verdict == "nothing" else f"{'an answer' if verdict == 'answered' else 'a partial answer'} found in {opt['where']} on {TODAY}: {opt['found']}")
+        if c.id[0] == "G":  # a gap keeps its own Search log, searched:: line and status (brain-mesh-gaps)
+            raw = c.raw
+            entry = f"- {TODAY} — routes: {', '.join(dict.fromkeys(routes))}. Where: {opt['where']}." + (f" Queries: {opt['query']}." if opt.get("query") else "") + f" Verdict: {said}." + (f" {opt['note']}" if opt.get("note") else "")
+            mo = re.search(r"(?ms)^## Search log[ \t]*\n(.*?)(?=^## |\Z)", raw)
+            if mo:
+                kept = [l for l in mo.group(1).rstrip("\n").split("\n") if l.strip() and not re.match(r"-\s*(\d{4}-\d\d-\d\d\s*[—-]\s*)?not yet searched\b", l.strip(), re.I)]
+                raw = raw[:mo.start(1)] + "\n".join(kept + [entry]) + "\n\n" + raw[mo.end(1):]
+            else:
+                head, sep, tail = raw.partition("\n## Codes\n")
+                raw = head.rstrip("\n") + f"\n\n## Search log\n{entry}\n" + sep + tail
+            raw = re.sub(r"(?m)^- searched::.*\n", "", raw); raw = add_code_line(raw, "searched", f"- searched:: {TODAY}")
+            new = {"nothing": "confirmed" if c.status in ("open", "fillable", "confirmed") else c.status, "answered": "fillable" if c.status in ("open", "confirmed", "fillable") else c.status,
+                   "partly": "fillable" if c.status in ("open", "confirmed", "fillable") else c.status}[verdict]
+            if new != c.status:
+                raw = set_fm(raw, "status", new); raw = add_code_line(raw, "graded", f"- graded:: {TODAY} {new} — {said}")
+            wr(c.path, set_fm(raw, "updated", TODAY))
+            print(f"{c.id}: Search log written, searched:: {TODAY}" + (f", status {c.status} -> {new}" if new != c.status else f", status {c.status}"))
+        queued = queue_found(m, opt.get("found", ""), f"prior-art {c.id}", opt.get("note") or f"may answer {c.id}: {one(plain(c.title), 120)}") if verdict != "nothing" else []
+        for q_ in queued: print(f"  queue: {q_}")
+        waits = [e.id for e in m.pages("E") if e.status in AGENDA_OPEN["E"] and any(c.id in m.ids(v)[0] for k_ in ("addresses", "tests") for v in e.all(k_))]
+        print(f"prior-art: recorded for {c.id}: {said}."
+              + (" The works found are on the reading queue; ask the user for their PDFs. Nothing from outside goes on a card until its source is carded, and nothing is proposed on this question until they are read." if verdict != "nothing" else " Say it as that, never as 'nobody has done this'.")
+              + (f" {', '.join(waits)} wait{'s' if len(waits) == 1 else ''} on this question: record there what the search changes ('- reviewed:: {TODAY} {c.id} — …')." if waits and verdict != "nothing" else ""))
+        return
+    opt, ids, it = {}, [], iter(args)
+    for a in it:
+        if a == "--search": opt["search"] = True
+        elif a == "--max": opt["max"] = next(it, "")
+        else: ids.append(a)
+    if len(ids) != 1 or (opt.get("max") and not opt["max"].isdigit()): sys.exit("prior-art: give one card id, with --search to ask OpenAlex and --max N for how many candidates to list")
+    c = need(m, ids[0])
+    if c.fam != "page" or c.id[0] not in AGENDA_OPEN: sys.exit(f"prior-art: {c.id} is not an open question (a gap, experiment, hypothesis, tension, contradiction, finding or seed); `mesh.py outside {c.id}` checks any card outside the brain")
+    evs = question_evidence(m, c); year, srcs = question_posed(m, c)
+    Q, vs, systems = prior_art_terms(m, c, evs)
+    title = lambda t: m.cards[t].title or t
+    st = experiment_search(m, c)[:3] if c.id[0] == "E" else search_state(m, c)
+    print(f"Prior art: {c.id} [{PAGES[c.id[0]][1]}, {c.status}] {one(plain(c.title), 150)}")
+    print(f"The question: {AGENDA_ASK[c.id[0]]} " + (f"Open as of {year}: the newest source it rests on is {srcs[0]} {short_cite(m.cards[srcs[0]])}. Anything later may have answered it." if year else "It rests on no source in the brain, so it cannot be dated."))
+    ans = ("a result on " + ", ".join(title(t) for t in (vs[:2] + [t for t in Q if t not in vs[:2]])[:4]) if Q else "a result") + ((" in " + ", ".join(title(t) for t in systems[:3])) if systems else "")
+    print(f"An answer would be {ans} that settles the question as it is stated. A paper on the topic is not an answer: screen each hit against the question.")
+    close = re.search(r"(?ms)^## What would close it[ \t]*\n(.*?)(?=^## |\Z)", c.raw)
+    if close and close.group(1).strip(): print("What would close it: " + one(plain(" ".join(close.group(1).split())), 320))
+    print(f"Search state: {st[2]}.")
+    refs = Counter(t for i in evs for v in m.cards[i].all("cites") for t in m.ids(v)[0] if t in m.cards and m.cards[t].fam == "reference" and not m.cards[t].get("retired"))
+    since = year or str(int(TODAY[:4]) - int(m.cfg.get("forward_years", FORWARD_YEARS)))
+    print(f"\n1. forward: the works citing the papers it rests on, since {since}. `mesh.py prior-art {c.id} --search` asks OpenAlex and ranks them.")
+    for p in srcs[:6]: print(f"   {p} {short_cite(m.cards[p])}" + (f" doi:{clean_doi(m.cards[p].get('doi'))}" if clean_doi(m.cards[p].get("doi") or "") else " (no DOI on the source card)"))
+    cited = [(r_, n_) for r_, n_ in ranked(refs) if clean_doi(m.cards[r_].get("doi") or "")][:5]
+    if cited: print("   and the works those passages cite: " + "; ".join(f"{r_} {short_cite(m.cards[r_])} doi:{clean_doi(m.cards[r_].get('doi'))}" for r_, _n in cited))
+    people = list(dict.fromkeys(a_.strip() for p in srcs[:4] for a_ in [x for x in (m.cards[p].get("authors") or "").split(";") if x.strip()][:1] + [x for x in (m.cards[p].get("authors") or "").split(";") if x.strip()][-1:]))
+    print("2. authors: later work by the people who posed it" + (": " + "; ".join(people[:8]) if people else "") + ". The group that asks a question is the likeliest to have answered it.")
+    names = lambda t: " OR ".join('"' + n_ + '"' for n_ in dict.fromkeys([title(t)] + [str(a_).lstrip("=") for a_ in aliases(m.cards[t])[:3]]))
+    core = (vs[:1] + [t for t in Q if t not in vs[:1]])[:3]
+    sysq = (" AND (" + " OR ".join('"' + title(t) + '"' for t in systems[:2]) + ")") if systems else ""
+    narrow = " AND ".join("(" + names(t) + ")" for t in core) + sysq; broad = " AND ".join("(" + names(t) + ")" for t in core[:2])
+    print(f"3. keywords, from {since}. Starting points, to be reworded round the answer above: " + (narrow or "no concept is linked on this card: add its concepts:: first") + (f"   and, wider: {broad}" if len(core) > 2 else ""))
+    print(f"4. reviews: the same terms, limited to reviews of the last five years ({int(TODAY[:4]) - 5} on). A review says in a paragraph whether the question is still open.")
+    print("5. preprints: the same terms on the preprint servers; a preprint found is a lead to its published version.")
+    unread = [(r_, n_) for r_, n_ in ranked(refs) if m.cards[r_].status in ("not-held", "suggested", "queued")][:5]
+    print("6. cited: the works the brain's own sources cite where this rests, and nobody here has read" + (": " + "; ".join(f"{r_} {short_cite(m.cards[r_])} ({n_})" for r_, n_ in unread) if unread else ": none on record") + ".")
+    if opt.get("search"):
+        cap = int(opt.get("max") or 15); q = lambda s: urllib.parse.quote(s, safe="/:;()<>")
+        anchors = [(p, clean_doi(m.cards[p].get("doi") or "")) for p in srcs[:6]] + [(r_, clean_doi(m.cards[r_].get("doi"))) for r_, _n in cited]
+        anchors = [(i, d) for i, d in anchors if d]
+        if not anchors: print("\nforward: no paper behind this question has a DOI, so OpenAlex cannot be asked who cites it. Take the other routes.")
+        else:
+            try:
+                known = forward_log(m)["openalex"]; wid = {}
+                for i, d in anchors:
+                    wid[i] = known.get(i) or ((web_json(f"{OPENALEX}/works/doi:{q(d)}?select=id,doi,publication_year") or {}).get("id") or "").rsplit("/", 1)[-1]
+                wid = {i: w_ for i, w_ in wid.items() if w_}; back = {w_: i for i, w_ in wid.items()}
+                if not wid: print("\nforward: OpenAlex has no record of the papers behind this question.")
+                else:
+                    sel = "id,doi,title,display_name,publication_year,authorships,primary_location,referenced_works,type,biblio,abstract_inverted_index"
+                    seen_, got = {}, []
+                    for i_, w_id in sorted(wid.items()):  # one request for each paper: a filter listing several times out at OpenAlex
+                        base = f"{OPENALEX}/works?filter=cites:{w_id},from_publication_date:{since}-01-01&sort=publication_date:desc&per-page=200&select={sel}&cursor="
+                        cur, n_ = "*", 0
+                        while cur and n_ < 400:
+                            d = web_json(base + urllib.parse.quote(cur)) or {}
+                            res = d.get("results") or []; cur = (d.get("meta") or {}).get("next_cursor"); n_ += len(res)
+                            for x in res:
+                                k_ = (x.get("id") or "").rsplit("/", 1)[-1]
+                                if k_ and k_ not in seen_: seen_[k_] = x; got.append(x)
+                            if not res: break
+                    rx = [(t, concept_rx(m.cards[t])[0]) for t in Q[:12]]; wt = rarity(m)
+                    held = {clean_doi(s_.get("doi") or "") for s_ in m.cards.values() if s_.fam == "source"} - {""}
+                    hits = []
+                    for w_ in got:
+                        f = oa_fields(w_); text = f.get("title", "") + " " + oa_abstract(w_)
+                        about = [t for t, r_ in rx if r_ and r_.search(text)]
+                        if not about or f.get("doi") in held: continue
+                        cites_ = sorted({back[x.rsplit("/", 1)[-1]] for x in w_.get("referenced_works") or [] if x.rsplit("/", 1)[-1] in back})
+                        score = sum(wt(t) for t in about) * (1 + 0.5 * max(0, len(cites_) - 1))  # rare terms count for more, and so does citing several of the question's papers
+                        hits.append((round(score, 3), len(cites_), f.get("year", ""), f, about, cites_))
+                    hits.sort(key=lambda h: (h[0], h[1], h[2]), reverse=True)
+                    print(f"\nforward, from OpenAlex: {len(got)} works cite {', '.join(sorted(wid))} since {since}; {len(hits)} name the question's terms. The first {min(cap, len(hits))}, by the rarity of the terms each names and how many of those papers it cites:")
+                    for n_about, _nc, _y, f, about, cites_ in hits[:cap]:
+                        who = (f.get("authors") or "").split(";")[0].strip() or "Anon"
+                        print(f"- {who}{' et al.' if ';' in (f.get('authors') or '') else ''} ({f.get('year') or 'n.d.'}) {one(f.get('title') or '', 120)}" + (f" doi:{f['doi']}" if f.get("doi") else "")
+                              + f" — names {', '.join(about[:5])}; cites {', '.join(cites_) or 'them'}" + (" · PREPRINT" if f.get("kind") == "preprint" else ""))
+                    if not hits: print("- none. That is one route; it is not yet an absence.")
+                    print("These are candidates to screen against the answer above, not answers. Read the abstract of each before a verdict.")
+            except NoNetwork as e_: print(f"\nforward: OpenAlex could not be reached ({e_}). Take this route by hand: the cited-by list of each paper above, since {since}.")
+    need_two = "'nothing' needs two routes" + (", one of them forward" if any(clean_doi(m.cards[p].get("doi") or "") for p in srcs) else "")
+    print(f"\nRecord what comes back: `mesh.py prior-art add {c.id} nothing|answered|partly --routes forward,keywords --where \"<where>\" --query \"<queries>\" [--found \"<DOIs>\"] [--note \"<what it means>\"]`.")
+    print(f"{need_two}. Say \"no answer found in <where> on <date>\", never \"nobody has done this\". What you know without a source is a lead (`mesh.py outside add {c.id} lead --note ...`), not a search.")
 
 
 def readiness(m):
@@ -11607,10 +14811,7 @@ def exp_card(m, eid):
 
 
 def next_free(m, pre):
-    used = {c.id for c in m.cards.values() if c.id[:1] == pre}
-    n = 1
-    while f"{pre}{n:03d}" in used: n += 1
-    return f"{pre}{n:03d}"
+    return next_id(m, pre)  # never the lowest gap: a removed id stays retired (issue #102)
 
 
 def cmd_experiment(m, args):
@@ -12080,7 +15281,7 @@ def camp_close(m, cd, conf):
     print(f"written: {os.path.relpath(J(cd, 'REPORT.md'), m.root)}; {len(ranked)} live proposals with a score, {len(nulls)} informative nulls, {len(dls)} download requests; campaign closed")
 
 
-HELP = """version | upgrade <vault>     tooling version; run `upgrade` from the repository copy to update a vault
+HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
 anchor <P###> --si <files...> register supplementary material: PDFs anchored as P###_SI_text.md (s####), data files sealed as P###_SI-<name>.*
@@ -12088,7 +15289,7 @@ figure <P###> <page> [--si]   page image with a coordinate grid, to choose a pan
 figure <P###> <page> <x0,y0,x1,y1> <name> [--logy] [--ycal v@pos,...] [--force]   read a panel's values from the PDF's vector drawing
 crops [--convert [P###…] [--quality N | --lossless]]  room taken by figure and equation crops; --convert turns PNG crops into WebP and rewrites their embeds
 id <P|K|X|G|H|E|D|C|R|L|P###> next free id                   concept <name>                  existing concepts like a name
-split <batch.md> [--update]   write many cards from one file (`=== <file name>` starts each card)
+split <batch.md> [--update]   write many cards from one file (`=== <file name>` starts each card); on an evidence card it writes the anchor links, the Source line, default conditions and the date
 build                         expand links to full names, check, rebuild index/, source lists and MAP.md
 check [P###] [--all]          validate everything (or one source); past forty warnings they are counted by kind, --all prints each
 zoom [topic:<slug>|<concept>|<id>] [--budget n] [--explored "<note>"]   the brain as a hierarchy, most need to know first: topics, then a
@@ -12099,6 +15300,14 @@ routes [topic:<slug>|<concept>|<id>] [--route <name>] [--reach in|partner|unclea
 outside [<need> | add <need> nothing|answered|partly|lead [--where "<where>"] [--query "<queries>"] [--found "<DOIs>"] [--note "<text>"]]
                               the brief for checking one need outside the brain (Claude's own knowledge, then the literature), and the
                               record of what came back (ledger/outside.md); `routes` reads it; the DOIs in --found go on the reading queue
+agenda [--due] [--all]        the search agenda: every open question the brain holds (gaps, experiments not yet run, open hypotheses,
+                              tensions and contradictions, one-group findings, seeds) with whether the literature has been asked; --due
+                              lists what needs a search now, experiments standing on unsearched questions first
+prior-art <id> [--search] [--max N] | add <id> nothing|answered|partly --routes <route,route> --where "<where>" --query "<queries>" [--found "<DOIs>"] [--note "<text>"]
+                              the search plan for one open question, aimed at an answer: what would count as one, and the routes in order
+                              (forward, authors, keywords, reviews, preprints, cited); --search asks OpenAlex who cites the papers it rests
+                              on and ranks them by the question's terms; add records the search (for a gap, its Search log, searched:: and
+                              status too); 'nothing' needs two routes, one of them forward
 beyond [terms [topic:<slug>|<concept>] | pointers [--all] | probe "<name>" ... [--from <file>] [--frame "<where from>"] [--scope topic:<slug>]
         | wiki <concept ...|topic:<slug>> [--family] [--lang en] | works "<doi|pmid|title>" ... [--from <file>] [--frame "<where from>"]
         | judge "<term>" skip|concept|alias|lead|tool "<note>"] [--top n] [--budget n]
@@ -12117,9 +15326,11 @@ table <concept ...|K###|X###|V###|G###> [evidence|relations|definitions] [--type
                               evidence table (one row per card: study, design, sample, result, conditions, limits, page); the relations a concept has, with basis; how each source defines and measures it
 independence [K###|P### P### ...]  the independent groups of sources behind each finding (shared data sets or authors count once)
 chronology [<concept>|<P###>|<card> ...]   what the brain asserts that has a shelf life: claims of absence, of being first, or of what was then possible, oldest first, with the sources read since that bear on them
+chronology <concept> --arc [--brain]   one concept's history year by year (sources, hub facts, claims of their day, what overtook what, clashes, grades); --brain: by the dates the brain learnt each thing
 queue [add <doi|R id|"author year title"> --why "<what it would fill>" --from <skill or card> [--high] [--title ..] [--authors ..] [--year ..]
       | mark <R id|doi> queued|skip|suggested ["<why>"]]   the reading queue: the one route onto it for every skill, and the user's decisions
-forward [P### ...] [--since YEAR] [--max N] [--all]   the works citing the sources, from OpenAlex, for the queue's Forward section; stamps each search
+forward [P### ...] [--since YEAR] [--max N] [--all]   the works citing the sources, from OpenAlex, for the queue's Forward section; stamps each search (OPENALEX_API_KEY: the user's own free key)
+forward abstracts [--max N] [--again] | forward about <concept> ... [--since YEAR]   fetch the abstracts of those works by DOI (Crossref, Europe PMC, OpenAlex with a key) and record the concepts each names; list the works whose title or abstract names the concepts given: has a later paper taken this up?
 literature [<concept> ...] [--gaps] [--unindexed]   where the brain is thin against the literature it cites: sources read against cited works indexed from their abstracts; --gaps names the thin concepts no gap card covers
 literature --against [K001 X001 ...] [--all]   the synthesis layer read against the citation index: which indexed works bear on each finding, tension, gap, contradiction and hypothesis, and when each was last checked
 literature --pairs [<concept> ...] [--min n]   concept pairs the indexed abstracts claim together and no evidence card names together: candidate relationships, open questions and reading
@@ -12131,17 +15342,30 @@ claims <P###>                 list a source's claim cards and start its claims c
 mentions <P###>               paragraphs naming data sets and code, with links, accessions and matching cards
 repoinfo <github-url>         description, language, licence and README of a repository, for a code card
 remove <id> [--force] [--why "<reason>"]  delete a card for good (retiring is the usual way); --force unlinks it everywhere
-priority [<id> <high|normal|low> "<why>" [--sync]]  set a card's priority with its reason, or list high and low cards
+priority [<id> <high|normal|low> "<why>" [--indexer] [--sync]]  set a card's priority with its reason (--indexer: the citation indexer's judgement, cited works only), or list high and low cards
+relevance [core|topical|tool|off-topic|unknown] [--apply]   how far each cited work overlaps this brain's subject, by
+                              the concepts of its own abstract and of the cards that cite it; --apply sets the strays low
 sync ["<message>"]            pull from GitHub, build, commit and push: at the start and end of every session
 refs <P###> [--force]         extract a source's reference list into P###_refs.md, with where each reference is cited
-cite <P###> [--update]       turn the checked reference list into reference cards (references/R####), one per cited work; --update rewrites the cards only this source cites from the checked list
+cite <P###> [--update] [--force]  turn the checked reference list into reference cards (references/R####), one per cited work; --update rewrites the cards only this source cites from the checked list, and stops if the list looks shifted against the cards (--force to go on); an entry marked `kind:: note` (the authors' note, a funding note) is skipped
 place <P###|id> [--by-card]   where new evidence goes: findings, tensions, gaps and hypotheses each card bears on, and what each match calls for
 equations <P###> [--si]       displayed equations of a source, with boxes to crop (figure ... eq4) and transcribe into LaTeX
 latex <card id>               render a card's equation:: lines beside the cropped original, to check the transcription
-staged                        concepts proposed by extraction agents, with the existing concepts they resemble
-propose <slug> "<definition>" [--from P###] [--kind k] [--unit u] [--alias "a; b"] [--low "<why>"]  propose a concept card (agents never create concepts themselves)
-adopt <name> [into <concept>] | --all  make a proposed concept a card (the user's call), or fold it into a concept or another proposal and rewrite every link
-reject <name> "<why>"           turn a proposed concept down: links become plain words, and the name is not proposed again
+staged [parent <n> <concept> [--part-of] | accept <numbers|all> [--except <numbers>]]   the numbered review list of proposed concepts: for each the cards and sources linking it, the value lines that use it, the sources that name it, its parent and the outcome the rules give (kept in ledger/proposals.md); parent records the concept it would go under, which may be another proposal (by name or number); accept carries out the entries that are ready, parents before their children, on the user's word
+propose <slug> "<definition>" [--from P###] [--kind k] [--unit u] [--broader <concept> | --part-of <concept>] [--alias "a; b"] [--low "<why>"]  propose a concept card, with the existing concept it would go under (agents never create concepts themselves)
+adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low "<why>"] [--kind k --unit u]   make a proposed concept a card (the user's call), with the parent link every adoption carries; n is its number in the review list; refused while value lines use it and it is not a variable, and where another concept holds its name (--take-name: they are different things, and the name leaves the other)
+adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
+pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
+parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
+structures [--verify | --weekly]   every structure the tooling keeps (a file, a setting, a line on a card) with its maintenance plan: where it is stored, what writes, checks and reminds, where it is documented, what happens on a merge or an upgrade, which test covers it. --verify, from the repository, refuses a structure with no plan; `--weekly` prints what a scheduled maintenance run reports for each.
+spaces doubts   the concepts typed as about a mapping to one space whose cards mostly name another: well formed, and perhaps wrong
+spaces relations <from> to <to>   the worklist for stating what the cards show between two spaces: pairs of concepts, one of each, that observation cards of two or more sources name together and no concept card relates, with the cards to read
+spaces colours   give each space a colour in Obsidian's graph view (.obsidian/graph.json; your own colour groups are kept), by the #space/<name> tag that build writes on every concept card
+spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
+spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces
+parallels | parallels <n> | parallels dismiss <n> "<why>"   the results of different sources on one variable under the same conditions that nobody has judged, by quantity (ledger/parallels.md); a card says which odorant, receptor or other named thing it is about with `- when:: [[<the class>]] = <its name>`, and two cards that name different ones are not one quantity
+under <name|n> <concept> ["<why>"]   no new concept and no alias: the cards that linked the proposal link the parent, the word stays in their prose, and the name is not proposed again
+reject <name|n> "<why>"         turn a proposed concept down: links become plain words, and the name is not proposed again
 contradictions [P###|<concept>] | add <key>|<card> <card> "<clash>" | dismiss <key> "<why>"  the contradictions register: list, log, dismiss
 facts <concept> [<concept> ...]  what a proposal about these concepts must respect: hub facts, effects, null results, findings, evidence, logged contradictions
 scan [P### ...|<concept>]       look for every concept across a source's text: passages no card covers, the works cited there, cards missing cites::; writes P###_scan.md
@@ -12150,12 +15374,13 @@ resolve [--dry]                make the connections that need no judgement (fini
 sweep [<concept>...] [--batch N]  after adoptions: the passages naming adopted concepts that no card covers, in batches by source for one agent each
 handover <P###...> | --all [--apply]  what extraction agents handed over (hub facts, key figures, links within the batch, contradictions); --apply writes it into the hubs, cards and register
 related <P###>                synthesis and workbench cards, and sources, sharing concepts with a source
-neighbours <id|P###>          per card: likely duplicates, and cards in other sources to link, ranked by rare shared concepts
+neighbours <id|P###>          per card: likely duplicates, and cards in other sources to link, ranked by rare shared concepts; one line a candidate, the calls explained once
 health                        housekeeping queues: stale hubs, findings to re-grade, old searches, unused evidence
 impact <id|P###>              everything that rests on a card or a source (for corrections and retractions)
 merge <keep> <drop>           redirect links from one card to another and retire the second as a pointer
 mark [P###] [--force]         rewrite the marked PDF copies (build does this when cards change)
-seal [P###]                   record checksums for source files that have none
+seal [P###]                   record checksums for source files that have none, as git keeps each file (text with LF line ends)
+seal P### --again <file> --why "<how checked>"  record a registered file's checksum again, on the user's word that it is the registered file
 linked [<file> [--from <where>] | --all | --restore | --verify]  source files over the size limit (MESH.json large_file_mb, 10) kept out of git: list, link, restore from history, check
 gaps [--all]                  scan for candidate gaps (signals to judge): the head of each section, or every row
 gapsdoc                       assemble gaps/RESEARCH-GAPS.md from the gap cards
@@ -12171,11 +15396,247 @@ experiment run <E###> --from <folder> [--log <file>] [--as P###]   seal a finish
 discover [miner ...] [--top n] [--focus concept] [--all] [--full]   mine the ontology for candidate cards (no miner named: an overview; --full: every miner in full): """ + ", ".join(MINERS) + """
 discover --recheck            after new sources: what changed for stamped cards and rejected signals
 report [<kind> [target]] [--focus concept] [--since date|P###] [--top n]   assemble a dated report in reports/: frontier, contradictions [V001 ...], theories, causal,
-                              robustness, methods, novelty "<idea>"|<S001> [--concepts a b], changes; `report all`; `report` alone lists them
+                              robustness, methods, novelty "<idea>"|<S001> [--concepts a b], chronology [concept], changes; `report all`; `report` alone lists them
 dismiss <signal key> <reason> record that the user rejected a signal (ledger/signals.md)
 theories                      the theory × finding matrix
 tidy [P###|<id>]              keep each link once and drop empty items on the link lists in Codes (a fold or a hand edit can leave them)
+tidy --facts [<concept> ...]  put each hub's 'What is known' oldest first, by the year of the evidence each fact links (issue #146)
 log <message>                 append a dated changelog line          schema   print the enforced sets"""
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The register of stored structures (1.48.0). Anything the tooling keeps for longer than one command is a structure: a
+# file under ledger/ or index/, a setting in MESH.json, a line on a card. Each needs a maintenance plan, or it decays
+# the way proposals did before 1.39.1 and concepts in no space did before 1.47.0: validated, tested, and looked at by
+# nobody. An entry says where the structure is stored, what writes it, what checks it, what reminds a session when work
+# on it is owed, where a session reads how to keep it, and what happens to it on a merge, a retirement or an upgrade.
+# `mesh.py structures --verify`, run by the test suite, refuses a file, a setting or a card line that this file's own
+# source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
+# "none needed: <why>" is a plan; an empty field is not.
+STRUCTURES = [
+    dict(name="the spaces and their levels", weekly="prints `spaces` and reports any line that names a space or a level the vault no longer has", since="1.41.0", settings=["spaces", "space_levels"],
+         stored="MESH.json: the spaces in the order the field's sequence runs, and the levels inside each",
+         written_by="spaces define, spaces level", checked_by="check warns of a concept line that names a space or a level the vault does not have",
+         reminded_by="none needed: the lists are the user's own statements and change only on their word",
+         documented_in=["brain-mesh-access", "brain-mesh-setup", "brain-mesh"], keyword="spaces define",
+         survives="upgrade leaves MESH.json alone. A space or a level is not renamed: name the new one, re-set the concepts that carried the old, take the old out on the user's word (brain-mesh-housekeeping)",
+         tested_by="spaces define names a space in MESH.json, in the order the user gives"),
+    dict(name="a concept's place", weekly="reports the concepts in no space and any that changed place, from `health` and the build's own notice", since="1.41.0", lines=["space"], settings=["space_ceiling"],
+         stored="`- space::` on the concept card where it is set; everything under it by a parent link inherits",
+         written_by="spaces set, spaces clear, merge", checked_by="check warns of an unknown space or level; spaces lists a concept whose nearest parents disagree",
+         reminded_by="sync and health say how many concepts are in no space; build says when a concept changed place without a line of its own; over the ceiling (`space_ceiling`, 10 unless set) no new paper is started", marks=["def spaces_line", "def spaces_moved", "def space_gate"],
+         documented_in=["brain-mesh-access", "brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-housekeeping"], keyword="spaces set",
+         survives="merge carries the line to the kept concept. Retiring a concept leaves those under it in no space, which the reminder then lists. upgrade leaves cards alone",
+         tested_by="a merge carries the space and the property of the concept folded in to the one kept"),
+    dict(name="a concept's property in its space or mapping", weekly="reports the mappings with no property and the placements the cards do not bear out, from `health`", since="1.41.0", lines=["space_role"],
+         stored="`- space_role::` on the concept card; the concepts that are a kind of it inherit",
+         written_by="spaces role, merge", checked_by="check warns of a property that is not one of the seven or the twelve, or that does not fit the concept's kind",
+         reminded_by="health lists the concepts about a mapping with no property marked, and the placements the cards do not bear out (`spaces doubts`)", marks=["with no property marked", "def space_doubts"],
+         documented_in=["brain-mesh-access", "brain-mesh-housekeeping"], keyword="spaces role",
+         survives="merge carries the line to the kept concept",
+         tested_by="spaces role marks a space's items, axes, measure of distance and dimensionality"),
+    dict(name="each concept's place as generated", weekly="none needed: rebuilt by the run's own build", since="1.43.0", files=["index/spaces.json"],
+         stored="the Space line and #space tag in every concept card's generated block; index/spaces.json for the next build's comparison",
+         written_by="build", checked_by="none needed: rewritten at every build and never read back as a statement",
+         reminded_by="none needed: generated", documented_in=["brain-mesh-access"], keyword="#space/",
+         survives="regenerated; deleting index/spaces.json only costs one build's notice of what moved",
+         tested_by="build records each concept's place, the same every time nothing changes"),
+    dict(name="the graph's colours for the spaces", weekly="none needed: local to a machine the run does not see", since="1.43.0",
+         stored=".obsidian/graph.json on each machine, the colour groups whose query begins tag:#space/",
+         written_by="spaces colours", checked_by="none needed: Obsidian's own file, and only the tool's own groups in it are replaced",
+         reminded_by="spaces define says to run it when a space is named", marks=["gives it a colour in Obsidian's graph"],
+         documented_in=["brain-mesh-access", "brain-mesh-housekeeping"], keyword="spaces colours",
+         survives="per machine and outside git: run again on another machine or after naming a space",
+         tested_by="spaces colours gives each space a colour in Obsidian's graph and keeps the user's own groups and settings"),
+    dict(name="parent links and the parents list", weekly="reports the concepts with no parent link, from `health`", since="1.39.6", files=["ledger/parents.md"], lines=["no_parent"],
+         stored="`- broader::`, `- part_of::` or `- no_parent::` on a concept card; ledger/parents.md is the numbered review list",
+         written_by="adopt, parents, under", checked_by="adopt refuses a concept with neither a parent nor a reason for having none",
+         reminded_by="health lists the concepts with no parent link", marks=["Concepts with no parent link"],
+         documented_in=["brain-mesh-access", "brain-mesh-housekeeping"], keyword="parents",
+         survives="merge keeps the kept concept's links; the dropped one's are moved by hand. A changed parent can change a concept's space, which build then says",
+         tested_by="parents accept writes the links the list showed and leaves what has no parent proposed"),
+    dict(name="proposed concepts and their review list", weekly="names the proposals waiting under what needs the user's decision", since="1.39.1", files=["ledger/proposals.md", "ledger/concept-proposals.md", "ledger/rejected-concepts.md"], settings=["proposal_ceiling"], lines=["from_proposal", "proposed", "adopted"],
+         stored="ledger/concept-proposals.md, the numbered list ledger/proposals.md, and the ceiling in MESH.json",
+         written_by="propose, staged, adopt, under", checked_by="check warns of a link to a name that is neither a concept nor a proposal",
+         reminded_by="sync and health say how many proposals wait; over the ceiling no new paper is started", marks=["def proposals_line"],
+         documented_in=["brain-mesh-access", "brain-mesh-add-paper", "brain-mesh-batch"], keyword="staged",
+         survives="an adopted or filed proposal leaves the list; a concept adopted later is looked for in the citing works at once",
+         tested_by="staged accept settles what is ready and leaves every entry that has no parent"),
+    dict(name="parallel results and which member a card is about", weekly="reports the parallel results not judged, by quantity, from `health`", since="1.39.9", files=["ledger/parallels.md"],
+         stored="`- when:: [[<class>]] = <name>` on evidence cards; ledger/parallels.md is the numbered list of what is not yet judged",
+         written_by="parallels", checked_by="check warns of each unjudged pair; a when:: line must begin with a variable",
+         reminded_by="health lists the parallel results nobody has judged, by quantity", marks=["Parallel results nobody has judged"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="parallels",
+         survives="a low-priority variable in no space is left out; a dismissal is kept on the contradictions register",
+         tested_by="parallels dismiss asks for the reason"),
+    dict(name="the abstracts of citing works", weekly="reports how many citing works have had no abstract asked for, from `health`", since="1.40.0", files=["ledger/forward-abstracts.json", "ledger/forward.json"], settings=["forward_years", "forward_queue_cap"],
+         stored="ledger/forward-abstracts.json, and on each work in ledger/forward.json the services asked and the concepts it names",
+         written_by="forward", checked_by="none needed: fetched text that is never evidence and is put on no card",
+         reminded_by="health lists the citing works whose abstract no service has been asked for", marks=["abstract no service has been asked for"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-gaps"], keyword="forward abstracts",
+         survives="a concept adopted later is looked for in them at once; a service is asked once for a work unless --again",
+         tested_by="forward abstracts fetches by DOI from Crossref, then Europe PMC"),
+    dict(name="the proposition pilot", weekly="none needed: closed", since="1.39.5", lines=["proposition"],
+         stored="ledger/pilot-propositions/: the worklist, the lines written blind, the seal and the result",
+         written_by="pilot", checked_by="pilot score refuses when the vocabulary changed since the seal",
+         reminded_by="none needed: a closed test whose result is the record (failed on the working vault, 25 of 95)",
+         documented_in=["brain-mesh-gaps"], keyword="pilot",
+         survives="kept as a record; nothing reads it again",
+         tested_by="pilot score refuses until the pass mark is sealed"),
+    # What the tooling kept before the register, each given its plan in 1.49.0.
+    dict(name="the reading queue and the citation index", weekly="regenerates and commits the queue, reports the works to read next and any way of rising in it that has gone empty", since="before 1.39",
+         files=["ledger/reading-queue.md"], settings=["queue_half_life", "queue_foundational_citations"], lines=["queued", "suggested_by", "relevance", "held", "indexed", "cited_by", "cited_at", "cites"],
+         stored="reference cards and their citation lines; ledger/reading-queue.md, whose generated half is rewritten at every build",
+         written_by="build, queue, cite, relevance, prior-art, outside", checked_by="build marks a queued work held when it becomes a source; check warns of a link to a reference card that a merge retired",
+         reminded_by="sync says when the queue is stale; health lists the cited works to consider reading and the index entries whose work has since been read", marks=["def queue_stale_line", "Cited works to consider reading"],
+         documented_in=["brain-mesh-citation-index", "brain-mesh-gaps"], keyword="reading-queue",
+         survives="merging two reference cards carries the citations and suggestions to the one kept",
+         tested_by="works in the brain are left out of the queue"),
+    dict(name="the contradictions register", weekly="reports the disagreements on high-priority concepts, from `health`", since="before 1.39",
+         files=["ledger/contradictions.md"], lines=["sides", "dissolved"],
+         stored="contradictions/ cards and ledger/contradictions.md, with the pairs dismissed as not one quantity",
+         written_by="contradictions, dismiss", checked_by="check lists the possible contradictions not yet logged",
+         reminded_by="health lists the disagreements on high-priority concepts", marks=["Disagreements on high-priority concepts"],
+         documented_in=["brain-mesh-housekeeping"], keyword="contradictions",
+         survives="a dismissal is kept by its pair of card ids, so it outlives a rebuild; a retired card's entry stays as history",
+         tested_by="the register lists possible contradictions not yet logged"),
+    dict(name="concept coverage and the scan worklists", weekly="reports what is left to mesh, from the build's coverage and sweep lines", since="before 1.39",
+         files=["ledger/concept-coverage.md"], lines=["swept", "decided", "concept_decided", "not_key", "abstract_scan", "scan_names", "key", "coverage"],
+         stored="P###_scan.md in each source's folder, and ledger/concept-coverage.md",
+         written_by="scan, sweep, build", checked_by="build recounts, for every source, the passages that name a concept and that no card covers",
+         reminded_by="sync says how many passages are owed and how many sources a new concept has yet to be swept through", marks=["def coverage_line", "def sweep_line"],
+         documented_in=["brain-mesh-concept-scan"], keyword="scan",
+         survives="a concept adopted later is owed a sweep of the sources already in the brain; running heads and reference lists are left out",
+         tested_by="scan lists the passage and writes the worklist"),
+    dict(name="discovery's record of what was tried", weekly="runs `discover --recheck` and `routes --readiness` and reports what changed", since="before 1.39",
+         files=["ledger/routes.md", "ledger/outside.md", "ledger/beyond.md", "ledger/beyond", "ledger/explored.md", "ledger/signals.md", "ledger/lenses.md"], settings=["beyond_stop"], lines=["mined", "searched", "literature_checked", "round"],
+         stored="the ledgers of routes, outside checks, branches explored, signals and lens passes, and the stamps they leave on cards",
+         written_by="routes, outside, beyond, discover, prior-art", checked_by="none needed: a record of what was tried, kept so that it is not tried twice",
+         reminded_by="health lists the mined cards with evidence newer than their stamp and the gap searches gone stale", marks=["Mined cards with evidence newer than their stamp", "Research-gap searches gone stale"],
+         documented_in=["brain-mesh-discover", "brain-mesh-beyond"], keyword="explored",
+         survives="a stamp is dated, so newer evidence re-opens the card; nothing is deleted",
+         tested_by="a signal already carded says so"),
+    dict(name="registered studies and their runs", weekly="reports the studies registered for over 90 days and those whose data or code changed after sealing, from `health`", since="before 1.39",
+         files=["ledger/registrations.txt"], lines=["registered", "ran", "outcome", "results", "run_of", "killed_by", "tests", "commit", "environment", "files", "computed", "raw"],
+         stored="experiments/ cards, their run cards, and ledger/registrations.txt with the checksum each was sealed on",
+         written_by="experiment, seal, campaign", checked_by="check errors on a run dated before its study was sealed and warns of a run of a study never sealed",
+         reminded_by="health lists the experiments registered for over 90 days and the studies whose data or code card changed after sealing", marks=["Experiments registered or running for over 90 days", "Studies whose data or code card changed after they were sealed"],
+         documented_in=["brain-mesh-experiment", "brain-mesh-campaign"], keyword="registered",
+         survives="a seal is never rewritten; a changed data or code card is reported against it",
+         tested_by="the run card records what ran, in what environment, with every file checksummed and the code stored"),
+    dict(name="the sources as ground truth", weekly="reports every build error first, a changed source among them", since="before 1.39",
+         files=["ledger/checksums.txt", "index/marks.json"], lines=["anchor", "loc", "equation", "scale"],
+         stored="each source's PDF, text and annotations with a checksum in ledger/checksums.txt; the marked copies recorded in index/marks.json",
+         written_by="build, seal, anchor, mark, figure, equations", checked_by="check errors on a source file that changed since it was registered and on an anchor that is not in the source's text",
+         reminded_by="none needed: an error, which no build passes over", documented_in=["brain-mesh-add-paper"], keyword="anchor",
+         survives="marked copies are rebuilt where they are missing; the originals are never edited",
+         tested_by="a copy of the vault with no marked PDFs builds its own, and no card or index file changes"),
+    dict(name="the vault's own history", weekly="builds the what-changed digest since the last report", since="before 1.39",
+         files=["ledger/CHANGELOG.md", "ledger/removed.md"], lines=["retired", "merged_into", "dropped", "history"],
+         stored="ledger/CHANGELOG.md, ledger/removed.md, and the retired cards left as pointers",
+         written_by="log, remove, merge, sync", checked_by="check warns of a link to a retired card",
+         reminded_by="none needed: a record", documented_in=["brain-mesh-access", "brain-mesh-housekeeping"], keyword="retired",
+         survives="a card is retired, never renamed, and an id is never used again",
+         tested_by="merge retires the dropped card as a pointer"),
+    dict(name="linked files kept outside git", weekly="none needed: the originals are on the user's machine, which the run does not see", since="before 1.39",
+         files=["ledger/linked-files.md"], settings=["resources", "obsidian_vault"], lines=["uses_data", "used_by", "uses"],
+         stored="ledger/linked-files.md and the links on data-set and code cards",
+         written_by="linked, link", checked_by="check notes an absent original and where to get it; `linked --verify` reports a missing one",
+         reminded_by="none needed: said by check at every build", documented_in=["brain-mesh-setup", "brain-mesh-access"], keyword="linked",
+         survives="sync stops tracking a linked file and keeps it in the folder; `linked --restore` brings one back from history",
+         tested_by="linked --verify reports a missing original"),
+    dict(name="what build generates", weekly="none needed: rebuilt by the run's own build", since="before 1.39",
+         files=["index/check.txt", "index/hubs", "index/tools", "index/.scratch", "ledger/index"], settings=["check_show", "hub_inline", "crop_quality", "auto_resolve"],
+         stored="index/, the generated blocks on cards and the Linked from sections",
+         written_by="build", checked_by="none needed: rewritten at every build and never edited by hand",
+         reminded_by="none needed: generated", documented_in=["brain-mesh-access"], keyword="index/",
+         survives="regenerated from the cards; deleting index/ costs one build",
+         tested_by="show cuts a hub's generated list and ranks what uses it; --all prints everything"),
+    dict(name="the codes on a card", weekly="reports the cards flagged as doubtful and the sources not yet integrated, from `health`", since="before 1.39",
+         settings=["system_variables"], lines=["concepts", "when", "constraint", "missing", "independent", "origin", "design", "authors", "year", "id", "status", "kind", "unit", "affects"],
+         stored="the Codes section of every card",
+         written_by="variable, concept, place", checked_by="check holds every code to the schema (`mesh.py schema`): the types, statuses, origins and kinds it allows, and a when:: line that begins with a variable",
+         reminded_by="health lists the cards flagged as doubtful at extraction and the sources not yet integrated", marks=["Cards flagged as doubtful at extraction", "Sources not yet integrated"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-access"], keyword="when::",
+         survives="links follow a merge; a retired concept's cards keep their link to the pointer",
+         tested_by="schema lists the study designs and what each can establish"),
+    dict(name="priorities, grades and review stamps", weekly="reports stale priorities, findings whose status no longer matches their evidence, hypotheses moved past and retractions not reviewed, from `health`", since="before 1.39",
+         settings=["chronology_stale_years"], lines=["prioritised", "priority", "graded", "deepened", "reviewed", "addresses", "superseded_by", "chronology_checked", "retraction_checked", "corrected"],
+         stored="dated lines on the card each judgement was made on",
+         written_by="priority, hypothesis, chronology, impact", checked_by="check flags a status that changed without a graded:: line and a priority that is not one the schema allows",
+         reminded_by="health lists priorities held high for over 90 days, findings whose status no longer matches their evidence, hypotheses the brain has moved past, and retractions not reviewed", marks=["Priority hygiene", "Findings whose status no longer matches their evidence", "Hypotheses the brain has moved past", "Retracted sources and cards"],
+         documented_in=["brain-mesh-housekeeping", "brain-mesh-experiment"], keyword="graded",
+         survives="every stamp is dated, so newer evidence re-opens the judgement; a priority is the user's and is never set by a session",
+         tested_by="a status change without a graded:: line is flagged"),
+    dict(name="the thresholds for comparing the brain with the literature", weekly="runs `literature --gaps` and reports where the brain is thinnest against what it cites", since="before 1.39",
+         settings=["literature_gap_min", "literature_gap_ratio", "literature_pair_min", "literature_specific_share"],
+         stored="MESH.json, set by the user; the tooling's defaults apply where a setting is absent",
+         written_by="literature", checked_by="none needed: numbers the user chooses",
+         reminded_by="none needed: settings", documented_in=["brain-mesh-gaps"], keyword="literature",
+         survives="upgrade leaves MESH.json alone",
+         tested_by="the novelty check finds the concepts, what already answers or asks it, and a query for the literature"),
+]
+# What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
+# gets an entry above. An item moves from here to an entry when its maintenance plan is written.
+STRUCTURES_BEFORE = dict(files=[], settings=[], lines=[])   # emptied in 1.49.0: every older item has its plan above
+
+
+def structures_scan(src):
+    """What this file's source keeps: the files under ledger/ and index/ it names, the MESH.json settings it reads, and
+    the keys of the card lines it writes. A scan of the text, so it sees a structure the moment code for it exists."""
+    consts = dict(re.findall(r'^([A-Z][A-Z0-9_]+) = "([^"\s]+\.(?:md|json|tsv|txt|snapshot|bib))"', src, re.M))
+    files = {f"{d}/{n}" for d, n in re.findall(r'"(ledger|index)",\s*"([^"]+)"', src)} | {f"{d}/{consts[c]}" for d, c in re.findall(r'"(ledger|index)",\s*([A-Z][A-Z0-9_]+)\b', src) if c in consts}
+    return dict(files=files, settings=set(re.findall(r'cfg(?:\[|\.get\()"([a-z_]+)"', src)), lines=set(re.findall(r'["\'n]- ([a-z_]+):: ', src)) | set(re.findall(r'\\n- ([a-z_]+):: ', src)))
+
+
+def cmd_structures(args):
+    """`structures` prints the register: every structure the tooling keeps and its maintenance plan. `structures
+    --verify`, run from the repository by the test suite, checks that every entry is whole and points at things that
+    exist, and that this file keeps no file, setting or card line that no entry names."""
+    FIELDS = ("stored", "written_by", "checked_by", "reminded_by", "weekly", "documented_in", "survives", "tested_by")
+    if "--weekly" in args:
+        due = [s for s in STRUCTURES if not s["weekly"].startswith("none needed")]
+        print(f"# What the weekly maintenance run reports ({len(due)} of {len(STRUCTURES)} structures; brain-mesh {VERSION})\n\nA scheduled run follows this list, not a list kept in its own prompt, so a structure added to the tooling is covered at the next run with nothing else to change. Run `sync`, then `health`, `spaces`, `spaces grid` and `spaces doubts` (the last three only where the vault names spaces), and say for each line below what was found: a count and the first few items, or \"nothing owed\". The run reports; it places nothing, sets no priority and edits no card.\n")
+        for s in due: print(f"- **{s['name']}**: {s['weekly']}.")
+        print("\nNot reported, and why: " + "; ".join(f"{s['name']} ({s['weekly'][len('none needed: '):]})" for s in STRUCTURES if s not in due) + ".")
+        print("\n" + (tooling_line() or f"Tooling: brain-mesh {VERSION}; no newer release was found, or the repository could not be asked."))
+        return
+    if "--verify" not in args:
+        print(f"# Structures the tooling keeps, and how each is kept up ({len(STRUCTURES)} with a plan; {sum(len(v) for v in STRUCTURES_BEFORE.values())} older items not yet given one)\n")
+        for s in STRUCTURES:
+            print(f"## {s['name']} (since {s['since']})")
+            for f, label in zip(FIELDS, ("stored", "written by", "checked by", "reminds", "the weekly maintenance run", "documented in", "on a merge, a retirement or an upgrade", "tested by")):
+                print(f"- {label}: {', '.join(s[f]) if isinstance(s[f], list) else s[f]}")
+            print()
+        left = {k: v for k, v in STRUCTURES_BEFORE.items() if v}
+        print("From before the register, with no plan written yet: " + ("; ".join(f"{k}: {', '.join(v)}" for k, v in left.items()) if left else "nothing. Every file, setting and card line the tooling keeps has a plan above."))
+        return
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); src = rd(os.path.abspath(__file__)); bad = []
+    tp = J(repo, "tests", "run.sh")
+    if not os.path.exists(tp) or not os.path.isdir(J(repo, "skills")): sys.exit("structures --verify: run it from the brain-mesh repository, where the skills and the tests are")
+    body = src[:src.index("STRUCTURES = [")] + src[src.index("STRUCTURES_BEFORE = dict("):]   # the tooling without the register's own words
+    tests = rd(tp); cmds = set(re.findall(r'c == "([a-z-]+)"', src)) | {x for grp in re.findall(r'c in \(([^)]*)\)', src) for x in re.findall(r'"([a-z-]+)"', grp)}
+    for s in STRUCTURES:
+        for f in FIELDS:
+            if not s.get(f): bad.append(f"{s['name']}: no '{f}'. Every structure says this; 'none needed: <why>' is an answer, an empty field is not.")
+        for c_ in [x.strip().split()[0] for x in (s.get("written_by") or "").split(",") if x.strip()]:
+            if c_ not in cmds: bad.append(f"{s['name']}: written by '{c_}', which is not a command")
+        for mk in s.get("marks", []):
+            if mk not in body: bad.append(f"{s['name']}: its reminder '{mk}' is not in the tooling outside this register")
+        for d_ in s.get("documented_in") or []:
+            sp_ = J(repo, "skills", d_, "SKILL.md")
+            if not os.path.exists(sp_) or s.get("keyword", "\0") not in rd(sp_): bad.append(f"{s['name']}: skills/{d_}/SKILL.md does not mention '{s.get('keyword')}'")
+        if s.get("tested_by") and s["tested_by"] not in tests: bad.append(f"{s['name']}: no test is titled '{s['tested_by']}'")
+        if s.get("weekly") and not re.match(r"(none needed: |reports |prints |runs |names |regenerates |builds )", s["weekly"]): bad.append(f"{s['name']}: its 'weekly' says neither what the scheduled run does about it (reports, prints, runs, names, regenerates or builds something) nor 'none needed: <why>'")
+    hk = J(repo, "skills", "brain-mesh-housekeeping", "SKILL.md")
+    if "structures --weekly" not in (rd(hk) if os.path.exists(hk) else ""): bad.append("skills/brain-mesh-housekeeping/SKILL.md does not send a scheduled run to `structures --weekly`")
+    have = structures_scan(src)
+    for kind in ("files", "settings", "lines"):
+        known = set(STRUCTURES_BEFORE[kind]) | {x for s in STRUCTURES for x in s.get(kind, [])}
+        for x in sorted(have[kind] - known):
+            bad.append(f"a new stored structure needs a maintenance plan: the tooling keeps the {kind[:-1]} '{x}' and no entry of STRUCTURES names it. Add an entry that says where it is stored, what writes it, what checks it, what reminds a session when work on it is owed, where it is documented, what happens to it on a merge, a retirement or an upgrade, and which test covers it.")
+    if bad: sys.exit("structures --verify: " + str(len(bad)) + " to put right\n- " + "\n- ".join(bad))
+    print(f"structures: {len(STRUCTURES)} structures have a maintenance plan, each whole and pointing at things that exist; the {len(have['files'])} files, {len(have['settings'])} settings and {len(have['lines'])} card lines this tooling keeps are all accounted for.")
+
 
 def main():
     for st in (sys.stdout, sys.stderr):  # a Windows console's code page cannot print every character a card holds (issue #64)
@@ -12186,7 +15647,11 @@ def main():
     if not a or a[0] in ("help", "-h", "--help"): print(HELP); return
     c, a = a[0], a[1:]
     if c == "init": return cmd_init(a[0], a[1], a[2])
-    if c == "version": print(VERSION); return
+    if c == "version":
+        if "--latest" in a: print(tooling_line() or f"brain-mesh {VERSION}: no newer release was found (or the repository could not be asked).")
+        else: print(VERSION)
+        return
+    if c == "structures": return cmd_structures(a)
     if c == "upgrade": return cmd_upgrade(a[0])
     if c == "schema":
         print(json.dumps({"schema": SCHEMA, "study_designs (what each can establish)": {d: t for d, (t, _b) in DESIGNS.items()}, "relation_basis": BASES, "evidence_types": EVIDENCE_TYPES, "evidence_status": EVIDENCE_STATUS, "origin (default authors)": ORIGIN, "via (default text)": VIA, "evidence_relations": EVIDENCE_RELS, "pages (folder, type, status, link keys)": PAGES, "gap_kinds": GAP_KINDS, "concept_kinds": CONCEPT_KINDS, "concept_relations": CONCEPT_RELS, "inverse_labels_in_linked_from": INVERSE, "source_status": SOURCE_STATUS, "coverage_depths": DEPTHS, "source_kinds": SOURCE_KINDS, "reference_status": REF_STATUS, "reference_fields": REF_FIELDS, "priority": PRIORITY, "data_and_code_status": ACCESS, "claims_status": CLAIMS_STATUS, "record_lines (written by the tooling, never by hand)": RECORD_KEYS}, indent=1)); return
@@ -12203,23 +15668,23 @@ def main():
     elif c == "refs": cmd_refs(m, a[0], "--force" in a)
     elif c == "claims": cmd_claims(m, a[0])
     elif c == "priority": cmd_priority(m, a)
+    elif c == "relevance": cmd_relevance(m, a)
     elif c == "mentions": cmd_mentions(m, a[0])
     elif c == "remove": cmd_remove(m, a[0], "--force" in a, a[a.index("--why") + 1] if "--why" in a else "")
-    elif c == "cite": cmd_cite(m, a[0], "--update" in a)
+    elif c == "cite": cmd_cite(m, a[0], "--update" in a, "--force" in a)
     elif c == "equations": cmd_equations(m, a[0], "_SI" if "--si" in a else "")
     elif c == "latex": cmd_latex(m, a[0])
-    elif c == "staged": cmd_staged(m)
+    elif c == "staged": cmd_staged(m, a)
+    elif c == "pilot": cmd_pilot(m, a)
+    elif c == "parallels": cmd_parallels(m, a)
+    elif c == "spaces": cmd_spaces(m, a)
+    elif c == "parents": cmd_parents(m, a)
     elif c == "adopt":
         before = {k for k, v in m.cards.items() if v.fam == "concept"}
+        if a and a[0] != "--all":  # a proposal may be named by its number in the review list (1.39.1)
+            a = [proposal_ref(m, a[0], "adopt")] + ([a[1], proposal_ref(m, a[2], "adopt")] + a[3:] if len(a) > 2 and a[1] == "into" else a[1:])
         cmd_adopt(m, a)
-        m2 = Mesh(root)  # each concept adopt made is looked for at once in every indexed abstract and source (1.34.0)
-        new_ = sorted(k for k, v in m2.cards.items() if v.fam == "concept" and k not in before)
-        for cid in new_:  # 1.35.0: the adoption date, so the sweep owed for it can be counted until it is done
-            c_ = m2.cards[cid]
-            if not c_.get("adopted"): wr(c_.path, add_code_line(c_.raw, "adopted", f"- adopted:: {TODAY}"))
-        m2 = Mesh(root)
-        for cid in new_: backfill_concept(m2, cid)
-        if new_: print(sweep_line(Mesh(root)))
+        after_adopt(root, before)  # each concept adopt made is looked for at once in every indexed abstract and source (1.34.0), dated (1.35.0)
     elif c == "propose": cmd_propose(m, a)
     elif c == "contradictions": cmd_contradictions(m, a)
     elif c == "facts": cmd_facts(m, a)
@@ -12229,7 +15694,8 @@ def main():
     elif c == "chronology": cmd_chronology(m, a)
     elif c == "independence": cmd_independence(m, a)
     elif c == "draft": cmd_draft(m, a)
-    elif c == "reject": cmd_reject(m, a)
+    elif c == "reject": cmd_reject(m, [proposal_ref(m, a[0], "reject")] + a[1:] if a else a)
+    elif c == "under": cmd_under(m, [proposal_ref(m, a[0], "under")] + a[1:] if a else a)
     elif c == "scan" and "--abstracts" in a: cmd_scan_abstracts(m, [x for x in a if x != "--abstracts"])
     elif c == "handover": cmd_handover(m, a)
     elif c == "resolve": cmd_resolve(m, a)
@@ -12238,7 +15704,9 @@ def main():
         if len(a) > 1 and all(re.fullmatch(r"P\d{3}", x) for x in a):
             for x in a: cmd_scan(Mesh(m.root), [x]); print()
         else: cmd_scan(m, a)
-    elif c == "id": cmd_id(m, a[0])
+    elif c == "id":
+        if a and a[0] == "P": proposal_gate(m, "id P"); space_gate(m, "id P")  # the first step of a new paper (1.39.1)
+        cmd_id(m, a[0])
     elif c == "split": cmd_split(m, a[0], "--update" in a)
     elif c == "check": a = [x for x in a if not x.startswith("--")]; notes = m.check(a[0] if a else None); report(m, notes); sys.exit(1 if m.err else 0)
     elif c == "show": cmd_show(m, " ".join(x for x in a if x != "--all"), every="--all" in a)
@@ -12247,6 +15715,8 @@ def main():
     elif c == "routes": cmd_routes(m, a)
     elif c == "profile": cmd_profile(m, a)
     elif c == "outside": cmd_outside(m, a)
+    elif c == "agenda": cmd_agenda(m, a)
+    elif c in ("prior-art", "priorart"): cmd_prior_art(m, a)
     elif c == "queue": cmd_queue(m, a)
     elif c == "forward": cmd_forward(m, a)
     elif c == "beyond": cmd_beyond(m, a)
@@ -12265,6 +15735,22 @@ def main():
         r = mark(m, next((x for x in a if x.startswith("P")), None), "--force" in a)
         print("PyMuPDF is not installed (pip install pymupdf)" if r is None else f"marked: {' '.join(r) or 'nothing to do'}")
     elif c == "link": cmd_link(m, a)
+    elif c == "seal" and "--again" in a:  # the user's decision only (housekeeping, item 1): the file is the registered one
+        why = a[a.index("--why") + 1].strip() if "--why" in a and a.index("--why") + 1 < len(a) else ""
+        pid = a[0] if a and re.fullmatch(r"P\d{3}", a[0]) else None
+        names = [x for x in a[a.index("--again") + 1:] if not x.startswith("--") and x != why]
+        if not pid or not names or not why:
+            sys.exit("seal P### --again <file name> ... --why \"<how the user checked it is the registered file>\": records a registered file's checksum again, as git keeps it. "
+                     "Only when the user has confirmed the file is the one registered, e.g. that it differs from the original download only in its line ends.")
+        old = checksums(root)
+        for nm in names:
+            f = J(SRC(root, pid), os.path.basename(nm))
+            if not os.path.basename(nm).startswith(pid) or f not in source_files(root, pid): sys.exit(f"{nm}: not a registered file of {pid} (`mesh.py check {pid}` names them)")
+            if os.path.basename(nm) not in old: sys.exit(f"{nm} has no checksum yet: `mesh.py seal {pid}` records it")
+        for nm in names:
+            nm = os.path.basename(nm); seal(root, J(SRC(root, pid), nm)); new = checksums(root)[nm]
+            cmd_log(m, f"re-sealed {nm}: checksum {old[nm][:12]} → {new[:12]}, as git keeps the file — {why}")
+            print(f"re-sealed {nm} ({old[nm][:12]} → {new[:12]}); the reason is in ledger/CHANGELOG.md. Run build.")
     elif c == "seal":
         for s_ in [x for x in m.cards.values() if x.fam == "source" and (not a or x.id == a[0])]:
             for f in source_files(root, s_.id):

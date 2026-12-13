@@ -3,6 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; MESH="$ROOT/tools/mesh.py"; T="$(mktemp -d)"
 export PYTHONUTF8=1  # the inline Python below opens files without an encoding; on Windows that would mean cp1252 (issue #10)
+export BRAIN_MESH_NO_VERSION_CHECK=1  # sync asks GitHub whether the tooling is behind (1.49.0); the tests do not use the network
 export BRAIN_MESH_NO_RESOLVE=1  # build makes connections by itself (1.34.0); section 58 tests that, the other sections test their own feature without it
 pass() { echo "ok   $1"; }; fail() { echo "FAIL $1"; exit 1; }
 
@@ -4864,7 +4865,7 @@ cd "$ROOT"
 
 # 1.48.0: the register of structures. Nothing the tooling keeps goes in without a maintenance plan.
 cd "$ROOT"; python3 "$MESH" structures --verify > "$T/st1.txt" 2>&1 && grep -q "^structures: [0-9]* structures have a maintenance plan, each whole and pointing at things that exist; the [0-9]* files, [0-9]* settings and [0-9]* card lines this tooling keeps are all accounted for\.$" "$T/st1.txt" && pass "every structure the tooling keeps has a maintenance plan that is whole and points at things that exist" || { cat "$T/st1.txt"; fail "structures --verify"; }
-python3 "$MESH" structures > "$T/st2.txt" 2>&1; grep -q "^## a concept's place (since 1.41.0)$" "$T/st2.txt" && grep -q "^- reminds: sync and health say how many concepts are in no space" "$T/st2.txt" && grep -q "^From before the register, with no plan written yet: files: " "$T/st2.txt" && pass "structures prints each structure with what stores, writes, checks, reminds, documents and tests it, and what predates the register" || { head -12 "$T/st2.txt"; fail "structures"; }
+python3 "$MESH" structures > "$T/st2.txt" 2>&1; grep -q "^## a concept's place (since 1.41.0)$" "$T/st2.txt" && grep -q "^- reminds: sync and health say how many concepts are in no space" "$T/st2.txt" && grep -q "^- the weekly maintenance run: reports the concepts in no space" "$T/st2.txt" && grep -q "^From before the register, with no plan written yet: nothing\." "$T/st2.txt" && pass "structures prints each structure with what stores, writes, checks, reminds, documents and tests it, and what predates the register" || { head -12 "$T/st2.txt"; fail "structures"; }
 rm -rf "$T/rg"; mkdir -p "$T/rg/tools" "$T/rg/tests"; cp -r "$ROOT/skills" "$T/rg/skills"; cp "$ROOT/tests/run.sh" "$T/rg/tests/run.sh"
 { cat "$MESH"; printf '\ndef _added(m, c):\n    wr(J(m.root, "ledger", "brand-new.md"), "x")\n    n = m.cfg.get("brand_new_setting")\n    return add_code_line(c.raw, "kind", "- brand_new_line:: " + str(n))\n'; } > "$T/rg/tools/mesh.py"
 python3 "$T/rg/tools/mesh.py" structures --verify > "$T/st3.txt" 2>&1 && fail "a structure with no maintenance plan passed" || { grep -q "a new stored structure needs a maintenance plan: the tooling keeps the file 'ledger/brand-new.md'" "$T/st3.txt" && grep -q "keeps the setting 'brand_new_setting'" "$T/st3.txt" && grep -q "keeps the line 'brand_new_line'" "$T/st3.txt" && pass "a new file, a new setting or a new card line that no entry names is refused, each by name" || { cat "$T/st3.txt"; fail "structures --verify: a new structure"; }; }
@@ -4880,5 +4881,59 @@ python3 "$T/rg/tools/mesh.py" structures --verify > "$T/st4.txt" 2>&1 && fail "a
 rm -rf "$T/rv"; cp -r "$ROOT/demo-vault" "$T/rv"; cd "$T/rv"; cp "$MESH" tools/mesh.py
 python3 tools/mesh.py structures | grep -q "^# Structures the tooling keeps, and how each is kept up" && { python3 tools/mesh.py structures --verify > rv1.txt 2>&1 && fail "the register was verified outside the repository" || grep -q "run it from the brain-mesh repository" rv1.txt; } && pass "a vault can read the register; verifying it is done in the repository, where the skills and tests are" || { cat rv1.txt; fail "structures in a vault"; }
 cd "$ROOT"
+
+# 1.49.0: a placement that is well formed and wrong; a ceiling on concepts in no space; a vault that knows its tooling is behind
+rm -rf "$T/db"; cp -r "$ROOT/demo-vault" "$T/db"; cd "$T/db"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null
+python3 tools/mesh.py spaces set solvent,temperature,water,acetonitrile medium > /dev/null && python3 tools/mesh.py spaces set film-thickness material > /dev/null && python3 tools/mesh.py spaces set binding-capacity,equilibration-time response > /dev/null
+python3 - <<'PY'
+import re, glob
+n = 0
+for f in sorted(glob.glob("sources/P*/P*-[0-9][0-9][0-9]-*.md")):
+    t = open(f, encoding="utf-8").read(); codes = t.split("## Codes")[1].split("\n## ")[0]
+    if "[[binding-capacity" in codes and "[[swelling" not in codes and "[[film-thickness" not in codes and re.search(r"^- concepts:: ", t, re.M):
+        t = re.sub(r"^(- concepts:: .*)$", r"\1, [[swelling]]", t, count=1, flags=re.M); open(f, "w", encoding="utf-8").write(t); n += 1
+assert n >= 5, n
+PY
+python3 tools/mesh.py spaces set swelling medium to material > /dev/null
+python3 tools/mesh.py spaces doubts > db1.txt 2>&1; grep -Eq "^- \`swelling\` is typed medium -> material; its cards name: response [0-9]+" db1.txt && pass "spaces doubts lists a concept typed as about a mapping to one space whose cards mostly name another" || { cat db1.txt; fail "spaces doubts"; }
+python3 tools/mesh.py health > db2.txt 2>&1; grep -q "^## Placements the cards do not bear out: .* (1)$" db2.txt && grep -q "^  swelling is typed medium -> material; its cards name response " db2.txt && pass "and health lists it as a queue" || { grep -A2 "Placements" db2.txt; fail "health: doubts"; }
+python3 tools/mesh.py spaces set swelling medium to any > /dev/null; python3 tools/mesh.py spaces doubts | grep -q "^spaces: no concept about a mapping is typed to one space while its cards mostly name another\.$" && pass "a concept that maps to any later stage raises no doubt" || fail "spaces doubts: to any"
+python3 tools/mesh.py id P > db3.txt 2>&1 && grep -Eq "^P[0-9]{3}$" db3.txt && pass "under the ceiling a new paper is started with concepts still in no space" || { cat db3.txt; fail "id P under the ceiling"; }
+python3 -c "import json; d=json.load(open('MESH.json')); d['space_ceiling']=1; json.dump(d, open('MESH.json','w'), indent=1)"
+python3 tools/mesh.py id P > db4.txt 2>&1 && fail "a new paper was started over the ceiling of concepts in no space" || { grep -Eq "^id P: stopped\. [0-9]+ concepts are in no space, over the ceiling of 1 \(\`space_ceiling\` in MESH.json; only the user changes it\): " db4.txt && pass "over the ceiling of concepts in no space no new paper is started, and the stop names them" || { cat db4.txt; fail "space ceiling"; }; }
+python3 tools/mesh.py spaces set analyte-x,batch-rebinding-assay,quartz-crystal-microbalance,imprinted-polymer-film none "placed for this test" > /dev/null; python3 tools/mesh.py id P > db5.txt 2>&1 && pass "placing them lifts the stop" || { cat db5.txt; fail "space ceiling lifted"; }
+rm -rf "$T/dc"; cp -r "$ROOT/demo-vault" "$T/dc"; cd "$T/dc"; cp "$MESH" tools/mesh.py; python3 -c "import json; d=json.load(open('MESH.json')); d['space_ceiling']=1; json.dump(d, open('MESH.json','w'), indent=1)"
+python3 tools/mesh.py id P > /dev/null 2>&1 && pass "a vault that names no spaces has no such ceiling" || fail "space ceiling in a vault with no spaces"
+V=$(python3 tools/mesh.py version); python3 -c "
+import base64, json
+json.dump({'api.github.com/repos/tcpearce/brain-mesh/contents/VERSION': {'content': base64.b64encode(b'99.0.0\n').decode()}}, open('fxv.json', 'w'))
+json.dump({'api.github.com/repos/tcpearce/brain-mesh/contents/VERSION': {'content': base64.b64encode(b'$V\n').decode()}}, open('fxw.json', 'w'))"
+env -u BRAIN_MESH_NO_VERSION_CHECK BRAIN_MESH_FIXTURES=fxv.json python3 tools/mesh.py version --latest > dc1.txt 2>&1; grep -q "^Tooling: this vault runs brain-mesh $V and the repository is at 99.0.0\. Upgrade before other work" dc1.txt && pass "a vault says when its tooling is behind the repository, and what to do" || { cat dc1.txt; fail "tooling behind"; }
+env -u BRAIN_MESH_NO_VERSION_CHECK BRAIN_MESH_FIXTURES=fxw.json python3 tools/mesh.py version --latest | grep -q "no newer release was found" && BRAIN_MESH_FIXTURES=fxv.json python3 tools/mesh.py version --latest | grep -q "no newer release was found" && pass "and says nothing when it is current, or when the check is switched off" || fail "tooling current"
+cd "$ROOT"
+
+rm -rf "$T/dw"; cp -r "$ROOT/demo-vault" "$T/dw"; cd "$T/dw"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py structures --weekly > dw1.txt 2>&1; grep -q "^# What the weekly maintenance run reports ([0-9]* of [0-9]* structures; brain-mesh " dw1.txt && grep -q "^- \*\*a concept's place\*\*: reports the concepts in no space" dw1.txt && grep -q "^- \*\*the reading queue and the citation index\*\*: regenerates and commits the queue" dw1.txt && grep -q "^Not reported, and why: .*the proposition pilot (closed)" dw1.txt && grep -q "^Tooling: brain-mesh " dw1.txt && pass "structures --weekly prints what a scheduled run reports for each structure, and why the rest need nothing" || { cat dw1.txt; fail "structures --weekly"; }
+python3 "$MESH" upgrade . > /dev/null 2>&1; grep -q "over the ceiling (10, \`space_ceiling\`) no new paper can be started" CLAUDE.md && grep -q "spaces doubts" CLAUDE.md && pass "the vault's own instructions carry the ceiling and the doubts list" || fail "CLAUDE.md: ceiling and doubts"
+cd "$ROOT"
+python3 - "$T" <<'PY'
+import sys, re, subprocess, os, shutil
+T = sys.argv[1]; d = os.path.join(T, "rw"); shutil.rmtree(d, ignore_errors=True); os.makedirs(os.path.join(d, "tools")); shutil.copytree("skills", os.path.join(d, "skills")); shutil.copytree("tests", os.path.join(d, "tests"))
+src = open("tools/mesh.py", encoding="utf-8").read()
+a = 'weekly="reports the concepts with no parent link, from `health`"'; assert src.count(a) == 1
+open(os.path.join(d, "tools", "mesh.py"), "w", encoding="utf-8").write(src.replace(a, 'weekly="someone should look at this now and then"'))
+r = subprocess.run([sys.executable, os.path.join(d, "tools", "mesh.py"), "structures", "--verify"], capture_output=True, text=True)
+assert r.returncode != 0 and "its 'weekly' says neither what the scheduled run does about it" in (r.stdout + r.stderr), r.stdout + r.stderr
+open(os.path.join(d, "tools", "mesh.py"), "w", encoding="utf-8").write(src.replace(a, 'weekly=""'))
+r = subprocess.run([sys.executable, os.path.join(d, "tools", "mesh.py"), "structures", "--verify"], capture_output=True, text=True)
+assert r.returncode != 0 and "no 'weekly'" in (r.stdout + r.stderr), r.stdout + r.stderr
+open(os.path.join(d, "tools", "mesh.py"), "w", encoding="utf-8").write(src)
+hk = os.path.join(d, "skills", "brain-mesh-housekeeping", "SKILL.md"); s = open(hk, encoding="utf-8").read(); open(hk, "w", encoding="utf-8").write(s.replace("structures --weekly", "structures"))
+r = subprocess.run([sys.executable, os.path.join(d, "tools", "mesh.py"), "structures", "--verify"], capture_output=True, text=True)
+assert r.returncode != 0 and "does not send a scheduled run to" in (r.stdout + r.stderr), r.stdout + r.stderr
+PY
+pass "a structure with no line for the weekly run, or a vague one, is refused, and so is a housekeeping skill that does not send the run to the list"
+test -f "$ROOT/.github/workflows/tests.yml" && grep -q "bash tests/run.sh" "$ROOT/.github/workflows/tests.yml" && grep -q "pull_request" "$ROOT/.github/workflows/tests.yml" && pass "GitHub runs this suite on every pull request" || fail "the workflow that runs the tests is missing"
 
 echo "ALL TESTS PASSED"

@@ -67,4 +67,9 @@ updated: 2026-11-20
 - pass:: 2026-11-20 | full | 11 cards | verified 11 of 11
 
 ## Linked from
+- listed_in:: [[batch-rebinding-assay|Batch rebinding assay]]
 - listed_in:: [[equilibration-time|Equilibration time]]
+- listed_in:: [[film-thickness|Film thickness]]
+- listed_in:: [[solvent|Solvent]]
+- listed_in:: [[swelling|Swelling]]
+- listed_in:: [[temperature|Temperature]]

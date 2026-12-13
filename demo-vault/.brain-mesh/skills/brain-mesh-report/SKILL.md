@@ -20,9 +20,10 @@ A report is one dated document that answers one question from the cards as they 
 | Robustness audit | `report robustness` | What do we believe on thin evidence? | Before building on a finding; when choosing replications; before writing |
 | Methods and data landscape | `report methods` | What could be done with what already exists? | When planning methods; when looking for a reanalysis instead of an experiment |
 | Novelty check | `report novelty "<the idea>"` or `report novelty S004`, with `--concepts a b` to name concepts | Is this idea new? | Before promoting a seed, proposing a study or claiming novelty |
+| Chronology | `report chronology [<concept>]` | How did knowledge of each concept develop, and what has moved on? | Before a review or an introduction; when judging whether a gap or a contradiction is old news; after a batch of classics |
 | What-changed digest | `report changes [--since <date or P012>]` | What moved in the brain? | After a paper or batch; weekly; when coming back after time away |
 
-`report all` writes the seven that need no argument. `report` alone lists the kinds and the reports already written. `MAP.md` links the latest of each kind.
+`report all` writes the eight that need no argument. `report` alone lists the kinds and the reports already written. `MAP.md` links the latest of each kind.
 
 What each one holds:
 
@@ -33,6 +34,7 @@ What each one holds:
 - **Robustness audit.** Each finding with its sources, independent groups, designs and weak points; replication priorities; claims the brain knows only second-hand, by how much rests on them; assumptions much rests on; and each source's unread parts and verification.
 - **Methods and data landscape.** Study designs and samples; techniques and who uses them; quantities not defined or measured alike; what is established in one system and untried in another; data sets and code with their access; and, for each open question, first the data sets its own evidence uses (`uses_data::` on the cards it links), whatever their access, then the accessible data sets that share its concepts.
 - **Novelty check.** The concepts in the idea; the cards that already hold them together; whether it has been asked; what it must respect; then the three rungs: passages in papers already held that no card covers, unread works cited on these concepts, and a starting query for the literature.
+- **Chronology.** Without a concept: the sources by decade of publication, the claims later work overtook, contradictions whose sides are `chronology_stale_years` or more apart (progress, or a real clash?), how far back each concept's evidence reaches, the concepts whose evidence stops long ago, the hubs whose **What is known** is not oldest first, and when the brain learnt what, by month. With a concept: its history by year of publication and by the brain's own dates (`chronology <concept> --arc`, `--brain`), links kept.
 - **What-changed digest.** New cards, status changes with their reasons, decisions recorded, priority changes, what the discovery recheck now says of earlier ideas, the log, and what waits for the user.
 
 ## The rules

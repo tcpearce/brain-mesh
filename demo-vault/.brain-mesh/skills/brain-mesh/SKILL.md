@@ -36,6 +36,7 @@ These instructions and the tooling live in the GitHub repository `tcpearce/brain
 | Add many papers at once, with agents working in parallel | `brain-mesh-batch` |
 | Look for every concept across some or all sources and card each new fact with the works the paper cites for it; backfill after a new concept | `brain-mesh-concept-scan` |
 | Find knowledge gaps, hunt papers that fill them, maintain the research-gaps document | `brain-mesh-gaps` |
+| Find out whether the literature already answers an open question, before anything is proposed on it: the search agenda, a search aimed at an answer, the gate on experiments | `brain-mesh-prior-art` |
 | Index the works the brain cites but has not read: abstracts, what each claims, where the brain rests on unread literature | `brain-mesh-citation-index` |
 | Specifying, registering, running and documenting a study, computational above all; judging its outcome | `brain-mesh-experiment` |
 | Mine the brain for new hypotheses and links with the user; theory, analogy and seed cards; recheck them as sources arrive | `brain-mesh-discover` |
@@ -147,3 +148,18 @@ Without code execution the same route works by reading `MAP.md`, then the concep
 - Log every contradiction you find on the register (FORMATS.md, **Contradiction**); never resolve one by quietly dropping or rewording a side.
 - Keep prose and Codes in agreement on every card touched, and set its `updated` date.
 - If the vault is a git repository, every change ends up on GitHub: `python3 tools/mesh.py sync "<what changed>"` at the end of each completed operation, as `brain-mesh-access` says.
+
+## Spaces, where a vault names them (1.41.0 to 1.47.0)
+
+A vault's owner may name the representations the field's subject passes through (for olfaction: source, chemistry, perireceptor, receptor, neural, perceptual, language, behavioural), with levels inside a space. They are the user's statements, kept in `MESH.json`. On a concept card, in Codes:
+
+- `- space:: <space>` or `<space>/<level>`: the concept is in that space. Everything under it by `broader::` or `part_of::` takes the same place unless it has a line of its own.
+- `- space:: <from> -> <to>`: the concept is about the mapping between two spaces or levels. `<from> -> any` is for a phenomenon measured at more than one later stage; each card then counts where its own concepts say it was measured.
+- `- space:: none — <why>`: a species, a method, a statistic.
+- `- space_role:: <property>`: one of seven for a concept in a space (items, axis, distance, nominal-dimension, effective-dimension, geometry, statistics) or one of twelve for a concept about a mapping (selectivity, linearity, invariance, many-to-one, smoothness, dimension-change, noise, information, dynamics, plasticity, variation, alignment). A kind of the concept inherits it; a part does not.
+
+The spaces themselves are named with `mesh.py spaces define`. All four lines are written by `mesh.py spaces set`, `spaces role` and `spaces level`, on the user's word, never by hand in the generated block. `build` writes each concept's resolved place on its card. `mesh.py spaces` and `spaces grid` read them; `sync` and `health` say when concepts are in no space. The rules are in `brain-mesh-access`, the use in `brain-mesh-gaps`, the formats in `FORMATS.md`.
+
+## Every structure has a maintenance plan (1.48.0)
+
+`python3 tools/mesh.py structures` lists everything the tooling keeps for longer than one command, a file under `ledger/` or `index/`, a setting in `MESH.json`, a line on a card, and for each: where it is stored, what writes it, what checks it, what reminds a session when work on it is owed, where it is documented, what happens to it on a merge, a retirement or an upgrade, the test that covers it, and what the weekly scheduled run reports about it (`structures --weekly`). Read an entry before working on its structure. When changing the method, a new structure goes in with its entry, or the tests refuse the change (README, Changing the method).

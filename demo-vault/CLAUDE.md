@@ -28,8 +28,25 @@ own files for that session to make.
 **New concepts are the user's call.** An agent proposes one (`python3 tools/mesh.py propose <slug> "<definition>"
 --from P012`) and links the proposed name; it becomes a card when the user adopts it (`adopt`), or when the user makes
 it by hand as a note in `concepts/`, which `build` turns into a card. An agent makes a concept card itself only on the
-user's word, or where a vault rule below tells it to. After a new concept, `python3 tools/mesh.py scan <concept>`
+user's word, or where a vault rule below tells it to. Proposals must not pile up: when `sync` or `health` says
+**Proposals waiting for the user**, show the user the numbered review list (`python3 tools/mesh.py staged`) and act on
+the numbers they give, before any other work. The list applies four rules and the commands enforce them: a proposal
+that numbers or conditions hang on stays a variable; one that three or more papers name is adopted; any other gets no
+card, and its cards are filed under a parent concept (`under`); and every adoption carries a parent link (`--broader`
+or `--part-of`). Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
+tooling starts no new paper; only the user changes that number. After a new concept, `python3 tools/mesh.py scan <concept>`
 finds it in the papers already in the brain.
+
+**Spaces are the user's statements.** Where the vault names spaces (`python3 tools/mesh.py spaces`), every concept is
+in one of them, is about a mapping between two, or is said to be in none; a concept may sit at a level of its space
+and carry one property of it. A concept that is a kind or a part of a placed concept takes its place from it. When
+`sync` or `health` says **Concepts in no space**, show the user the list and place them on their word, before adding
+more papers; over the ceiling (10, `space_ceiling`) no new paper can be started. `python3 tools/mesh.py spaces doubts`
+lists placements the cards do not bear out; show those to the user too. When proposing a concept, say which space and
+property it would take. Never name a space or a level,
+place a concept or mark a property without the user's word; never edit the generated **Space** line on a card.
+`python3 tools/mesh.py spaces grid` is the map of the field for a gap session: every space and every transformation
+between two, property by property.
 
 ## Never
 
@@ -49,5 +66,5 @@ finds it in the papers already in the brain.
 `references/` cited works and `library.bib` · `contradictions/` and `ledger/contradictions.md` the contradictions
 register · `ledger/` changelog, reading queue, checksums, and discovery's history (routes record, outside checks,
 explored branches, `beyond.md` and the Wikipedia pages cached in `beyond/wiki/`) · `reports/` dated reports (`mesh.py report`) · `PROFILE.md` the user's research profile ·
-`notes/` the user's own.
+`MESH.json` settings, with the spaces and their levels · `notes/` the user's own.
 <!-- brain-mesh:end -->

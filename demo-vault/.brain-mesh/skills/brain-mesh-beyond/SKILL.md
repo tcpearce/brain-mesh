@@ -51,7 +51,7 @@ Every miner, route and verdict works on what the ontology can name. A concept th
 | The tooling says | It means | Do |
 |---|---|---|
 | a concept already | covered | nothing; add the outside name as an alias if it differs |
-| in the sources' text, no concept | a hole in the ontology: the sources speak of it and no miner can see it | another name for a concept: add the alias, `beyond judge "<term>" alias "<concept>"`. A concept worth having: `mesh.py propose <slug> "<definition>" --from <source>`, `beyond judge "<term>" concept "<slug>"`; once adopted, `mesh.py scan <concept>` finds what the sources already say. Otherwise `skip` |
+| in the sources' text, no concept | a hole in the ontology: the sources speak of it and no miner can see it | another name for a concept: add the alias, `beyond judge "<term>" alias "<concept>"`. A concept worth having: `mesh.py propose <slug> "<definition>" --from <source> --broader <concept>` (or `--part-of`), `beyond judge "<term>" concept "<slug>"`; once adopted, `mesh.py scan <concept>` finds what the sources already say. Otherwise `skip` |
 | only in the titles of cited works | the sources lean on it; nobody here has read it | name the reference cards to the user as reading; `beyond judge "<term>" lead "<why>"` |
 | nowhere in the brain | out of scope; or a source the brain should hold; or a tool from elsewhere | `skip`; or search for it (`mesh.py outside <need>`), queue the paper and `lead`; or `tool` with the need it serves |
 | Wikipedia links two concepts the brain does not connect | textbook knowledge the brain lacks, or a link the sources make that no card codes | `mesh.py ask "<A> <B>"`: if a source states it, card it by a lens pass; if not, it is a lead to read for |

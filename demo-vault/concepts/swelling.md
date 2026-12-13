@@ -20,6 +20,7 @@ updated: 2026-11-20
 
 **Evidence: 5 cards from 3 sources** (claim 2, observation 2, cited 1)
 Evidence published 2021 to 2026; newest: [[P003-own-2026-heat-cool-cycle-results|P003 Own result (2026) Heat-then-cool cycle in water and acetonitrile, experiment E001]] (2026). `mesh.py chronology swelling` checks what has a shelf life.
+**Timeline:** 2020s: [[P001-smith-2021-temperature-binding-water|P001]] 2021 (3), [[P002-garcia-2023-binding-retained-acetonitrile|P002]] 2023 (1), [[P003-own-2026-heat-cool-cycle-results|P003]] 2026 (1). `mesh.py chronology swelling --arc` tells it year by year.
 - [[P001-005-film-thickens-18-percent|The film thickens by 18% between 25 and 45 °C in water]] · observation
 - [[P003-003-capacity-recovers-on-cooling|Own films: binding capacity recovers to 3.8 after cooling back to 25 °C in water]] · observation
 - [[P001-007-swelling-distorts-cavities|Swelling of the polymer network distorts the cavities and lowers binding capacity]] · claim

@@ -2,6 +2,18 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.49.0 (2026-12-13)
+
+Closing what the audit of 1.48.0 left open: the older structures, the weekly run, placements that are well formed and wrong, a stop where a reminder was not enough, tests that run without being remembered, and a vault that knows it is behind.
+
+- **Every structure has a plan.** The 105 files, settings and card lines the tooling kept before the register (the reading queue, the contradictions register, concept coverage and the scan worklists, discovery's record, registered studies, the sources and their checksums, the vault's history, linked files, what build generates, the codes on a card, priorities and review stamps, the literature thresholds) are written up as twelve entries. `STRUCTURES_BEFORE` is empty: nothing is exempt.
+- **The weekly run follows the register.** Every entry has a required `weekly` line: what a scheduled maintenance run reports about the structure, or `none needed: <why>`. **`structures --weekly`** prints the checklist. A scheduled task's prompt points at that command and carries no list of its own, so a structure added later is reported at the next run. `structures --verify` refuses an entry with no such line or a vague one, and refuses a housekeeping skill that does not send the run to the list. The fault this closes: the working vault's weekly task was written before spaces, parents and parallels existed and would have reported on none of them.
+- **`spaces doubts`, and a `health` queue of the same.** A space line can be well formed and wrong. A concept typed as about the mapping to one space is listed when its cards, with those of the concepts that take their place from it, name a concept of a different later space at least five times, in two sources, and half again as often as the space it is typed to. Its own branch of the hierarchy is left out of the count. On the working vault as first typed this finds the mixture concepts that had been filed under perception while most of their cards were receptor and neural measurements. The check says where to look, not which is right.
+- **A ceiling on concepts in no space.** Over 10 (`space_ceiling` in `MESH.json`; the user's to change; 0 switches it off), `id P`, `anchor` of a new source, the first `split` and `progress` on a paper with no cards stop and name the concepts, as they do for proposals waiting. Only where the vault names spaces.
+- **A vault says when its tooling is behind.** `sync` ends with a **Tooling** line when the repository's `VERSION` is newer than the vault's copy, with what to run; `version --latest` asks on demand. One small request to GitHub, silent offline, off with `BRAIN_MESH_NO_VERSION_CHECK=1`. Closes #111.
+- **GitHub runs the tests.** `.github/workflows/tests.yml` runs `structures --verify` and `bash tests/run.sh` on every pull request and every push to `main`.
+- Skills: housekeeping (scheduled runs, the doubts queue, the stop, the Tooling line), add-paper (the second stop), access (upgrade first when behind), brain-mesh. README: steps 4 and 5 of "Changing the method". The vault instructions `upgrade` writes carry the ceiling and the doubts list.
+
 ## 1.48.0 (2026-12-13)
 
 The register of structures: nothing the tooling keeps goes in without a maintenance plan.

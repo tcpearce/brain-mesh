@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.48.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.49.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -2317,7 +2317,7 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
     if not re.fullmatch(r"P\d{3}", pid): sys.exit("anchor: first argument is a source id such as P012")
     if correction: return anchor_correction(m, pid, srcs)
     d = SRC(m.root, pid)
-    if not si and not os.path.exists(J(d, pid + "_text.md")): proposal_gate(m, f"anchor {pid}")  # a new paper (1.39.1)
+    if not si and not os.path.exists(J(d, pid + "_text.md")): proposal_gate(m, f"anchor {pid}"); space_gate(m, f"anchor {pid}")  # a new paper (1.39.1)
     os.makedirs(d, exist_ok=True)
     part, letter = ("_SI", "s") if si else ("", "b")
     out = J(d, pid + part + "_text.md")
@@ -3009,7 +3009,7 @@ def cmd_split(m, batch, update=False):
     parts, made, skipped, fresh = re.split(r"^=== *(\S+?)(?:\.md)? *$", rd(batch), flags=re.M), 0, [], []
     defaults, did = [l.rstrip() for l in parts[0].split("\n") if re.match(r"- when::\s*\S", l) and not re.fullmatch(r"- when::\s*default\s*", l)], Counter()
     starts = sorted({mo.group(1) for nm in parts[1::2] for mo in [re.fullmatch(r"(P\d{3})-\d{3}-[a-z0-9-]+", nm)] if mo and not m.evidence(mo.group(1))})
-    if starts and not update: proposal_gate(m, f"split (the first cards of {', '.join(starts)})")  # a paper's extraction begins here (1.39.1)
+    if starts and not update: proposal_gate(m, f"split (the first cards of {', '.join(starts)})"); space_gate(m, f"split (the first cards of {', '.join(starts)})")  # a paper's extraction begins here (1.39.1)
     for name, content in zip(parts[1::2], parts[2::2]):
         ev, pg, cl = re.fullmatch(r"(P\d{3})(-\d{3})?-[a-z0-9-]+", name), re.fullmatch(r"([" + PG + r"])\d{3}-[a-z0-9-]+", name), re.fullmatch(r"(P\d{3})-claims", name)
         if cl: ev = None
@@ -4552,6 +4552,7 @@ def cmd_health(m):
     if spaces_declared(m):
         sm_, _cl = space_map(m); rm_ = role_map(m, sm_)
         sec("Concepts about a mapping between two spaces with no property marked (`mesh.py spaces role`, on the user's word; a theory or a model of the mapping needs none)", [f"{c.id} ({space_text(sm_[c.id])})" for c in sorted(con_, key=lambda c: c.id) if sm_.get(c.id, ("",))[0] == "link" and sm_[c.id][2] == c.id and c.id not in rm_])
+        sec("Placements the cards do not bear out: typed as about a mapping to one space, used mostly at another (`mesh.py spaces doubts`; the user's call)", [f"{h} is typed {txt}; its cards name " + ", ".join(f"{a_} {b_}" for a_, b_ in sorted(n_.items(), key=lambda kv: -kv[1])) for h, txt, n_, _s in space_doubts(m, sm_)])
         sec("Variables in no space at normal priority: a measured quantity that took 'none' from a method or a condition above it (`mesh.py spaces set`, on the user's word)", [f"{c.id} (from {sm_[c.id][2]})" for c in sorted(con_, key=lambda c: c.id) if c.get("kind") == "variable" and sm_.get(c.id, ("",))[0] == "none" and sm_[c.id][2] != c.id and c.priority != "low"])
     try:
         pg_ = parallel_groups(m)[0]
@@ -4695,7 +4696,7 @@ def cmd_progress(m, pid):
     """Where the extraction of one source stands, computed from the vault, so a stopped or new session can resume."""
     if pid not in m.cards: print(f"{pid}: no source card yet (step 1 of brain-mesh-add-paper)"); return
     src, ev = m.cards[pid], m.evidence(pid)
-    if not ev: proposal_gate(m, f"progress {pid}")  # asked before a paper is read, so the stop costs no reading (1.39.1)
+    if not ev: proposal_gate(m, f"progress {pid}"); space_gate(m, f"progress {pid}")  # asked before a paper is read, so the stop costs no reading (1.39.1)
     bl = m.blocks(pid); used = {a for c in ev for a in m.anchors(c)}
     m.err, m.warn = [], []; m.check(pid)
     print(f"{pid} [{src.status}] {one(src.title, 90)}")
@@ -4998,6 +4999,26 @@ def proposal_ceiling(m):
     except (TypeError, ValueError): return PROPOSAL_CEILING
 
 
+SPACE_CEILING = 10   # concepts in no space before no new paper is started, where the vault names spaces; `space_ceiling` in MESH.json moves it (1.49.0)
+
+
+def space_ceiling(m):
+    try: return max(0, int(m.cfg.get("space_ceiling", SPACE_CEILING)))
+    except (TypeError, ValueError): return SPACE_CEILING
+
+
+def space_gate(m, what):
+    """Refuse to start a new paper while more concepts sit in no space than the ceiling allows (1.49.0). A reminder at
+    every sync says; it does not stop. Where a vault's owner has named spaces, placing a concept is their statement,
+    so nothing but their answer clears the list, and without a stop it grows with every paper as proposals once did."""
+    if not spaces_declared(m): return
+    cap = space_ceiling(m)
+    if not cap: return
+    sm = space_map(m)[0]; loose = sorted(c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired") and c.id not in sm)
+    if len(loose) > cap:
+        sys.exit(f"{what}: stopped. {len(loose)} concepts are in no space, over the ceiling of {cap} (`space_ceiling` in MESH.json; only the user changes it): {', '.join(loose[:12])}{' …' if len(loose) > 12 else ''}. Show the user `mesh.py spaces` and place them on their word (`mesh.py spaces set`) before another paper is added.")
+
+
 def proposal_gate(m, what):
     """Refuse to start a new paper while more proposed concepts wait for the user than the ceiling allows (1.39.1).
     New concepts are the user's call, so nothing but their answer clears the list; without a stop, four days of
@@ -5054,6 +5075,24 @@ def spaces_moved(m, write=True):
         text = json.dumps(now, indent=0, sort_keys=True, ensure_ascii=False) + "\n"
         if not os.path.exists(pth) or rd(pth) != text: os.makedirs(os.path.dirname(pth), exist_ok=True); wr(pth, text)
     return moved + lost
+
+
+TOOLING_REPO = "tcpearce/brain-mesh"   # where the method and this file live; a vault carries a copy
+
+
+def tooling_line():
+    """Said at the end of every sync (1.49.0): whether this copy of the tooling is behind the repository's. A vault sat
+    four releases behind for a day with nothing to say so (issue #111). Asks GitHub for one small file; silent when
+    there is no network, when BRAIN_MESH_NO_VERSION_CHECK is set, and when the copy is current."""
+    if os.environ.get("BRAIN_MESH_NO_VERSION_CHECK"): return ""
+    try:
+        r = web_json(f"https://api.github.com/repos/{TOOLING_REPO}/contents/VERSION", timeout=6)
+        import base64
+        latest = base64.b64decode((r or {}).get("content") or "").decode("utf-8", "replace").strip()
+    except Exception: return ""
+    num = lambda v: tuple(int(x) for x in re.findall(r"\d+", v)[:3])
+    if not re.fullmatch(r"\d+\.\d+\.\d+", latest) or num(latest) <= num(VERSION): return ""
+    return f"Tooling: this vault runs brain-mesh {VERSION} and the repository is at {latest}. Upgrade before other work: pull {TOOLING_REPO}, run `python3 tools/mesh.py upgrade <this vault>` from the clone, then `build` here. What the newer tooling checks and reminds of is not being done until then."
 
 
 def proposals_line(m):
@@ -6023,6 +6062,44 @@ def space_card_lines(m, con, sp, sm, rm):
     return L + [""]
 
 
+def space_doubts(m, sm=None):
+    """[(concept, the mapping it is typed to, {later space: cards}, sources)] for each concept whose line says it is
+    about a mapping to one named space while its cards, and the cards of the concepts that take their place from it,
+    mostly name a concept of a different later space (1.49.0). The concept's own branch, its parents and all under them,
+    is left out of the count: a mixture concept filed under "mixtures" is not thereby measured where "mixtures" is filed. A line can be well formed and wrong: on the working
+    vault mixture suppression was typed to perception while 97 of its cards named a receptor and 53 a percept. The
+    check cannot say which is right; it says where to look."""
+    sp = spaces_declared(m)
+    if not sp: return []
+    sm = sm or space_map(m)[0]; order = list(sp); heads = defaultdict(set)
+    for i, r in sm.items():
+        if r[0] == "link" and r[3][1] != SPACE_ANY and r[1][0] in order and r[1][1] in order and r[1][0] != r[1][1]: heads[r[2]].add(i)
+    if not heads: return []
+    by = {h: (Counter(), defaultdict(set)) for h in heads}; of = {i: h for h, s_ in heads.items() for i in s_}
+    kids = defaultdict(set)
+    for i in sm:
+        for p_, _k in concept_ups(m, i): kids[p_].add(i)
+    def family(h):  # the concept's parents and all under them: its own branch says nothing about where it is measured
+        out, todo = set(), [p_ for p_, _k in concept_ups(m, h)]
+        while todo:
+            x = todo.pop()
+            if x not in out: out.add(x); todo.extend(kids[x])
+        return out | {h}
+    fam = {h: family(h) for h in heads}
+    for c in m.evidence():
+        named = {i for _k, v in c.codes if "[[" in v for i in m.ids(v)[0] if i in sm}
+        hs = {of[i] for i in named if i in of}
+        for h in hs:
+            s0 = sm[h][1][0]
+            for s_ in {sm[i][1][0] for i in named - fam[h] if sm[i][0] == "in"}:
+                if order.index(s_) > order.index(s0): by[h][0][s_] += 1; by[h][1][s_].add(c.id[:4])
+    out = []
+    for h, (n, srcs) in sorted(by.items()):
+        far = sm[h][1][1]; other = [(s_, k) for s_, k in n.most_common() if s_ != far]
+        if other and other[0][1] >= 5 and len(srcs[other[0][0]]) >= 2 and other[0][1] >= 1.5 * max(n[far], 1): out.append((h, space_text(sm[h]), dict(n), len(srcs[other[0][0]])))
+    return out
+
+
 def cell_counts(m, ids):
     n = Counter(next((g for g, ts in CARD_GROUPS if m.cards[i].type in ts), "other") for i in ids)
     return f"{len(ids):,} cards" + (": " + ", ".join(f"{n[g]:,} {g}" for g, _ts in CARD_GROUPS if n[g]) if ids else "")
@@ -6255,6 +6332,12 @@ def cmd_spaces(m, args):
         return
     sm, clash = space_map(m); live = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
     if args[:1] in (["grid"], ["cell"]): return cmd_spaces_grid(m, args, sp, sm)
+    if args[:1] == ["doubts"]:
+        ds = space_doubts(m, sm)
+        if not ds: print("spaces: no concept about a mapping is typed to one space while its cards mostly name another."); return
+        print(f"# Placements the cards do not bear out ({len(ds)})\n\nEach concept below is typed as about a mapping to one space, and its cards (with those of the concepts under it) more often name a concept of a different later space. A line can be well formed and wrong. Read the cards; then, on the user's word, leave it, move it, or set it `<from> to any` if the phenomenon is measured at several stages.\n")
+        for h, txt, n, s_ in ds: print(f"- `{h}` is typed {txt}; its cards name: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items(), key=lambda kv: -kv[1])))
+        return
     if args[:1] == ["relations"]:
         a = [x for x in args[1:] if x not in ("to", "->")]
         if len(a) != 2 or a[0] == a[1] or any(x.split("/")[0] not in sp for x in a): sys.exit(f"spaces relations: give <from> to <to>, two spaces or levels this vault names ({', '.join(sp)})")
@@ -11088,7 +11171,7 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "")  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [tooling_line()] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -11160,7 +11243,9 @@ finds it in the papers already in the brain.
 in one of them, is about a mapping between two, or is said to be in none; a concept may sit at a level of its space
 and carry one property of it. A concept that is a kind or a part of a placed concept takes its place from it. When
 `sync` or `health` says **Concepts in no space**, show the user the list and place them on their word, before adding
-more papers. When proposing a concept, say which space and property it would take. Never name a space or a level,
+more papers; over the ceiling (10, `space_ceiling`) no new paper can be started. `python3 tools/mesh.py spaces doubts`
+lists placements the cards do not bear out; show those to the user too. When proposing a concept, say which space and
+property it would take. Never name a space or a level,
 place a concept or mark a property without the user's word; never edit the generated **Space** line on a card.
 `python3 tools/mesh.py spaces grid` is the map of the field for a gap session: every space and every transformation
 between two, property by property.
@@ -15196,7 +15281,7 @@ def camp_close(m, cd, conf):
     print(f"written: {os.path.relpath(J(cd, 'REPORT.md'), m.root)}; {len(ranked)} live proposals with a score, {len(nulls)} informative nulls, {len(dls)} download requests; campaign closed")
 
 
-HELP = """version | upgrade <vault>     tooling version; run `upgrade` from the repository copy to update a vault
+HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
 anchor <P###> --si <files...> register supplementary material: PDFs anchored as P###_SI_text.md (s####), data files sealed as P###_SI-<name>.*
@@ -15272,7 +15357,8 @@ adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low 
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
-structures [--verify]   every structure the tooling keeps (a file, a setting, a line on a card) with its maintenance plan: where it is stored, what writes, checks and reminds, where it is documented, what happens on a merge or an upgrade, which test covers it. --verify, from the repository, refuses a structure with no plan
+structures [--verify | --weekly]   every structure the tooling keeps (a file, a setting, a line on a card) with its maintenance plan: where it is stored, what writes, checks and reminds, where it is documented, what happens on a merge or an upgrade, which test covers it. --verify, from the repository, refuses a structure with no plan; `--weekly` prints what a scheduled maintenance run reports for each.
+spaces doubts   the concepts typed as about a mapping to one space whose cards mostly name another: well formed, and perhaps wrong
 spaces relations <from> to <to>   the worklist for stating what the cards show between two spaces: pairs of concepts, one of each, that observation cards of two or more sources name together and no concept card relates, with the cards to read
 spaces colours   give each space a colour in Obsidian's graph view (.obsidian/graph.json; your own colour groups are kept), by the #space/<name> tag that build writes on every concept card
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
@@ -15327,82 +15413,171 @@ log <message>                 append a dated changelog line          schema   pr
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
-    dict(name="the spaces and their levels", since="1.41.0", settings=["spaces", "space_levels"],
+    dict(name="the spaces and their levels", weekly="prints `spaces` and reports any line that names a space or a level the vault no longer has", since="1.41.0", settings=["spaces", "space_levels"],
          stored="MESH.json: the spaces in the order the field's sequence runs, and the levels inside each",
          written_by="spaces define, spaces level", checked_by="check warns of a concept line that names a space or a level the vault does not have",
          reminded_by="none needed: the lists are the user's own statements and change only on their word",
          documented_in=["brain-mesh-access", "brain-mesh-setup", "brain-mesh"], keyword="spaces define",
          survives="upgrade leaves MESH.json alone. A space or a level is not renamed: name the new one, re-set the concepts that carried the old, take the old out on the user's word (brain-mesh-housekeeping)",
          tested_by="spaces define names a space in MESH.json, in the order the user gives"),
-    dict(name="a concept's place", since="1.41.0", lines=["space"],
+    dict(name="a concept's place", weekly="reports the concepts in no space and any that changed place, from `health` and the build's own notice", since="1.41.0", lines=["space"], settings=["space_ceiling"],
          stored="`- space::` on the concept card where it is set; everything under it by a parent link inherits",
          written_by="spaces set, spaces clear, merge", checked_by="check warns of an unknown space or level; spaces lists a concept whose nearest parents disagree",
-         reminded_by="sync and health say how many concepts are in no space; build says when a concept changed place without a line of its own", marks=["def spaces_line", "def spaces_moved"],
+         reminded_by="sync and health say how many concepts are in no space; build says when a concept changed place without a line of its own; over the ceiling (`space_ceiling`, 10 unless set) no new paper is started", marks=["def spaces_line", "def spaces_moved", "def space_gate"],
          documented_in=["brain-mesh-access", "brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-housekeeping"], keyword="spaces set",
          survives="merge carries the line to the kept concept. Retiring a concept leaves those under it in no space, which the reminder then lists. upgrade leaves cards alone",
          tested_by="a merge carries the space and the property of the concept folded in to the one kept"),
-    dict(name="a concept's property in its space or mapping", since="1.41.0", lines=["space_role"],
+    dict(name="a concept's property in its space or mapping", weekly="reports the mappings with no property and the placements the cards do not bear out, from `health`", since="1.41.0", lines=["space_role"],
          stored="`- space_role::` on the concept card; the concepts that are a kind of it inherit",
          written_by="spaces role, merge", checked_by="check warns of a property that is not one of the seven or the twelve, or that does not fit the concept's kind",
-         reminded_by="health lists the concepts about a mapping with no property marked", marks=["with no property marked"],
+         reminded_by="health lists the concepts about a mapping with no property marked, and the placements the cards do not bear out (`spaces doubts`)", marks=["with no property marked", "def space_doubts"],
          documented_in=["brain-mesh-access", "brain-mesh-housekeeping"], keyword="spaces role",
          survives="merge carries the line to the kept concept",
          tested_by="spaces role marks a space's items, axes, measure of distance and dimensionality"),
-    dict(name="each concept's place as generated", since="1.43.0", files=["index/spaces.json"],
+    dict(name="each concept's place as generated", weekly="none needed: rebuilt by the run's own build", since="1.43.0", files=["index/spaces.json"],
          stored="the Space line and #space tag in every concept card's generated block; index/spaces.json for the next build's comparison",
          written_by="build", checked_by="none needed: rewritten at every build and never read back as a statement",
          reminded_by="none needed: generated", documented_in=["brain-mesh-access"], keyword="#space/",
          survives="regenerated; deleting index/spaces.json only costs one build's notice of what moved",
          tested_by="build records each concept's place, the same every time nothing changes"),
-    dict(name="the graph's colours for the spaces", since="1.43.0",
+    dict(name="the graph's colours for the spaces", weekly="none needed: local to a machine the run does not see", since="1.43.0",
          stored=".obsidian/graph.json on each machine, the colour groups whose query begins tag:#space/",
          written_by="spaces colours", checked_by="none needed: Obsidian's own file, and only the tool's own groups in it are replaced",
          reminded_by="spaces define says to run it when a space is named", marks=["gives it a colour in Obsidian's graph"],
          documented_in=["brain-mesh-access", "brain-mesh-housekeeping"], keyword="spaces colours",
          survives="per machine and outside git: run again on another machine or after naming a space",
          tested_by="spaces colours gives each space a colour in Obsidian's graph and keeps the user's own groups and settings"),
-    dict(name="parent links and the parents list", since="1.39.6", files=["ledger/parents.md"], lines=["no_parent"],
+    dict(name="parent links and the parents list", weekly="reports the concepts with no parent link, from `health`", since="1.39.6", files=["ledger/parents.md"], lines=["no_parent"],
          stored="`- broader::`, `- part_of::` or `- no_parent::` on a concept card; ledger/parents.md is the numbered review list",
          written_by="adopt, parents, under", checked_by="adopt refuses a concept with neither a parent nor a reason for having none",
          reminded_by="health lists the concepts with no parent link", marks=["Concepts with no parent link"],
          documented_in=["brain-mesh-access", "brain-mesh-housekeeping"], keyword="parents",
          survives="merge keeps the kept concept's links; the dropped one's are moved by hand. A changed parent can change a concept's space, which build then says",
          tested_by="parents accept writes the links the list showed and leaves what has no parent proposed"),
-    dict(name="proposed concepts and their review list", since="1.39.1", files=["ledger/proposals.md", "ledger/concept-proposals.md", "ledger/rejected-concepts.md"], settings=["proposal_ceiling"], lines=["from_proposal", "proposed", "adopted"],
+    dict(name="proposed concepts and their review list", weekly="names the proposals waiting under what needs the user's decision", since="1.39.1", files=["ledger/proposals.md", "ledger/concept-proposals.md", "ledger/rejected-concepts.md"], settings=["proposal_ceiling"], lines=["from_proposal", "proposed", "adopted"],
          stored="ledger/concept-proposals.md, the numbered list ledger/proposals.md, and the ceiling in MESH.json",
          written_by="propose, staged, adopt, under", checked_by="check warns of a link to a name that is neither a concept nor a proposal",
          reminded_by="sync and health say how many proposals wait; over the ceiling no new paper is started", marks=["def proposals_line"],
          documented_in=["brain-mesh-access", "brain-mesh-add-paper", "brain-mesh-batch"], keyword="staged",
          survives="an adopted or filed proposal leaves the list; a concept adopted later is looked for in the citing works at once",
          tested_by="staged accept settles what is ready and leaves every entry that has no parent"),
-    dict(name="parallel results and which member a card is about", since="1.39.9", files=["ledger/parallels.md"],
+    dict(name="parallel results and which member a card is about", weekly="reports the parallel results not judged, by quantity, from `health`", since="1.39.9", files=["ledger/parallels.md"],
          stored="`- when:: [[<class>]] = <name>` on evidence cards; ledger/parallels.md is the numbered list of what is not yet judged",
          written_by="parallels", checked_by="check warns of each unjudged pair; a when:: line must begin with a variable",
          reminded_by="health lists the parallel results nobody has judged, by quantity", marks=["Parallel results nobody has judged"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="parallels",
          survives="a low-priority variable in no space is left out; a dismissal is kept on the contradictions register",
          tested_by="parallels dismiss asks for the reason"),
-    dict(name="the abstracts of citing works", since="1.40.0", files=["ledger/forward-abstracts.json", "ledger/forward.json"], settings=["forward_years", "forward_queue_cap"],
+    dict(name="the abstracts of citing works", weekly="reports how many citing works have had no abstract asked for, from `health`", since="1.40.0", files=["ledger/forward-abstracts.json", "ledger/forward.json"], settings=["forward_years", "forward_queue_cap"],
          stored="ledger/forward-abstracts.json, and on each work in ledger/forward.json the services asked and the concepts it names",
          written_by="forward", checked_by="none needed: fetched text that is never evidence and is put on no card",
          reminded_by="health lists the citing works whose abstract no service has been asked for", marks=["abstract no service has been asked for"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-gaps"], keyword="forward abstracts",
          survives="a concept adopted later is looked for in them at once; a service is asked once for a work unless --again",
          tested_by="forward abstracts fetches by DOI from Crossref, then Europe PMC"),
-    dict(name="the proposition pilot", since="1.39.5", lines=["proposition"],
+    dict(name="the proposition pilot", weekly="none needed: closed", since="1.39.5", lines=["proposition"],
          stored="ledger/pilot-propositions/: the worklist, the lines written blind, the seal and the result",
          written_by="pilot", checked_by="pilot score refuses when the vocabulary changed since the seal",
          reminded_by="none needed: a closed test whose result is the record (failed on the working vault, 25 of 95)",
          documented_in=["brain-mesh-gaps"], keyword="pilot",
          survives="kept as a record; nothing reads it again",
          tested_by="pilot score refuses until the pass mark is sealed"),
+    # What the tooling kept before the register, each given its plan in 1.49.0.
+    dict(name="the reading queue and the citation index", weekly="regenerates and commits the queue, reports the works to read next and any way of rising in it that has gone empty", since="before 1.39",
+         files=["ledger/reading-queue.md"], settings=["queue_half_life", "queue_foundational_citations"], lines=["queued", "suggested_by", "relevance", "held", "indexed", "cited_by", "cited_at", "cites"],
+         stored="reference cards and their citation lines; ledger/reading-queue.md, whose generated half is rewritten at every build",
+         written_by="build, queue, cite, relevance, prior-art, outside", checked_by="build marks a queued work held when it becomes a source; check warns of a link to a reference card that a merge retired",
+         reminded_by="sync says when the queue is stale; health lists the cited works to consider reading and the index entries whose work has since been read", marks=["def queue_stale_line", "Cited works to consider reading"],
+         documented_in=["brain-mesh-citation-index", "brain-mesh-gaps"], keyword="reading-queue",
+         survives="merging two reference cards carries the citations and suggestions to the one kept",
+         tested_by="works in the brain are left out of the queue"),
+    dict(name="the contradictions register", weekly="reports the disagreements on high-priority concepts, from `health`", since="before 1.39",
+         files=["ledger/contradictions.md"], lines=["sides", "dissolved"],
+         stored="contradictions/ cards and ledger/contradictions.md, with the pairs dismissed as not one quantity",
+         written_by="contradictions, dismiss", checked_by="check lists the possible contradictions not yet logged",
+         reminded_by="health lists the disagreements on high-priority concepts", marks=["Disagreements on high-priority concepts"],
+         documented_in=["brain-mesh-housekeeping"], keyword="contradictions",
+         survives="a dismissal is kept by its pair of card ids, so it outlives a rebuild; a retired card's entry stays as history",
+         tested_by="the register lists possible contradictions not yet logged"),
+    dict(name="concept coverage and the scan worklists", weekly="reports what is left to mesh, from the build's coverage and sweep lines", since="before 1.39",
+         files=["ledger/concept-coverage.md"], lines=["swept", "decided", "concept_decided", "not_key", "abstract_scan", "scan_names", "key", "coverage"],
+         stored="P###_scan.md in each source's folder, and ledger/concept-coverage.md",
+         written_by="scan, sweep, build", checked_by="build recounts, for every source, the passages that name a concept and that no card covers",
+         reminded_by="sync says how many passages are owed and how many sources a new concept has yet to be swept through", marks=["def coverage_line", "def sweep_line"],
+         documented_in=["brain-mesh-concept-scan"], keyword="scan",
+         survives="a concept adopted later is owed a sweep of the sources already in the brain; running heads and reference lists are left out",
+         tested_by="scan lists the passage and writes the worklist"),
+    dict(name="discovery's record of what was tried", weekly="runs `discover --recheck` and `routes --readiness` and reports what changed", since="before 1.39",
+         files=["ledger/routes.md", "ledger/outside.md", "ledger/beyond.md", "ledger/beyond", "ledger/explored.md", "ledger/signals.md", "ledger/lenses.md"], settings=["beyond_stop"], lines=["mined", "searched", "literature_checked", "round"],
+         stored="the ledgers of routes, outside checks, branches explored, signals and lens passes, and the stamps they leave on cards",
+         written_by="routes, outside, beyond, discover, prior-art", checked_by="none needed: a record of what was tried, kept so that it is not tried twice",
+         reminded_by="health lists the mined cards with evidence newer than their stamp and the gap searches gone stale", marks=["Mined cards with evidence newer than their stamp", "Research-gap searches gone stale"],
+         documented_in=["brain-mesh-discover", "brain-mesh-beyond"], keyword="explored",
+         survives="a stamp is dated, so newer evidence re-opens the card; nothing is deleted",
+         tested_by="a signal already carded says so"),
+    dict(name="registered studies and their runs", weekly="reports the studies registered for over 90 days and those whose data or code changed after sealing, from `health`", since="before 1.39",
+         files=["ledger/registrations.txt"], lines=["registered", "ran", "outcome", "results", "run_of", "killed_by", "tests", "commit", "environment", "files", "computed", "raw"],
+         stored="experiments/ cards, their run cards, and ledger/registrations.txt with the checksum each was sealed on",
+         written_by="experiment, seal, campaign", checked_by="check errors on a run dated before its study was sealed and warns of a run of a study never sealed",
+         reminded_by="health lists the experiments registered for over 90 days and the studies whose data or code card changed after sealing", marks=["Experiments registered or running for over 90 days", "Studies whose data or code card changed after they were sealed"],
+         documented_in=["brain-mesh-experiment", "brain-mesh-campaign"], keyword="registered",
+         survives="a seal is never rewritten; a changed data or code card is reported against it",
+         tested_by="the run card records what ran, in what environment, with every file checksummed and the code stored"),
+    dict(name="the sources as ground truth", weekly="reports every build error first, a changed source among them", since="before 1.39",
+         files=["ledger/checksums.txt", "index/marks.json"], lines=["anchor", "loc", "equation", "scale"],
+         stored="each source's PDF, text and annotations with a checksum in ledger/checksums.txt; the marked copies recorded in index/marks.json",
+         written_by="build, seal, anchor, mark, figure, equations", checked_by="check errors on a source file that changed since it was registered and on an anchor that is not in the source's text",
+         reminded_by="none needed: an error, which no build passes over", documented_in=["brain-mesh-add-paper"], keyword="anchor",
+         survives="marked copies are rebuilt where they are missing; the originals are never edited",
+         tested_by="a copy of the vault with no marked PDFs builds its own, and no card or index file changes"),
+    dict(name="the vault's own history", weekly="builds the what-changed digest since the last report", since="before 1.39",
+         files=["ledger/CHANGELOG.md", "ledger/removed.md"], lines=["retired", "merged_into", "dropped", "history"],
+         stored="ledger/CHANGELOG.md, ledger/removed.md, and the retired cards left as pointers",
+         written_by="log, remove, merge, sync", checked_by="check warns of a link to a retired card",
+         reminded_by="none needed: a record", documented_in=["brain-mesh-access", "brain-mesh-housekeeping"], keyword="retired",
+         survives="a card is retired, never renamed, and an id is never used again",
+         tested_by="merge retires the dropped card as a pointer"),
+    dict(name="linked files kept outside git", weekly="none needed: the originals are on the user's machine, which the run does not see", since="before 1.39",
+         files=["ledger/linked-files.md"], settings=["resources", "obsidian_vault"], lines=["uses_data", "used_by", "uses"],
+         stored="ledger/linked-files.md and the links on data-set and code cards",
+         written_by="linked, link", checked_by="check notes an absent original and where to get it; `linked --verify` reports a missing one",
+         reminded_by="none needed: said by check at every build", documented_in=["brain-mesh-setup", "brain-mesh-access"], keyword="linked",
+         survives="sync stops tracking a linked file and keeps it in the folder; `linked --restore` brings one back from history",
+         tested_by="linked --verify reports a missing original"),
+    dict(name="what build generates", weekly="none needed: rebuilt by the run's own build", since="before 1.39",
+         files=["index/check.txt", "index/hubs", "index/tools", "index/.scratch", "ledger/index"], settings=["check_show", "hub_inline", "crop_quality", "auto_resolve"],
+         stored="index/, the generated blocks on cards and the Linked from sections",
+         written_by="build", checked_by="none needed: rewritten at every build and never edited by hand",
+         reminded_by="none needed: generated", documented_in=["brain-mesh-access"], keyword="index/",
+         survives="regenerated from the cards; deleting index/ costs one build",
+         tested_by="show cuts a hub's generated list and ranks what uses it; --all prints everything"),
+    dict(name="the codes on a card", weekly="reports the cards flagged as doubtful and the sources not yet integrated, from `health`", since="before 1.39",
+         settings=["system_variables"], lines=["concepts", "when", "constraint", "missing", "independent", "origin", "design", "authors", "year", "id", "status", "kind", "unit", "affects"],
+         stored="the Codes section of every card",
+         written_by="variable, concept, place", checked_by="check holds every code to the schema (`mesh.py schema`): the types, statuses, origins and kinds it allows, and a when:: line that begins with a variable",
+         reminded_by="health lists the cards flagged as doubtful at extraction and the sources not yet integrated", marks=["Cards flagged as doubtful at extraction", "Sources not yet integrated"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-access"], keyword="when::",
+         survives="links follow a merge; a retired concept's cards keep their link to the pointer",
+         tested_by="schema lists the study designs and what each can establish"),
+    dict(name="priorities, grades and review stamps", weekly="reports stale priorities, findings whose status no longer matches their evidence, hypotheses moved past and retractions not reviewed, from `health`", since="before 1.39",
+         settings=["chronology_stale_years"], lines=["prioritised", "priority", "graded", "deepened", "reviewed", "addresses", "superseded_by", "chronology_checked", "retraction_checked", "corrected"],
+         stored="dated lines on the card each judgement was made on",
+         written_by="priority, hypothesis, chronology, impact", checked_by="check flags a status that changed without a graded:: line and a priority that is not one the schema allows",
+         reminded_by="health lists priorities held high for over 90 days, findings whose status no longer matches their evidence, hypotheses the brain has moved past, and retractions not reviewed", marks=["Priority hygiene", "Findings whose status no longer matches their evidence", "Hypotheses the brain has moved past", "Retracted sources and cards"],
+         documented_in=["brain-mesh-housekeeping", "brain-mesh-experiment"], keyword="graded",
+         survives="every stamp is dated, so newer evidence re-opens the judgement; a priority is the user's and is never set by a session",
+         tested_by="a status change without a graded:: line is flagged"),
+    dict(name="the thresholds for comparing the brain with the literature", weekly="runs `literature --gaps` and reports where the brain is thinnest against what it cites", since="before 1.39",
+         settings=["literature_gap_min", "literature_gap_ratio", "literature_pair_min", "literature_specific_share"],
+         stored="MESH.json, set by the user; the tooling's defaults apply where a setting is absent",
+         written_by="literature", checked_by="none needed: numbers the user chooses",
+         reminded_by="none needed: settings", documented_in=["brain-mesh-gaps"], keyword="literature",
+         survives="upgrade leaves MESH.json alone",
+         tested_by="the novelty check finds the concepts, what already answers or asks it, and a query for the literature"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.
-STRUCTURES_BEFORE = dict(
-    files=["index/.scratch", "index/check.txt", "index/hubs", "index/marks.json", "index/tools", "ledger/CHANGELOG.md", "ledger/beyond", "ledger/beyond.md", "ledger/checksums.txt", "ledger/concept-coverage.md", "ledger/contradictions.md", "ledger/explored.md", "ledger/index", "ledger/lenses.md", "ledger/linked-files.md", "ledger/outside.md", "ledger/reading-queue.md", "ledger/registrations.txt", "ledger/removed.md", "ledger/routes.md", "ledger/signals.md"],
-    settings=["auto_resolve", "beyond_stop", "check_show", "chronology_stale_years", "crop_quality", "hub_inline", "literature_gap_min", "literature_gap_ratio", "literature_pair_min", "literature_specific_share", "obsidian_vault", "queue_foundational_citations", "queue_half_life", "resources", "system_variables"],
-    lines=["abstract_scan", "addresses", "affects", "anchor", "authors", "chronology_checked", "cited_at", "cited_by", "cites", "commit", "computed", "concept_decided", "concepts", "constraint", "corrected", "coverage", "decided", "deepened", "design", "dissolved", "dropped", "environment", "equation", "files", "graded", "held", "history", "id", "independent", "indexed", "key", "killed_by", "kind", "literature_checked", "loc", "merged_into", "mined", "missing", "not_key", "origin", "outcome", "prioritised", "priority", "queued", "ran", "raw", "registered", "relevance", "results", "retired", "retraction_checked", "reviewed", "round", "run_of", "scale", "scan_names", "searched", "sides", "status", "suggested_by", "superseded_by", "swept", "tests", "unit", "used_by", "uses", "uses_data", "when", "year"])
+STRUCTURES_BEFORE = dict(files=[], settings=[], lines=[])   # emptied in 1.49.0: every older item has its plan above
 
 
 def structures_scan(src):
@@ -15417,15 +15592,23 @@ def cmd_structures(args):
     """`structures` prints the register: every structure the tooling keeps and its maintenance plan. `structures
     --verify`, run from the repository by the test suite, checks that every entry is whole and points at things that
     exist, and that this file keeps no file, setting or card line that no entry names."""
-    FIELDS = ("stored", "written_by", "checked_by", "reminded_by", "documented_in", "survives", "tested_by")
+    FIELDS = ("stored", "written_by", "checked_by", "reminded_by", "weekly", "documented_in", "survives", "tested_by")
+    if "--weekly" in args:
+        due = [s for s in STRUCTURES if not s["weekly"].startswith("none needed")]
+        print(f"# What the weekly maintenance run reports ({len(due)} of {len(STRUCTURES)} structures; brain-mesh {VERSION})\n\nA scheduled run follows this list, not a list kept in its own prompt, so a structure added to the tooling is covered at the next run with nothing else to change. Run `sync`, then `health`, `spaces`, `spaces grid` and `spaces doubts` (the last three only where the vault names spaces), and say for each line below what was found: a count and the first few items, or \"nothing owed\". The run reports; it places nothing, sets no priority and edits no card.\n")
+        for s in due: print(f"- **{s['name']}**: {s['weekly']}.")
+        print("\nNot reported, and why: " + "; ".join(f"{s['name']} ({s['weekly'][len('none needed: '):]})" for s in STRUCTURES if s not in due) + ".")
+        print("\n" + (tooling_line() or f"Tooling: brain-mesh {VERSION}; no newer release was found, or the repository could not be asked."))
+        return
     if "--verify" not in args:
         print(f"# Structures the tooling keeps, and how each is kept up ({len(STRUCTURES)} with a plan; {sum(len(v) for v in STRUCTURES_BEFORE.values())} older items not yet given one)\n")
         for s in STRUCTURES:
             print(f"## {s['name']} (since {s['since']})")
-            for f, label in zip(FIELDS, ("stored", "written by", "checked by", "reminds", "documented in", "on a merge, a retirement or an upgrade", "tested by")):
+            for f, label in zip(FIELDS, ("stored", "written by", "checked by", "reminds", "the weekly maintenance run", "documented in", "on a merge, a retirement or an upgrade", "tested by")):
                 print(f"- {label}: {', '.join(s[f]) if isinstance(s[f], list) else s[f]}")
             print()
-        print("From before the register, with no plan written yet: " + "; ".join(f"{k}: {', '.join(v)}" for k, v in STRUCTURES_BEFORE.items()))
+        left = {k: v for k, v in STRUCTURES_BEFORE.items() if v}
+        print("From before the register, with no plan written yet: " + ("; ".join(f"{k}: {', '.join(v)}" for k, v in left.items()) if left else "nothing. Every file, setting and card line the tooling keeps has a plan above."))
         return
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__))); src = rd(os.path.abspath(__file__)); bad = []
     tp = J(repo, "tests", "run.sh")
@@ -15443,6 +15626,9 @@ def cmd_structures(args):
             sp_ = J(repo, "skills", d_, "SKILL.md")
             if not os.path.exists(sp_) or s.get("keyword", "\0") not in rd(sp_): bad.append(f"{s['name']}: skills/{d_}/SKILL.md does not mention '{s.get('keyword')}'")
         if s.get("tested_by") and s["tested_by"] not in tests: bad.append(f"{s['name']}: no test is titled '{s['tested_by']}'")
+        if s.get("weekly") and not re.match(r"(none needed: |reports |prints |runs |names |regenerates |builds )", s["weekly"]): bad.append(f"{s['name']}: its 'weekly' says neither what the scheduled run does about it (reports, prints, runs, names, regenerates or builds something) nor 'none needed: <why>'")
+    hk = J(repo, "skills", "brain-mesh-housekeeping", "SKILL.md")
+    if "structures --weekly" not in (rd(hk) if os.path.exists(hk) else ""): bad.append("skills/brain-mesh-housekeeping/SKILL.md does not send a scheduled run to `structures --weekly`")
     have = structures_scan(src)
     for kind in ("files", "settings", "lines"):
         known = set(STRUCTURES_BEFORE[kind]) | {x for s in STRUCTURES for x in s.get(kind, [])}
@@ -15461,7 +15647,10 @@ def main():
     if not a or a[0] in ("help", "-h", "--help"): print(HELP); return
     c, a = a[0], a[1:]
     if c == "init": return cmd_init(a[0], a[1], a[2])
-    if c == "version": print(VERSION); return
+    if c == "version":
+        if "--latest" in a: print(tooling_line() or f"brain-mesh {VERSION}: no newer release was found (or the repository could not be asked).")
+        else: print(VERSION)
+        return
     if c == "structures": return cmd_structures(a)
     if c == "upgrade": return cmd_upgrade(a[0])
     if c == "schema":
@@ -15516,7 +15705,7 @@ def main():
             for x in a: cmd_scan(Mesh(m.root), [x]); print()
         else: cmd_scan(m, a)
     elif c == "id":
-        if a and a[0] == "P": proposal_gate(m, "id P")  # the first step of a new paper (1.39.1)
+        if a and a[0] == "P": proposal_gate(m, "id P"); space_gate(m, "id P")  # the first step of a new paper (1.39.1)
         cmd_id(m, a[0])
     elif c == "split": cmd_split(m, a[0], "--update" in a)
     elif c == "check": a = [x for x in a if not x.startswith("--")]; notes = m.check(a[0] if a else None); report(m, notes); sys.exit(1 if m.err else 0)

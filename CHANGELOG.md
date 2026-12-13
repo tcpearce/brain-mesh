@@ -2,6 +2,16 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.46.0 (2026-12-13)
+
+A property measured at more than one stage: `<from> to any`.
+
+The grid gave each concept about a mapping one transformation. On the working vault that filed every mixture concept under chemistry to perception, and the grid then read "nothing named" for mixtures at the receptor and in the bulb, while 468 cards named a mixture concept with a receptor concept and 253 with a neural one. The phenomenon was in the brain; the frame had nowhere to put it.
+
+- **`spaces set <concept> <from> to any`**: the concept is about a mapping from one space to whichever later stage a card measures it at. Each card naming it counts in the transformation to each later space its own concepts name (later in the order the vault gives its spaces), and under `<from> -> any` when it names none.
+- The concept card says so; `spaces <space> <space>` lists such a concept for either pair; `spaces cell` opens its cells; `check` does not take `any` for an unknown space, and no space can be named `any`.
+- Skills: `brain-mesh-gaps` (before calling a cell empty, look for the phenomenon under another transformation), `brain-mesh-access`, `FORMATS.md`.
+
 ## 1.45.0 (2026-12-13)
 
 The worklist for stating relations between spaces; statistics out of the parallels list; running heads out of the scan.

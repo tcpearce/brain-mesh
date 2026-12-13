@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.45.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.46.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1578,6 +1578,7 @@ class Mesh:
                     lv_ = s.cfg.get("space_levels") if isinstance(s.cfg.get("space_levels"), dict) else {}
                     for x in space_parse(c.get("space"))[2]:
                         s_, _sl, l_ = x.partition("/")
+                        if x == SPACE_ANY: continue
                         if s_ not in s.cfg["spaces"]: W.append(f"{i}: its space line names '{s_}', which is not a space this vault names ({', '.join(s.cfg['spaces'])}); `mesh.py spaces set {i} <space>` rewrites it")
                         elif l_ and l_ not in (lv_.get(s_) or {}): W.append(f"{i}: its space line names the level '{l_}', which the {s_} space does not have; `mesh.py spaces level {s_} {l_} \"<what it holds>\"` names it, on the user's word")
                 if c.get("space_role"):
@@ -5812,6 +5813,7 @@ PARALLELS_LIST = "parallels.md"  # ledger/: results of different sources on one 
 
 
 SPACE_NONE = "none"
+SPACE_ANY = "any"   # 1.46.0: the far end of a mapping that is measured at more than one stage: each card says which, by the concepts it names
 SPACE_ROLES = {"items": "its items, the points of the space", "axis": "an axis its items vary along, such as strength or time", "distance": "its measure of how alike two items are", "nominal-dimension": "how many separate channels or coordinates it has", "effective-dimension": "how many dimensions its items actually occupy", "geometry": "its shape: clusters, categories, curvature", "statistics": "how its items are distributed: what is common, what occurs together"}
 # 1.42.0: a transformation between two spaces (or two levels of one) has properties of its own, the same list for each
 MAP_ROLES = {"selectivity": "how narrowly an output depends on the input: tuning", "linearity": "whether the output for a sum of inputs is the sum of the outputs: mixtures", "invariance": "what the output ignores in the input", "many-to-one": "whether different inputs give the same output", "smoothness": "whether near inputs give near outputs, or there are cliffs", "dimension-change": "whether it compresses or expands: convergence, divergence", "noise": "how reliably the same input gives the same output", "information": "how much the output tells about the input, and the capacity", "dynamics": "how the output unfolds and changes in time", "plasticity": "how experience changes it", "variation": "how it differs between individuals or species", "alignment": "whether distance in the input predicts distance in the output"}
@@ -5903,12 +5905,19 @@ def space_grid(m, sm):
         if r[0] == "link": return ("map", r[3], rm[i][0] if i in rm else MAP_ITSELF)
         return None
     keys = {i: key(i) for i in sm}; keys = {i: k for i, k in keys.items() if k}
-    for i, k in keys.items(): cells[k]["concepts"].add(i)
+    wild = {i for i, k in keys.items() if k[0] == "map" and k[1][1] == SPACE_ANY}; order = list(spaces_declared(m))
+    for i, k in keys.items():
+        if i not in wild: cells[k]["concepts"].add(i)
     for c in m.evidence():
-        for _k, v in c.codes:
-            if "[[" not in v: continue
-            for i in m.ids(v)[0]:
-                if i in keys: cells[keys[i]]["cards"].add(c.id)
+        named = {i for _k, v in c.codes if "[[" in v for i in m.ids(v)[0] if i in sm}
+        stages = {sm[i][1][0] for i in named if sm[i][0] == "in"}
+        for i in named & set(keys):
+            k = keys[i]
+            if i not in wild: cells[k]["cards"].add(c.id); continue
+            s0 = k[1][0].split("/")[0]  # the stages the card itself names that come after the mapping's near end, in the order the vault gives its spaces
+            later = [s_ for s_ in order if s_ in stages and s0 in order and order.index(s_) > order.index(s0)] or [SPACE_ANY]
+            for s_ in later:
+                k2 = ("map", (k[1][0], s_), k[2]); cells[k2]["cards"].add(c.id); cells[k2]["concepts"].add(i)
     return cells
 
 
@@ -5950,7 +5959,7 @@ def space_card_lines(m, con, sp, sm, rm):
         L = [f"**Space:** none" + (f" ({why})" if why else "") + src + " #space/none"]
     elif r[0] == "in":
         s_, _sl, l_ = r[3][0].partition("/"); L = [f"**Space:** {s_}" + (f", level {l_}" if l_ else "") + prop + src + f" #space/{s_}"]
-    else: L = [f"**About the transformation:** {r[3][0]} → {r[3][1]}" + prop + src + " #space/transformation"]
+    else: L = [f"**About the transformation:** {r[3][0]} → " + ("any later space (each card says which, by the concepts it names)" if r[3][1] == SPACE_ANY else r[3][1]) + prop + src + " #space/transformation"]
     steps = [f"{k.replace('_', ' ')} [[{i}]] ({space_end(r)} → {space_end(sm[i])})" for k in SPACE_ARROWS for v in con.all(k) for i in m.ids(v)[0]
              if r[0] != "none" and sm.get(i) and sm[i][0] != "none" and i != con.id and (r[0], r[3]) != (sm[i][0], sm[i][3])]
     if steps: L.append("**Across spaces:** " + "; ".join(dict.fromkeys(steps)))
@@ -6001,7 +6010,7 @@ def cmd_spaces_grid(m, args, sp, sm):
         if empty: print("  nothing named: " + ", ".join(empty))
         return len(empty)
     def map_block(ft):
-        print(f"\n### {' -> '.join(ft)}"); empty = []
+        print(f"\n### {' -> '.join(ft)}" + (" (cards that name no concept of a later space)" if ft[1] == SPACE_ANY else "")); empty = []
         k = ("map", ft, MAP_ITSELF)
         if k in cells: print(f"  {MAP_ITSELF}: {names(k)} · {cell_counts(m, cells[k]['cards'])}")
         for pr in MAP_ROLES:
@@ -6094,7 +6103,9 @@ def cmd_spaces(m, args):
     between two. `spaces define <name> "<what it holds>" [--before <space>]` names a space (the user's statement, kept in MESH.json,
     in the order the field's own sequence runs).
     `spaces set <concept[,concept...]> <space | <from> to <to> | none> ["<why>"]` writes the line on a concept, which every concept
-    under it inherits; `spaces clear <concept>` takes it off. A mapping may lie inside one space (`<space> to <same space> "<what it
+    under it inherits; `spaces clear <concept>` takes it off. `<from> to any` (1.46.0) is for a concept about a mapping
+    that is measured at more than one later stage, as mixture suppression is at the receptor, in the bulb and in
+    perception: each card then counts in the transformation its own concepts show. A mapping may lie inside one space (`<space> to <same space> "<what it
     maps>"`): a space can hold more than one description of its items, as a receptor has a sequence and a response.
     `spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]`
     marks the part a concept plays in its space: what its points are, an axis they vary along, a measure of how alike
@@ -6110,7 +6121,7 @@ def cmd_spaces(m, args):
         if "--before" in rest:
             k = rest.index("--before"); before = rest[k + 1].lower() if k + 1 < len(rest) else ""; rest = rest[:k] + rest[k + 2:]
         name = rest[0].strip().lower() if rest else ""; what = " ".join(" ".join(rest[1:]).split())
-        if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or name in (SPACE_NONE, "to") or len(what.split()) < 2: sys.exit('spaces define: give <name> "<what it holds>" [--before <space>], the name in lower case with hyphens')
+        if not re.fullmatch(r"[a-z][a-z0-9-]*", name) or name in (SPACE_NONE, SPACE_ANY, "to") or len(what.split()) < 2: sys.exit('spaces define: give <name> "<what it holds>" [--before <space>], the name in lower case with hyphens')
         cfg = json.loads(rd(J(m.root, "MESH.json"))); d = cfg.get("spaces") if isinstance(cfg.get("spaces"), dict) else {}
         if before is not None and (before not in d or before == name): sys.exit(f"spaces define --before: '{before}' is not another space this vault names ({', '.join(d) or 'none yet'})")
         new_ = name not in d; d[name] = what
@@ -6168,8 +6179,8 @@ def cmd_spaces(m, args):
         if len(rest) >= 4 and rest[2] in ("to", "->"): val, why = f"{rest[1]} -> {rest[3]}", rest[4:]  # "to" on the command line: a shell reads -> as a redirection
         else: val, why = rest[1], rest[2:]
         r = space_parse(val); why = " ".join(" ".join(why).split())
-        bad = [x for x in r[1] if x not in sp]
-        if bad: sys.exit(f"spaces set: '{bad[0]}' is not a space this vault names ({', '.join(sp)}, or none). `mesh.py spaces define` names one, on the user's word.")
+        bad = [x for k_, x in enumerate(r[1]) if x not in sp and not (x == SPACE_ANY and r[0] == "link" and k_ == 1 and r[2][1] == SPACE_ANY)]
+        if bad: sys.exit(f"spaces set: '{bad[0]}' is not a space this vault names ({', '.join(sp)}, or none; `<from> to any` for a mapping measured at more than one later stage). `mesh.py spaces define` names one, on the user's word.")
         lv_ = space_levels(m)
         for x in r[2]:
             s_, _sl, l_ = x.partition("/")
@@ -6210,7 +6221,7 @@ def cmd_spaces(m, args):
     ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}
     num = lambda n: f"{n:,}"; srcs = lambda ids: len({i[:4] for i in ids})
     roles = space_roles(m, sm); used = Counter(x for d in per.values() for xs in d.values() for x in xs)
-    lv_ = space_levels(m); unknown = sorted(i for i, r in sm.items() if r[2] == i and any(x.split("/")[0] not in sp or ("/" in x and x.split("/")[1] not in lv_.get(x.split("/")[0], {})) for x in r[3]))
+    lv_ = space_levels(m); unknown = sorted(i for i, r in sm.items() if r[2] == i and any(x != SPACE_ANY and (x.split("/")[0] not in sp or ("/" in x and x.split("/")[1] not in lv_.get(x.split("/")[0], {}))) for x in r[3]))
     for a in args:
         if a not in sp: sys.exit(f"spaces: '{a}' is not a space this vault names ({', '.join(sp)})")
     if len(args) == 1:
@@ -6242,7 +6253,7 @@ def cmd_spaces(m, args):
         for i in both:
             for x in per[i][a]:
                 for y in per[i][b]: pairs[(x, y)] += 1; psrc[(x, y)].add(i[:4])
-        maps = sorted(i for i, r in sm.items() if r[0] == "link" and set(r[1]) == {a, b})
+        maps = sorted(i for i, r in sm.items() if r[0] == "link" and (set(r[1]) == {a, b} or (r[1][1] == SPACE_ANY and r[1][0] in (a, b))))
         print(f"# {a} and {b}\n\n{num(len(both))} cards in {srcs(both)} sources name a concept of each. That a card names both does not say it relates them: open the cards to see what each asserts.\n")
         if maps: print("Concepts about this mapping: " + ", ".join(f"`{i}` ({space_text(sm[i])})" for i in maps if sm[i][2] == i) + (f", and {sum(1 for i in maps if sm[i][2] != i)} under them" if any(sm[i][2] != i for i in maps) else "") + "\n")
         if pairs:

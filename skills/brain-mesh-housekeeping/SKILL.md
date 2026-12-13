@@ -8,7 +8,8 @@ description: "Keep a brain mesh healthy as it grows: health report, stale concep
 > Part of every health check: `mesh.py chronology`. It lists the claims the brain asserts that have a shelf life —
 > absences, firsts, limits of the day, counts of the day — oldest first, with the sources read since that bear on
 > them. Settle what has moved on with `- superseded_by:: [[card]] — <what changed>`; that is progress, not a
-> contradiction, and must not go on the contradictions register.
+> contradiction, and must not go on the contradictions register. It also names the hubs whose **What is known** is
+> not oldest first; `mesh.py tidy --facts` puts them in order. `chronology <concept> --arc` tells one concept's history.
 
 Read `brain-mesh` first, its FORMATS.md before writing or changing a card, and `brain-mesh-access` for syncing. Find the vault.
 

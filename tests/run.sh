@@ -4771,4 +4771,33 @@ python3 tools/mesh.py build > b147.txt 2>&1; Z=references/R0001-smith-2021-depos
 ! grep -q "^status: held" $Z && ! grep -q "^- held::" $Z && ! grep -q "which cites it, so it cannot be that source" b147.txt && grep -q "check: 0 errors" b147.txt && pass "build does not mark a work held as the source that cites it, though author, year and title match (issue #147)" || { sed -n 1,5p $Z; grep -E "held|ERROR" b147.txt | head -4; fail "self-held"; }
 cd "$ROOT"
 
+# 1.45.0: the worklist for stating relations between two spaces; a low-priority statistic in no space is not a parallel
+# quantity; a running head is not text to scan
+rm -rf "$T/rl"; cp -r "$ROOT/demo-vault" "$T/rl"; cd "$T/rl"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null
+python3 tools/mesh.py spaces set solvent,temperature,water,acetonitrile medium > /dev/null && python3 tools/mesh.py spaces set binding-capacity,equilibration-time response > /dev/null
+python3 tools/mesh.py spaces relations medium to response > rl1.txt 2>&1 || { cat rl1.txt; fail "spaces relations failed"; }
+grep -q "^# Relations to write: medium to response$" rl1.txt && grep -Eq "^- \`solvent\` · \`binding-capacity\`: [0-9]+ observation cards in 3 sources \([0-9]+ cards in all\): P001-00[0-9], " rl1.txt && ! grep -q "^- \`temperature\` · \`binding-capacity\`" rl1.txt && grep -Eq "[0-9]+ pairs of the two already have one" rl1.txt && pass "spaces relations lists the pairs of concepts that observation cards of two sources name together and no concept card relates, with the cards, and leaves out a pair already related" || { cat rl1.txt; fail "spaces relations"; }
+grep -q "An affects line cites the cards it rests on" rl1.txt && pass "the worklist says how a relation is written and that naming two concepts together does not relate them" || fail "spaces relations: how to write"
+python3 - <<'PY'
+p = "concepts/solvent.md"; t = open(p, encoding="utf-8").read(); t = t.replace("\n- kind::", "\n- affects:: [[binding-capacity]] — tested: water against acetonitrile, [[P002-002]]\n- kind::", 1); open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py spaces relations medium to response > rl2.txt 2>&1; ! grep -q "^- \`solvent\` · \`binding-capacity\`" rl2.txt && pass "a pair leaves the worklist once a concept card states the relation" || { cat rl2.txt; fail "spaces relations: stated pair"; }
+python3 tools/mesh.py spaces relations medium to plastic > rl3.txt 2>&1 && fail "relations were listed for a space the vault does not name" || pass "spaces relations asks for two spaces the vault names"
+cd "$ROOT"
+rm -rf "$T/rh"; cp -r "$ROOT/demo-vault" "$T/rh"; cd "$T/rh"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
+python3 tools/mesh.py propose film-journal "A journal, invented for this test." --alias "Journal of Film Science" > /dev/null; python3 tools/mesh.py adopt film-journal --top "a test vault with no hierarchy" > /dev/null 2>&1
+cat >> $S1/P001_text.md <<'TXT'
+
+Journal of Film Science 12 (2021) 101 ^b0201
+
+Journal of Film Science 12 (2021) 102 ^b0202
+
+Journal of Film Science 12 (2021) 103 ^b0203
+
+We thank the editors of the Journal of Film Science for the suggestion that a film left in water overnight be weighed again before it is heated, which is how the second series of measurements came to be made. ^b0204
+TXT
+python3 tools/mesh.py scan P001 > rh1.txt 2>&1; grep -q "^\[\[film-journal\]\] — 1 passage with no card about it" rh1.txt && grep -q "b0204" rh1.txt && ! grep -q "b020[123]" rh1.txt && pass "a short paragraph that recurs with only its numbers changing is a running head, and the concept scan leaves it out" || { cat rh1.txt | head -12; fail "scan: running heads"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

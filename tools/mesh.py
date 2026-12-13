@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.44.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.45.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -6187,6 +6187,26 @@ def cmd_spaces(m, args):
         return
     sm, clash = space_map(m); live = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
     if args[:1] in (["grid"], ["cell"]): return cmd_spaces_grid(m, args, sp, sm)
+    if args[:1] == ["relations"]:
+        a = [x for x in args[1:] if x not in ("to", "->")]
+        if len(a) != 2 or a[0] == a[1] or any(x.split("/")[0] not in sp for x in a): sys.exit(f"spaces relations: give <from> to <to>, two spaces or levels this vault names ({', '.join(sp)})")
+        at = lambda i, x: sm[i][0] == "in" and (sm[i][3][0] == x or ("/" not in x and sm[i][1][0] == x))
+        A = {i for i in sm if at(i, a[0])}; B = {i for i in sm if at(i, a[1])}
+        stated = {frozenset((c.id, i)) for c in m.cards.values() if c.fam == "concept" and not c.get("retired") for k in CONCEPT_RELS for v in c.all(k) for i in m.ids(v)[0]}
+        meas, allc = defaultdict(list), Counter()
+        for c in m.evidence():
+            named = {i for _k, v in c.codes if "[[" in v for i in m.ids(v)[0] if i in sm}
+            for x in named & A:
+                for y in named & B:
+                    allc[(x, y)] += 1
+                    if c.type == "observation": meas[(x, y)].append(c.id)
+        have = sorted(pr for pr in allc if frozenset(pr) in stated)
+        cand = sorted((pr for pr, ids in meas.items() if frozenset(pr) not in stated and len(ids) >= 3 and len({i[:4] for i in ids}) >= 2), key=lambda pr: (-len(meas[pr]), pr))
+        print(f"# Relations to write: {a[0]} to {a[1]}\n\nPairs of concepts, one of each, that three or more observation cards from two or more sources name together, and between which no concept card states a relation. {len(have)} pairs of the two already have one. {len(cand)} do not:\n")
+        for x, y in cand[:40]: print(f"- `{x}` · `{y}`: {len(meas[(x, y)])} observation cards in {len({i[:4] for i in meas[(x, y)]})} sources ({allc[(x, y)]} cards in all): " + ", ".join(sorted(meas[(x, y)])[:8]) + (" …" if len(meas[(x, y)]) > 8 else ""))
+        if len(cand) > 40: print(f"- … and {len(cand) - 40} more")
+        print(f"\nNaming two concepts on one card does not relate them. Read the cards of a pair. Where they show that one depends on the other, write on the card of the concept that does the affecting `- affects:: [[<the other>]] — tested: <what the cards show, and in what>, [[<card>]], [[<card>]]` (or `— proposed, not tested, [[<card>]]` where the cards only claim it); where they show only that the two go together, `- related:: [[<the other>]] — <how>, [[<card>]]`. An affects line cites the cards it rests on. A pair the cards do not relate gets no line. `mesh.py build` then shows the step on both cards and `mesh.py spaces grid` counts it.")
+        return
     ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}
     num = lambda n: f"{n:,}"; srcs = lambda ids: len({i[:4] for i in ids})
     roles = space_roles(m, sm); used = Counter(x for d in per.values() for xs in d.values() for x in xs)
@@ -6279,9 +6299,11 @@ def parallel_groups(m):
         sg = m.sig(c)
         if sg: by[sg].append(c)
     settled = {frozenset(k.split(":", 1)[1].split("~")) for k in dismissed_contradictions(m.root) if k.startswith("values:")}
-    out = []
+    out = []; sm_ = space_map(m)[0] if spaces_declared(m) else {}; m._parallels_left_out = Counter()
     for sg, g in by.items():
         if len({c.id[:4] for c in g}) < 2: continue
+        if sm_.get(sg[1], ("",))[0] == "none" and sg[1] in m.cards and m.cards[sg[1]].priority == "low":  # 1.45.0: variance explained by two models of two data sets is not one quantity. In no space and set low, both the user's statements: a generic statistic
+            m._parallels_left_out[sg[1]] += 1; continue
         g = sorted(g, key=lambda c: c.id)
         prs = [(a, b) for i, a in enumerate(g) for b in g[i + 1:] if a.id[:4] != b.id[:4] and not m.told_apart(a, b) and not m.linked(a, b) and frozenset((a.id, b.id)) not in settled]
         if not prs: continue
@@ -6313,6 +6335,8 @@ def cmd_parallels(m, args):
     corrected variable, or a link where they really are the same measurement. `parallels dismiss <n> "<why>"`, on
     the user's word, records every pair still open in a group as not one quantity."""
     groups, nxt, of = parallel_groups(m); byn = {g["n"]: g for g in groups}
+    lo = getattr(m, "_parallels_left_out", None)
+    if lo and not args: print(f"Left out: {sum(lo.values())} groups on {len(lo)} low-priority variables that belong to no space ({', '.join(sorted(lo)[:8])}{' …' if len(lo) > 8 else ''}). A statistic of a model or a sample is not a quantity two sources can agree or differ on. `mesh.py spaces set <variable> <space>` or a normal priority brings one back.\n")
     cond = lambda g: "; ".join(f"{w} = {v}" for w, v in g["conds"]) or "no conditions given"
     head = lambda g: (f"{g['n']}. [[{g['var']}]] ({g['type']}) · {cond(g)} · {len(g['cards'])} cards from {len({c.id[:4] for c in g['cards']})} sources · {len(g['pairs'])} pair{'s' * (len(g['pairs']) != 1)} not judged"
                       + (f", {g['agree']} with the same value" if g["agree"] else "") + (f" · {g['bare']} of its cards do not say which named thing they are about" if g["bare"] else ""))
@@ -6436,7 +6460,10 @@ def ref_paras(blocks):
         if re.match(r"\s*(ACKNOWLEDG|Acknowledg|AUTHOR CONTRIBUTIONS|Author contributions|SUPPLEMENTARY MATERIALS|Supplementary (Materials|Information|Figures)\s*$|(?:Article\s+)?(?:Methods|METHODS)\s*$|Online Methods\s*$|ONLINE METHODS)", blocks[b][1]): break  # the Methods after the list are text (issue #52)
         out.add(b)
     ab = next((k for k, b in enumerate(ids[:8]) if re.match(r"\s*(Abstract|ABSTRACT|Summary|SUMMARY)\b", blocks[b][1])), None)
-    return out | set(ids[:ab] if ab else [])  # the title block before an Abstract heading: title, authors, journal
+    out |= set(ids[:ab] if ab else [])  # the title block before an Abstract heading: title, authors, journal
+    key = lambda b: re.sub(r"\d+", "#", " ".join(blocks[b][1].split()).lower())  # 1.45.0: a running head or foot: a short paragraph that recurs, page numbers apart
+    short = [b for b in ids if len(blocks[b][1]) <= 140]; seen = Counter(key(b) for b in short)
+    return out | {b for b in short if seen[key(b)] >= 3}
 
 
 def concept_hits(m, pid, only=None):
@@ -15168,6 +15195,7 @@ adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low 
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
+spaces relations <from> to <to>   the worklist for stating what the cards show between two spaces: pairs of concepts, one of each, that observation cards of two or more sources name together and no concept card relates, with the cards to read
 spaces colours   give each space a colour in Obsidian's graph view (.obsidian/graph.json; your own colour groups are kept), by the #space/<name> tag that build writes on every concept card
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
 spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces

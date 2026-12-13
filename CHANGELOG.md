@@ -2,6 +2,15 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.45.0 (2026-12-13)
+
+The worklist for stating relations between spaces; statistics out of the parallels list; running heads out of the scan.
+
+- **`spaces relations <from> to <to>`**: pairs of concepts, one of each space or level, that three or more observation cards from two or more sources name together and between which no concept card states a relation, with the cards to read and how a relation line is written. On the working vault the concept cards stated one relation from receptor to neural against 770 cards that name both; this is the list to work from. A pair leaves it when a relation is written.
+- **A low-priority variable in no space is left out of `parallels`**, with a line saying how many groups and which variables. Variance explained by two models of two data sets is not a quantity two sources can agree or differ on, and both marks are the user's own statements. On the working vault this took 16 groups off the list, 91 pairs of them on one variable.
+- **The concept scan leaves out running heads and feet**: a paragraph of 140 characters or fewer that recurs three times or more in a source, its numbers apart. A journal's name in a page header is not a passage about a concept.
+- Skills: `brain-mesh-gaps` (stating what the cards show).
+
 ## 1.44.0 (2026-12-12)
 
 **A concept's knowledge in time: hub facts stay oldest first, and the brain can tell a concept's history year by year, both as the field learnt it and as the brain did (fixes #146).**

@@ -2,6 +2,15 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.49.2 (2026-12-14)
+
+Three faults the first report on a vault typed "to any" showed, and one answer the doubts list could not take.
+
+- **A card says its stage through a mapping concept too.** Where a concept maps `<from> to any`, each card says the stage by the concepts it names. Only concepts placed *in* a later space counted; a concept *about a mapping into* it did not, so a card naming mixture suppression with competitive binding (chemistry to receptor) was shown as naming no stage. On the working vault 133 of 206 such cards said their stage this way. The grid and `spaces doubts` now count the far end of every fixed mapping a card names a concept about.
+- **`spaces role <concept> whole "<what it is>"`**: a theory, a model or a method of a mapping as a whole owes no one property. Until now `health` listed such concepts for ever, with a note that they needed nothing: a queue nobody could empty. Marked `whole`, a concept leaves the queue and stays under "the mapping itself" in the grid.
+- **`spaces doubts keep <concept> "<why>"`**: a doubted placement the user looks at and leaves is recorded on the concept (`- space_kept::`) and not asked about again; `spaces doubts` names those answered. Placing the concept anew takes the answer off, and a merge carries it.
+- **The queue of mappings with no property lists what was hidden.** A concept that takes its place from one whose property does not reach it (a part-of link) showed in the grid as "the mapping itself" and in no queue; it is now listed with the reason. A concept with its own line says how many are under it.
+
 ## 1.49.1 (2026-12-13)
 
 `spaces relations` can list every pair (issue #172).

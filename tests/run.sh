@@ -4939,4 +4939,48 @@ PY
 pass "a structure with no line for the weekly run, or a vague one, is refused, and so is a housekeeping skill that does not send the run to the list"
 test -f "$ROOT/.github/workflows/tests.yml" && grep -q "bash tests/run.sh" "$ROOT/.github/workflows/tests.yml" && grep -q "pull_request" "$ROOT/.github/workflows/tests.yml" && pass "GitHub runs this suite on every pull request" || fail "the workflow that runs the tests is missing"
 
+# 1.49.2: a card says its stage through a mapping concept too; a concept about a mapping as a whole owes no property; the queue lists what a head's property does not reach
+rm -rf "$T/dx"; cp -r "$ROOT/demo-vault" "$T/dx"; cd "$T/dx"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null
+python3 tools/mesh.py spaces set solvent,water,acetonitrile medium > /dev/null && python3 tools/mesh.py spaces set film-thickness material > /dev/null && python3 tools/mesh.py spaces set equilibration-time response > /dev/null
+python3 tools/mesh.py spaces set temperature medium to any > /dev/null && python3 tools/mesh.py spaces role temperature dynamics > /dev/null && python3 tools/mesh.py spaces set binding-capacity material to response > /dev/null
+python3 tools/mesh.py spaces grid > dx1.txt 2>&1
+grep -q "^### medium -> response$" dx1.txt && pass "a card that names a concept about a mapping into a space says that space as its stage" || { cat dx1.txt; fail "to any: stage said through a mapping concept"; }
+grep -q "^### medium -> any (cards that name no concept of a later space, nor one about a mapping into it)$" dx1.txt && pass "and the cards that say no stage either way are still shown as such" || { cat dx1.txt; fail "to any: the remainder"; }
+python3 tools/mesh.py health > dx2.txt 2>&1; grep -q "^  binding-capacity (material -> response)$" dx2.txt && pass "a mapping concept with no property is in the queue" || { grep -A4 "no property marked" dx2.txt; fail "queue: head"; }
+python3 tools/mesh.py spaces role binding-capacity whole > dx3.txt 2>&1 && fail "whole was accepted with no reason" || { grep -q "say what binding-capacity is of the mapping" dx3.txt && pass "whole needs saying what the concept is of the mapping" || { cat dx3.txt; fail "whole: reason"; }; }
+python3 tools/mesh.py spaces role binding-capacity whole "a measure of the mapping" > dx4.txt 2>&1; grep -q "^- space_role:: whole — a measure of the mapping$" concepts/binding-capacity.md && grep -q "health stops asking" dx4.txt && pass "spaces role <concept> whole records that no one property is owed" || { cat dx4.txt; fail "whole: recorded"; }
+python3 tools/mesh.py health > dx5.txt 2>&1; grep -q "^  binding-capacity (material -> response)" dx5.txt && fail "a concept marked whole is still in the queue" || pass "and health stops listing it"
+python3 tools/mesh.py spaces grid | grep -q "the mapping itself: \`binding-capacity\`" && pass "the grid still shows it as the mapping itself" || fail "whole: the grid"
+(python3 tools/mesh.py check || true) > dx6.txt 2>&1; grep -q "binding-capacity: its space_role" dx6.txt && fail "check objects to a concept marked whole" || pass "check accepts whole on a concept about a mapping"
+python3 tools/mesh.py spaces role film-thickness whole "a thing" > dx7.txt 2>&1 && fail "whole was accepted on a concept in a space" || { grep -q "is for a concept about a mapping between two" dx7.txt && pass "whole is refused on a concept that sits in a space" || { cat dx7.txt; fail "whole: in a space"; }; }
+python3 - <<'PY'
+import re
+p = "concepts/swelling.md"; t = open(p, encoding="utf-8").read()
+assert "- part_of::" not in t
+t = re.sub(r"(?m)^(- kind:: .*)$", r"\1\n- part_of:: [[temperature]]", t, count=1); open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py health > dx8.txt 2>&1; grep -q "^  swelling (medium -> any, from temperature, whose property 'dynamics' passes down a kind-of link and not this one)$" dx8.txt && pass "a concept its head's property does not reach is listed in the queue, with why" || { grep -A5 "no property marked" dx8.txt; fail "queue: not reached"; }
+cd "$ROOT"
+
+# 1.49.2: a doubtful placement looked at and left is not asked about again
+rm -rf "$T/dy"; cp -r "$ROOT/demo-vault" "$T/dy"; cd "$T/dy"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null
+python3 tools/mesh.py spaces set solvent,temperature,water,acetonitrile medium > /dev/null && python3 tools/mesh.py spaces set film-thickness material > /dev/null && python3 tools/mesh.py spaces set binding-capacity,equilibration-time response > /dev/null
+python3 - <<'PY'
+import re, glob
+for f in sorted(glob.glob("sources/P*/P*-[0-9][0-9][0-9]-*.md")):
+    t = open(f, encoding="utf-8").read(); codes = t.split("## Codes")[1].split("\n## ")[0]
+    if "[[binding-capacity" in codes and "[[swelling" not in codes and "[[film-thickness" not in codes and re.search(r"^- concepts:: ", t, re.M):
+        open(f, "w", encoding="utf-8").write(re.sub(r"^(- concepts:: .*)$", r"\1, [[swelling]]", t, count=1, flags=re.M))
+PY
+python3 tools/mesh.py spaces set swelling medium to material > /dev/null; python3 tools/mesh.py spaces doubts | grep -q "^- \`swelling\` is typed medium -> material" || fail "doubts: the test's own setup"
+python3 tools/mesh.py spaces doubts keep swelling "no" > dy1.txt 2>&1 && fail "a doubt was kept with no reason" || { grep -q "give <concept> \"<why its placement stands>\"" dy1.txt && pass "spaces doubts keep needs the reason" || { cat dy1.txt; fail "doubts keep: reason"; }; }
+python3 tools/mesh.py spaces doubts keep swelling "binding is only the readout here" > dy2.txt 2>&1; grep -Eq "^- space_kept:: [0-9]{4}-[0-9]{2}-[0-9]{2} — binding is only the readout here$" concepts/swelling.md && pass "spaces doubts keep records that the placement stands, and why" || { cat dy2.txt; fail "doubts keep: recorded"; }
+python3 tools/mesh.py spaces doubts > dy3.txt 2>&1; grep -q "^Looked at and left as placed, on the user's word (1): swelling\.$" dy3.txt && ! grep -q "^- \`swelling\` is typed" dy3.txt && pass "and the list names it as answered and stops asking" || { cat dy3.txt; fail "doubts keep: list"; }
+python3 tools/mesh.py health | grep -q "^  swelling is typed medium -> material" && fail "health still lists a doubt that was answered" || pass "health stops listing it too"
+(python3 tools/mesh.py check || true) | grep -q "space_kept" && fail "check objects to the answer" || pass "check accepts the line"
+python3 tools/mesh.py spaces set swelling medium to response > /dev/null; grep -q "^- space_kept::" concepts/swelling.md && fail "the answer outlived a new placement" || pass "placing the concept anew takes the answer off"
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

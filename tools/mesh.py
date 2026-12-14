@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.49.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.49.2"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1584,6 +1584,8 @@ class Mesh:
                 if c.get("space_role"):
                     ro = c.get("space_role").split()[0].lower(); kind_ = space_parse(c.get("space"))[0] if c.get("space") else None
                     if ro == SPACE_ROLE_OLD: W.append(f"{i}: its space_role '{c.get('space_role')}' does not say which dimension: `mesh.py spaces role " + i + " nominal-dimension` (how many channels) or `effective-dimension` (how many dimensions its items occupy)")
+                    elif ro == MAP_WHOLE:
+                        if kind_ != "link": W.append(f"{i}: its space_role '{MAP_WHOLE}' is for a concept about a mapping between two spaces, and its space line does not say it is one")
                     elif ro not in SPACE_ROLES and ro not in MAP_ROLES: W.append(f"{i}: its space_role '{c.get('space_role')}' is not a property of a space ({', '.join(SPACE_ROLES)}) or of a mapping ({', '.join(MAP_ROLES)})")
                     elif kind_ in ("in", "link") and (ro in SPACE_ROLES) != (kind_ == "in"): W.append(f"{i}: its space_role '{ro}' is a property of a {'space' if ro in SPACE_ROLES else 'mapping'}, and its space line says it is {'about a mapping' if kind_ == 'link' else 'in a space'}")
                 if c.get("kind") == "variable" and not c.get("unit"): W.append(f"{i}: variable has no '- unit::' (use 1 or categorical)")
@@ -4551,7 +4553,7 @@ def cmd_health(m):
     sec("Concepts with no parent link (`mesh.py parents`; every parent is the user's call)", [c.id for c in sorted(con_, key=lambda c: c.id) if not concept_ups(m, c.id) and not c.get("no_parent") and not c.get("top")])
     if spaces_declared(m):
         sm_, _cl = space_map(m); rm_ = role_map(m, sm_)
-        sec("Concepts about a mapping between two spaces with no property marked (`mesh.py spaces role`, on the user's word; a theory or a model of the mapping needs none)", [f"{c.id} ({space_text(sm_[c.id])})" for c in sorted(con_, key=lambda c: c.id) if sm_.get(c.id, ("",))[0] == "link" and sm_[c.id][2] == c.id and c.id not in rm_])
+        sec("Concepts about a mapping between two spaces with no property marked (`mesh.py spaces role <concept> <property>`, or `whole` with what it is, a theory, a model or a method, where no one property is owed; on the user's word)", space_unmarked(m, sm_, rm_))
         sec("Placements the cards do not bear out: typed as about a mapping to one space, used mostly at another (`mesh.py spaces doubts`; the user's call)", [f"{h} is typed {txt}; its cards name " + ", ".join(f"{a_} {b_}" for a_, b_ in sorted(n_.items(), key=lambda kv: -kv[1])) for h, txt, n_, _s in space_doubts(m, sm_)])
         sec("Variables in no space at normal priority: a measured quantity that took 'none' from a method or a condition above it (`mesh.py spaces set`, on the user's word)", [f"{c.id} (from {sm_[c.id][2]})" for c in sorted(con_, key=lambda c: c.id) if c.get("kind") == "variable" and sm_.get(c.id, ("",))[0] == "none" and sm_[c.id][2] != c.id and c.priority != "low"])
     try:
@@ -4648,7 +4650,7 @@ def cmd_merge(m, keep, drop):
         wr(d.path, rd(d.path).replace("- cited_by::", "- was_cited_by::"))
     if k.fam == "concept":  # 1.47.0: the kept concept takes the space and the property of the one folded in, where it has none of its own
         kc = Card(k.path, k.fam, k.id); carried = []
-        for key in ("space", "space_role"):
+        for key in ("space", "space_role", "space_kept"):
             if d.get(key) and not kc.get(key): wr(k.path, add_code_line(rd(k.path), "space" if key == "space_role" and Card(k.path, k.fam, k.id).get("space") else "kind", f"- {key}:: {d.get(key)}")); carried.append(f"{key}:: {d.get(key)}")
             elif d.get(key) and kc.get(key) and " ".join(d.get(key).split()) != " ".join(kc.get(key).split()): print(f"merge: {d.id} says '{key}:: {d.get(key)}' and {k.id} says '{key}:: {kc.get(key)}'; {k.id}'s line stands. Tell the user if the other was the right one.")
         if carried: print(f"merge: {k.id} takes {' and '.join(carried)} from {d.id}.")
@@ -6006,7 +6008,7 @@ def space_grid(m, sm):
         if i not in wild: cells[k]["concepts"].add(i)
     for c in m.evidence():
         named = {i for _k, v in c.codes if "[[" in v for i in m.ids(v)[0] if i in sm}
-        stages = {sm[i][1][0] for i in named if sm[i][0] == "in"}
+        stages = stages_said(sm, named)
         for i in named & set(keys):
             k = keys[i]
             if i not in wild: cells[k]["cards"].add(c.id); continue
@@ -6091,12 +6093,29 @@ def space_doubts(m, sm=None):
         hs = {of[i] for i in named if i in of}
         for h in hs:
             s0 = sm[h][1][0]
-            for s_ in {sm[i][1][0] for i in named - fam[h] if sm[i][0] == "in"}:
+            for s_ in stages_said(sm, named - fam[h] - heads[h]):
                 if order.index(s_) > order.index(s0): by[h][0][s_] += 1; by[h][1][s_].add(c.id[:4])
     out = []
     for h, (n, srcs) in sorted(by.items()):
         far = sm[h][1][1]; other = [(s_, k) for s_, k in n.most_common() if s_ != far]
         if other and other[0][1] >= 5 and len(srcs[other[0][0]]) >= 2 and other[0][1] >= 1.5 * max(n[far], 1): out.append((h, space_text(sm[h]), dict(n), len(srcs[other[0][0]])))
+    m._doubts_kept = sorted(h for h, *_ in out if m.cards[h].get("space_kept"))   # looked at and left, on the user's word (1.49.2)
+    return [d for d in out if d[0] not in m._doubts_kept]
+
+
+def space_unmarked(m, sm, rm):
+    """The lines of health's queue of concepts about a mapping with no property marked (1.49.2). A concept with a line
+    of its own is listed with how many take their place from it. One that takes its place from a concept whose
+    property does not reach it (a property passes down a kind-of link, not a part-of one) is listed too: before, such
+    a phenomenon showed in the grid as "the mapping itself" and in no queue. A concept marked `whole`, or under one,
+    is left out: it has been answered."""
+    whole = {c.id for c in m.cards.values() if c.fam == "concept" and (space_role_of(c) or ("",))[0] == MAP_WHOLE}
+    links = sorted(i for i, r in sm.items() if r[0] == "link" and i not in rm and i not in whole and m.cards[i].fam == "concept" and not m.cards[i].get("retired"))
+    under = Counter(sm[i][2] for i in links if sm[i][2] != i); out = []
+    for i in links:
+        h = sm[i][2]
+        if h == i: out.append(f"{i} ({space_text(sm[i])})" + (f", and {under[i]} under it" if under[i] else ""))
+        elif h in rm and h not in whole: out.append(f"{i} ({space_text(sm[i])}, from {h}, whose property '{rm[h][0]}' passes down a kind-of link and not this one)")
     return out
 
 
@@ -6144,7 +6163,7 @@ def cmd_spaces_grid(m, args, sp, sm):
         if empty: print("  nothing named: " + ", ".join(empty))
         return len(empty)
     def map_block(ft):
-        print(f"\n### {' -> '.join(ft)}" + (" (cards that name no concept of a later space)" if ft[1] == SPACE_ANY else "")); empty = []
+        print(f"\n### {' -> '.join(ft)}" + (" (cards that name no concept of a later space, nor one about a mapping into it)" if ft[1] == SPACE_ANY else "")); empty = []
         k = ("map", ft, MAP_ITSELF)
         if k in cells: print(f"  {MAP_ITSELF}: {names(k)} · {cell_counts(m, cells[k]['cards'])}")
         for pr in MAP_ROLES:
@@ -6196,6 +6215,17 @@ def cmd_spaces_grid(m, args, sp, sm):
         for n, s_, x, y in sorted(rows, reverse=True): print(f"- {x} + {y}: {num(n)} cards in {s_} sources")
     tot1, tot2 = len(sp) * len(SPACE_ROLES), len(maps) * len(MAP_ROLES)
     print(f"\n## In all\n\nSpaces: {tot1 - e1} of {tot1} cells have a concept. Transformations: {tot2 - e2} of {tot2}. `mesh.py spaces cell <space> <property>` or `mesh.py spaces cell <from> to <to> [<property>]` lists the cards of one. A cell with nothing named is where to look first: `mesh.py forward about <concept> <concept>` and prior art say whether the field has it and the brain has not read it.")
+
+
+MAP_WHOLE = "whole"   # 1.49.2: `- space_role:: whole — <why>`: the concept is about the mapping as a whole (a theory, a model, a method), and no one property is owed
+
+
+def stages_said(sm, named):
+    """The spaces a card says it was measured in (1.49.2): each space it names a concept of, and the far end of each
+    mapping it names a concept about, where that end is fixed. A card that names mixture suppression and competitive
+    binding says the receptor, though competitive binding is a concept about a mapping and sits in no space itself;
+    on the working vault 133 of 206 mixture cards shown as naming no stage said it this way."""
+    return {sm[i][1][0] for i in named if sm[i][0] == "in"} | {sm[i][1][1] for i in named if sm[i][0] == "link" and sm[i][3][1] != SPACE_ANY}
 
 
 def card_spaces(m, c, sm):
@@ -6292,9 +6322,14 @@ def cmd_spaces(m, args):
         return
     if args[:1] == ["role"]:
         if len(args) > 2 and args[2] == SPACE_ROLE_OLD: sys.exit("spaces role: say which dimension. nominal-dimension is how many separate channels or coordinates the space has (the number of receptor types); effective-dimension is how many dimensions its items actually occupy.")
-        if len(args) < 3 or args[2] not in list(SPACE_ROLES) + list(MAP_ROLES) + ["clear"]: sys.exit(f"spaces role: give <concept> <property | clear> [\"<of what>\"]. Of a space: {' | '.join(SPACE_ROLES)}. Of a mapping between two: {' | '.join(MAP_ROLES)}.")
+        if len(args) < 3 or args[2] not in list(SPACE_ROLES) + list(MAP_ROLES) + ["clear", MAP_WHOLE]: sys.exit(f"spaces role: give <concept> <property | clear> [\"<of what>\"]. Of a space: {' | '.join(SPACE_ROLES)}. Of a mapping between two: {' | '.join(MAP_ROLES)}; or `{MAP_WHOLE} \"<a theory | a model | a method of it>\"` for a concept about the mapping as a whole, which owes no one property.")
         c = need(m, args[1]); r = space_map(m)[0].get(c.id); of = " ".join(" ".join(args[3:]).split())
         if c.fam != "concept" or not r or r[0] == "none": sys.exit(f"spaces role: {c.id} is in no space yet (`mesh.py spaces set {c.id} <space>` first): a role is the part a concept plays in its space")
+        if args[2] == MAP_WHOLE:
+            if r[0] != "link": sys.exit(f"spaces role: {c.id} is in the {r[1][0]} space; `{MAP_WHOLE}` is for a concept about a mapping between two")
+            if len(of.split()) < 2: sys.exit(f"spaces role: say what {c.id} is of the mapping, in a few words: `mesh.py spaces role {c.id} {MAP_WHOLE} \"a theory of the mapping\"`")
+            wr(c.path, add_code_line(re.sub(r"(?m)^- space_role::.*\n", "", c.raw), "space" if c.get("space") else "kind", f"- space_role:: {MAP_WHOLE} — {of}")); m._role_map = None
+            print(f"{c.id}: marked as about the mapping {space_text(r)} as a whole ({of}); no one property is owed, and health stops asking. Run `mesh.py sync` to send it to GitHub."); return
         if args[2] != "clear" and (args[2] in SPACE_ROLES) != (r[0] == "in"):
             sys.exit(f"spaces role: {c.id} is " + (f"in the {r[1][0]} space, and {args[2]} is a property of a mapping between two. If the concept is about a mapping, say so first: `mesh.py spaces set {c.id} <from> to <to>`. The properties of a space: {', '.join(SPACE_ROLES)}." if r[0] == "in" else f"about the mapping {space_text(r)}, and {args[2]} is a property of a space. The properties of a mapping: {', '.join(MAP_ROLES)}."))
         raw = re.sub(r"(?m)^- space_role::.*\n", "", c.raw)
@@ -6322,7 +6357,7 @@ def cmd_spaces(m, args):
         if r[0] == "link" and r[2][0] == r[2][1] and not why: sys.exit(f"spaces set: a mapping inside one space needs saying what it maps, as in `{r[1][0]} to {r[1][0]} \"sequence to function\"`")
         line = f"- space:: {space_text(r)}" + (f" — {why}" if why else "")
         for c in cs:
-            wr(c.path, add_code_line(re.sub(r"(?m)^- space::.*\n", "", c.raw), "kind", line))
+            wr(c.path, add_code_line(re.sub(r"(?m)^- space(?:_kept)?::.*\n", "", c.raw), "kind", line))  # a new placement retires the answer given for the old one
             c.codes = [(k, v) for k, v in c.codes if k != "space"] + [("space", line[len("- space:: "):])]
         m._space_map = None; m._role_map = None; sm = space_map(m)[0]
         for c in cs:
@@ -6332,10 +6367,18 @@ def cmd_spaces(m, args):
         return
     sm, clash = space_map(m); live = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
     if args[:1] in (["grid"], ["cell"]): return cmd_spaces_grid(m, args, sp, sm)
+    if args[:2] == ["doubts", "keep"]:
+        why = " ".join(" ".join(args[3:]).split())
+        if len(args) < 4 or len(why.split()) < 3: sys.exit('spaces doubts keep: give <concept> "<why its placement stands>", in a few words; it is the user\'s answer, and health stops asking')
+        c = need(m, args[2]); r = sm.get(c.id)
+        if c.fam != "concept" or not r or r[0] != "link" or r[2] != c.id: sys.exit(f"spaces doubts keep: {c.id} has no line of its own saying it is about a mapping; the answer goes on the concept `spaces doubts` names")
+        wr(c.path, add_code_line(re.sub(r"(?m)^- space_kept::.*\n", "", c.raw), "space_role" if c.get("space_role") else "space", f"- space_kept:: {TODAY} — {why}"))
+        print(f"{c.id}: its placement ({space_text(r)}) stands, on the user's word: {why}. `spaces doubts` and health stop listing it; `mesh.py spaces set` takes the line off when the concept is placed anew. Run `mesh.py sync` to send it to GitHub."); return
     if args[:1] == ["doubts"]:
-        ds = space_doubts(m, sm)
+        ds = space_doubts(m, sm); kept = getattr(m, "_doubts_kept", [])
+        if kept: print(f"Looked at and left as placed, on the user's word ({len(kept)}): {', '.join(kept)}.\n")
         if not ds: print("spaces: no concept about a mapping is typed to one space while its cards mostly name another."); return
-        print(f"# Placements the cards do not bear out ({len(ds)})\n\nEach concept below is typed as about a mapping to one space, and its cards (with those of the concepts under it) more often name a concept of a different later space. A line can be well formed and wrong. Read the cards; then, on the user's word, leave it, move it, or set it `<from> to any` if the phenomenon is measured at several stages.\n")
+        print(f"# Placements the cards do not bear out ({len(ds)})\n\nEach concept below is typed as about a mapping to one space, and its cards (with those of the concepts under it) more often name a concept of a different later space. A line can be well formed and wrong. Read the cards; then, on the user's word, move it (`spaces set`), set it `<from> to any` if the phenomenon is measured at several stages, or leave it and say why (`spaces doubts keep <concept> \"<why>\"`), so that it is not asked again.\n")
         for h, txt, n, s_ in ds: print(f"- `{h}` is typed {txt}; its cards name: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items(), key=lambda kv: -kv[1])))
         return
     if args[:1] == ["relations"]:
@@ -15364,7 +15407,7 @@ adopt <name|n> into <concept> [--synonym]   the same thing under another name: i
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
 structures [--verify | --weekly]   every structure the tooling keeps (a file, a setting, a line on a card) with its maintenance plan: where it is stored, what writes, checks and reminds, where it is documented, what happens on a merge or an upgrade, which test covers it. --verify, from the repository, refuses a structure with no plan; `--weekly` prints what a scheduled maintenance run reports for each.
-spaces doubts   the concepts typed as about a mapping to one space whose cards mostly name another: well formed, and perhaps wrong
+spaces doubts   the concepts typed as about a mapping to one space whose cards mostly name another: well formed, and perhaps wrong; `spaces doubts keep <concept> "<why>"` records the user's answer that one stands
 spaces relations <from> to <to> [--all | --limit N]   the worklist for stating what the cards show between two spaces: pairs of concepts, one of each, that observation cards of two or more sources name together and no concept card relates, with the cards to read
 spaces colours   give each space a colour in Obsidian's graph view (.obsidian/graph.json; your own colour groups are kept), by the #space/<name> tag that build writes on every concept card
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
@@ -15433,10 +15476,10 @@ STRUCTURES = [
          documented_in=["brain-mesh-access", "brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-housekeeping"], keyword="spaces set",
          survives="merge carries the line to the kept concept. Retiring a concept leaves those under it in no space, which the reminder then lists. upgrade leaves cards alone",
          tested_by="a merge carries the space and the property of the concept folded in to the one kept"),
-    dict(name="a concept's property in its space or mapping", weekly="reports the mappings with no property and the placements the cards do not bear out, from `health`", since="1.41.0", lines=["space_role"],
+    dict(name="a concept's property in its space or mapping", weekly="reports the mappings with no property and the placements the cards do not bear out, from `health`", since="1.41.0", lines=["space_role", "space_kept"],
          stored="`- space_role::` on the concept card; the concepts that are a kind of it inherit",
          written_by="spaces role, merge", checked_by="check warns of a property that is not one of the seven or the twelve, or that does not fit the concept's kind",
-         reminded_by="health lists the concepts about a mapping with no property marked, and the placements the cards do not bear out (`spaces doubts`)", marks=["with no property marked", "def space_doubts"],
+         reminded_by="health lists the concepts about a mapping with no property marked, and the placements the cards do not bear out (`spaces doubts`)", marks=["with no property marked", "def space_doubts", "def space_unmarked"],
          documented_in=["brain-mesh-access", "brain-mesh-housekeeping"], keyword="spaces role",
          survives="merge carries the line to the kept concept",
          tested_by="spaces role marks a space's items, axes, measure of distance and dimensionality"),

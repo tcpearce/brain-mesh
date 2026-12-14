@@ -2,13 +2,22 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
-## 1.49.1 (2026-12-13)
+## 1.49.2 (2026-12-14)
 
 Three faults the first report on a vault typed "to any" showed.
 
 - **A card says its stage through a mapping concept too.** Where a concept maps `<from> to any`, each card says the stage by the concepts it names. Only concepts placed *in* a later space counted; a concept *about a mapping into* it did not, so a card naming mixture suppression with competitive binding (chemistry to receptor) was shown as naming no stage. On the working vault 133 of 206 such cards said their stage this way. The grid and `spaces doubts` now count the far end of every fixed mapping a card names a concept about.
 - **`spaces role <concept> whole "<what it is>"`**: a theory, a model or a method of a mapping as a whole owes no one property. Until now `health` listed such concepts for ever, with a note that they needed nothing: a queue nobody could empty. Marked `whole`, a concept leaves the queue and stays under "the mapping itself" in the grid.
 - **The queue of mappings with no property lists what was hidden.** A concept that takes its place from one whose property does not reach it (a part-of link) showed in the grid as "the mapping itself" and in no queue; it is now listed with the reason. A concept with its own line says how many are under it.
+
+## 1.49.1 (2026-12-13)
+
+`spaces relations` can list every pair (issue #172).
+
+The worklist printed the first 40 pairs and then "… and N more", with no way to see the rest. A pair the cards do not relate gets no line and so stays on the list, which means the pairs after the fortieth could never be reached. On the working vault, chemistry to receptor has 175 pairs, and 135 of them could not be read.
+
+- **`spaces relations <from> to <to> --all`** lists every pair, and **`--limit N`** lists the first N. Without either it still prints at most 40, and the "… and N more" line now names `--all`.
+- Tests: 2 checks in the 1.45.0 section.
 
 ## 1.49.0 (2026-12-13)
 

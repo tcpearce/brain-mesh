@@ -4785,6 +4785,9 @@ p = "concepts/solvent.md"; t = open(p, encoding="utf-8").read(); t = t.replace("
 PY
 python3 tools/mesh.py spaces relations medium to response > rl2.txt 2>&1; ! grep -q "^- \`solvent\` · \`binding-capacity\`" rl2.txt && pass "a pair leaves the worklist once a concept card states the relation" || { cat rl2.txt; fail "spaces relations: stated pair"; }
 python3 tools/mesh.py spaces relations medium to plastic > rl3.txt 2>&1 && fail "relations were listed for a space the vault does not name" || pass "spaces relations asks for two spaces the vault names"
+python3 tools/mesh.py spaces relations medium to response --limit 1 > rl4.txt 2>&1; python3 tools/mesh.py spaces relations medium to response --all > rl5.txt 2>&1
+[ "$(grep -c '^- `' rl4.txt)" = 1 ] && grep -Eq "^- … and [0-9]+ more \(\`mesh.py spaces relations medium to response --all\` lists every one\)$" rl4.txt && pass "spaces relations --limit lists the first N pairs, and the rest line names --all (1.49.1)" || { cat rl4.txt; fail "spaces relations --limit"; }
+[ "$(grep -c '^- `' rl5.txt)" -ge 2 ] && [ "$(grep -c '^- `' rl5.txt)" = "$(( $(grep -c '^- `' rl4.txt) + $(grep -oE '^- … and [0-9]+ more' rl4.txt | grep -oE '[0-9]+') ))" ] && ! grep -q "^- … and" rl5.txt && pass "spaces relations --all lists every pair, with no rest line (1.49.1)" || { cat rl5.txt; fail "spaces relations --all"; }
 cd "$ROOT"
 rm -rf "$T/rh"; cp -r "$ROOT/demo-vault" "$T/rh"; cd "$T/rh"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
 python3 tools/mesh.py propose film-journal "A journal, invented for this test." --alias "Journal of Film Science" > /dev/null; python3 tools/mesh.py adopt film-journal --top "a test vault with no hierarchy" > /dev/null 2>&1
@@ -4936,7 +4939,7 @@ PY
 pass "a structure with no line for the weekly run, or a vague one, is refused, and so is a housekeeping skill that does not send the run to the list"
 test -f "$ROOT/.github/workflows/tests.yml" && grep -q "bash tests/run.sh" "$ROOT/.github/workflows/tests.yml" && grep -q "pull_request" "$ROOT/.github/workflows/tests.yml" && pass "GitHub runs this suite on every pull request" || fail "the workflow that runs the tests is missing"
 
-# 1.49.1: a card says its stage through a mapping concept too; a concept about a mapping as a whole owes no property; the queue lists what a head's property does not reach
+# 1.49.2: a card says its stage through a mapping concept too; a concept about a mapping as a whole owes no property; the queue lists what a head's property does not reach
 rm -rf "$T/dx"; cp -r "$ROOT/demo-vault" "$T/dx"; cd "$T/dx"; cp "$MESH" tools/mesh.py
 python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null
 python3 tools/mesh.py spaces set solvent,water,acetonitrile medium > /dev/null && python3 tools/mesh.py spaces set film-thickness material > /dev/null && python3 tools/mesh.py spaces set equilibration-time response > /dev/null

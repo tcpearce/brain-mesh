@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.49.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.49.2"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -6103,7 +6103,7 @@ def space_doubts(m, sm=None):
 
 
 def space_unmarked(m, sm, rm):
-    """The lines of health's queue of concepts about a mapping with no property marked (1.49.1). A concept with a line
+    """The lines of health's queue of concepts about a mapping with no property marked (1.49.2). A concept with a line
     of its own is listed with how many take their place from it. One that takes its place from a concept whose
     property does not reach it (a property passes down a kind-of link, not a part-of one) is listed too: before, such
     a phenomenon showed in the grid as "the mapping itself" and in no queue. A concept marked `whole`, or under one,
@@ -6216,11 +6216,11 @@ def cmd_spaces_grid(m, args, sp, sm):
     print(f"\n## In all\n\nSpaces: {tot1 - e1} of {tot1} cells have a concept. Transformations: {tot2 - e2} of {tot2}. `mesh.py spaces cell <space> <property>` or `mesh.py spaces cell <from> to <to> [<property>]` lists the cards of one. A cell with nothing named is where to look first: `mesh.py forward about <concept> <concept>` and prior art say whether the field has it and the brain has not read it.")
 
 
-MAP_WHOLE = "whole"   # 1.49.1: `- space_role:: whole — <why>`: the concept is about the mapping as a whole (a theory, a model, a method), and no one property is owed
+MAP_WHOLE = "whole"   # 1.49.2: `- space_role:: whole — <why>`: the concept is about the mapping as a whole (a theory, a model, a method), and no one property is owed
 
 
 def stages_said(sm, named):
-    """The spaces a card says it was measured in (1.49.1): each space it names a concept of, and the far end of each
+    """The spaces a card says it was measured in (1.49.2): each space it names a concept of, and the far end of each
     mapping it names a concept about, where that end is fixed. A card that names mixture suppression and competitive
     binding says the receptor, though competitive binding is a concept about a mapping and sits in no space itself;
     on the working vault 133 of 206 mixture cards shown as naming no stage said it this way."""
@@ -6373,7 +6373,13 @@ def cmd_spaces(m, args):
         for h, txt, n, s_ in ds: print(f"- `{h}` is typed {txt}; its cards name: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items(), key=lambda kv: -kv[1])))
         return
     if args[:1] == ["relations"]:
-        a = [x for x in args[1:] if x not in ("to", "->")]
+        rest, cap = list(args[1:]), 40   # at most 40 pairs unless asked: `--all` lists every one, `--limit N` the first N
+        if "--all" in rest: rest.remove("--all"); cap = None
+        if "--limit" in rest:
+            k = rest.index("--limit")
+            if k + 1 >= len(rest) or not rest[k + 1].isdigit() or int(rest[k + 1]) < 1: sys.exit("spaces relations: --limit takes a whole number of pairs, 1 or more")
+            cap = int(rest[k + 1]); del rest[k:k + 2]
+        a = [x for x in rest if x not in ("to", "->")]
         if len(a) != 2 or a[0] == a[1] or any(x.split("/")[0] not in sp for x in a): sys.exit(f"spaces relations: give <from> to <to>, two spaces or levels this vault names ({', '.join(sp)})")
         at = lambda i, x: sm[i][0] == "in" and (sm[i][3][0] == x or ("/" not in x and sm[i][1][0] == x))
         A = {i for i in sm if at(i, a[0])}; B = {i for i in sm if at(i, a[1])}
@@ -6388,8 +6394,8 @@ def cmd_spaces(m, args):
         have = sorted(pr for pr in allc if frozenset(pr) in stated)
         cand = sorted((pr for pr, ids in meas.items() if frozenset(pr) not in stated and len(ids) >= 3 and len({i[:4] for i in ids}) >= 2), key=lambda pr: (-len(meas[pr]), pr))
         print(f"# Relations to write: {a[0]} to {a[1]}\n\nPairs of concepts, one of each, that three or more observation cards from two or more sources name together, and between which no concept card states a relation. {len(have)} pairs of the two already have one. {len(cand)} do not:\n")
-        for x, y in cand[:40]: print(f"- `{x}` · `{y}`: {len(meas[(x, y)])} observation cards in {len({i[:4] for i in meas[(x, y)]})} sources ({allc[(x, y)]} cards in all): " + ", ".join(sorted(meas[(x, y)])[:8]) + (" …" if len(meas[(x, y)]) > 8 else ""))
-        if len(cand) > 40: print(f"- … and {len(cand) - 40} more")
+        for x, y in (cand if cap is None else cand[:cap]): print(f"- `{x}` · `{y}`: {len(meas[(x, y)])} observation cards in {len({i[:4] for i in meas[(x, y)]})} sources ({allc[(x, y)]} cards in all): " + ", ".join(sorted(meas[(x, y)])[:8]) + (" …" if len(meas[(x, y)]) > 8 else ""))
+        if cap is not None and len(cand) > cap: print(f"- … and {len(cand) - cap} more (`mesh.py spaces relations {a[0]} to {a[1]} --all` lists every one)")
         print(f"\nNaming two concepts on one card does not relate them. Read the cards of a pair. Where they show that one depends on the other, write on the card of the concept that does the affecting `- affects:: [[<the other>]] — tested: <what the cards show, and in what>, [[<card>]], [[<card>]]` (or `— proposed, not tested, [[<card>]]` where the cards only claim it); where they show only that the two go together, `- related:: [[<the other>]] — <how>, [[<card>]]`. An affects line cites the cards it rests on. A pair the cards do not relate gets no line. `mesh.py build` then shows the step on both cards and `mesh.py spaces grid` counts it.")
         return
     ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}
@@ -15393,7 +15399,7 @@ pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposi
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
 structures [--verify | --weekly]   every structure the tooling keeps (a file, a setting, a line on a card) with its maintenance plan: where it is stored, what writes, checks and reminds, where it is documented, what happens on a merge or an upgrade, which test covers it. --verify, from the repository, refuses a structure with no plan; `--weekly` prints what a scheduled maintenance run reports for each.
 spaces doubts   the concepts typed as about a mapping to one space whose cards mostly name another: well formed, and perhaps wrong
-spaces relations <from> to <to>   the worklist for stating what the cards show between two spaces: pairs of concepts, one of each, that observation cards of two or more sources name together and no concept card relates, with the cards to read
+spaces relations <from> to <to> [--all | --limit N]   the worklist for stating what the cards show between two spaces: pairs of concepts, one of each, that observation cards of two or more sources name together and no concept card relates, with the cards to read
 spaces colours   give each space a colour in Obsidian's graph view (.obsidian/graph.json; your own colour groups are kept), by the #space/<name> tag that build writes on every concept card
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
 spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces

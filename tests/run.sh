@@ -4963,4 +4963,24 @@ PY
 python3 tools/mesh.py health > dx8.txt 2>&1; grep -q "^  swelling (medium -> any, from temperature, whose property 'dynamics' passes down a kind-of link and not this one)$" dx8.txt && pass "a concept its head's property does not reach is listed in the queue, with why" || { grep -A5 "no property marked" dx8.txt; fail "queue: not reached"; }
 cd "$ROOT"
 
+# 1.49.2: a doubtful placement looked at and left is not asked about again
+rm -rf "$T/dy"; cp -r "$ROOT/demo-vault" "$T/dy"; cd "$T/dy"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null
+python3 tools/mesh.py spaces set solvent,temperature,water,acetonitrile medium > /dev/null && python3 tools/mesh.py spaces set film-thickness material > /dev/null && python3 tools/mesh.py spaces set binding-capacity,equilibration-time response > /dev/null
+python3 - <<'PY'
+import re, glob
+for f in sorted(glob.glob("sources/P*/P*-[0-9][0-9][0-9]-*.md")):
+    t = open(f, encoding="utf-8").read(); codes = t.split("## Codes")[1].split("\n## ")[0]
+    if "[[binding-capacity" in codes and "[[swelling" not in codes and "[[film-thickness" not in codes and re.search(r"^- concepts:: ", t, re.M):
+        open(f, "w", encoding="utf-8").write(re.sub(r"^(- concepts:: .*)$", r"\1, [[swelling]]", t, count=1, flags=re.M))
+PY
+python3 tools/mesh.py spaces set swelling medium to material > /dev/null; python3 tools/mesh.py spaces doubts | grep -q "^- \`swelling\` is typed medium -> material" || fail "doubts: the test's own setup"
+python3 tools/mesh.py spaces doubts keep swelling "no" > dy1.txt 2>&1 && fail "a doubt was kept with no reason" || { grep -q "give <concept> \"<why its placement stands>\"" dy1.txt && pass "spaces doubts keep needs the reason" || { cat dy1.txt; fail "doubts keep: reason"; }; }
+python3 tools/mesh.py spaces doubts keep swelling "binding is only the readout here" > dy2.txt 2>&1; grep -Eq "^- space_kept:: [0-9]{4}-[0-9]{2}-[0-9]{2} — binding is only the readout here$" concepts/swelling.md && pass "spaces doubts keep records that the placement stands, and why" || { cat dy2.txt; fail "doubts keep: recorded"; }
+python3 tools/mesh.py spaces doubts > dy3.txt 2>&1; grep -q "^Looked at and left as placed, on the user's word (1): swelling\.$" dy3.txt && ! grep -q "^- \`swelling\` is typed" dy3.txt && pass "and the list names it as answered and stops asking" || { cat dy3.txt; fail "doubts keep: list"; }
+python3 tools/mesh.py health | grep -q "^  swelling is typed medium -> material" && fail "health still lists a doubt that was answered" || pass "health stops listing it too"
+(python3 tools/mesh.py check || true) | grep -q "space_kept" && fail "check objects to the answer" || pass "check accepts the line"
+python3 tools/mesh.py spaces set swelling medium to response > /dev/null; grep -q "^- space_kept::" concepts/swelling.md && fail "the answer outlived a new placement" || pass "placing the concept anew takes the answer off"
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

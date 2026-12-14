@@ -4785,6 +4785,9 @@ p = "concepts/solvent.md"; t = open(p, encoding="utf-8").read(); t = t.replace("
 PY
 python3 tools/mesh.py spaces relations medium to response > rl2.txt 2>&1; ! grep -q "^- \`solvent\` · \`binding-capacity\`" rl2.txt && pass "a pair leaves the worklist once a concept card states the relation" || { cat rl2.txt; fail "spaces relations: stated pair"; }
 python3 tools/mesh.py spaces relations medium to plastic > rl3.txt 2>&1 && fail "relations were listed for a space the vault does not name" || pass "spaces relations asks for two spaces the vault names"
+python3 tools/mesh.py spaces relations medium to response --limit 1 > rl4.txt 2>&1; python3 tools/mesh.py spaces relations medium to response --all > rl5.txt 2>&1
+[ "$(grep -c '^- `' rl4.txt)" = 1 ] && grep -Eq "^- … and [0-9]+ more \(\`mesh.py spaces relations medium to response --all\` lists every one\)$" rl4.txt && pass "spaces relations --limit lists the first N pairs, and the rest line names --all (1.49.1)" || { cat rl4.txt; fail "spaces relations --limit"; }
+[ "$(grep -c '^- `' rl5.txt)" -ge 2 ] && [ "$(grep -c '^- `' rl5.txt)" = "$(( $(grep -c '^- `' rl4.txt) + $(grep -oE '^- … and [0-9]+ more' rl4.txt | grep -oE '[0-9]+') ))" ] && ! grep -q "^- … and" rl5.txt && pass "spaces relations --all lists every pair, with no rest line (1.49.1)" || { cat rl5.txt; fail "spaces relations --all"; }
 cd "$ROOT"
 rm -rf "$T/rh"; cp -r "$ROOT/demo-vault" "$T/rh"; cd "$T/rh"; cp "$MESH" tools/mesh.py; S1=$(ls -d sources/P001*)
 python3 tools/mesh.py propose film-journal "A journal, invented for this test." --alias "Journal of Film Science" > /dev/null; python3 tools/mesh.py adopt film-journal --top "a test vault with no hierarchy" > /dev/null 2>&1

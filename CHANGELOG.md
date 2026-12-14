@@ -2,6 +2,15 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.49.1 (2026-12-13)
+
+`spaces relations` can list every pair (issue #172).
+
+The worklist printed the first 40 pairs and then "… and N more", with no way to see the rest. A pair the cards do not relate gets no line and so stays on the list, which means the pairs after the fortieth could never be reached. On the working vault, chemistry to receptor has 175 pairs, and 135 of them could not be read.
+
+- **`spaces relations <from> to <to> --all`** lists every pair, and **`--limit N`** lists the first N. Without either it still prints at most 40, and the "… and N more" line now names `--all`.
+- Tests: 2 checks in the 1.45.0 section.
+
 ## 1.49.0 (2026-12-13)
 
 Closing what the audit of 1.48.0 left open: the older structures, the weekly run, placements that are well formed and wrong, a stop where a reminder was not enough, tests that run without being remembered, and a vault that knows it is behind.

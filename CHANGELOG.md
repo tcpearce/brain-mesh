@@ -2,6 +2,35 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.0.0 (2026-12-15)
+
+Format 2: the card lines theories need, the way an existing vault is brought up to them, and the proof that a vault which has not moved is untouched. The major number changes because the card format does. Every vault stays at format 1 until its owner runs `migrate start`; upgrading the tool never changes a vault's format.
+
+**The lines (checked only in a vault at format 2, owed only on sources that have been migrated or were extracted under format 2).**
+
+- A model card says what goes in and comes out (`input::`, `output::`) and which parameters were fitted, fixed or left free (`parameter::`). A result says what it was fitted and tested on (`fitted_on::`, `tested_on::`). A theory numbers its commitments (`commits::`); theories and hypotheses state predictions (`predicts::`). An assumption card gives its kind and standing (`assumption::`). A gap says what would close it (`closes_when::`). `null::` may end `— bound <effect size>` or `— no bound given`.
+- `check` holds them to their forms: a line on the wrong kind of card or linking the wrong kind of card is an error, as are a commitment number used twice, a prediction from a commitment the theory does not have, and a kind or standing outside the lists. A result tested on its own fitting data is marked as not an independent test; a fillable or confirmed gap with no closure line is warned about; so is a probable or established finding whose support is all the brain's own reading.
+- A card that is the brain's own reading (`origin:: claude`) adds no source to a finding's independent groups, and `independence` names it as not counted.
+- `routes --readiness` counts model interfaces and assumption standings on migrated sources, the predictions recorded and how many have an observation of their variable, the gaps with a closure line, and the sources at each migration level. `health` lists untested assumptions that a prediction needs.
+- Readers other features call: `model_interface`, `data_lineage`, `commitments`, `prediction_parts`, `predictions`, `assumption_parts`, `migration_levels`, `source_level`, `needs_level`.
+
+**`mesh.py migrate`: a format-1 vault to format 2, one source at a time, only ever adding lines.**
+
+- `migrate start` declares format 2. It is the owner's decision, and refuses without a git tag `format-1-final` (the restore point) or with uncommitted changes.
+- `migrate propose P###` drafts candidate lines from the source's own cards by fixed rules, with no model, into `P###_migration.md`: a model's variables, the data a result rests on, an assumption's kind and standing, a null result's bound; it lists the authors' speculative claims as possible predictions. A reader completes each candidate.
+- `migrate accept` writes the completed candidates onto their cards and records level 1. It changes no other line, except that a `null::` line is replaced by its completed form, and it writes nothing while any candidate is incomplete or not in format 2's form.
+- `migrate done P### 2 --lens L###` records a lens pass over the source as level 2.
+- `migrate audit --sample` draws a sample, the same all day, for a reader who did not write the lines; `migrate audit record` marks the batches passed or failed against 0.95, or against a mark sealed as the pilot `migration-audit`.
+- Each step is one line in `ledger/migration.md`; the newest line for a source stands. A source the ledger does not name was extracted under format 2 and is at level 2. `sync`, `health` and `routes --readiness` say what is not yet migrated, in a format-2 vault only.
+
+**Sealed pilots for any change.** `pilot seal <name> --mark "<measure> >= <value>" ... --sample <file>` records the owner's pass marks and the sample's checksum in `ledger/pilots.md` before anything is scored; `pilot score <name> --from <results>` refuses while a measure has no result or the sample has changed, and records passed or failed either way; `pilot list` and `pilot show`; `health` lists pilots sealed and not yet scored. The proposition pilot's commands are unchanged.
+
+**The fixtures that keep format 1 safe.** A format-1 vault builds and checks with no errors and no card changes; a vault declaring format 2 with no format-2 lines builds cleanly; and health, check, parallels, contradictions, gaps, routes --readiness (first block), spaces and discover --full print what release 1.50.1 printed. GitHub fetches the full history so these tests can run that release beside the present tool.
+
+**`mesh.py weekly`** prints one line of counts for trend-keeping; `--write` appends it once a date to `ledger/weekly.md`, which a scheduled run writes only where the vault's owner allows; `--trend [n]` shows what moved.
+
+Every new file, setting and card line is in the register of structures with its weekly line, and every card line in the registry of markers.
+
 ## 1.52.0 (2026-12-15)
 
 What theory work needs is reported and asked for at extraction, and the first groundwork for format 2 is in, switched off for every vault that has not declared it.

@@ -5609,6 +5609,7 @@ f2edit "sources/P001-*/P001-012-*.md" "- input:: [[temperature]] — the rebindi
 " ""
 f2edit "sources/P001-*/P001-009-*.md" "- assumption:: experimental; untested — no kinetic data are shown at either temperature
 " ""
+mkdir -p ledger; printf -- '- 2026-12-01 | P001 | 0 | - | format 2 declared for the vault | audit none\n- 2026-12-01 | P002 | 0 | - | format 2 declared for the vault | audit none\n- 2026-12-01 | P003 | 0 | - | format 2 declared for the vault | audit none\n' > ledger/migration.md  # a source the ledger does not name was extracted under format 2 and owes its lines; one at level 0 does not yet
 python3 tools/mesh.py check > c1.txt 2>&1 || true
 printf -- '- 2026-12-01 | P001 | 0 | - | registered | audit none\n- 2026-12-14 | P001 | 1 | abc1234 | value lines read in parts | audit pending\n- 2026-12-14 | P002 | 1 | abc1234 | value lines read in parts | audit pending\n' > ledger/migration.md
 python3 tools/mesh.py check > c2.txt 2>&1 || true
@@ -5642,6 +5643,134 @@ grep -q "^- model cards with an input and an output, in migrated sources: 1 of 1
   && grep -q "^- null results that say how sensitive the test was: 1 of 1 (100%)" rd.txt \
   && grep -A1 "^## Assumptions marked untested that a prediction needs" h1.txt | grep -q "P001-009 .*\[needed by T001\]" \
   && pass "readiness counts interfaces, standings, predictions and closure lines in a format-2 vault" || { cat rd.txt; grep -A3 "Assumptions marked" h1.txt; fail "readiness counts interfaces, standings, predictions and closure lines in a format-2 vault"; }
+# 2.0.0: moving a vault to format 2 (`migrate`), source by source in levels, only ever adding lines
+cd "$ROOT"
+rm -rf "$T/mig"; cp -r "$ROOT/demo-vault" "$T/mig"; cd "$T/mig"; cp "$MESH" tools/mesh.py
+python3 - <<'PY'
+import glob, os
+d = glob.glob("sources/P001-*/")[0]
+card = lambda name, typ, status, title, codes: open(os.path.join(d, name + ".md"), "w").write(
+    f"---\ntype: {typ}\nstatus: {status}\nupdated: 2026-12-01\n---\n# {title}\n\n{title}, with a slope of 0.145 per degC.\n\n**Source:** Smith & Jones 2021, Results, p. 1 · [[P001.pdf#page=1|open page]]\n\n## Codes\n" + "".join(f"- {c}\n" for c in codes))
+card("P001-012-capacity-falls-linearly-with-temperature", "model", "derived", "Binding capacity falls linearly with temperature in water",
+     ["id:: P001-012", "value:: [[binding-capacity]] = 0.145 per degC (slope)", "when:: [[solvent]] = [[water]]", "concepts:: [[temperature]], [[film-thickness]]", "uses_data:: [[D001]]", "anchor:: [[P001_text#^b0004]]", 'loc:: "At 45 °C it decreased to 1.3"', "origin:: claude"])
+os.makedirs("data-sets", exist_ok=True)
+open("data-sets/D001-rebinding-runs.md", "w").write("---\ntype: dataset\nstatus: open\nupdated: 2026-12-01\n---\n# The rebinding runs of the imprinted films at two temperatures in water\n\n"
+    "**What it is.** Every rebinding run of the imprinted polymer films in water at 25 and 45 degC, as deposited by the authors.\n\n**What it contains.** Binding capacity per film and temperature.\n\n"
+    "## Codes\n- id:: D001\n- name:: rebinding runs\n- url:: https://example.org/rebinding-runs\n- concepts:: [[binding-capacity]], [[temperature]]\n- used_by:: [[P001]] — fitting the model\n")
+PY
+python3 tools/mesh.py build > b.txt 2>&1; grep -q "check: 0 errors" b.txt || { cat b.txt; fail "the migration fixture builds"; }
+git init -q; echo "/*.txt" >> .git/info/exclude; git config user.email t@example.org; git config user.name test; git add -A; git commit -qm "format 1"
+python3 tools/mesh.py migrate status > out.txt 2>&1
+grep -q "this vault is at format 1" out.txt && grep -q "with the 3 sources that hold evidence cards at level 0" out.txt && [ -z "$(git status --porcelain)" ] && grep -q '"schema": 1' MESH.json \
+  && pass "migrate status in a format-1 vault says so and changes nothing" || { cat out.txt; git status --porcelain; fail "migrate status in a format-1 vault says so and changes nothing"; }
+ok=1
+python3 tools/mesh.py migrate start > out.txt 2>&1 && ok=0; grep -q "no git tag \`format-1-final\`" out.txt && grep -q "git tag format-1-final" out.txt || ok=0
+git tag format-1-final; echo "a note" > stray.md
+python3 tools/mesh.py migrate start > out2.txt 2>&1 && ok=0; grep -q "uncommitted changes" out2.txt || ok=0
+rm stray.md; grep -q '"schema": 1' MESH.json && [ ! -f ledger/migration.md ] || ok=0
+[ $ok = 1 ] && pass "migrate start refuses without the format-1-final tag, and with uncommitted changes" || { cat out.txt out2.txt; fail "migrate start refuses without the format-1-final tag, and with uncommitted changes"; }
+python3 tools/mesh.py migrate start > out.txt 2>&1; cp ledger/migration.md led1.md
+python3 tools/mesh.py migrate start > out2.txt 2>&1
+grep -q '"schema": 2' MESH.json && [ "$(grep -c '| 0 | [0-9a-f]* | format 2 declared for the vault | audit none$' ledger/migration.md)" = 3 ] && grep -q "already done" out2.txt && cmp -s led1.md ledger/migration.md \
+  && pass "migrate start declares format 2, starts the ledger and is harmless twice" || { cat out.txt out2.txt ledger/migration.md; fail "migrate start declares format 2, starts the ledger and is harmless twice"; }
+rm led1.md; git add -A; git commit -qm "migrate: format 2 declared"
+python3 tools/mesh.py migrate propose P001 > out.txt 2>&1; python3 tools/mesh.py migrate propose P002 >> out.txt 2>&1
+R1=$(ls sources/P001-*/P001_migration.md); R2=$(ls sources/P002-*/P002_migration.md); ok=1
+for want in "    - output:: \[\[binding-capacity\]\] — <what is it here?>" "    - input:: \[\[temperature\]\] — <input, output or parameter?>" "    - input:: \[\[solvent\]\] — <input, output or parameter?>" \
+            "    - fitted_on:: \[\[D001\]\] — <which part?>" "    - assumption:: <kind?>; <standing?> — <note?>" "Rests on: \`- value:: \[\[binding-capacity\]\] = 0.145"; do grep -q -- "$want" "$R1" || { echo "missing in P001: $want"; ok=0; }; done
+grep -q -- "    - null:: <true — bound" "$R2" && grep -q -- "Replaces the line: \`- null:: true\`" "$R2" && grep -q "## Possible predictions the authors state (1)" "$R2" && grep -q "P002-006" "$R2" || ok=0
+! grep -q "    - .*P002-006" "$R2" && grep -q "## How to accept" "$R1" || ok=0
+[ $ok = 1 ] && pass "migrate propose drafts a model's variables, its fitting data, an assumption's kind and a null's bound, and lists the speculative claims" || { cat out.txt "$R1" "$R2"; fail "migrate propose drafts a model's variables, its fitting data, an assumption's kind and a null's bound, and lists the speculative claims"; }
+rm -rf "$T/mig_before"; cp -r sources "$T/mig_before"; cp ledger/migration.md "$T/mig_led.md"
+python3 tools/mesh.py migrate accept P001 all > out.txt 2>&1 && { cat out.txt; fail "migrate accept refuses a candidate the reader has not completed"; }
+grep -q "nothing was written" out.txt && grep -q "not completed, still asks <kind?>, <standing?>, <note?>" out.txt && diff -r -q "$T/mig_before" sources > /dev/null && cmp -s "$T/mig_led.md" ledger/migration.md \
+  && pass "migrate accept refuses a candidate the reader has not completed" || { cat out.txt; fail "migrate accept refuses a candidate the reader has not completed"; }
+python3 - "$R1" "$R2" <<'PY'
+import sys
+p1, p2 = sys.argv[1], sys.argv[2]
+t = open(p1).read()
+for a, b in [("<kind?>; <standing?> — <note?>", "experimental; untested — no kinetic data are shown"), ("[[binding-capacity]] — <what is it here?>", "[[binding-capacity]] — the capacity the line gives at each temperature"),
+             ("- input:: [[solvent]] — <input, output or parameter?>", "- parameter:: [[solvent]] — fixed = water; fitted in water only"),
+             ("[[temperature]] — <input, output or parameter?>", "[[temperature]] — the film's temperature, 25 to 45 degC"), ("[[D001]] — <which part?>", "[[D001]] — the runs in water")]:
+    assert a in t, a; t = t.replace(a, b)
+open(p1, "w").write(t)
+t = open(p2).read(); i = t.index("    - null:: <"); j = t.index("\n", i); open(p2, "w").write(t[:i] + "    - null:: true — no bound given" + t[j:])
+PY
+python3 tools/mesh.py migrate accept P001 all --except 5 > out.txt 2>&1; python3 tools/mesh.py migrate accept P002 all >> out.txt 2>&1
+python3 - "$T/mig_before" sources > cmp.txt 2>&1 <<'PY'
+import sys, os
+old, new = sys.argv[1], sys.argv[2]; added, replaced, bad = 0, 0, []
+for dp, _d, fs in os.walk(new):
+    for f in fs:
+        if not f.endswith(".md") or f.endswith("_migration.md"): continue
+        pn = os.path.join(dp, f); po = os.path.join(old, os.path.relpath(pn, new))
+        if not os.path.exists(po): bad.append("new file " + f); continue
+        a, b = open(po).read().split("\n"), open(pn).read().split("\n")
+        if a == b: continue
+        i = 0; extra = []
+        for line in b:
+            if i < len(a) and line == a[i]: i += 1
+            elif i < len(a) and a[i] == "- null:: true" and line == "- null:: true — no bound given": i += 1; replaced += 1
+            else: extra.append(line)
+        if i != len(a): bad.append(f"{f}: an existing line was changed or removed")
+        if any(not e.startswith(("- input:: ", "- output:: ", "- parameter:: ", "- fitted_on:: ", "- assumption:: ")) for e in extra): bad.append(f"{f}: added {extra}")
+        added += len(extra)
+print(f"added {added} replaced {replaced}"); print("\n".join(bad))
+PY
+C12=$(ls sources/P001-*/P001-012-*.md)
+grep -q "added 5 replaced 1" cmp.txt && [ "$(wc -l < cmp.txt)" -le 2 ] && ! grep -q . <(sed 1d cmp.txt) && grep -q -- "- parameter:: \[\[solvent\]\] — fixed = water; fitted in water only" "$C12" && ! grep -q "film-thickness\]\] —" "$C12" \
+  && grep -q "| P001 | 1 | [0-9a-f]* | accepted 5 of 6 proposed candidate lines (5 written, 0 already on their cards) | audit pending$" ledger/migration.md && grep -q "| P002 | 1 |.*| audit pending$" ledger/migration.md \
+  && [ "$(grep -c '^Accepted on ' "$R1")" = 5 ] && python3 tools/mesh.py build 2>&1 | grep -q "check: 0 errors" \
+  && pass "migrate accept writes the completed lines onto their cards, changes nothing else on them, and records level 1" || { cat out.txt cmp.txt; tail -3 ledger/migration.md; fail "migrate accept writes the completed lines onto their cards, changes nothing else on them, and records level 1"; }
+git add -A; git commit -qm "migrate P001 P002 level 1"; rm -rf "$T/mig_before"; cp -r sources "$T/mig_before"; cp ledger/migration.md "$T/mig_led.md"
+python3 tools/mesh.py migrate accept P001 all --except 5 > out.txt 2>&1; python3 tools/mesh.py migrate accept P001 1-4 >> out.txt 2>&1
+grep -q "already accepted" out.txt && diff -r -q "$T/mig_before" sources > /dev/null && cmp -s "$T/mig_led.md" ledger/migration.md || { cat out.txt; fail "accepting twice adds nothing"; }
+sed -i '/^Accepted on /d' "$R1"; python3 tools/mesh.py migrate accept P001 all --except 5 > out.txt 2>&1   # the marks gone, and build has since written the data set's full name
+grep -q "0 lines written onto 0 cards of P001, 5 already there" out.txt && diff -r -q -x '*_migration.md' "$T/mig_before" sources > /dev/null && tail -1 ledger/migration.md | grep -q "(0 written, 5 already on their cards) | audit none$" \
+  && pass "accepting twice adds nothing" || { cat out.txt; diff -r "$T/mig_before" sources | head; fail "accepting twice adds nothing"; }
+ok=1
+python3 tools/mesh.py migrate done P001 2 --lens L001 > out.txt 2>&1 && ok=0; grep -q "ledger/lenses.md has no lens pass L001" out.txt || ok=0
+printf '\n## L001 — which data set does each model of capacity rest on (2026-12-15)\n- P001: one more card\n' >> ledger/lenses.md
+python3 - <<'PY'
+import glob, os
+d = glob.glob("sources/P001-*/")[0]
+open(os.path.join(d, "P001-013-capacity-runs-from-one-batch.md"), "w").write("---\ntype: method\nstatus: reported\nupdated: 2026-12-15\n---\n# The binding runs come from one batch of films\n\nThe [[batch-rebinding-assay|rebinding assay]] was run on films from one batch.\n\n**Source:** Smith & Jones 2021, Methods, p. 1 · [[P001.pdf#page=1|open page]]\n\n## Codes\n- id:: P001-013\n- concepts:: [[batch-rebinding-assay]]\n- anchor:: [[P001_text#^b0003]]\n- loc:: \"using three replicate films per condition\"\n- lens:: L001\n- origin:: claude\n")
+PY
+python3 tools/mesh.py migrate done P003 2 --lens L001 > out2.txt 2>&1 && ok=0; grep -q "P003 is not at level 1 yet" out2.txt || ok=0
+python3 tools/mesh.py migrate done P001 2 --lens L001 > out3.txt 2>&1 || ok=0
+grep -q "| P001 | 2 | [0-9a-f]* | lens pass L001: 1 card carries it | audit pending$" ledger/migration.md || ok=0
+[ $ok = 1 ] && pass "migrate done needs a lens pass that exists, and records level 2" || { cat out.txt out2.txt out3.txt; fail "migrate done needs a lens pass that exists, and records level 2"; }
+python3 tools/mesh.py build > /dev/null 2>&1; git add -A; git commit -qm "migrate P001 level 2"
+python3 tools/mesh.py migrate audit --sample --min 3 > s1.txt 2>&1; python3 tools/mesh.py migrate audit --sample --min 3 > s2.txt 2>&1
+python3 tools/mesh.py migrate audit --sample > s3.txt 2>&1
+cmp -s s1.txt s2.txt && grep -q "^3 of the 7 lines added by the 3 batches awaiting audit" <(sed 's/^migrate audit: //' s1.txt) && grep -q "^3\. " s1.txt && ! grep -q "^4\. " s1.txt && grep -q "^7\. " s3.txt && grep -q "loc: " s1.txt \
+  && rm s1.txt s2.txt s3.txt && [ -z "$(git status --porcelain)" ] && pass "migrate audit --sample is repeatable and writes nothing" || { cat s1.txt s3.txt; git status --porcelain; fail "migrate audit --sample is repeatable and writes nothing"; }
+rm -rf "$T/mig2"; cp -r "$T/mig" "$T/mig2"; ok=1
+cd "$T/mig2"; python3 tools/mesh.py migrate audit record --checked 20 --correct 18 > out.txt 2>&1 || ok=0
+grep -q "below the mark of 0.95" out.txt && grep -q "to be reverted" out.txt && grep -q "git revert" out.txt && [ "$(grep -c '| audit failed 18 of 20$' ledger/migration.md)" = 3 ] || ok=0
+tail -1 ledger/migration.md | grep -q "| P002 | 0 |" && grep -q "| P001 | 0 | .*audit of the level 1 batch.*failed 18 of 20" ledger/migration.md || ok=0
+cd "$T/mig"; printf '# Pilots\n\n- 2026-12-01 | migration-audit | sealed | correct >= 0.9 | set before any batch was checked\n' > ledger/pilots.md
+python3 tools/mesh.py migrate audit record --checked 20 --correct 18 --mark 0.99 > out.txt 2>&1 && ok=0; grep -q "sealed at 0.9" out.txt || ok=0
+python3 tools/mesh.py migrate audit record --checked 20 --correct 18 > out.txt 2>&1 || ok=0
+grep -q "meets the mark sealed in ledger/pilots.md of 0.9" out.txt && [ "$(grep -c '| audit passed 18 of 20$' ledger/migration.md)" = 3 ] && grep -q "| P001 | 2 | .*audit of the level 2 batch.*passed" ledger/migration.md || ok=0
+python3 tools/mesh.py migrate status > st.txt 2>&1; grep -q "Batches awaiting audit: 0" st.txt || ok=0
+[ $ok = 1 ] && pass "an audit below the mark is recorded as failed, and one at the mark as passed" || { cat out.txt st.txt; tail -8 ledger/migration.md; fail "an audit below the mark is recorded as failed, and one at the mark as passed"; }
+ok=1; cd "$T/mig2"
+python3 tools/mesh.py sync --no-push > sy.txt 2>&1 || ok=0
+grep -q "^Migration: 3 sources at level 0, 0 at level 1, 0 at level 2; 0 batches await audit; 2 failed their audit" sy.txt || ok=0
+python3 tools/mesh.py health > h.txt 2>&1; grep -q "## Sources not yet migrated to level 2, by level" h.txt && grep -q "^  level 0: P001, P002, P003 (3)" h.txt && grep -q "## Migration batches awaiting audit, or failed .* (2)$" h.txt || ok=0
+python3 tools/mesh.py routes --readiness > r.txt 2>&1; grep -q "sources migrated to level 1 or more: 0 of 3" r.txt || ok=0
+rm -rf "$T/mig1"; cp -r "$ROOT/demo-vault" "$T/mig1"; cd "$T/mig1"; cp "$MESH" tools/mesh.py; git init -q; git config user.email t@example.org; git config user.name test; git add -A; git commit -qm "format 1"
+python3 tools/mesh.py sync --no-push > sy.txt 2>&1 || ok=0; ! grep -q "Migration" sy.txt || ok=0
+python3 tools/mesh.py health > h.txt 2>&1; ! grep -q "migrated\|Migration" h.txt || ok=0
+python3 tools/mesh.py routes --readiness > r.txt 2>&1; ! grep -q "migrated to level" r.txt || ok=0
+[ $ok = 1 ] && pass "sync and health say what is not yet migrated, in a format-2 vault only" || { cat "$T/mig2/sy.txt" sy.txt; grep -i -A3 "migrat" "$T/mig2/h.txt" h.txt; fail "sync and health say what is not yet migrated, in a format-2 vault only"; }
+cd "$ROOT"
+git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
+rm -rf "$T/migA" "$T/migB"; cp -r "$ROOT/demo-vault" "$T/migA"; cp -r "$ROOT/demo-vault" "$T/migB"; cp "$T/old_mesh.py" "$T/migA/tools/mesh.py"; cp "$MESH" "$T/migB/tools/mesh.py"
+for v in migA migB; do (cd "$T/$v" && python3 tools/mesh.py build > "$T/$v.build" 2>&1; python3 tools/mesh.py check > "$T/$v.check" 2>&1; python3 tools/mesh.py migrate status > /dev/null 2>&1 || true); done
+cmp -s "$T/migA.build" "$T/migB.build" && cmp -s "$T/migA.check" "$T/migB.check" && diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB" > /dev/null \
+  && pass "a format-1 vault's build and check are unchanged by the migrate code" || { diff "$T/migA.build" "$T/migB.build"; diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB"; fail "a format-1 vault's build and check are unchanged by the migrate code"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

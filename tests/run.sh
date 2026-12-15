@@ -5276,4 +5276,127 @@ python3 tools/mesh.py merge P001-003 > na.txt 2>&1 || true; grep -q "^merge: nam
 [ -z "$bad" ] && pass "a command given no argument prints its usage, not a traceback" || fail "a command given no argument prints its usage, not a traceback:$bad"
 cd "$ROOT"
 
+
+# 2.0.0: sealed pilots for any name, the format fixtures, and the weekly record of counts
+cd "$ROOT"
+git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
+rm -rf "$T/sp"; cp -r "$ROOT/demo-vault" "$T/sp"; cd "$T/sp"; cp "$MESH" tools/mesh.py
+printf '# sources to re-read\nP001\nP002\n\nP003\n' > ledger/sample-audit.txt
+SH=$(python3 -c "import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], 'rb').read()).hexdigest()[:16])" ledger/sample-audit.txt)
+python3 tools/mesh.py pilot seal migration-audit --mark "correct >= 0.9" --mark "false-joins <= 3" --sample ledger/sample-audit.txt --note "recode the value lines" > ps1.txt 2>&1 || { cat ps1.txt; fail "pilot seal failed"; }
+python3 tools/mesh.py pilot seal migration-audit --mark "correct >= 0.5" --sample ledger/sample-audit.txt > ps2.txt 2>&1 && fail "a sealed pilot was sealed again" || true
+MK=$(python3 -c "import importlib.util, sys; sp = importlib.util.spec_from_file_location('mesh', 'tools/mesh.py'); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M); print(M.pilot_mark('.', 'migration-audit', 'correct'), M.pilot_mark('.', 'migration-audit', 'none'), M.pilot_mark('.', 'nothing', 'correct'))")
+grep -q "^- [0-9-]* | migration-audit | sealed | correct >= 0.9; false-joins <= 3 | sample ledger/sample-audit.txt sha256:$SH (3 items) | recode the value lines$" ledger/pilots.md \
+  && grep -q "^Written only by \`mesh.py pilot seal\` and \`mesh.py pilot score\`" ledger/pilots.md && grep -q "the vault owner's decision" ps1.txt && grep -q "Run \`mesh.py sync\` to send it to GitHub" ps1.txt \
+  && grep -q "a second attempt is a new pilot under a new name" ps2.txt && [ "$(grep -c '| migration-audit | sealed |' ledger/pilots.md)" = 1 ] && [ "$MK" = "0.9 None None" ] \
+  && pass "pilot seal records the marks and the sample's checksum, and a sealed name cannot be sealed again" || { cat ps1.txt ps2.txt ledger/pilots.md; echo "$MK"; fail "pilot seal records the marks and the sample's checksum, and a sealed name cannot be sealed again"; }
+ok=1
+python3 tools/mesh.py pilot seal no-mark --sample ledger/sample-audit.txt > ps3.txt 2>&1 && ok=0; grep -q "give at least one mark" ps3.txt || ok=0
+python3 tools/mesh.py pilot seal no-sample --mark "correct >= 0.9" > ps4.txt 2>&1 && ok=0; grep -q "give the sample, \`--sample <file>\`" ps4.txt || ok=0
+python3 tools/mesh.py pilot seal gone --mark "correct >= 0.9" --sample ledger/nothing.txt > ps5.txt 2>&1 && ok=0; grep -q "there is no sample file" ps5.txt || ok=0
+python3 tools/mesh.py pilot seal bad-mark --mark "correct is high" --sample ledger/sample-audit.txt > ps6.txt 2>&1 && ok=0; grep -q "cannot read the mark" ps6.txt || ok=0
+python3 tools/mesh.py pilot seal list --mark "correct >= 0.9" --sample ledger/sample-audit.txt > ps7.txt 2>&1 && ok=0; grep -q "cannot name a pilot" ps7.txt || ok=0
+grep -qE '\| (no-mark|no-sample|gone|bad-mark|list) \|' ledger/pilots.md && ok=0
+[ $ok = 1 ] && pass "a pilot needs at least one mark and a sample file" || { cat ps3.txt ps4.txt ps5.txt ps6.txt ps7.txt; fail "a pilot needs at least one mark and a sample file"; }
+printf 'correct = 0.95\nsome other line\n' > res1.txt
+python3 tools/mesh.py pilot score migration-audit --from res1.txt > ps8.txt 2>&1 && fail "a pilot was scored with a measure missing" || true
+grep -q "the results have no line for false-joins" ps8.txt && ! grep -q "^- [0-9-]* | migration-audit | scored |" ledger/pilots.md && pass "pilot score refuses when a sealed measure has no result" || { cat ps8.txt; fail "pilot score refuses when a sealed measure has no result"; }
+printf 'false-joins = 2\n' >> res1.txt; cp ledger/sample-audit.txt "$T/sample-kept.txt"; echo "P004" >> ledger/sample-audit.txt
+python3 tools/mesh.py pilot score migration-audit --from res1.txt > ps9.txt 2>&1 && fail "a pilot was scored on a changed sample" || true
+grep -q "has changed since it was sealed" ps9.txt && ! grep -q "^- [0-9-]* | migration-audit | scored |" ledger/pilots.md && pass "pilot score refuses when the sample changed after sealing" || { cat ps9.txt; fail "pilot score refuses when the sample changed after sealing"; }
+cp "$T/sample-kept.txt" ledger/sample-audit.txt
+python3 tools/mesh.py pilot score migration-audit --from res1.txt > ps10.txt 2>&1 || { cat ps10.txt; fail "pilot score failed"; }
+python3 tools/mesh.py pilot seal second-try --mark "correct >= 0.9" --mark "false-joins <= 3" --sample ledger/sample-audit.txt > /dev/null 2>&1 || fail "pilot seal failed"
+printf 'correct = 0.97\nfalse-joins = 4\n' > res2.txt
+python3 tools/mesh.py pilot score second-try --from res2.txt > ps11.txt 2>&1 || { cat ps11.txt; fail "pilot score failed"; }
+python3 tools/mesh.py pilot list > ps12.txt 2>&1
+grep -q "^- [0-9-]* | migration-audit | scored | correct = 0.95 (mark >= 0.9: met); false-joins = 2 (mark <= 3: met) | passed$" ledger/pilots.md \
+  && grep -q "^- [0-9-]* | second-try | scored | correct = 0.97 (mark >= 0.9: met); false-joins = 4 (mark <= 3: missed) | failed$" ledger/pilots.md \
+  && grep -q "'migration-audit' PASSED" ps10.txt && grep -q "'second-try' FAILED: 1 of 2 marks missed. The result is recorded in ledger/pilots.md either way" ps11.txt \
+  && grep -q "^  migration-audit: passed" ps12.txt && grep -q "^  second-try: failed" ps12.txt \
+  && pass "a pilot passes only when every mark is met, and the result is recorded either way" || { cat ps10.txt ps11.txt ps12.txt ledger/pilots.md; fail "a pilot passes only when every mark is met, and the result is recorded either way"; }
+python3 tools/mesh.py pilot score second-try --from res1.txt > ps13.txt 2>&1 && fail "a scored pilot was scored again" || true
+grep -q "was scored on .* and failed. A result stands once recorded" ps13.txt && [ "$(grep -c '| second-try | scored |' ledger/pilots.md)" = 1 ] && pass "a pilot already scored cannot be scored again" || { cat ps13.txt; fail "a pilot already scored cannot be scored again"; }
+python3 tools/mesh.py pilot seal third-try --mark "correct > 0.8" --sample ledger/sample-audit.txt > /dev/null 2>&1 || fail "pilot seal failed"
+python3 tools/mesh.py health > ph.txt 2>&1
+grep -q "^## Pilots sealed and not yet scored .* (1)$" ph.txt && grep -q "^  third-try: sealed [0-9-]*, marks correct > 0.8" ph.txt && grep -q "Failed and on record: second-try" ph.txt \
+  && pass "health lists a pilot sealed and not scored" || { grep -A3 "Pilots" ph.txt; fail "health lists a pilot sealed and not scored"; }
+# the proposition pilot's forms keep their meaning and their output: the tool of the pinned release and this one, on one copy
+same=1
+for cmd in "pilot status" "pilot" "pilot seal" "pilot seal --pass 2" "pilot score" "pilot prepare" "pilot nonsense"; do
+  r1=0; python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || r1=$?
+  r2=0; python3 tools/mesh.py $cmd > new.txt 2>&1 || r2=$?
+  { cmp -s old.txt new.txt && [ $r1 = $r2 ]; } || { echo "differs: $cmd ($r1, $r2)"; diff old.txt new.txt | head; same=0; }
+done
+[ $same = 1 ] && pass "the proposition pilot's own commands are unchanged" || fail "the proposition pilot's own commands are unchanged"
+cd "$ROOT"
+
+# the format fixtures: a format-1 vault builds and checks with no error and none of its cards changes; one that declares
+# format 2 with no format-2 line yet builds too; and the commands print what the release before format 2 printed
+cd "$ROOT"
+rm -rf "$T/fx"; cp -r "$ROOT/demo-vault" "$T/fx"; cd "$T/fx"; cp "$MESH" tools/mesh.py
+cat > "$T/cardsums.py" <<'PY'
+# a checksum of every card that build is not meant to regenerate, its generated parts (AUTO blocks, Linked from) cut out
+import hashlib, json, os, re, sys
+out = {}
+for d in ("sources", "concepts", "findings", "tensions", "gaps", "hypotheses", "experiments", "theories", "contradictions", "data-sets", "code", "references"):
+    for base, _dirs, files in os.walk(d):
+        for f in files:
+            if not f.endswith(".md"): continue
+            p = os.path.join(base, f); t = open(p, encoding="utf-8").read().replace("\r\n", "\n")
+            t = re.sub(r"<!--AUTO:START-->.*?<!--AUTO:END-->", "", t, flags=re.S).split("\n## Linked from")[0].rstrip()
+            out[p.replace(os.sep, "/")] = hashlib.sha256(t.encode()).hexdigest()
+json.dump(out, open(sys.argv[1], "w"), indent=0, sort_keys=True)
+PY
+python3 "$T/cardsums.py" "$T/fx-before.json"
+python3 tools/mesh.py build > fb.txt 2>&1 || true; python3 tools/mesh.py check > fc.txt 2>&1 || true
+python3 "$T/cardsums.py" "$T/fx-after.json"
+[ "$(python3 -c "import json, sys; print(len(json.load(open(sys.argv[1]))))" "$T/fx-before.json")" -gt 20 ] && grep -q "^check: 0 errors" fb.txt && grep -q "^check: 0 errors" fc.txt && cmp -s "$T/fx-before.json" "$T/fx-after.json" \
+  && pass "a format-1 vault builds and checks with no errors, and no card file changes" || { cat fb.txt fc.txt; diff "$T/fx-before.json" "$T/fx-after.json"; fail "a format-1 vault builds and checks with no errors, and no card file changes"; }
+same=1
+for cmd in "health" "check" "parallels" "contradictions" "gaps" "routes --readiness" "spaces" "discover --full"; do
+  python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true
+  python3 tools/mesh.py $cmd > new.txt 2>&1 || true
+  # routes --readiness gained a second block in 1.52.0, "What theory work needs:", which is not about format 2 and is
+  # tested on its own above: only the first block, everything before the blank line ahead of that heading, must not change
+  if [ "$cmd" = "routes --readiness" ] && grep -q "^What theory work needs:" new.txt; then head -n "$(( $(grep -n "^What theory work needs:" new.txt | cut -d: -f1) - 2 ))" new.txt > new1.txt; mv new1.txt new.txt; fi
+  [ -s old.txt ] && cmp -s old.txt new.txt || { echo "differs: $cmd"; diff old.txt new.txt | head -20; same=0; }
+done
+[ $same = 1 ] && pass "the same commands print the same thing in a format-1 vault as the release before format 2" || fail "the same commands print the same thing in a format-1 vault as the release before format 2"
+python3 - <<'PY'
+import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
+PY
+python3 tools/mesh.py build > fb2.txt 2>&1 || true; python3 tools/mesh.py check > fc2.txt 2>&1 || true
+grep -q "^check: 0 errors" fb2.txt && grep -q "^check: 0 errors" fc2.txt && grep -q '"schema": 2' MESH.json \
+  && pass "a vault that declares format 2 with no format-2 lines yet builds and checks with no errors" || { cat fb2.txt fc2.txt; fail "a vault that declares format 2 with no format-2 lines yet builds and checks with no errors"; }
+cd "$ROOT"
+
+# weekly: one line of counts for trend-keeping, written once a date by the scheduled run
+cd "$ROOT"
+rm -rf "$T/wk"; cp -r "$ROOT/demo-vault" "$T/wk"; cd "$T/wk"; cp "$MESH" tools/mesh.py
+D=$(python3 -c "import datetime; print(datetime.date.today().isoformat())"); V=$(python3 tools/mesh.py version)
+python3 tools/mesh.py weekly > w1.txt 2>&1 || { cat w1.txt; fail "weekly failed"; }
+python3 - <<'PY'
+import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
+open("ledger/migration.md", "w").write("# Migration\n\n- 2026-12-01 | P001 | read | x\n- 2026-12-03 | P001 | coded | y\n- 2026-12-02 | P002 | read | z\nnot a line\n")
+PY
+python3 tools/mesh.py weekly > w2.txt 2>&1 || { cat w2.txt; fail "weekly failed in format 2"; }
+cp "$ROOT/demo-vault/MESH.json" MESH.json; rm -f ledger/migration.md
+[ "$(wc -l < w1.txt | tr -d ' ')" = 1 ] && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; format=1$" w1.txt \
+  && grep -q "; format=2; migration_coded=1; migration_read=1$" w2.txt \
+  && pass "weekly prints one line of counts with the date and the version" || { cat w1.txt w2.txt; fail "weekly prints one line of counts with the date and the version"; }
+python3 tools/mesh.py weekly --write > w3.txt 2>&1 || { cat w3.txt; fail "weekly --write failed"; }
+python3 tools/mesh.py weekly --write > w4.txt 2>&1 && fail "weekly wrote a second line on one date" || true
+grep -q "^Written only by \`mesh.py weekly --write\`" ledger/weekly.md && [ "$(grep -c '^- date=' ledger/weekly.md)" = 1 ] && grep -q "^- $(cat w1.txt)$" ledger/weekly.md \
+  && grep -q "Run \`mesh.py sync\` to send it to GitHub" w3.txt && grep -q "already holds a line for $D" w4.txt \
+  && pass "weekly --write appends the line once a day and never twice" || { cat w3.txt w4.txt ledger/weekly.md; fail "weekly --write appends the line once a day and never twice"; }
+sed -i "s/^- date=$D; \(.*\)sources=3;\(.*\)evidence_cards=\([0-9]*\);/- date=2026-01-05; \1sources=2;\2evidence_cards=20;/" ledger/weekly.md
+python3 tools/mesh.py weekly --write > /dev/null 2>&1 || fail "weekly --write failed on a new date"
+python3 tools/mesh.py weekly --trend > w5.txt 2>&1 || { cat w5.txt; fail "weekly --trend failed"; }
+EV=$(sed -n 's/.*evidence_cards=\([0-9]*\);.*/\1/p' w1.txt)
+grep -q "^count  *2026-01-05  *$D$" w5.txt && grep -q "^sources  *2  *3 (+1)$" w5.txt && grep -q "^evidence_cards  *20  *$EV (+$((EV - 20)))$" w5.txt && grep -q "^concepts_in_no_space  *-  *-$" w5.txt \
+  && grep -q "^Moved since the line before: sources, evidence_cards\.$" w5.txt \
+  && pass "weekly --trend shows what moved since the line before" || { cat w5.txt ledger/weekly.md; fail "weekly --trend shows what moved since the line before"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

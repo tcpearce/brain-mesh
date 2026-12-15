@@ -6,6 +6,7 @@ export PYTHONUTF8=1  # the inline Python below opens files without an encoding; 
 export BRAIN_MESH_NO_VERSION_CHECK=1  # sync asks GitHub whether the tooling is behind (1.49.0); the tests do not use the network
 export BRAIN_MESH_NO_RESOLVE=1  # build makes connections by itself (1.34.0); section 58 tests that, the other sections test their own feature without it
 pass() { echo "ok   $1"; }; fail() { echo "FAIL $1"; exit 1; }
+BEFORE_FORMAT2=25e86c5f665b2dc98332d9bfb730fe4ee64a80c5  # release 1.50.1, the last tool with no format-2 code: the tests that show a format-1 vault is unchanged run it beside the present tool
 
 # 1. versions agree
 [ "$(python3 "$MESH" version)" = "$(tr -d '[:space:]' < "$ROOT/VERSION")" ] && pass "VERSION file matches tools/mesh.py" || fail "VERSION file and tools/mesh.py disagree"
@@ -5062,7 +5063,7 @@ cd "$ROOT"
 
 # 1.52.0: routes --readiness reports what theory work needs
 rm -rf "$T/thr"; cp -r "$ROOT/demo-vault" "$T/thr"; cd "$T/thr"; cp "$MESH" tools/mesh.py
-git -C "$ROOT" show origin/main:tools/mesh.py > "$T/old_mesh.py"
+git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
 python3 - <<'PY'
 import glob, os
 d = glob.glob("sources/P001-*/")[0]
@@ -5161,7 +5162,7 @@ mkv P001 P001-091 thickness-b "150 ± 10 nm (SD, n = 3)" "70 degC" water
 mkv P002 P002-091 thickness-b "0.5 ± 0.02 µm (SD, n = 3)" "70 degC" water
 mkv P001 P001-092 thickness-c "300 nm" "80 degC" acetonitrile
 mkv P003 P003-092 thickness-c "40 layers" "80 degC" acetonitrile
-git -C "$ROOT" show origin/main:tools/mesh.py > "$T/old_mesh.py"
+git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
 same=1
 for cmd in "parallels" "contradictions" "discover constraints --full" "discover contradictions --full" "parallels 1"; do
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; cp ledger/parallels.md old_par.md 2>/dev/null || true

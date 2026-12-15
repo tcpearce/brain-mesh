@@ -345,3 +345,30 @@ Every statement in the brain must be checkable against the page it came from, in
 - **Figure values.** `P012-F2.webp` (the panel; `.png` in a vault whose crops were made before 1.24.1, until `mesh.py crops --convert`) and `P012-F2.csv` (every value read from it, each with its reading error) sit beside the PDF. A card that cites a figure value is checked against that file.
 - **Sources that are not PDFs** (a results file, lab notes) are anchored the same way. Their cards link to the paragraph with `[[P003_text#^b0002|open passage]]`.
 - Marking needs PyMuPDF. Without it `build` says that marking was skipped; the cards and every other check still work.
+
+## Moving a vault to format 2: the migration files (2.0.0)
+
+A vault built at format 1 is brought up to format 2 source by source with `mesh.py migrate` (`brain-mesh-housekeeping`, **Moving a vault to format 2**). Three things record it; none is written by hand except where said.
+
+- **The tag.** `format-1-final`, a git tag on the vault's last format-1 commit, put there by the owner. It is the restore point: `migrate start` refuses without it, and `git checkout format-1-final` shows the vault as it was.
+- **The ledger,** `ledger/migration.md`: a short header, then one line per step a source takes, newest last. The newest line for a source gives its level (0 declared, 1 lines from its cards accepted, 2 re-read in a lens pass). The commit is the short hash of HEAD when the line was written, which is before the migration's own commit (`-` outside git). Audit is `none` (nothing to check), `pending`, or `passed k of n` / `failed k of n`, written by `migrate audit record` as a line of its own; a failed audit's line carries the level below, since its batch is to be reverted and redone.
+
+  ```
+  - 2026-12-15 | P001 | 0 | 3f2a9c1 | format 2 declared for the vault | audit none
+  - 2026-12-16 | P001 | 1 | 7b01e44 | accepted 5 of 6 proposed candidate lines (5 written, 0 already on their cards) | audit pending
+  - 2026-12-18 | P001 | 2 | c92d0aa | lens pass L004: 3 cards carry it | audit pending
+  - 2026-12-19 | P001 | 2 | c92d0aa | audit of the level 2 batch written at c92d0aa | audit passed 19 of 20
+  ```
+
+- **The review file** of each source, `sources/P001-…/P001_migration.md`, written by `migrate propose` and completed by a reader. Each candidate is a numbered heading with its card and why it was drafted, the line to add indented four spaces, and the words of the card it rests on. The reader edits the indented line: every question in angle brackets is replaced by what the source states, `input` becomes `output` or `parameter` where that is what the variable is, and a line the source does not bear out is deleted (and the candidate left out with `--except`). `migrate accept` refuses a line that still holds a question or is not in a form format 2 takes, and marks each candidate it writes `Accepted on <date>.`; those marks are what the audit samples. A null result's candidate names the line it replaces. Speculative claims are listed under **Possible predictions the authors state**, not drafted.
+
+  ```
+  ### 2. P001-012 · model card: the variable its value lines report
+
+      - output:: [[binding-capacity]] — <what is it here?>
+
+  Rests on: `- value:: [[binding-capacity]] = 0.145 per degC (slope)`
+  Card: [[P001-012-capacity-falls-linearly-with-temperature|P001-012]] · loc: "At 45 °C it decreased to 1.3"
+  ```
+
+The drafting rules are fixed: every variable a model card links is a candidate (the one its value lines report as its output, the others as inputs to be confirmed); a data set the card, or the method card it was obtained by, uses is a candidate for the data it was fitted on; every assumption card is asked its kind and standing; every null result without a bound in format 2's form is asked for one. A card that already carries the line is skipped.

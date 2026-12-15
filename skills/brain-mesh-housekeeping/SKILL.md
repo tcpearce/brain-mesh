@@ -154,6 +154,30 @@ Where the vault names spaces, four things decay if nobody looks, and `health` li
 
 Retiring a concept that carries a space line leaves everything under it in no space: move the line to its replacement first, on the user's word. A space or a level is not renamed: name the new one, re-set the concepts that carried the old, then take the old from `MESH.json` on the user's word; `check` warns of any line still naming it. After naming a space, `python3 tools/mesh.py spaces colours` gives it a colour in Obsidian's graph on that machine.
 
+## Moving a vault to format 2 (2.0.0)
+
+Format 2 adds the card lines that theories need: on a model card what goes in, what comes out and what was fitted (`input::`, `output::`, `parameter::`), the data a model or result was fitted and tested on (`fitted_on::`, `tested_on::`), an assumption's kind and standing (`assumption::`), and the bound of a null result. A vault built at format 1 is brought up to them with `python3 tools/mesh.py migrate`, source by source, in three levels:
+
+- **Level 0, mechanical.** `migrate start` declares format 2 for the whole vault (`"schema": 2` in `MESH.json`) and starts `ledger/migration.md` with every source that holds evidence cards at level 0. It is the owner's decision: it refuses until the vault's git repository has the tag `format-1-final` (the restore point: `git tag format-1-final` on the last format-1 commit, pushed with `git push origin format-1-final`) and while the working tree has uncommitted changes.
+- **Level 1, proposed from the cards.** `migrate propose P012` writes `P012_migration.md` in the source's folder: a numbered list of candidate lines drafted by fixed rules from what the cards already say (no model is asked), each with its card and the words it rests on, and the source's speculative claims listed as possible predictions. A reader completes each candidate in the file, replacing every question in angle brackets, then `migrate accept P012 all` (or numbers, with `--except`) writes them onto the cards and records level 1.
+- **Level 2, re-read.** A lens pass over the source (`brain-mesh-add-paper`, **Lens pass**) finds what the cards could not give, its cards carrying `- lens:: L007`; `migrate done P012 2 --lens L007` records it.
+
+`migrate status` shows where every source stands. The safeguards:
+
+- **Additive only.** Migration adds lines; it never touches a card's prose, anchor, location or any other line. The one line it replaces is a null result's `null::` line, by the bound the reader completes; the review file shows the old line.
+- **One commit per source per level,** named for both: `python3 tools/mesh.py sync "migrate P012 level 1"`. A batch that fails its audit is then one `git revert`.
+- **Idempotent.** `start`, `accept` and `done` run twice change nothing the second time.
+- **No line the paper does not state.** A candidate the source does not bear out is left out (`--except`). A reader's own inference carries `origin:: claude`; what the paper lacks goes on the card as `missing::`. No evidence status is changed.
+- **Agents write only inside their own source folder.** In a migration batch (`brain-mesh-batch`) each agent completes its source's review file; the launching session runs `accept` and `done` and commits, one source at a time, since the ledger is shared.
+
+After every batch:
+
+1. `python3 tools/mesh.py build`, and `check` at 0 errors.
+2. **The sample audit.** `migrate audit --sample` (at least 20 lines, or a tenth of those added, whichever is more; the same draw all day) prints lines the batches added, each with its card and `loc::`. A reader who did not write them checks each against the source, then `migrate audit record --checked <n> --correct <k>`. Below the mark (0.95, or the one sealed in `ledger/pilots.md` as `migration-audit`) the batch is reverted, the guidance that led to the errors corrected and the batch redone.
+3. **The regrade list.** `health` then shows which findings no longer match their evidence once the new lines are read: work that queue.
+
+`sync` says how many sources are at each level while any is below level 2 or a batch awaits audit, and `health` lists them; a format-1 vault hears nothing of it. Upgrading the tooling never moves a vault to format 2.
+
 ## The register of structures (1.48.0)
 
 `python3 tools/mesh.py structures` is the list to audit against: every structure the tooling keeps and how each is kept up. In a housekeeping session, for each entry whose reminder is a `health` queue, work the queue or say why it stands. An entry that says "none needed" has said why; if that reason no longer holds in this vault, open an issue. Each entry also says what the weekly scheduled run reports about it (`structures --weekly`, above); since 1.49.0 the register covers everything the tooling keeps, the older structures included.

@@ -4667,6 +4667,10 @@ def cmd_health(m):
     hotc = {c.id for c in con if c.priority == "high"}
     # 1.50.1: the contradictions register's queues print in every vault. The disagreements section used to print only
     # where a concept was set high, so a vault with none heard nothing of its register in health or a weekly run.
+    if format2(m) and os.path.exists(migration_ledger_path(m.root)):  # 2.0.0: moving to format 2, source by source
+        lv_ = migration_levels(m.root)
+        sec("Sources not yet migrated to level 2, by level (`mesh.py migrate status`)", [f"level {n_}: {', '.join(ps_[:20])}{' …' if len(ps_) > 20 else ''} ({len(ps_)})" for n_ in (0, 1) for ps_ in [[p_ for p_ in migration_sources(m) if lv_.get(p_) == n_]] if ps_])
+        sec("Migration batches awaiting audit, or failed (`mesh.py migrate audit --sample`; a failed one is reverted and redone)", [f"{r_['pid']} level {r_['level']}, written at {r_['commit']}: awaiting audit" for r_ in migration_pending(m.root)] + [f"{r_['pid']}: {r_['what']} (audit {r_['audit']})" for r_ in migration_failed(m.root)])
     if format2(m): sec("Units on values that are not declared (`mesh.py units`)", [f"{u}: {n} value line{'s' * (n != 1)} on {', '.join(ys[:4])}{' …' if len(ys) > 4 else ''}; never compared with values in the other units of those variables" for u, ys, n in units_undeclared(m)])  # 1.52.0
     meas = [e for e in m.evidence() if e.get("value") and (m.terms(e) & hotc)] if hotc else []
     sec("Disagreements on high-priority concepts: same quantity, same conditions, beyond error (tension candidates)", [f"{a.id} ({va:g}) vs {b.id} ({vb:g})" + (" [same finding or tension already?]" if m.linked(a, b) else "") for a, b, va, vb in m.disagreements(meas)])
@@ -11498,7 +11502,7 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [tooling_line()] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [migration_line(m), tooling_line()] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -13355,7 +13359,7 @@ def theory_readiness(m):
         ("findings judged by at least one theory", sum(1 for k in finds if k.id in judged_), len(finds), "comparing rival accounts; seeing what no account explains"),
         ("open contradictions that something works on", sum(1 for v in contra if working_on(m, v.id)), len(contra), "theories and experiments from the clashes the brain holds"),
         ("null results that say how sensitive the test was", sum(1 for c in nulls if sensitivity(c)), len(nulls), "telling no effect from a test too weak to see one"),
-    ]
+    ] + migration_readiness(m)
 
 
 def changes_lines(ch, n=10):
@@ -15683,6 +15687,453 @@ def camp_close(m, cd, conf):
     print(f"written: {os.path.relpath(J(cd, 'REPORT.md'), m.root)}; {len(ranked)} live proposals with a score, {len(nulls)} informative nulls, {len(dls)} download requests; campaign closed")
 
 
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Moving a vault to format 2 (2.0.0). Format 2 adds card lines that theories need (input::, output::, parameter::,
+# fitted_on::, tested_on::, assumption::, a bound on null::). An existing vault is brought up to them source by source
+# in levels: 0 declares the format, 1 adds what the cards already say (drafted here by fixed rules, completed and
+# accepted by a reader), 2 adds what only a re-reading of the source can (a lens pass). Migration only ever adds lines,
+# so a vault can always be taken back to its last format-1 commit (the tag format-1-final). Nothing here calls a model.
+MIGRATION_LEDGER = "migration.md"
+MIGRATION_TAG = "format-1-final"
+MIGRATION_KEYS = ("input", "output", "parameter", "fitted_on", "tested_on", "assumption", "null")
+ASSUMPTION_KINDS = ["mathematical", "structural", "mechanistic", "statistical", "biological", "experimental", "measurement", "approximation"]
+ASSUMPTION_STANDINGS = ["established", "supported", "untested", "convenient", "contested", "contradicted"]
+MIGRATION_QUESTION = re.compile(r"<[^<>\n]*\?>")   # what a drafted line leaves for the reader: <which part?>
+MIGRATION_LINE_RX = re.compile(r"^- (\d{4}-\d\d-\d\d) \| (P\d{3}) \| ([012]) \| (\S+) \| (.*) \| audit (pending|none|passed \d+ of \d+|failed \d+ of \d+)\s*$")
+MIGRATION_HEADER = """# Migration to format 2
+
+One line for each step a source takes towards format 2, newest last; the newest line for a source says its level.
+Written by `mesh.py migrate`, never by hand. Level 0: the vault declared format 2 (`migrate start`). Level 1: lines
+drafted from the source's own cards were completed and accepted by a reader (`migrate propose`, `migrate accept`).
+Level 2: a lens pass re-read the source for what the cards could not give (`migrate done`).
+
+Each line: date | source | level | commit | what was done | audit. The commit is the short hash of HEAD when the line
+was written, which is before the migration's own commit: the batch is the commit after it, made by `mesh.py sync`.
+Audit: none (nothing to check), pending (a reader who did not write the lines is still to check a sample), passed or
+failed k of n (`migrate audit record`). A failed batch is reverted and redone; its result line carries the level below.
+The vault was tagged format-1-final in git before the first line: `git checkout format-1-final` is the vault as it was.
+
+"""
+
+
+def mline(key, rest):
+    """A card line of the given key. Built from the key, so that every format-2 key is named in one place (MIGRATION_KEYS)."""
+    return f"- {key}:: {rest}"
+
+
+def migrate_line_ok(kind, text):
+    """Whether a migrated line's value has the form format 2 asks for. Small checks of the forms alone, standing in for
+    the format-2 line checks: where those exist, they are the authority and these give way to them."""
+    t, link = text.strip(), r"\[\[[^\]]+\]\]"
+    if MIGRATION_QUESTION.search(t): return False
+    if kind in ("input", "output"): return bool(re.fullmatch(link + r"\s+—\s+\S.*", t))
+    if kind == "parameter": return bool(re.fullmatch(link + r"\s+—\s+(?:fitted|free|fixed\s*=\s*[^;\s][^;]*?)\s*(?:;\s*\S.*)?", t))
+    if kind == "fitted_on": return bool(re.fullmatch(r"\[\[D\d{3}[^\]]*\]\]\s+—\s+\S.*", t))
+    if kind == "tested_on": return bool(re.fullmatch(r"\[\[D\d{3}[^\]]*\]\]\s+—\s+(?:held out|cross-validated|the fitting data)\b.*", t))
+    if kind == "assumption": return bool(re.fullmatch(r"(?:" + "|".join(ASSUMPTION_KINDS) + r");\s*(?:" + "|".join(ASSUMPTION_STANDINGS) + r")(?:\s+—\s+\S.*)?", t))
+    if kind == "null": return bool(re.fullmatch(r"true\s+—\s+(?:bound\s+\S.*|no bound given)", t))
+    return False
+
+
+def migration_ledger_path(root): return J(root, "ledger", MIGRATION_LEDGER)
+
+
+def migration_rows(root):
+    """Every line of the migration ledger as a dict, oldest first."""
+    p = migration_ledger_path(root)
+    out = []
+    for line in (rd(p).splitlines() if os.path.exists(p) else []):
+        mo = MIGRATION_LINE_RX.match(line)
+        if mo: out.append(dict(date=mo.group(1), pid=mo.group(2), level=int(mo.group(3)), commit=mo.group(4), what=mo.group(5).strip(), audit=mo.group(6)))
+    return out
+
+
+def migration_levels(root):
+    """{P###: level} from the newest line per source in ledger/migration.md (append-only; the newest line stands)."""
+    return {r["pid"]: r["level"] for r in migration_rows(root)}
+
+
+def needs_level(m, pid, n):
+    """True when the source is at migration level n or more, so a format-2 feature may read the absence of a line on its
+    cards as absence. False means not migrated that far: the feature must report the matter as unknown. A format-1 vault
+    is at no level. A source the ledger does not name in a format-2 vault was added after the migration began, and was
+    extracted under format 2's rules from the start."""
+    if not format2(m): return False
+    lv = migration_levels(m.root)
+    return lv[pid] >= n if pid in lv else True
+
+
+def migration_pending(root):
+    """The batches awaiting audit: the pending lines of each source written after that source's last audit result."""
+    rows, out = migration_rows(root), []
+    for i, r in enumerate(rows):
+        if r["audit"] == "pending" and not any(x["pid"] == r["pid"] and re.match(r"(passed|failed) ", x["audit"]) for x in rows[i + 1:]): out.append(r)
+    return out
+
+
+def migration_failed(root):
+    """The sources whose newest ledger line is a failed audit: their batch is to be reverted and redone."""
+    last = {}
+    for r in migration_rows(root): last[r["pid"]] = r
+    return [r for r in last.values() if r["audit"].startswith("failed")]
+
+
+def migration_sources(m):
+    """The sources that hold evidence cards: the only ones migration has anything to do for."""
+    return sorted({c.id[:4] for c in m.evidence()})
+
+
+def migration_counts(m):
+    """(sources at each level 0, 1, 2; sources added after the start; batches pending; batches failed)."""
+    lv, by = migration_levels(m.root), Counter()
+    srcs = migration_sources(m)
+    for p in srcs:
+        if p in lv: by[lv[p]] += 1
+    return by, [p for p in srcs if p not in lv], migration_pending(m.root), migration_failed(m.root)
+
+
+def migration_line(m):
+    """Said at the end of every sync in a format-2 vault while any source is below level 2 or a batch awaits audit."""
+    if not format2(m) or not os.path.exists(migration_ledger_path(m.root)): return ""
+    by, _new, pend, failed = migration_counts(m)
+    if not by[0] and not by[1] and not pend and not failed: return ""
+    s = lambda n, w: f"{n} {w}{'s' * (n != 1)}"
+    return (f"Migration: {s(by[0], 'source')} at level 0, {by[1]} at level 1, {by[2]} at level 2; {s(len(pend), 'batch').replace('batchs', 'batches')} await{'s' * (len(pend) == 1)} audit"
+            + (f"; {len(failed)} failed {'its' if len(failed) == 1 else 'their'} audit and {'is' if len(failed) == 1 else 'are'} to be reverted and redone" if failed else "") + " (`mesh.py migrate status`)")
+
+
+def migration_readiness(m):
+    """The lines `routes --readiness` adds in a format-2 vault (2.0.0): how far the sources with evidence cards have been
+    migrated, since a line a source has not been migrated to is unknown there, not absent."""
+    if not format2(m): return []
+    srcs = migration_sources(m)
+    at = lambda n: sum(1 for p in srcs if needs_level(m, p, n))
+    return [("sources migrated to level 1 or more", at(1), len(srcs), "reading a missing input, fitting set or assumption's standing as absent rather than not yet looked for"),
+            ("sources migrated to level 2", at(2), len(srcs), "the same, for what only a re-reading of the source can supply")]
+
+
+def migration_review_path(m, pid): return J(SRC(m.root, pid), pid + "_migration.md")
+
+
+def migration_blocks(text):
+    """The candidates of a review file: [dict(n, card, what, line, key, value, replaces, accepted, start, end)]. A
+    candidate is a `### n. P###-### · …` heading, then its line indented four spaces (so that it is not read as a line of
+    the file itself), then what it rests on; `Accepted on <date>.` marks one written onto its card."""
+    L, out, cur = text.split("\n"), [], None
+    for i, l in enumerate(L):
+        h = re.match(r"^### (\d+)\. (P\d{3}-\d{3}) · (.*)$", l)
+        if h or l.startswith("## ") or (l.startswith("### ") and not h):
+            if cur: cur["end"] = i; out.append(cur); cur = None
+        if h: cur = dict(n=int(h.group(1)), card=h.group(2), what=h.group(3).strip(), line="", key="", value="", replaces="", accepted="", start=i); continue
+        if not cur: continue
+        mo = re.match(r"^    (- ([a-z_]+)::\s*(.*?))\s*$", l)
+        if mo and not cur["line"]: cur.update(line=mo.group(1), key=mo.group(2), value=mo.group(3))
+        rp = re.match(r"^Replaces the line: `(.*)`\s*$", l)
+        if rp: cur["replaces"] = rp.group(1)
+        ac = re.match(r"^Accepted on (\d{4}-\d\d-\d\d)\.", l)
+        if ac: cur["accepted"] = ac.group(1)
+    if cur: cur["end"] = len(L); out.append(cur)
+    return out
+
+
+def migration_drafts(m, pid):
+    """The candidate lines for one source, by the fixed rules: [(card, what, line, rests on, replaces)], and the
+    speculative claim cards to list. Nothing is guessed that the card does not say; what it does not say is left as a
+    question in angle brackets, for the reader."""
+    ev = sorted(m.evidence(pid), key=lambda c: c.id)
+    con = lambda t: m.cards.get(t) if t in m.cards and m.cards[t].fam == "concept" else None
+    out, spec = [], []
+    links = lambda v: [x for x in m.ids(v)[0]]
+    for c in ev:
+        have = {k: c.all(k) for k in MIGRATION_KEYS}
+        linked_vars = {x for k in ("input", "output", "parameter") for v in have[k] for x in links(v)}
+        if c.type == "model":
+            outs = []
+            for v in c.all("value"):
+                mo = re.match(r"\s*\[\[([^\]|#\\]+)", v); t = m.resolve(mo.group(1)) if mo else None
+                if t and con(t) and con(t).get("kind") == "variable" and t not in outs: outs.append(t)
+            seen = []
+            for k, v in c.codes:
+                if k in ("id", "anchor", "loc", "cites") + MIGRATION_KEYS: continue
+                for t in links(v):
+                    if not con(t) or con(t).get("kind") != "variable" or t in seen: continue
+                    seen.append(t)
+                    if t in linked_vars: continue  # the card already says what this variable is
+                    if t in outs: out.append((c, "model card: the variable its value lines report", mline("output", f"[[{t}]] — <what is it here?>"), f"- {k}:: {v}", ""))
+                    else: out.append((c, "model card: a variable it names", mline("input", f"[[{t}]] — <input, output or parameter?>"), f"- {k}:: {v}", ""))
+        if c.type in ("model", "observation"):
+            dsets = []
+            for v in c.all("uses_data"): dsets += [(t, f"- uses_data:: {v}", c.id) for t in links(v) if t[:1] == "D"]
+            for v in c.all("obtained_by"):
+                for t in links(v):
+                    mc = m.cards.get(t)
+                    if mc and mc.fam == "evidence" and mc.type == "method":
+                        for w in mc.all("uses_data"): dsets += [(d, f"- uses_data:: {w} (on its method card {mc.id})", mc.id) for d in links(w) if d[:1] == "D"]
+            done = {x for v in have["fitted_on"] + have["tested_on"] for x in links(v)}
+            for d, why, _frm in dsets:
+                if d in done: continue
+                done.add(d); out.append((c, f"{c.type} card: a data set it rests on", mline("fitted_on", f"[[{d}]] — <which part?>"), why, ""))
+        if c.type == "assumption" and not have["assumption"]:
+            out.append((c, "assumption card: its kind and standing", mline("assumption", "<kind?>; <standing?> — <note?>"), f"# {c.title}", ""))
+        for v in have["null"]:
+            if not migrate_line_ok("null", v):
+                out.append((c, f"{c.type} card: a null result's bound", mline("null", '<true — bound and the effect size, or true — no bound given?>'), f"# {c.title}", mline("null", v).rstrip()))
+        if c.type == "claim" and c.status == "speculated": spec.append(c)
+    return out, spec
+
+
+def migration_review_text(m, pid, drafts, spec, kept, start=1):
+    """The review file of a source: the numbered candidates, the speculative claims, what was accepted earlier."""
+    loc = lambda c: (c.get("loc") or "").strip()
+    L = [f"# {pid}: candidate lines for format 2 (review file of {TODAY})", "",
+         "Drafted by `mesh.py migrate propose` from what this source's cards already say, by fixed rules; nothing here is read from the paper itself. "
+         "Complete each candidate by editing its indented line: replace every question in angle brackets `<…?>` with the answer the source gives, "
+         "change `input` to `output` or `parameter` where that is what the variable is, and delete a candidate's line where the source does not bear it out. "
+         "Write nothing the paper does not state; what the paper lacks goes on the card as a `missing::` line, by hand, and your own inference carries `origin:: claude`.", "",
+         "Forms: `input:: [[variable]] — what it is here` · `output:: [[variable]] — what it is here` · `parameter:: [[variable]] — fitted | fixed = <value> | free; note` · "
+         "`fitted_on:: [[D###]] — which part` · `tested_on:: [[D###]] — held out | cross-validated | the fitting data` · "
+         "`assumption:: <kind>; <standing> — note`, kinds " + ", ".join(ASSUMPTION_KINDS) + "; standings " + ", ".join(ASSUMPTION_STANDINGS) + " · "
+         "`null:: true — bound <effect size>` or `null:: true — no bound given`.", ""]
+    L += [f"## Candidates ({len(drafts)})", ""]
+    if not drafts: L += ["Nothing to draft: no card of this source has a variable, a data set, an assumption or a null result that format 2 asks a line for. Accepting records the source at level 1.", ""]
+    for n, (c, what, line, rests, repl) in enumerate(drafts, start):
+        L += [f"### {n}. {c.id} · {what}", "", "    " + line, ""]
+        if repl: L += [f"Replaces the line: `{repl}`", ""]
+        L += [f"Rests on: `{rests}`" if rests.startswith("- ") else f"Rests on the card's title: {rests[2:]}", f"Card: [[{c.name}|{c.id}]]" + (f" · loc: {loc(c)}" if loc(c) else ""), ""]
+    if spec:
+        L += [f"## Possible predictions the authors state ({len(spec)})", "", "Claims the authors put forward as speculation. Not drafted as lines: consider each when theory or hypothesis cards are written (`predicts::`, `commits::`).", ""]
+        L += [f"- [[{c.name}|{c.id}]] {c.title}" + (f" · loc: {loc(c)}" if loc(c) else "") for c in spec] + [""]
+    if kept: L += ["## Accepted earlier", ""] + kept + [""]
+    L += ["## How to accept", "",
+          f"When every candidate you want is complete: `mesh.py migrate accept {pid} all` (or the numbers, `migrate accept {pid} 1,3-5`; `--except 2` leaves some out). "
+          "Accept refuses a candidate that still holds a question, or whose line is not in a form format 2 takes, and writes nothing then. "
+          "It adds the lines to their cards and changes nothing else on them (a null result's line is the one line it replaces), and records the source at level 1. "
+          f"Then `mesh.py sync \"migrate {pid} level 1\"`, so that the batch is one commit of its own."]
+    return "\n".join(L).rstrip("\n") + "\n"
+
+
+def migrate_need2(m, what):
+    if not format2(m): sys.exit(f"migrate {what}: this vault is at format 1. Moving it to format 2 is the owner's decision: `mesh.py migrate status` says what `migrate start` would do.")
+    if not os.path.exists(migration_ledger_path(m.root)): sys.exit(f"migrate {what}: this vault declares format 2 but has no ledger/{MIGRATION_LEDGER}; run `mesh.py migrate start` to start it.")
+
+
+def migrate_pid(m, a, what):
+    pid = (a or "").upper()[:4]
+    if not re.fullmatch(r"P\d{3}", pid) or pid not in m.cards: sys.exit(f"migrate {what}: name a source, as in `migrate {what} P001`")
+    if not m.evidence(pid): sys.exit(f"migrate {what}: {pid} holds no evidence cards, so there is nothing to migrate")
+    return pid
+
+
+def migrate_append(root, rows):
+    p = migration_ledger_path(root)
+    wr(p, rd(p).rstrip("\n") + "\n" + "".join(rows))
+
+
+def migrate_head(root):
+    r = git(root, "rev-parse", "--short", "HEAD", check=False)
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "-"
+
+
+def migration_sealed_mark(root):
+    """The pass mark sealed for migration audits in ledger/pilots.md, if a pilot sealed one: a line
+    `- <date> | migration-audit | sealed | correct >= <value> | …`. The newest sealed line stands; None where there is none."""
+    p, mark = J(root, "ledger", "pilots.md"), None
+    for mo in re.finditer(r"^- \d{4}-\d\d-\d\d \| migration-audit \| sealed \| correct >= ([0-9.]+%?)\s*(?:\||$)", rd(p) if os.path.exists(p) else "", re.M):
+        v = mo.group(1)
+        try: mark = float(v[:-1]) / 100 if v.endswith("%") else float(v)
+        except ValueError: pass
+    return mark
+
+
+def migration_audit_items(m):
+    """The lines that the batches awaiting audit added: (source, level, card id, line, loc)."""
+    items = []
+    for r in migration_pending(m.root):
+        pid = r["pid"]
+        if r["level"] == 1:
+            p = migration_review_path(m, pid)
+            for b in migration_blocks(rd(p) if os.path.exists(p) else ""):
+                if b["accepted"] and b["accepted"] >= r["date"] and b["card"] in m.cards: items.append((pid, 1, b["card"], b["line"], m.cards[b["card"]].get("loc")))
+        elif r["level"] == 2:
+            lens = (re.search(r"\bL\d{3}\b", r["what"]) or [None])[0]
+            for c in m.evidence(pid):
+                if lens and any(v.strip().split()[:1] == [lens] for v in c.all("lens")): items.append((pid, 2, c.id, f"# {c.title}", c.get("loc")))
+    return sorted(set(items))
+
+
+def cmd_migrate(m, args):
+    """`migrate status | start | propose <P###> | accept <P###> <numbers|all> [--except n,n] | done <P###> 2 --lens <L###> |
+    audit --sample [--share f] [--min n] | audit record --checked n --correct k [--mark f]`: bring a format-1 vault to
+    format 2, source by source in levels, only ever adding lines, each batch recorded in ledger/migration.md (2.0.0)."""
+    a = list(args); sub = a[0] if a else "status"; root = m.root
+    if sub == "status":
+        srcs = migration_sources(m)
+        if not format2(m):
+            print(f"migrate: this vault is at format 1. `migrate start` would declare format 2 (\"schema\": 2 in MESH.json) and start ledger/{MIGRATION_LEDGER} "
+                  f"with the {len(srcs)} source{'s' * (len(srcs) != 1)} that hold evidence cards at level 0; it changes no card. It needs a git tag `{MIGRATION_TAG}` on the last format-1 commit, "
+                  f"as the restore point, and a clean working tree. Moving to format 2 is the owner's decision. Nothing was changed.")
+            return
+        if not os.path.exists(migration_ledger_path(root)): print(f"migrate: this vault declares format 2 and has no migration ledger; `mesh.py migrate start` starts it."); return
+        by, new, pend, failed = migration_counts(m); lv = migration_levels(root)
+        print(f"migrate: this vault is at format 2. Of the {len(srcs)} sources with evidence cards: {by[0]} at level 0, {by[1]} at level 1, {by[2]} at level 2" + (f"; {len(new)} added after the migration began, extracted under format 2" if new else "") + ".")
+        for n_ in (0, 1):
+            ps = [p for p in srcs if lv.get(p) == n_]
+            if ps: print(f"  level {n_}: {', '.join(ps[:30])}{' …' if len(ps) > 30 else ''}")
+        waiting = [p for p in srcs if os.path.exists(migration_review_path(m, p)) and any(not b["accepted"] for b in migration_blocks(rd(migration_review_path(m, p))))]
+        print(f"Review files with candidates not yet accepted: {', '.join(waiting) if waiting else 'none'}" + (" (complete them, then `mesh.py migrate accept <P###> all`)" if waiting else ""))
+        print(f"Batches awaiting audit: {len(pend)}" + (" (" + ", ".join(f"{r['pid']} level {r['level']}" for r in pend) + "; `mesh.py migrate audit --sample`)" if pend else ""))
+        if failed: print(f"Batches that failed their audit, to be reverted and redone: " + ", ".join(f"{r['pid']} ({r['what']})" for r in failed))
+        if lv and not by[0] and not by[1] and not pend and not failed: print("Every source is at level 2 and every batch has passed its audit: the migration is complete.")
+        return
+    if sub == "start":
+        if format2(m) and os.path.exists(migration_ledger_path(root)):
+            print(f"migrate start: already done; this vault is at format 2 and ledger/{MIGRATION_LEDGER} is kept. Nothing was changed."); return
+        if git(root, "rev-parse", "--is-inside-work-tree", check=False).returncode:
+            sys.exit(f"migrate start: this vault is not a git repository, so it has no restore point. Format 2 is started only on a vault kept in git, tagged `{MIGRATION_TAG}`.")
+        if git(root, "rev-parse", "-q", "--verify", f"refs/tags/{MIGRATION_TAG}", check=False).returncode:
+            sys.exit(f"migrate start: no git tag `{MIGRATION_TAG}`. That tag is the restore point: the vault as it was at format 1. Starting the move to format 2 is the vault owner's decision; "
+                     f"on their word, commit everything and tag it: `git tag {MIGRATION_TAG}` (and `git push origin {MIGRATION_TAG}`), then run `migrate start` again.")
+        if git(root, "status", "--porcelain", check=False).stdout.strip():
+            sys.exit("migrate start: the working tree has uncommitted changes. Commit them first (`mesh.py sync`), so that the move to format 2 starts from a committed state.")
+        cfg = json.loads(rd(J(root, "MESH.json"))); cfg["schema"] = 2; wr(J(root, "MESH.json"), json.dumps(cfg, indent=1, ensure_ascii=False) + "\n")
+        p, head, srcs = migration_ledger_path(root), migrate_head(root), migration_sources(m)
+        if not os.path.exists(p): wr(p, MIGRATION_HEADER)
+        have = migration_levels(root)
+        migrate_append(root, [f"- {TODAY} | {s} | 0 | {head} | format 2 declared for the vault | audit none\n" for s in srcs if s not in have])
+        print(f"migrate start: the vault now declares format 2 (\"schema\": 2 in MESH.json); ledger/{MIGRATION_LEDGER} records {len(srcs)} source{'s' * (len(srcs) != 1)} at level 0. No card was changed. "
+              f"Next, source by source: `mesh.py migrate propose <P###>`. Run `mesh.py sync \"migrate: format 2 declared\"` to send it to GitHub.")
+        return
+    if sub == "propose":
+        migrate_need2(m, "propose"); pid = migrate_pid(m, a[1] if len(a) > 1 else "", "propose")
+        p = migration_review_path(m, pid); old = migration_blocks(rd(p)) if os.path.exists(p) else []
+        done_by_reader = [b["n"] for b in old if not b["accepted"] and b["line"] and not MIGRATION_QUESTION.search(b["line"])]
+        if done_by_reader and "--again" not in a:
+            sys.exit(f"migrate propose: {relp(p, root)} has candidates a reader has completed and not yet accepted (no. {', '.join(map(str, done_by_reader))}). Accept them first (`migrate accept {pid} …`), or draft afresh with `--again`, which loses those edits.")
+        text = rd(p) if os.path.exists(p) else ""
+        kept = [l for b in old if b["accepted"] for l in text.split("\n")[b["start"]:b["end"]]]
+        drafts, spec = migration_drafts(m, pid)
+        wr(p, migration_review_text(m, pid, drafts, spec, [l for l in kept], max([b["n"] for b in old if b["accepted"]] or [0]) + 1))
+        print(f"migrate propose: {relp(p, root)}: {len(drafts)} candidate line{'s' * (len(drafts) != 1)}" + (f" and {len(spec)} speculative claim{'s' * (len(spec) != 1)} listed as possible predictions" if spec else "")
+              + (". A reader completes each candidate in the file, then `mesh.py migrate accept " + pid + " all`." if drafts else ". Nothing to draft: `mesh.py migrate accept " + pid + " all` records the source at level 1."))
+        return
+    if sub == "accept":
+        migrate_need2(m, "accept"); pid = migrate_pid(m, a[1] if len(a) > 1 else "", "accept")
+        p = migration_review_path(m, pid)
+        if not os.path.exists(p): sys.exit(f"migrate accept: no review file for {pid}; run `mesh.py migrate propose {pid}` first")
+        rest = a[2:]; exc = set(number_spec(rest[rest.index("--except") + 1:], "migrate accept")) if "--except" in rest else set()
+        take = rest[:rest.index("--except")] if "--except" in rest else rest
+        if not take: sys.exit(f"migrate accept: give the numbers to accept (1,3 or 2-6), or all, as in `migrate accept {pid} all`")
+        text = rd(p); blocks = migration_blocks(text); byn = {b["n"]: b for b in blocks}
+        want = sorted(byn) if take == ["all"] else number_spec(take, "migrate accept")
+        unknown = [n for n in want if n not in byn]
+        if unknown: sys.exit(f"migrate accept: {pid}'s review file has no candidate numbered {', '.join(map(str, unknown))}")
+        todo = [byn[n] for n in want if n not in exc and not byn[n]["accepted"]]
+        bad = []
+        for b in todo:
+            c = m.cards.get(b["card"])
+            if not b["line"]: bad.append(f"{b['n']} ({b['card']}): has no line; leave it out with --except {b['n']}")
+            elif MIGRATION_QUESTION.search(b["line"]): bad.append(f"{b['n']} ({b['card']}): not completed, still asks {', '.join(MIGRATION_QUESTION.findall(b['line']))}")
+            elif b["key"] not in MIGRATION_KEYS: bad.append(f"{b['n']} ({b['card']}): '{b['key']}::' is not a line migration writes ({', '.join(MIGRATION_KEYS)})")
+            elif not migrate_line_ok(b["key"], b["value"]): bad.append(f"{b['n']} ({b['card']}): '{b['line']}' is not in the form format 2 takes for {b['key']}::")
+            elif not c or c.fam != "evidence" or not c.id.startswith(pid + "-"): bad.append(f"{b['n']}: {b['card']} is not an evidence card of {pid}")
+            elif b["key"] in ("input", "output", "parameter") and c.type != "model": bad.append(f"{b['n']} ({b['card']}): {b['key']}:: belongs on a model card, and this is a {c.type} card")
+            elif b["key"] in ("fitted_on", "tested_on") and c.type not in ("model", "observation"): bad.append(f"{b['n']} ({b['card']}): {b['key']}:: belongs on a model or observation card")
+            elif b["key"] == "assumption" and c.type != "assumption": bad.append(f"{b['n']} ({b['card']}): assumption:: belongs on an assumption card")
+            elif b["key"] in ("input", "output", "parameter", "fitted_on", "tested_on"):
+                t = (m.ids(b["value"])[0] or [None])[0]
+                if not t: bad.append(f"{b['n']} ({b['card']}): its link names no card in the brain")
+                elif b["key"] in ("fitted_on", "tested_on") and not t.startswith("D"): bad.append(f"{b['n']} ({b['card']}): {b['key']}:: names a data-set card (D###), not {t}")
+                elif b["key"] in ("input", "output", "parameter") and (m.cards[t].fam != "concept" or m.cards[t].get("kind") != "variable"): bad.append(f"{b['n']} ({b['card']}): [[{t}]] is not a variable")
+            if b["key"] == "null" and not b["replaces"] and b["line"] and not bad: bad.append(f"{b['n']} ({b['card']}): a null:: candidate must name the line it replaces")
+        if bad: sys.exit("migrate accept: nothing was written. Complete or leave out these candidates first:\n- " + "\n- ".join(bad))
+        lv1 = migration_levels(root).get(pid, 0) >= 1
+        if not todo:
+            if blocks or lv1: print(f"migrate accept: every candidate asked for is already accepted; nothing was added to {pid}'s cards and nothing recorded."); return
+            migrate_append(root, [f"- {TODAY} | {pid} | 1 | {migrate_head(root)} | accepted 0 of 0 proposed candidate lines: nothing to draft | audit none\n"])
+            print(f"migrate accept: {pid} had nothing to draft and is at level 1. Run `mesh.py sync \"migrate {pid} level 1\"` to send it to GitHub as a commit of its own."); return
+        written, already, edits = 0, 0, {}
+        for b in todo:
+            c = m.cards[b["card"]]; raw = edits.get(c.id, c.raw)
+            codes_ = raw.partition("\n## Codes\n")[2].split("\n## Linked from")[0]
+            norm = lambda l: " ".join(WIKI.sub(lambda w: "[[" + (m.resolve(w.group(1)) or w.group(1).strip()) + "]]", l).split())  # build writes a link's full card name
+            if norm(b["line"]) in {norm(l) for l in codes_.split("\n")}: already += 1; continue
+            if b["key"] == "null":
+                rx = re.compile(r"(?m)^" + re.escape(b["replaces"]) + r"[ \t]*$")
+                if not rx.search(codes_): sys.exit(f"migrate accept: nothing was written. {c.id} no longer has the line `{b['replaces']}` that candidate {b['n']} replaces; run `migrate propose {pid}` again")
+                head_, sep_, tail_ = raw.partition("\n## Codes\n"); new = head_ + sep_ + rx.sub(lambda _m: b["line"], tail_, count=1)
+                ol, nl = raw.split("\n"), new.split("\n")
+                if len(ol) != len(nl) or sum(1 for x, y in zip(ol, nl) if x != y) != 1: sys.exit(f"migrate accept: nothing was written. Replacing the null:: line of {c.id} would have changed more than that line")
+            else:
+                new = add_code_line(raw, b["key"], b["line"])
+                if new.replace(b["line"] + "\n", "", 1) != raw: sys.exit(f"migrate accept: nothing was written. Adding to {c.id} would have changed more than one line")
+            edits[c.id] = new; written += 1
+        for cid, new in edits.items(): wr(m.cards[cid].path, new)
+        L = text.split("\n")
+        for b in sorted(todo, key=lambda b: -b["end"]):
+            k = b["end"]
+            while k > b["start"] and not L[k - 1].strip(): k -= 1
+            L.insert(k, f"Accepted on {TODAY}.")
+        wr(p, "\n".join(L))
+        migrate_append(root, [f"- {TODAY} | {pid} | 1 | {migrate_head(root)} | accepted {len(todo)} of {len(blocks)} proposed candidate lines ({written} written, {already} already on their cards) | audit {'pending' if written else 'none'}\n"])
+        print(f"migrate accept: {written} line{'s' * (written != 1)} written onto {len(edits)} card{'s' * (len(edits) != 1)} of {pid}" + (f", {already} already there" if already else "") + f"; {pid} is at level 1"
+              + (", its batch awaiting audit" if written else "") + f". Run `mesh.py sync \"migrate {pid} level 1\"` to send it to GitHub as a commit of its own, so that a failed audit can be undone with `git revert`.")
+        return
+    if sub == "done":
+        migrate_need2(m, "done"); pid = migrate_pid(m, a[1] if len(a) > 1 else "", "done")
+        if len(a) < 3 or a[2] != "2" or "--lens" not in a or a.index("--lens") + 1 >= len(a): sys.exit(f"migrate done: give the level and the lens pass, as in `migrate done {pid} 2 --lens L003`")
+        lens = a[a.index("--lens") + 1].upper()
+        if lens not in m.lenses: sys.exit(f"migrate done: ledger/lenses.md has no lens pass {lens}. Level 2 is a re-reading of the source: record it as `## {lens} — <the question>` there (brain-mesh-add-paper, Lens pass) and add its cards with `- lens:: {lens}`.")
+        lv = migration_levels(root).get(pid)
+        if lv is None or lv < 1: sys.exit(f"migrate done: {pid} is not at level 1 yet; `migrate propose {pid}` and `migrate accept {pid}` come first")
+        if lv >= 2: print(f"migrate done: {pid} is already at level 2; nothing recorded."); return
+        n_ = sum(1 for c in m.evidence(pid) if any(v.strip().split()[:1] == [lens] for v in c.all("lens")))
+        migrate_append(root, [f"- {TODAY} | {pid} | 2 | {migrate_head(root)} | lens pass {lens}: {n_} card{'s' * (n_ != 1)} {'carry' if n_ != 1 else 'carries'} it | audit {'pending' if n_ else 'none'}\n"])
+        print(f"migrate done: {pid} is at level 2 by lens pass {lens} ({n_} card{'s' * (n_ != 1)} {'carry' if n_ != 1 else 'carries'} it" + (", awaiting audit" if n_ else "") + f"). Run `mesh.py sync \"migrate {pid} level 2\"` to send it to GitHub as a commit of its own.")
+        return
+    if sub == "audit":
+        migrate_need2(m, "audit")
+        if "record" in a:
+            opt = lambda k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
+            try: n_, k_ = int(opt("--checked")), int(opt("--correct"))
+            except (TypeError, ValueError): sys.exit("migrate audit record: give --checked <n> --correct <k>, the lines a reader checked and how many were right")
+            if n_ < 1 or k_ < 0 or k_ > n_: sys.exit("migrate audit record: --correct must be between 0 and --checked, and --checked at least 1")
+            sealed, mark = migration_sealed_mark(root), 0.95
+            if opt("--mark") is not None:
+                try: mark = float(opt("--mark"))
+                except ValueError: sys.exit("migrate audit record: --mark is a fraction, such as 0.95")
+            if sealed is not None:
+                if opt("--mark") is not None and abs(mark - sealed) > 1e-9: sys.exit(f"migrate audit record: the mark is sealed at {sealed:g} in ledger/pilots.md (migration-audit), so it cannot be set to {mark:g} after the audit")
+                mark = sealed
+            pend = migration_pending(root)
+            if not pend: sys.exit("migrate audit record: no batch is awaiting audit")
+            ok = k_ / n_ >= mark - 1e-12; res = f"{'passed' if ok else 'failed'} {k_} of {n_}"
+            rows = []
+            for r in sorted(pend, key=lambda r: (r["pid"], r["level"] if ok else -r["level"])):
+                rows.append(f"- {TODAY} | {r['pid']} | {r['level'] if ok else r['level'] - 1} | {r['commit']} | audit of the level {r['level']} batch written at {r['commit']}" + ("" if ok else ": to be reverted") + f" | audit {res}\n")
+            migrate_append(root, rows)
+            src_ = "the mark sealed in ledger/pilots.md" if sealed is not None else "the mark"
+            if ok: print(f"migrate audit record: {k_} of {n_} correct meets {src_} of {mark:g}; {len(pend)} batch{'es' * (len(pend) != 1)} passed. Run `mesh.py sync \"migrate: audit passed\"` to send it to GitHub.")
+            else: print(f"migrate audit record: {k_} of {n_} correct is below {src_} of {mark:g}; {len(pend)} batch{'es' * (len(pend) != 1)} failed and are to be reverted: for each, `git revert <the commit after the one named>` "
+                       "(one commit per source per level makes each a single revert; in ledger/migration.md keep every line). Then correct the guidance that led to the errors and redo the batch (`migrate propose`, `migrate accept`). "
+                       "Batches: " + ", ".join(f"{r['pid']} level {r['level']} (after {r['commit']})" for r in pend) + ". Run `mesh.py sync \"migrate: audit failed\"` to send the record to GitHub.")
+            return
+        if "--sample" not in a: sys.exit("migrate audit: `migrate audit --sample [--share 0.1] [--min 20]` draws the lines to check; `migrate audit record --checked n --correct k` records the result")
+        try: share = float(a[a.index("--share") + 1]) if "--share" in a else 0.1; mn = int(a[a.index("--min") + 1]) if "--min" in a else 20
+        except (ValueError, IndexError): sys.exit("migrate audit --sample: --share is a fraction and --min a whole number")
+        items = migration_audit_items(m)
+        if not items: print("migrate audit: no batch is awaiting audit, or the batches awaiting it added no lines."); return
+        k = min(len(items), max(mn, math.ceil(share * len(items))))
+        pick = sorted(random.Random(f"migration-audit {TODAY}").sample(items, k))
+        print(f"migrate audit: {k} of the {len(items)} lines added by the {len(migration_pending(m.root))} batches awaiting audit, drawn at random (the same draw all of {TODAY}). "
+              "A reader who did not write them checks each against the source at its loc, and counts those the paper bears out:")
+        for i, (pid, lvl, cid, line, loc) in enumerate(pick, 1):
+            print(f"{i}. {cid} (level {lvl}) {line}" + (f"\n   loc: {loc}" if loc else "\n   loc: none on the card"))
+        print(f"\nThen `mesh.py migrate audit record --checked {k} --correct <how many were right>`. Nothing was written.")
+        return
+    sys.exit("migrate: status | start | propose <P###> | accept <P###> <numbers|all> [--except n,n] | done <P###> 2 --lens <L###> | audit --sample [--share f] [--min n] | audit record --checked n --correct k [--mark f]")
+
+
 HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
@@ -15768,6 +16219,10 @@ spaces colours   give each space a colour in Obsidian's graph view (.obsidian/gr
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
 spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces
 units | units set <unit> <base> <factor>   the unit conversions the vault declares (MESH.json "units"; 1 <unit> = <factor> <base>, the vault owner's statement) and the units on value lines that are not declared, whose values a format-2 vault never compares with values in another unit of the same variable
+migrate [status | start | propose <P###> [--again] | accept <P###> <numbers|all> [--except n,n] | done <P###> 2 --lens <L###> | audit --sample [--share 0.1] [--min 20] | audit record --checked n --correct k [--mark f]]
+                              move a format-1 vault to format 2 (2.0.0), source by source, only ever adding lines: start (needs the git tag format-1-final and a clean tree; the owner's decision) declares it;
+                              propose drafts candidate lines from a source's cards into P###_migration.md for a reader to complete; accept writes them onto the cards (level 1); done records a lens pass (level 2);
+                              audit draws a repeatable sample of the lines added for a reader to check, and records the result; all kept in ledger/migration.md
 parallels | parallels <n> | parallels dismiss <n> "<why>"   the results of different sources on one variable under the same conditions that nobody has judged, by quantity (ledger/parallels.md); a card says which odorant, receptor or other named thing it is about with `- when:: [[<the class>]] = <its name>`, and two cards that name different ones are not one quantity
 under <name|n> <concept> ["<why>"]   no new concept and no alias: the cards that linked the proposal link the parent, the word stays in their prose, and the name is not proposed again
 reject <name|n> "<why>"         turn a proposed concept down: links become plain words, and the name is not proposed again
@@ -16009,9 +16464,17 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper"], keyword="mesh.py units",
          survives="upgrade leaves MESH.json alone. A merge of two variables leaves the table as it is: it is keyed by unit, not by concept. Value lines are only read, never rewritten, so nothing on a card changes when a conversion is added",
          tested_by="units set records a conversion and refuses a factor that is not a positive number"),
+    dict(name="the migration ledger and review files", weekly="reports the sources at each migration level, the batches awaiting audit and those that failed, from `health`", since="2.0.0",
+         files=["ledger/migration.md", "ledger/pilots.md"],
+         stored="ledger/migration.md: one line per step a source takes to format 2 (date | source | level | commit | what was done | audit), newest last; sources/*/P###_migration.md: each source's review file of candidate lines, those accepted marked with their date. The restore point is the git tag format-1-final. A pass mark sealed in ledger/pilots.md (migration-audit) is read, never written",
+         written_by="migrate start, migrate propose, migrate accept, migrate done, migrate audit record", checked_by="migrate accept refuses a candidate not completed or not in the form format 2 takes and then writes nothing; migrate start refuses without the tag or with uncommitted changes; migrate done refuses a lens pass that ledger/lenses.md does not hold",
+         reminded_by="sync, in a format-2 vault, says how many sources are at each level and how many batches await audit; health lists the sources below level 2 and the batches awaiting audit or failed", marks=["def migration_line", "Sources not yet migrated to level 2", "Migration batches awaiting audit, or failed"],
+         documented_in=["brain-mesh-housekeeping", "brain-mesh-setup", "brain-mesh-batch"], keyword="migrate",
+         survives="append-only: the newest line for a source stands and none is rewritten; a failed audit's line carries the level below, and its batch is undone with git revert (one commit per source per level). The lines migration adds are ordinary Codes lines and follow a merge or a retirement as any other does. upgrade never changes a vault's format: only migrate start does, on the owner's word",
+         tested_by="migrate start declares format 2, starts the ledger and is harmless twice"),
     dict(name="the vault's format", weekly="none needed: set once when a vault moves to a new format, and every command reads it", since="1.52.0", settings=["schema"],
          stored="MESH.json \"schema\": 1 for a format-1 vault (what init writes), 2 or more where the vault has moved to format 2",
-         written_by="init", checked_by="none needed: a value that is missing or not a number is read as format 1, so a vault never moves by accident",
+         written_by="init, migrate start (2.0.0)", checked_by="none needed: a value that is missing or not a number is read as format 1, so a vault never moves by accident",
          reminded_by="none needed: format 2 is switched on by the vault owner's decision, not owed by any work", documented_in=["brain-mesh-add-paper"], keyword="format-2",
          survives="upgrade leaves MESH.json alone, so a vault stays at its format until its owner changes it",
          tested_by="a format-1 vault's parallels, contradictions and constraints output is unchanged"),
@@ -16369,6 +16832,7 @@ def main():
     elif c == "pilot": cmd_pilot(m, a)
     elif c == "parallels": cmd_parallels(m, a)
     elif c == "units": cmd_units(m, a)
+    elif c == "migrate": cmd_migrate(m, a)
     elif c == "spaces": cmd_spaces(m, a)
     elif c == "parents": cmd_parents(m, a)
     elif c == "adopt":

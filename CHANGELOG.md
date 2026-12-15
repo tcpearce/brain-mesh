@@ -2,6 +2,26 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.52.0 (2026-12-15)
+
+What theory work needs is reported and asked for at extraction, and the first groundwork for format 2 is in, switched off for every vault that has not declared it.
+
+- **`routes --readiness` adds a second block, "What theory work needs:".** It counts model cards with an equation, assumption cards linked to what they underlie, hypotheses graded since they were written, experiments registered and finished, theory cards, findings judged by a theory, open contradictions something works on, and null results that state their sensitivity. Each line says what it limits. The first block is unchanged.
+- **The add-paper skill gains "What a theory will need"**: nine things to capture on every source with today's lines, from assumptions with `underlies::` and models with checked equations to full numbers, data sets, null sensitivity, stated predictions and scope. Where the paper is silent, write `missing::` and infer nothing. Extraction agents in a batch report five counts of these, and the launching session sends back a paper whose counts are implausibly low.
+- **A vault's format.** `"schema"` in `MESH.json` is 1 for every vault today. Behaviour that belongs to format 2 runs only where a vault declares 2 (`format2(m)`); a format-1 vault behaves exactly as before, and new vaults stay at format 1. Nothing yet moves a vault to format 2.
+- **A value line read in parts, never rewritten** (`value_parts`): number, unit, uncertainty with its kind (SD, SEM, 95% interval, range or unstated), n and the note. Nothing is guessed.
+- **Units a vault declares convertible.** `MESH.json` `"units"`, written by `mesh.py units set <unit> <base> <factor>` on the owner's word; `mesh.py units` lists them and the units on value lines that are not declared. In a format-2 vault, disagreements, parallel results, possible contradictions and the constraints miner compare values only in units that come down to one base, convert before comparing, weigh a difference against both stated errors, and say how many pairs they left out; `health` lists the units not declared.
+- FORMATS: `null:: true — <how sensitive the test was>` is documented.
+
+## 1.51.0 (2026-12-15)
+
+A registry of every card line, so that a new line cannot be added under a second name, and commands that say what they need.
+
+- **`MARKERS` in `tools/mesh.py`** gives each `key::` line the cards it sits on, the form of its value, what it records, its allowed values, and what reads and writes it: 143 lines. `python3 tools/mesh.py schema --markers` prints it as JSON; `--usage`, in a vault, adds how many cards carry each line and how many could. Plain `schema` is unchanged.
+- **`structures --verify` refuses** a card line the code writes or FORMATS.md documents that has no registry entry, an entry with no cards, form or meaning, and one naming a command, miner, skill, kind of card or evidence type that does not exist. Lines kept in files that are not cards are named in `NOT_CARD_LINES`.
+- **A command given no argument prints one usage line.** `equations` with no source, and 21 other commands (init, upgrade, repoinfo, anchor, progress, place, refs, claims, mentions, remove, cite, latex, id, split, related, neighbours, impact, merge, dismiss, sample, unread), crashed with a Python traceback.
+- FORMATS.md, the brain-mesh skill and the README's "Changing the method" name the registry: a new card line needs its entry.
+
 ## 1.50.1 (2026-12-15)
 
 Two weekly lines the tooling could not answer. The first scheduled run against the register (1.49.0) followed `structures --weekly` line by line, and two lines sent it to output that was not there.

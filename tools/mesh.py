@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.50.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.52.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -372,7 +372,7 @@ UNIT_TOKEN = re.compile(r"(?:[A-Za-zµμÅ°Ω%][A-Za-zµμÅ°Ω/·^]*(?:\^?[-�
 UNIT_NOT = {"and", "or", "of", "in", "at", "for", "with", "than", "the", "a", "an", "to", "from", "vs", "versus", "by", "on", "is", "was", "were", "not", "no", "p", "higher", "lower", "more", "less", "increase",
             "decrease", "greater", "smaller", "above", "below", "change", "fold", "times", "about", "approximately", "approx", "ca", "per"}
 def value_parts(rest):
-    """A `value::` line's text read in parts, never rewritten (2.0.0): {number, unit, uncertainty, uncertainty_kind, n,
+    """A `value::` line's text read in parts, never rewritten (1.52.0): {number, unit, uncertainty, uncertainty_kind, n,
     note}. Format 2 compares values only in units that can be compared, and weighs a difference against the stated
     error, so the pieces are needed apart. Nothing is guessed: a piece that cannot be read with confidence is left
     empty and stays in the note. The number is always the one `value_number` gives, from the same code."""
@@ -422,7 +422,7 @@ def units_table(m):
     except AttributeError: t = None
     return {unit_key(k): v for k, v in t.items()} if isinstance(t, dict) else {}
 def unit_base(m, unit):
-    """(base unit, factor) for a unit, from the conversions the vault declares in MESH.json "units" (2.0.0). A unit the
+    """(base unit, factor) for a unit, from the conversions the vault declares in MESH.json "units" (1.52.0). A unit the
     vault does not declare is its own base: it is never converted, so it is compared only with itself. A declared
     base may itself be declared (nM to µM to M); the chain is followed a few steps."""
     tbl = units_table(m)
@@ -1932,11 +1932,11 @@ class Mesh:
     def disagreements(s, cards):
         """Pairs of cards from different sources that measure the same quantity under the same conditions and differ by
         more than twice their combined uncertainty (or by more than 10% when neither states one). In a format-2 vault
-        (2.0.0) the values are read in parts (value_parts): a pair in units that do not come down to one base is not
+        (1.52.0) the values are read in parts (value_parts): a pair in units that do not come down to one base is not
         compared at all, and is counted in s._not_comparable; the rest are compared in the base unit, with a 95%
         interval read as a standard error, so 5 µM and 5000 nM agree where the vault declares both."""
         by, out, f2 = defaultdict(list), [], format2(s)
-        s._not_comparable = 0  # 2.0.0: pairs a format-2 vault leaves out, their units not declared convertible
+        s._not_comparable = 0  # 1.52.0: pairs a format-2 vault leaves out, their units not declared convertible
         for c in cards:
             if s.sig(c): by[s.sig(c)].append(c)
         for cs in by.values():
@@ -4667,7 +4667,7 @@ def cmd_health(m):
     hotc = {c.id for c in con if c.priority == "high"}
     # 1.50.1: the contradictions register's queues print in every vault. The disagreements section used to print only
     # where a concept was set high, so a vault with none heard nothing of its register in health or a weekly run.
-    if format2(m): sec("Units on values that are not declared (`mesh.py units`)", [f"{u}: {n} value line{'s' * (n != 1)} on {', '.join(ys[:4])}{' …' if len(ys) > 4 else ''}; never compared with values in the other units of those variables" for u, ys, n in units_undeclared(m)])  # 2.0.0
+    if format2(m): sec("Units on values that are not declared (`mesh.py units`)", [f"{u}: {n} value line{'s' * (n != 1)} on {', '.join(ys[:4])}{' …' if len(ys) > 4 else ''}; never compared with values in the other units of those variables" for u, ys, n in units_undeclared(m)])  # 1.52.0
     meas = [e for e in m.evidence() if e.get("value") and (m.terms(e) & hotc)] if hotc else []
     sec("Disagreements on high-priority concepts: same quantity, same conditions, beyond error (tension candidates)", [f"{a.id} ({va:g}) vs {b.id} ({vb:g})" + (" [same finding or tension already?]" if m.linked(a, b) else "") for a, b, va, vb in m.disagreements(meas)])
     if not hotc: print("  No concept is set high, so none is looked for here; the possible contradictions below cover every concept.")
@@ -6672,7 +6672,7 @@ def cmd_spaces(m, args):
 
 
 def same_in_base(m, a, b):
-    """Format 2's 'the same value' for two read values (2.0.0): equal once both are in their base unit. A range is the
+    """Format 2's 'the same value' for two read values (1.52.0): equal once both are in their base unit. A range is the
     same only as a range with the same two ends, and values with no number only when their words are the same."""
     if a["number"] is None or b["number"] is None: return a["number"] is None and b["number"] is None and a["note"].lower() == b["note"].lower()
     ra, rb = a["uncertainty_kind"] == "range", b["uncertainty_kind"] == "range"
@@ -6699,7 +6699,7 @@ def parallel_groups(m):
             m._parallels_left_out[sg[1]] += 1; continue
         g = sorted(g, key=lambda c: c.id)
         prs = [(a, b) for i, a in enumerate(g) for b in g[i + 1:] if a.id[:4] != b.id[:4] and not m.told_apart(a, b) and not m.linked(a, b) and frozenset((a.id, b.id)) not in settled]
-        if f2:  # 2.0.0: two numbers in units that do not come down to one base are not one result
+        if f2:  # 1.52.0: two numbers in units that do not come down to one base are not one result
             keep = [(a, b) for a, b in prs if not unit_clash(m, vp(a), vp(b))]; m._parallels_not_comparable += len(prs) - len(keep); prs = keep
         if not prs: continue
         ids = sorted({c.id for pr in prs for c in pr})
@@ -6724,7 +6724,7 @@ def parallel_card_line(m, c, width):
 
 def units_undeclared(m):
     """[(unit, [variables], value lines)] for each unit written on value lines that the vault does not declare and that
-    shares a variable with another unit it cannot be converted to (2.0.0). In a format-2 vault values in such units are
+    shares a variable with another unit it cannot be converted to (1.52.0). In a format-2 vault values in such units are
     never compared with each other; a unit alone on its variables is compared with itself and needs nothing."""
     tbl, by, shown = units_table(m), defaultdict(Counter), {}
     for c in m.cards.values():
@@ -6744,7 +6744,7 @@ def cmd_units(m, args):
     """`units` prints the conversions the vault declares in MESH.json "units", and the units on value lines that are
     not declared and share a variable with another unit, whose values a format-2 vault never compares with each other.
     `units set <unit> <base> <factor>` records one conversion: 1 <unit> = <factor> <base>. A conversion is the vault
-    owner's statement, as a space is: an agent records it on their word (2.0.0)."""
+    owner's statement, as a space is: an agent records it on their word (1.52.0)."""
     if args and args[0] == "set":
         if len(args) != 4: sys.exit("units set: give <unit> <base unit> <factor>, so that 1 <unit> = <factor> <base unit> (for example: units set µM M 1e-6)")
         u, b = args[1].strip(), args[2].strip()  # kept as written; compared as unit_key reads them, so µ and μ are one
@@ -7973,7 +7973,7 @@ def contradiction_candidates(m):
             for t in m.ids(v)[0]:
                 if t not in m.cards or m.cards[t].get("retired"): continue
                 x, y = sorted((c.id, t)); add(f"{x}~{y}", "link", [x], [y], f"{c.id} records that it contradicts {t}" + (f": {reason(v)}" if reason(v) else ""), m.terms(c) | m.terms(m.cards[t]))
-    f2 = format2(m); u_ = lambda c: (" " + value_parts(m.pair(c.get("value"))[1])["unit"]).rstrip() if f2 else ""  # 2.0.0: format 2 names the units it compared
+    f2 = format2(m); u_ = lambda c: (" " + value_parts(m.pair(c.get("value"))[1])["unit"]).rstrip() if f2 else ""  # 1.52.0: format 2 names the units it compared
     for a, b, va, vb in m.disagreements(ev):
         x, y = sorted((a.id, b.id)); var = m.pair(a.get("value"))[0]
         add(f"{x}~{y}", "values", [x], [y], f"{x} and {y} measure [[{var}]] under the same conditions and disagree beyond their errors ({va:g}{u_(a)} against {vb:g}{u_(b)})", m.terms(a) | m.terms(b))
@@ -8003,7 +8003,7 @@ def contradiction_candidates(m):
 
 
 def not_comparable_line(n):
-    """What a format-2 vault says, once per command, of the value pairs it did not compare (2.0.0)."""
+    """What a format-2 vault says, once per command, of the value pairs it did not compare (1.52.0)."""
     return (f"Left out as not comparable: {n} pair{'s' * (n != 1)} of values in units that are not declared convertible, so never compared with each other. "
             "`mesh.py units` lists those units; `mesh.py units set <unit> <base> <factor>` declares a conversion, on the vault owner's word.")
 
@@ -11711,7 +11711,7 @@ def cooccurrence(m):
 
 
 def constraints_f2(m, ev, kind, add, notes):
-    """The constraints miner in a format-2 vault (2.0.0): each quantity's values pooled across sources, now converted to
+    """The constraints miner in a format-2 vault (1.52.0): each quantity's values pooled across sources, now converted to
     their base unit and grouped by it, so that values in units that cannot be compared are never set in one range. A
     value with no unit joins the quantity's commonest base, as it would be compared before format 2."""
     vals = defaultdict(list)
@@ -11777,7 +11777,7 @@ def mine(m, want):
         for key, ckind, A, B, text, cs in open_candidates(m):  # not `kind`: that is the helper the later miners call
             add("contradictions", wk.get(ckind, 2) + 0.5 * len(srcs_of(m, A + B)), "log:" + key, text + ". Not on the register",
                 [f"{x}: {one(m.cards[x].title, 90)}" for x in (A[:2] + B[:2])] + [f"log it: mesh.py contradictions add {key}"], cs, A + B)
-        if format2(m) and getattr(m, "_values_not_comparable", 0): notes["contradictions"] = not_comparable_line(m._values_not_comparable)  # 2.0.0
+        if format2(m) and getattr(m, "_values_not_comparable", 0): notes["contradictions"] = not_comparable_line(m._values_not_comparable)  # 1.52.0
         for v in [p for p in pg if p.id[0] == "V" and p.status == "open"]:
             if seeded_by(m, v.id): continue
             sides = [t for x in v.all("sides") for t in m.ids(x)[0]]
@@ -11947,7 +11947,7 @@ def mine(m, want):
         for (x, y), e in sorted(eff.items()):
             if e["how"] == "data":
                 add("implied", 1 + (e["sign"] == "±"), f"data:{x}>{y}", f"The observations show [[{x}]] changing [[{y}]] ({e['sign']}{': it rises and falls' if e['sign'] == '±' else ''}), but no affects:: line on [[{x}]] records it", ["cards: " + " ".join(e["basis"][:6])], (x, y), e["basis"])
-    if "constraints" in want and format2(m): constraints_f2(m, ev, kind, add, notes)  # 2.0.0: grouped by base unit
+    if "constraints" in want and format2(m): constraints_f2(m, ev, kind, add, notes)  # 1.52.0: grouped by base unit
     elif "constraints" in want:
         vals = defaultdict(list)
         for c in ev:
@@ -16002,14 +16002,14 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
-    dict(name="the units a vault declares as convertible", weekly="reports the units found on values that are not declared and so are never compared", since="2.0.0", settings=["units"],
+    dict(name="the units a vault declares as convertible", weekly="reports the units found on values that are not declared and so are never compared", since="1.52.0", settings=["units"],
          stored="MESH.json \"units\": each unit with its base unit and the factor that converts it (1 µM = 1e-06 M)",
          written_by="units set", checked_by="units set refuses a factor that is not a positive number; units reads an entry it cannot use as no conversion and says so",
          reminded_by="health, in a format-2 vault, lists the units on values that are not declared and share a variable with another unit", marks=["Units on values that are not declared (`mesh.py units`)"],
          documented_in=["brain-mesh-add-paper"], keyword="mesh.py units",
          survives="upgrade leaves MESH.json alone. A merge of two variables leaves the table as it is: it is keyed by unit, not by concept. Value lines are only read, never rewritten, so nothing on a card changes when a conversion is added",
          tested_by="units set records a conversion and refuses a factor that is not a positive number"),
-    dict(name="the vault's format", weekly="none needed: set once when a vault moves to a new format, and every command reads it", since="2.0.0", settings=["schema"],
+    dict(name="the vault's format", weekly="none needed: set once when a vault moves to a new format, and every command reads it", since="1.52.0", settings=["schema"],
          stored="MESH.json \"schema\": 1 for a format-1 vault (what init writes), 2 or more where the vault has moved to format 2",
          written_by="init", checked_by="none needed: a value that is missing or not a number is read as format 1, so a vault never moves by accident",
          reminded_by="none needed: format 2 is switched on by the vault owner's decision, not owed by any work", documented_in=["brain-mesh-add-paper"], keyword="format-2",

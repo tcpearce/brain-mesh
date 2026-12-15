@@ -5088,7 +5088,7 @@ grep -q "^- assumption cards linked to the statement they underlie: 1 of 2 (50%)
 head -n "$(( $(grep -n "^What theory work needs:" out.txt | cut -d: -f1) - 2 ))" out.txt > first.txt
 grep -q "^- theory cards: 0 · limits: decisive-test, concept-transfer" old.txt && cmp -s old.txt first.txt \
   && pass "the first block of the readiness report is unchanged" || { diff old.txt first.txt; fail "the first block of the readiness report is unchanged"; }
-# 2.0.0: format 2, a value read in parts, and the units a vault declares convertible
+# 1.52.0: format 2, a value read in parts, and the units a vault declares convertible
 rm -rf "$T/vp"; cp -r "$ROOT/demo-vault" "$T/vp"; cd "$T/vp"; cp "$MESH" tools/mesh.py
 python3 - "$MESH" > vp1.txt 2>&1 <<'PY' && pass "value_parts gives the same number as value_number for every value line" || { cat vp1.txt; fail "value_parts gives the same number as value_number for every value line"; }
 import glob, importlib.util, re, sys

@@ -4983,4 +4983,35 @@ python3 tools/mesh.py health | grep -q "^  swelling is typed medium -> material"
 python3 tools/mesh.py spaces set swelling medium to response > /dev/null; grep -q "^- space_kept::" concepts/swelling.md && fail "the answer outlived a new placement" || pass "placing the concept anew takes the answer off"
 cd "$ROOT"
 
+# 1.50.0: a pair of concepts read and judged unrelated is recorded, left out of the worklist, and comes back with new cards
+rm -rf "$T/rj"; cp -r "$ROOT/demo-vault" "$T/rj"; cd "$T/rj"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null && python3 tools/mesh.py spaces define response "What the film does: how much it binds and how fast." > /dev/null
+python3 tools/mesh.py spaces set solvent,temperature,water,acetonitrile medium > /dev/null && python3 tools/mesh.py spaces set binding-capacity,equilibration-time response > /dev/null
+python3 tools/mesh.py spaces relations medium to response --all > rj0.txt 2>&1; grep -q "^- \`solvent\` · \`binding-capacity\`" rj0.txt || { cat rj0.txt; fail "relations judge: the test's own setup"; }
+N0=$(grep -c '^- `' rj0.txt)
+python3 tools/mesh.py spaces relations judge solvent binding-capacity "no" > rj1.txt 2>&1 && fail "a pair was judged with no reason" || { grep -q "give <concept> <concept> \"<why the cards show no relation between them>\"" rj1.txt && pass "spaces relations judge needs the reason" || { cat rj1.txt; fail "relations judge: reason"; }; }
+python3 tools/mesh.py spaces relations judge solvent film-thickness "one is not in a space" > rj2.txt 2>&1 && fail "a pair with a concept in no space was judged" || { grep -q "film-thickness is not a concept that sits in a space" rj2.txt && pass "spaces relations judge takes only concepts that sit in a space" || { cat rj2.txt; fail "relations judge: no space"; }; }
+python3 tools/mesh.py spaces relations judge solvent binding-capacity "the solvent is a condition of the assay here" > rj3.txt 2>&1
+grep -Eq "^- [0-9]{4}-[0-9]{2}-[0-9]{2} \| binding-capacity \| solvent \| [0-9]+ \| 3 \| the solvent is a condition of the assay here$" ledger/relations-judged.md && grep -q "^recorded: no relation between binding-capacity and solvent" rj3.txt && pass "spaces relations judge records the pair, the cards it was read on and the reason" || { cat rj3.txt; cat ledger/relations-judged.md; fail "relations judge: recorded"; }
+python3 tools/mesh.py spaces relations medium to response --all > rj4.txt 2>&1; python3 tools/mesh.py spaces relations judged > rj5.txt 2>&1
+! grep -q "^- \`solvent\` · \`binding-capacity\`" rj4.txt && [ "$(grep -c '^- `' rj4.txt)" = "$((N0 - 1))" ] && grep -q "^Read before, judged unrelated and left out: 1 " rj4.txt && grep -q "^- \`binding-capacity\` · \`solvent\`: left out\. Judged " rj5.txt && pass "a pair judged unrelated leaves the worklist and is listed as left out" || { cat rj4.txt rj5.txt; fail "relations judge: left out"; }
+grep -q "spaces relations judge <concept> <concept>" rj4.txt && pass "the worklist says how to record a pair the cards do not relate" || fail "relations judge: the worklist's instructions"
+python3 tools/mesh.py health > rj6.txt 2>&1; grep -q "^## Pairs of concepts judged unrelated that new cards now name together.* (0)$" rj6.txt && pass "health lists no pair whose judgement stands" || { grep "judged unrelated" rj6.txt; fail "health lists a judged pair with no new cards"; }
+python3 - <<'PY'
+import re
+p = "ledger/relations-judged.md"; t = open(p, encoding="utf-8").read(); t2 = re.sub(r"\| (\d+) \| 3 \| the solvent", r"| \1 | 2 | the solvent", t); assert t2 != t; open(p, "w", encoding="utf-8").write(t2)   # as if judged when two sources named the pair; a third has come since
+PY
+python3 tools/mesh.py spaces relations medium to response --all > rj7.txt 2>&1; python3 tools/mesh.py health > rj8.txt 2>&1
+grep -Eq "^- read again, judged unrelated [0-9-]+ on [0-9]+ cards:$" rj7.txt && grep -q "^  - \`solvent\` · \`binding-capacity\`" rj7.txt && grep -q "back below because new cards name them, marked \"read again\": 1\." rj7.txt && pass "a judged pair comes back, marked, when a new source names the two together" || { cat rj7.txt; fail "relations judge: back"; }
+grep -q "^## Pairs of concepts judged unrelated that new cards now name together.* (1)$" rj8.txt && grep -Eq "^  binding-capacity · solvent: judged [0-9-]+ on [0-9]+ observation cards from 2 sources; now [0-9]+ from 3$" rj8.txt && pass "and health lists it to be read again" || { grep -A3 "judged unrelated" rj8.txt; fail "relations judge: health"; }
+python3 tools/mesh.py spaces relations judge binding-capacity solvent "read again, still only a condition" > /dev/null; python3 tools/mesh.py spaces relations judged | grep -q "^- \`binding-capacity\` · \`solvent\`: left out\." && pass "judging it again on the new cards leaves it out again; the newest line stands" || fail "relations judge: judged again"
+python3 - <<'PY'
+p = "concepts/solvent.md"; t = open(p, encoding="utf-8").read(); t = t.replace("\n- kind::", "\n- affects:: [[binding-capacity]] — tested: water against acetonitrile, [[P002-002]]\n- kind::", 1); open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py spaces relations judged | grep -q "^- \`binding-capacity\` · \`solvent\`: related\." && pass "a relation stated later overrides the judgement" || fail "relations judge: related later"
+python3 tools/mesh.py spaces relations judge solvent binding-capacity "they are not related at all" > rj9.txt 2>&1 && fail "a pair a concept card relates was judged unrelated" || { grep -q "a concept card already states a relation between solvent and binding-capacity" rj9.txt && pass "a pair a concept card relates cannot be judged unrelated" || { cat rj9.txt; fail "relations judge: already related"; }; }
+python3 tools/mesh.py spaces relations judge water equilibration-time "two things measured in one experiment" > /dev/null
+python3 tools/mesh.py merge acetonitrile water > rj10.txt 2>&1; grep -Eq "^- [0-9-]+ \| equilibration-time \| acetonitrile \| [0-9]+ \| [0-9]+ \| two things measured in one experiment$" ledger/relations-judged.md && pass "a merge moves the judgement to the concept kept" || { tail -5 rj10.txt; cat ledger/relations-judged.md; fail "relations judge: merge"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

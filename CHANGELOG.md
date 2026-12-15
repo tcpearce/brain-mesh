@@ -2,6 +2,16 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.50.0 (2026-12-15)
+
+A reading that finds no relation is now recorded, so the relations worklist shrinks as it is worked.
+
+- **`spaces relations judge <concept> <concept> "<why>"`** records that the cards naming two concepts together show no dependence of one on the other, with the date, the observation cards and sources read, and the reason, in `ledger/relations-judged.md`. Until now such a pair got no line anywhere and was listed, and read, again on every pass: on the working vault about nine pairs in ten of a worklist of 176.
+- **The worklist leaves a judged pair out** and says how many it left out. The judgement is of the cards there were: a pair comes back, marked "read again", when a new source names the two together or three more observation cards do, and `health` lists it.
+- **`spaces relations judged`** lists every judged pair as left out, back, since related, or gone (a concept retired or no longer in a space).
+- A pair that a concept card relates cannot be judged unrelated; a relation stated later overrides a judgement; a merge moves a judgement to the concept kept.
+- The ledger is in the register of structures with its plan and its line for the weekly run. Skills: gaps (how and when to judge), housekeeping (the queue).
+
 ## 1.49.2 (2026-12-14)
 
 Three faults the first report on a vault typed "to any" showed, and one answer the doubts list could not take.

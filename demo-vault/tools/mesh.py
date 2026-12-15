@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.49.2"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.50.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -4554,6 +4554,7 @@ def cmd_health(m):
     if spaces_declared(m):
         sm_, _cl = space_map(m); rm_ = role_map(m, sm_)
         sec("Concepts about a mapping between two spaces with no property marked (`mesh.py spaces role <concept> <property>`, or `whole` with what it is, a theory, a model or a method, where no one property is owed; on the user's word)", space_unmarked(m, sm_, rm_))
+        sec("Pairs of concepts judged unrelated that new cards now name together: read them again (`mesh.py spaces relations judged`)", [f"{' · '.join(sorted(pr))}: judged {rec[0]} on {rec[1]} observation cards from {rec[2]} sources; now {k_} from {s_}" for pr, rec, st_, k_, s_ in relations_standing(m, sm_) if st_ == "back"])
         sec("Placements the cards do not bear out: typed as about a mapping to one space, used mostly at another (`mesh.py spaces doubts`; the user's call)", [f"{h} is typed {txt}; its cards name " + ", ".join(f"{a_} {b_}" for a_, b_ in sorted(n_.items(), key=lambda kv: -kv[1])) for h, txt, n_, _s in space_doubts(m, sm_)])
         sec("Variables in no space at normal priority: a measured quantity that took 'none' from a method or a condition above it (`mesh.py spaces set`, on the user's word)", [f"{c.id} (from {sm_[c.id][2]})" for c in sorted(con_, key=lambda c: c.id) if c.get("kind") == "variable" and sm_.get(c.id, ("",))[0] == "none" and sm_[c.id][2] != c.id and c.priority != "low"])
     try:
@@ -4654,6 +4655,8 @@ def cmd_merge(m, keep, drop):
             if d.get(key) and not kc.get(key): wr(k.path, add_code_line(rd(k.path), "space" if key == "space_role" and Card(k.path, k.fam, k.id).get("space") else "kind", f"- {key}:: {d.get(key)}")); carried.append(f"{key}:: {d.get(key)}")
             elif d.get(key) and kc.get(key) and " ".join(d.get(key).split()) != " ".join(kc.get(key).split()): print(f"merge: {d.id} says '{key}:: {d.get(key)}' and {k.id} says '{key}:: {kc.get(key)}'; {k.id}'s line stands. Tell the user if the other was the right one.")
         if carried: print(f"merge: {k.id} takes {' and '.join(carried)} from {d.id}.")
+        pj = J(m.root, "ledger", RELATIONS_JUDGED)   # 1.50.0: a pair judged unrelated follows the concept that is kept
+        if os.path.exists(pj) and re.search(rf"(?m)^- [^\n]*\| {re.escape(d.id)} \|", rd(pj)): wr(pj, re.sub(rf"(?m)^(- \d{{4}}-\d\d-\d\d \|(?: \S+ \|)?) {re.escape(d.id)} \|", rf"\1 {k.id} |", rd(pj)))
     d = Card(d.path, d.fam, d.id)
     txt = d.raw.split("\n## Linked from")[0].rstrip("\n")
     if not d.get("retired"): wr(d.path, txt + f"\n- retired:: merged into [[{k.name}]]\n")
@@ -6103,6 +6106,50 @@ def space_doubts(m, sm=None):
     return [d for d in out if d[0] not in m._doubts_kept]
 
 
+RELATIONS_JUDGED = "relations-judged.md"   # 1.50.0: pairs of concepts read and judged to have no relation between them
+
+
+def relations_judged(root):
+    """{frozenset of the two concepts: (date, observation cards then, sources then, why)} from ledger/relations-judged.md.
+    The newest line for a pair stands."""
+    p = J(root, "ledger", RELATIONS_JUDGED); out = {}
+    for mo in re.finditer(r"^- (\d{4}-\d\d-\d\d) \| (\S+) \| (\S+) \| (\d+) \| (\d+) \| (.*)$", rd(p) if os.path.exists(p) else "", re.M):
+        if mo.group(2) != mo.group(3): out[frozenset((mo.group(2), mo.group(3)))] = (mo.group(1), int(mo.group(4)), int(mo.group(5)), mo.group(6).strip())
+    return out
+
+
+def relations_together(m, sm):
+    """(observation cards by pair of placed concepts, all cards by pair, the pairs a concept card relates). A pair is a
+    frozenset of two concepts that each sit in a space."""
+    stated = {frozenset((c.id, i)) for c in m.cards.values() if c.fam == "concept" and not c.get("retired") for k in CONCEPT_RELS for v in c.all(k) for i in m.ids(v)[0]}
+    meas, allc = defaultdict(list), Counter(); inn = {i for i, r in sm.items() if r[0] == "in"}
+    for c in m.evidence():
+        named = sorted({i for _k, v in c.codes if "[[" in v for i in m.ids(v)[0]} & inn)
+        for a_ in range(len(named)):
+            for b_ in range(a_ + 1, len(named)):
+                pr = frozenset((named[a_], named[b_])); allc[pr] += 1
+                if c.type == "observation": meas[pr].append(c.id)
+    return meas, allc, stated
+
+
+def relations_standing(m, sm, tog=None):
+    """Each judged pair as (pair, record, state, observation cards now, sources now). State: 'left out' while the
+    judgement stands; 'back' when new cards name the pair (a source that was not among them, or three more observation
+    cards); 'related' when a concept card has since stated a relation; 'gone' when one of the two is retired or no
+    longer in a space. A judgement is of the cards there were, so it does not outlive new ones (1.50.0)."""
+    jd = relations_judged(m.root)
+    if not jd: return []
+    meas, _allc, stated = tog or relations_together(m, sm); out = []
+    for pr, rec in sorted(jd.items(), key=lambda kv: sorted(kv[0])):
+        ids = meas.get(pr, []); n, s = len(ids), len({i[:4] for i in ids})
+        if any(i not in sm or i not in m.cards or m.cards[i].get("retired") for i in pr): st = "gone"
+        elif pr in stated: st = "related"
+        elif s > rec[2] or n >= rec[1] + 3: st = "back"
+        else: st = "left out"
+        out.append((pr, rec, st, n, s))
+    return out
+
+
 def space_unmarked(m, sm, rm):
     """The lines of health's queue of concepts about a mapping with no property marked (1.49.2). A concept with a line
     of its own is listed with how many take their place from it. One that takes its place from a concept whose
@@ -6381,6 +6428,28 @@ def cmd_spaces(m, args):
         print(f"# Placements the cards do not bear out ({len(ds)})\n\nEach concept below is typed as about a mapping to one space, and its cards (with those of the concepts under it) more often name a concept of a different later space. A line can be well formed and wrong. Read the cards; then, on the user's word, move it (`spaces set`), set it `<from> to any` if the phenomenon is measured at several stages, or leave it and say why (`spaces doubts keep <concept> \"<why>\"`), so that it is not asked again.\n")
         for h, txt, n, s_ in ds: print(f"- `{h}` is typed {txt}; its cards name: " + ", ".join(f"{k} {v}" for k, v in sorted(n.items(), key=lambda kv: -kv[1])))
         return
+    if args[:2] == ["relations", "judge"]:
+        why = " ".join(" ".join(args[4:]).split())
+        if len(args) < 5 or len(why.split()) < 3: sys.exit('spaces relations judge: give <concept> <concept> "<why the cards show no relation between them>", in a few words. It records a reading of the cards there are; the pair comes back when new cards name it.')
+        x, y = need(m, args[2]), need(m, args[3])
+        for c in (x, y):
+            if c.fam != "concept" or c.get("retired") or sm.get(c.id, ("",))[0] != "in": sys.exit(f"spaces relations judge: {c.id} is not a concept that sits in a space; the worklist pairs only those")
+        if x.id == y.id: sys.exit("spaces relations judge: give two different concepts")
+        meas, _allc, stated = relations_together(m, sm); pr = frozenset((x.id, y.id))
+        if pr in stated: sys.exit(f"spaces relations judge: a concept card already states a relation between {x.id} and {y.id}. If the cards do not bear it out, take that line off first; the two cannot both stand.")
+        ids = meas.get(pr, []); p = J(m.root, "ledger", RELATIONS_JUDGED)
+        if not os.path.exists(p): wr(p, "# Pairs of concepts judged to have no relation\n\nPairs from `mesh.py spaces relations` whose cards were read and show no dependence of one on the other: a method and its subject, two things measured in one experiment. Each line gives the date, the two concepts, the observation cards and the sources that named them together then, and the reason. The worklist leaves a pair out while its judgement stands and brings it back when a new source names the two together or three more observation cards do. Written by `mesh.py spaces relations judge`; the newest line for a pair stands. Do not edit by hand.\n\n")
+        a_, b_ = sorted(pr)
+        with open(p, "a", encoding="utf-8", newline="\n") as f: f.write(f"- {TODAY} | {a_} | {b_} | {len(ids)} | {len({i[:4] for i in ids})} | {why}\n")
+        print(f"recorded: no relation between {a_} and {b_} on the {len(ids)} observation cards from {len({i[:4] for i in ids})} sources that name both ({why}). The worklist leaves the pair out until new cards name it. Run `mesh.py sync` to send it to GitHub."); return
+    if args[:2] == ["relations", "judged"]:
+        st = relations_standing(m, sm)
+        if not st: print("spaces relations: no pair has been judged unrelated yet (`mesh.py spaces relations judge <concept> <concept> \"<why>\"`)."); return
+        n = Counter(s[2] for s in st)
+        print(f"# Pairs judged to have no relation ({len(st)})\n\n{n['left out']} left out of the worklist; {n['back']} back on it because new cards name them; {n['related']} since related on a concept card; {n['gone']} with a concept retired or no longer in a space.\n")
+        for pr, rec, s_, k, srcs_ in sorted(st, key=lambda s: (["back", "left out", "related", "gone"].index(s[2]), sorted(s[0]))):
+            a_, b_ = sorted(pr); print(f"- `{a_}` · `{b_}`: {s_}. Judged {rec[0]} on {rec[1]} observation cards from {rec[2]} sources" + (f"; now {k} from {srcs_}" if s_ == "back" else "") + f". {rec[3]}")
+        return
     if args[:1] == ["relations"]:
         rest, cap = list(args[1:]), 40   # at most 40 pairs unless asked: `--all` lists every one, `--limit N` the first N
         if "--all" in rest: rest.remove("--all"); cap = None
@@ -6402,10 +6471,13 @@ def cmd_spaces(m, args):
                     if c.type == "observation": meas[(x, y)].append(c.id)
         have = sorted(pr for pr in allc if frozenset(pr) in stated)
         cand = sorted((pr for pr, ids in meas.items() if frozenset(pr) not in stated and len(ids) >= 3 and len({i[:4] for i in ids}) >= 2), key=lambda pr: (-len(meas[pr]), pr))
+        jst = {s[0]: s for s in relations_standing(m, sm)}; out_ = [pr for pr in cand if jst.get(frozenset(pr), ("", "", ""))[2] == "left out"]; back_ = {pr for pr in cand if jst.get(frozenset(pr), ("", "", ""))[2] == "back"}
+        cand = [pr for pr in cand if pr not in set(out_)]
         print(f"# Relations to write: {a[0]} to {a[1]}\n\nPairs of concepts, one of each, that three or more observation cards from two or more sources name together, and between which no concept card states a relation. {len(have)} pairs of the two already have one. {len(cand)} do not:\n")
-        for x, y in (cand if cap is None else cand[:cap]): print(f"- `{x}` · `{y}`: {len(meas[(x, y)])} observation cards in {len({i[:4] for i in meas[(x, y)]})} sources ({allc[(x, y)]} cards in all): " + ", ".join(sorted(meas[(x, y)])[:8]) + (" …" if len(meas[(x, y)]) > 8 else ""))
+        if out_ or back_: print(f"Read before, judged unrelated and left out: {len(out_)} (`mesh.py spaces relations judged`)." + (f" Judged before and back below because new cards name them, marked \"read again\": {len(back_)}." if back_ else "") + "\n")
+        for x, y in (cand if cap is None else cand[:cap]): print(("" if (x, y) not in back_ else f"- read again, judged unrelated {jst[frozenset((x, y))][1][0]} on {jst[frozenset((x, y))][1][1]} cards:\n  ") + f"- `{x}` · `{y}`: {len(meas[(x, y)])} observation cards in {len({i[:4] for i in meas[(x, y)]})} sources ({allc[(x, y)]} cards in all): " + ", ".join(sorted(meas[(x, y)])[:8]) + (" …" if len(meas[(x, y)]) > 8 else ""))
         if cap is not None and len(cand) > cap: print(f"- … and {len(cand) - cap} more (`mesh.py spaces relations {a[0]} to {a[1]} --all` lists every one)")
-        print(f"\nNaming two concepts on one card does not relate them. Read the cards of a pair. Where they show that one depends on the other, write on the card of the concept that does the affecting `- affects:: [[<the other>]] — tested: <what the cards show, and in what>, [[<card>]], [[<card>]]` (or `— proposed, not tested, [[<card>]]` where the cards only claim it); where they show only that the two go together, `- related:: [[<the other>]] — <how>, [[<card>]]`. An affects line cites the cards it rests on. A pair the cards do not relate gets no line. `mesh.py build` then shows the step on both cards and `mesh.py spaces grid` counts it.")
+        print(f"\nNaming two concepts on one card does not relate them. Read the cards of a pair. Where they show that one depends on the other, write on the card of the concept that does the affecting `- affects:: [[<the other>]] — tested: <what the cards show, and in what>, [[<card>]], [[<card>]]` (or `— proposed, not tested, [[<card>]]` where the cards only claim it); where they show only that the two go together, `- related:: [[<the other>]] — <how>, [[<card>]]`. An affects line cites the cards it rests on. A pair the cards do not relate gets no line on a card; record the reading with `mesh.py spaces relations judge <concept> <concept> \"<why>\"`, so that the pair is not read again until new cards name it. `mesh.py build` then shows the step on both cards and `mesh.py spaces grid` counts it.")
         return
     ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}
     num = lambda n: f"{n:,}"; srcs = lambda ids: len({i[:4] for i in ids})
@@ -15408,6 +15480,7 @@ pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposi
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
 structures [--verify | --weekly]   every structure the tooling keeps (a file, a setting, a line on a card) with its maintenance plan: where it is stored, what writes, checks and reminds, where it is documented, what happens on a merge or an upgrade, which test covers it. --verify, from the repository, refuses a structure with no plan; `--weekly` prints what a scheduled maintenance run reports for each.
 spaces doubts   the concepts typed as about a mapping to one space whose cards mostly name another: well formed, and perhaps wrong; `spaces doubts keep <concept> "<why>"` records the user's answer that one stands
+spaces relations judge <concept> <concept> "<why>"   record that the cards show no relation between two concepts, so the worklist stops listing the pair until new cards name it; `spaces relations judged` lists what was judged and what came back
 spaces relations <from> to <to> [--all | --limit N]   the worklist for stating what the cards show between two spaces: pairs of concepts, one of each, that observation cards of two or more sources name together and no concept card relates, with the cards to read
 spaces colours   give each space a colour in Obsidian's graph view (.obsidian/graph.json; your own colour groups are kept), by the #space/<name> tag that build writes on every concept card
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
@@ -15623,6 +15696,13 @@ STRUCTURES = [
          reminded_by="none needed: settings", documented_in=["brain-mesh-gaps"], keyword="literature",
          survives="upgrade leaves MESH.json alone",
          tested_by="the novelty check finds the concepts, what already answers or asks it, and a query for the literature"),
+    dict(name="pairs of concepts judged unrelated", weekly="reports the judged pairs that new cards have brought back, from `health`", since="1.50.0", files=["ledger/relations-judged.md"],
+         stored="ledger/relations-judged.md: one line a judgement, with the date, the two concepts, the observation cards and sources that named them together then, and the reason",
+         written_by="spaces relations judge, merge", checked_by="spaces relations judge refuses a pair a concept card already relates, a concept in no space, and a judgement with no reason",
+         reminded_by="health lists the judged pairs that new cards now name together; the worklist marks them \"read again\"", marks=["Pairs of concepts judged unrelated that new cards now name together", "def relations_standing"],
+         documented_in=["brain-mesh-gaps"], keyword="relations judge",
+         survives="a merge moves the judgement to the concept kept; a retired concept's pairs are shown as gone and counted nowhere; a relation stated later overrides the judgement",
+         tested_by="a pair judged unrelated leaves the worklist and is listed as left out"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.

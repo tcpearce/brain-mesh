@@ -133,6 +133,22 @@ Every data set and every code base or software package the study uses gets a car
 3. A code card summarises the code as its README would. Read the README (`python3 tools/mesh.py repoinfo <github URL>`, or the repository page) before writing; commercial software without a README is described from its documentation and marked `restricted`.
 4. Link the evidence cards that rest on it: `- uses_data:: [[D003]] — training set`, `- uses_code:: [[C002]] — model training`. The method card that describes the data or code is the usual place.
 
+### What a theory will need
+
+A brain can hold thousands of evidence cards and still give a theory nothing to stand on. Capture these nine things on every source, with the lines that exist today (`routes --readiness` counts most of them under **What theory work needs**, 1.52.0). The examples use the demo vault's imprinted polymer film.
+
+1. **Every stated assumption**: an `assumption` card with `underlies::` to each statement that needs it. `- underlies:: [[P012-007-capacity-4-2-at-25c-water]], [[P012-008-capacity-1-3-at-45c-water]]`
+2. **Every model**: a `model` card with its equation transcribed and checked with `python3 tools/mesh.py latex P012-015` (Equations, above). `- equation:: Q(T) = Q_0 - k\,(T - T_0) (eq. 2)`
+3. **What a model was fitted on and what it was tested on**: `uses_data::` for the fitting data, and the test data named in the card's prose, saying plainly when the two are the same. `- uses_data:: [[D003]] — fitted on: capacities of 12 films between 25 and 45 °C`, with "It is tested on the same 12 films: no held-out data" in the prose.
+4. **Numbers in full**: the unit, the uncertainty with its kind (standard deviation, standard error, 95% interval, range) and n inside the `value::` text. `- value:: [[binding-capacity]] = 4.2 ± 0.3 mg/g (standard deviation, n = 4)`
+5. **The data set behind a result**: `uses_data::` on the observation. `- uses_data:: [[D003]] — the rebinding capacities this value is the mean of`
+6. **Null results with their sensitivity**: `null::`, with the detection limit or the power after ` — ` where the paper gives it. `- null:: true — a change above 0.3 mg/g would have been detected (power 0.8, n = 4)`
+7. **Predictions the authors state**: a `claim` card worded as a prediction, with the status that fits: `speculated` for a hedge, `derived` for one computed from a model. `# Films thinner than 200 nm are predicted to keep their binding capacity at 45 °C in water`, with `status: speculated` and `- based_on:: [[P012-015-capacity-falls-linearly-with-temperature]]`.
+8. **Where a model or a claim holds**: `when::` lines on the card, and a `limitation` card for each stated limit, which `qualifies::` the statements it limits. `- when:: [[temperature]] = 25 to 45 degC`; on the limitation, `- qualifies:: [[P012-015-capacity-falls-linearly-with-temperature]]`.
+9. **What each measured variable means**: a `definition` card for every variable the paper measures, saying how this source defines or operationalises it. `# Binding capacity is the analyte bound per gram of dry film after 60 minutes of rebinding`, with `- concepts:: [[binding-capacity]]`.
+
+Read each source to the end, supplementary material included, and record coverage as it is (`coverage::` lines). Where the paper does not give something on this list, say so with `missing::` (`- missing:: statistics — the paper gives no uncertainty for the fitted slope`) and do not infer it.
+
 ## 4. Concepts
 
 For every material, variable, technique and mechanism a card mentions, run `python3 tools/mesh.py concept "<name>"`. It shows existing concepts, names already proposed (PROPOSED) and names the user has turned down (REJECTED).
@@ -164,7 +180,7 @@ The test every new card must pass: it adds a new statement, a new source for a s
 3. **Concepts: match before create** (step 4). A synonym becomes an alias.
 4. **Findings, tensions and gaps: search first.** New support for an existing finding is added to that finding. A new card is justified only when the scope differs, and its title must say how.
 5. **Background claims repeated across papers.** One `cited` card per reference and claim. When another source cites the same thing, add `- also_cited_by:: [[P013]]` to the existing card. If the cited paper is itself in the brain, link its own card instead of carding the hearsay.
-6. **Definitions.** Card a definition only when the source defines or operationalises the term differently from the concept card.
+6. **Definitions.** Card a definition for every variable the source measures (step 3, **What a theory will need**); any other term only when the source defines or operationalises it differently from the concept card.
 7. **Later discoveries.** Merge with `brain-mesh-housekeeping`: the older id survives and the other is retired with a pointer.
 
 The tooling enforces these at three points: `split` refuses a same-source duplicate; `python3 tools/mesh.py neighbours P012` lists, for each new card, the most similar existing cards and what each calls for; `build` reports same-source near-duplicates, unlinked parallel results from different sources, repeated background claims, near-identical concept names and overlapping findings. Clear every one, or state why it stands.

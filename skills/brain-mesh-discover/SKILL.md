@@ -38,7 +38,7 @@ Where the session can start subagents, give each branch to one, and each outside
 
 ## What discovery reads from the ontology
 
-Every miner, route and reach verdict reads one index of the brain, the lens. What is not coded is invisible to all of them, so the first way to improve discovery is to code more. `python3 tools/mesh.py routes --readiness` says how much of each line below is coded and which routes it limits.
+Every miner, route and reach verdict reads one index of the brain, the lens. What is not coded is invisible to all of them, so the first way to improve discovery is to code more. `python3 tools/mesh.py routes --readiness` says how much of each line below is coded and which routes it limits. Its second block, **What theory work needs** (1.52.0), counts the cards a theory stands on: model cards with their equations, assumptions linked to what they underlie, hypotheses graded, experiments registered and finished, theory cards and the findings they judge, open contradictions something works on, and null results that say how sensitive the test was.
 
 | Dimension | Coded as | What it lets discovery see |
 |---|---|---|

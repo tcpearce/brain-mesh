@@ -5060,4 +5060,34 @@ grep -q "^Reading queue, ways to rise: marked high by you 1; marked high by the 
 python3 tools/mesh.py structures --weekly > wk5.txt 2>&1; grep -q "the contradictions register\*\*: reports the possible contradictions not on the register, the open contradictions nothing works on" wk5.txt && grep -q "the ways of rising in it that nothing feeds" wk5.txt && pass "the weekly list sends the run to what health now prints" || { cat wk5.txt; fail "weekly: the register's lines"; }
 cd "$ROOT"
 
+# 1.52.0: routes --readiness reports what theory work needs
+rm -rf "$T/thr"; cp -r "$ROOT/demo-vault" "$T/thr"; cd "$T/thr"; cp "$MESH" tools/mesh.py
+git -C "$ROOT" show origin/main:tools/mesh.py > "$T/old_mesh.py"
+python3 - <<'PY'
+import glob, os
+d = glob.glob("sources/P001-*/")[0]
+card = lambda name, typ, status, title, codes: open(os.path.join(d, name + ".md"), "w").write(
+    f"---\ntype: {typ}\nstatus: {status}\nupdated: 2026-12-01\n---\n# {title}\n\n{title}.\n\n## Codes\n" + "".join(f"- {c}\n" for c in codes))
+card("P001-012-capacity-falls-linearly-with-temperature", "model", "derived", "Binding capacity falls linearly with temperature in water",
+     ["id:: P001-012", "equation:: Q(T) = Q_0 - k (T - T_0) (eq. 1)", "when:: [[solvent]] = [[water]]", "concepts:: [[binding-capacity]], [[temperature]]"])
+card("P001-013-swelling-proportional-to-temperature", "model", "derived", "Swelling rises in proportion to temperature",
+     ["id:: P001-013", "concepts:: [[swelling]], [[temperature]]"])
+card("P001-014-film-thickness-uniform", "assumption", "asserted", "The film thickness is assumed uniform across the substrate",
+     ["id:: P001-014", "concepts:: [[film-thickness]]"])
+n = glob.glob("sources/P002-*/P002-004-*.md")[0]
+txt = open(n).read(); open(n, "w").write(txt.replace("- null:: true\n", "- null:: true — a change above 0.3 would have been seen (n = 4)\n"))
+PY
+BRAIN_MESH_NO_VERSION_CHECK=1 python3 tools/mesh.py routes --readiness > out.txt 2>&1
+BRAIN_MESH_NO_VERSION_CHECK=1 python3 "$T/old_mesh.py" routes --readiness > old.txt 2>&1
+grep -q "^What theory work needs:" out.txt && grep -q "^- hypotheses graded at least once since they were written: 1 of 1 (100%) · limits:" out.txt \
+  && grep -q "^- theory cards: 0 · limits: comparing rival accounts" out.txt && grep -q "^- open contradictions that something works on: 0 of 0 (0%)" out.txt \
+  && grep -q "^- null results that say how sensitive the test was: 1 of 1 (100%)" out.txt && grep -q "^- experiments finished: 1 of 1 (100%)" out.txt \
+  && pass "routes --readiness reports what theory work needs" || { cat out.txt; fail "routes --readiness reports what theory work needs"; }
+grep -q "^- model cards with an equation: 1 of 2 (50%) · limits:" out.txt && pass "a model card with an equation is counted, one without is not" || { cat out.txt; fail "a model card with an equation is counted, one without is not"; }
+grep -q "^- assumption cards linked to the statement they underlie: 1 of 2 (50%) · limits:" out.txt && pass "an assumption card linked to what it underlies is counted" || { cat out.txt; fail "an assumption card linked to what it underlies is counted"; }
+head -n "$(( $(grep -n "^What theory work needs:" out.txt | cut -d: -f1) - 2 ))" out.txt > first.txt
+grep -q "^- theory cards: 0 · limits: decisive-test, concept-transfer" old.txt && cmp -s old.txt first.txt \
+  && pass "the first block of the readiness report is unchanged" || { diff old.txt first.txt; fail "the first block of the readiness report is unchanged"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

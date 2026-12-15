@@ -13112,6 +13112,37 @@ def readiness(m):
     return R
 
 
+def theory_readiness(m):
+    """What theory work needs from the cards, in the shape `readiness` uses: [(what, coded, of, limits)].
+    A vault can hold thousands of evidence cards and still give a theory nothing to stand on: models without their
+    equations, assumptions not tied to what rests on them, hypotheses never graded, experiments never run. These lines
+    show that in one place, so that the extraction and the workbench can be steered towards it. A hypothesis counts as
+    graded when it has two or more `graded::` lines, or one whose status is not `open`: hypotheses are written open, and
+    `build` starts the history of a card that has none with its present status, so a single `open` line is only the
+    start. A null result counts as saying how sensitive its test was when its `null::` line has text after ` — `."""
+    ev, live = m.evidence(), lambda pre: [p_ for p_ in m.pages(pre) if not p_.get("retired")]
+    models = [c for c in ev if c.type == "model"]; assum = [c for c in ev if c.type == "assumption"]
+    hyps = [h for h in live("H") if h.status != "retired"]
+    gstat = lambda v: (re.match(r"\s*\S+\s+([a-z-]+)", v) or [None, ""])[1]
+    graded_ = lambda h: len(h.all("graded")) >= 2 or any(gstat(v) not in ("", "open") for v in h.all("graded"))
+    exps, theories, finds = live("E"), live("T"), live("K")
+    judged_ = {x for t in theories for k in ("explains", "conflicts_with") for v in t.all(k) for x in m.ids(v)[0]}
+    contra = [v for v in live("V") if v.status == "open"]
+    nulls = [c for c in ev if c.get("null")]
+    sensitivity = lambda c: any(" — " in v and v.split(" — ", 1)[1].strip() for v in c.all("null"))
+    return [
+        ("model cards with an equation", sum(1 for c in models if c.all("equation")), len(models), "composing models across stages; testing a model's form against new data"),
+        ("assumption cards linked to the statement they underlie", sum(1 for c in assum if c.all("underlies")), len(assum), "seeing what falls when an assumption fails; comparing rival accounts"),
+        ("hypotheses graded at least once since they were written", sum(1 for h in hyps if graded_(h)), len(hyps), "knowing which accounts have survived a test"),
+        ("experiments registered (registered, running or done)", sum(1 for e in exps if e.status in ("registered", "running", "done")), len(exps), "decisive tests; telling a prediction from a fit after the fact"),
+        ("experiments finished", sum(1 for e in exps if e.status == "done"), len(exps), "grading hypotheses and theories on new data"),
+        ("theory cards", len(theories), None, "comparing rival accounts; decisive-test"),
+        ("findings judged by at least one theory", sum(1 for k in finds if k.id in judged_), len(finds), "comparing rival accounts; seeing what no account explains"),
+        ("open contradictions that something works on", sum(1 for v in contra if working_on(m, v.id)), len(contra), "theories and experiments from the clashes the brain holds"),
+        ("null results that say how sensitive the test was", sum(1 for c in nulls if sensitivity(c)), len(nulls), "telling no effect from a test too weak to see one"),
+    ]
+
+
 def changes_lines(ch, n=10):
     date, added, out = ch
     L = [f"Routes since the record of {date}: " + (f"sources added {', '.join(a for a in added if a[0] == 'P')}" if [a for a in added if a[0] == "P"] else "no source added") + ". Everything `routes` shows follows the brain as it stands; this is what moved."]
@@ -13126,7 +13157,7 @@ def cmd_routes(m, args):
     """`routes [topic:<slug> | <concept> | <id>] [--route <name>] [--reach in|partner|unclear|out|all] [--top n] [--budget n]`:
     the opportunities the brain holds, each a need matched to a way of making a contribution, with the ingredients the
     ontology shows, the ones missing, and whether it is within the research profile. `routes --list` describes the
-    routes; `routes --readiness` shows how much of what they read is coded; `routes --record` keeps what the routes show
+    routes; `routes --readiness` shows how much of what they read is coded, and what theory work needs (1.52.0); `routes --record` keeps what the routes show
     now, and `routes --changes` says what has moved since, for use after new sources are integrated."""
     opt, rest, it = {"--route": None, "--reach": None, "--top": None, "--budget": "1500"}, [], iter(args)
     flags = {a for a in args if a in ("--list", "--readiness", "--record", "--changes")}
@@ -13146,8 +13177,10 @@ def cmd_routes(m, args):
         return
     if "--readiness" in flags:
         print("How much of what the routes read is coded. A low line is where coding more would let the miners and the reach verdicts see more.\n")
-        for dim, n, of_, limits in readiness(m):
-            print(f"- {dim}: {n}" + (f" of {of_} ({round(100 * n / of_) if of_ else 0}%)" if of_ is not None else "") + f" · limits: {limits}")
+        line = lambda dim, n, of_, limits: print(f"- {dim}: {n}" + (f" of {of_} ({round(100 * n / of_) if of_ else 0}%)" if of_ is not None else "") + f" · limits: {limits}")
+        for r in readiness(m): line(*r)
+        print("\nWhat theory work needs:\n")
+        for r in theory_readiness(m): line(*r)
         return
     if "--record" in flags:
         n = write_record(m)
@@ -15451,6 +15484,7 @@ zoom [topic:<slug>|<concept>|<id>] [--budget n] [--explored "<note>"]   the brai
 routes [topic:<slug>|<concept>|<id>] [--route <name>] [--reach in|partner|unclear|out|all] [--top n] [--budget n]
                               opportunities: each open need matched to a way of making a contribution, with the ingredients the
                               ontology shows, the ones missing, and its reach under the research profile; --list, --readiness
+                              (what discovery reads that is coded, and what theory work needs)
 outside [<need> | add <need> nothing|answered|partly|lead [--where "<where>"] [--query "<queries>"] [--found "<DOIs>"] [--note "<text>"]]
                               the brief for checking one need outside the brain (Claude's own knowledge, then the literature), and the
                               record of what came back (ledger/outside.md); `routes` reads it; the DOIs in --found go on the reading queue

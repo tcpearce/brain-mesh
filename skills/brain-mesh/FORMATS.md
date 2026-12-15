@@ -2,6 +2,8 @@
 
 Read this before writing or changing any card. The map, `SKILL.md` beside this file, says what each card family is for and how to work in a vault; this says what goes on each card: its parts, sections and Codes, the evidence types and statuses, the link keys, citations, priority and the PDF rules. `python3 tools/mesh.py schema` prints the keys and statuses the tooling enforces.
 
+**Which lines exist.** `python3 tools/mesh.py schema --markers` is the authority on what card lines exist (1.51.0): one entry per `key::` line, with the kinds of card it sits on, the form of its value, what it records, its allowed values and what reads and writes it; `--usage`, run in a vault, adds how many cards carry each line and how many could. This document explains the lines; the registry lists them all. A line shown here as a code span beginning `key::` or `- key::`, or as a `- key::` line in a code block, must have an entry there (or be named as not a card line), and `structures --verify` refuses one that has none.
+
 ## Card anatomy
 
 Every card has the same four parts in the same order.

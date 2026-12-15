@@ -15556,7 +15556,191 @@ dismiss <signal key> <reason> record that the user rejected a signal (ledger/sig
 theories                      the theory × finding matrix
 tidy [P###|<id>]              keep each link once and drop empty items on the link lists in Codes (a fold or a hand edit can leave them)
 tidy --facts [<concept> ...]  put each hub's 'What is known' oldest first, by the year of the evidence each fact links (issue #146)
-log <message>                 append a dated changelog line          schema   print the enforced sets"""
+log <message>                 append a dated changelog line          schema   print the enforced sets
+schema --markers [--usage]    every card line the tooling knows (the registry MARKERS), as JSON: the cards it sits on, the form of its
+                              value, what it records, what reads and writes it; --usage, in a vault: how many cards carry it and could"""
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The registry of card lines (1.51.0). The tool reads and writes well over a hundred kinds of `key:: value` line in the
+# Codes of a card, and until now nothing listed them in one place a program can read. A change that adds a line must
+# first see what exists, so it does not give a second name to something the brain already records. One entry per line:
+# the kinds of card it may sit on (`on`, and for evidence cards the `types`), whether a card may carry several (`many`),
+# the form of its value as FORMATS.md gives it, what it records, the allowed values where it is an enumeration (the
+# tool's own constant, never retyped), what reads it (`reads`: commands, miners, `check`, `build`, `health`; empty when
+# only people read it) and what writes it (`writes`: commands, or the skills whose agents write it by hand).
+# `mesh.py schema --markers` prints it; `structures --verify` refuses a card line the code writes or FORMATS.md
+# documents that has no entry here, and an entry that names a command, miner or skill that does not exist. So the
+# registry cannot go stale: a new line cannot pass the tests without its entry.
+CARD_KINDS = ["evidence", "source", "concept", "reference", "claims"] + [p[1] for p in PAGES.values()]  # the vocabulary of `on`
+_SYN = ["finding", "tension", "gap", "hypothesis", "contradiction"]  # synthesis cards with an open question or a grade
+_ADD = ["brain-mesh-add-paper", "brain-mesh-batch"]  # the skills whose agents write a paper's cards
+_LINK = ["build", "check", "impact"]  # every link key: build mirrors it under '## Linked from', check holds its target, impact follows it
+MARKERS = {
+    # every card
+    "id": dict(on=CARD_KINDS, form="<the card's id>", means="The card's id, which the file name must begin with.", reads=["build", "check", "show", "link"], writes=["split", "adopt", "cite", "queue", "contradictions", "experiment", "build"] + _ADD),
+    "cites": dict(on=CARD_KINDS, many=True, form="[[<R#### or P###>]] — <what it supports here> | ref <n> | none — <why>", means="A work the card's statement rests on, as the paper cites it, or why the paragraph's citations do not apply.", reads=_LINK + ["scan", "cite", "relevance", "forward"], writes=["cite", "handover", "brain-mesh"] + _ADD),
+    "see_also": dict(on=CARD_KINDS, many=True, form="[[<card>]] — <why>", means="Any other card worth reading beside this one, with the reason.", reads=_LINK, writes=["brain-mesh"]),
+    "prioritised": dict(on=CARD_KINDS, many=True, form="<date> <level> (<you | indexer>) — <why>", values=PRIORITY, means="One change of the card's priority: when, to what, who set it and why; the last line stands.", reads=["build", "check", "health", "literature", "priority"], writes=["priority", "adopt", "propose", "relevance", "build", "brain-mesh-citation-index"]),
+    "retired": dict(on=CARD_KINDS, form="<why and what replaces it> | merged into [[<card>]]", means="The card is no longer asserted and stays only as a pointer; its id is never used again.", reads=["build", "check", "find", "ask", "zoom"], writes=["merge", "cite", "brain-mesh-housekeeping"]),
+    "kind": dict(on=["source", "concept", "reference", "gap", "contradiction"], form="<the kind, from the list for the card's type>", values={"source": SOURCE_KINDS, "concept": CONCEPT_KINDS, "gap": GAP_KINDS, "contradiction": CONTRA_KINDS}, means="What sort of thing the card is: a source's kind of work, a concept's kind, a cited work's BibTeX type, a gap's or a contradiction's kind.", reads=["build", "check", "concept", "table", "contradictions", "gaps"], writes=["propose", "adopt", "build", "cite", "contradictions", "experiment"] + _ADD),
+    "concepts": dict(on=["evidence", "reference"] + [p[1] for p in PAGES.values()], many=True, form="[[<concept>]], [[<concept>]] (on a cited work also: none — <why>)", means="Every concept the card involves beyond its values and conditions, which puts it on their hubs.", reads=["build", "check", "ask", "zoom", "scan", "literature"], writes=["contradictions", "experiment", "scan", "resolve", "tidy", "brain-mesh-citation-index"] + _ADD),
+    "origin": dict(on=["evidence", "concept"], form="claude | made by the user, <date>", values=ORIGIN, means="Whose reading the statement is (the authors' unless it says claude), or that the user made the concept from a note of their own.", reads=["check", "report"], writes=["build"] + _ADD),
+    "corrected": dict(on=CARD_KINDS, many=True, form="<date> — <what changed>", means="The card was fixed after a published correction, which its anchor points into.", reads=["check", "health"], writes=["brain-mesh-housekeeping"]),
+    "retraction_checked": dict(on=["evidence", "claims"] + [p[1] for p in PAGES.values()], many=True, form="<P### or card> — <what changed>", means="The card was reviewed after a retraction of something it rests on.", reads=["check", "health"], writes=["brain-mesh-housekeeping"]),
+    "retracted": dict(on=["source", "evidence"], form="<date and reason>", means="The source, or the single card, was retracted.", reads=["build", "check", "health", "mark", "ask", "draft"], writes=["brain-mesh-housekeeping"]),
+    # evidence cards
+    "value": dict(on=["evidence"], many=True, form="[[<variable>]] = <number> ± <uncertainty> <unit> (<kind of uncertainty>, n = <N>)", means="One quantity the card states, in a form the checks can read and compare across sources.", reads=["check", "parallels", "contradictions", "table", "ask", "facts", "report"], writes=["split"] + _ADD),
+    "stat": dict(on=["evidence"], many=True, form="<statistic> = <value>, d.f. = <n>, P < <p> (<what was compared>)", means="A test statistic the source reports, which is not a quantity of any variable.", reads=["check"], writes=_ADD),
+    "when": dict(on=["evidence", "finding"], many=True, form="[[<variable>]] = <value or [[concept]]> (on an entity class: = <the member's name>)", means="One condition the result holds under, or on a finding one part of its scope; on an entity class, which member the card is about.", reads=["check", "parallels", "matrix", "contradictions", "table", "place"], writes=["split", "brain-mesh"] + _ADD),
+    "anchor": dict(on=["evidence"], form="[[P###_text#^b####]] | T<n> | F<n><panel> | p<n> | eq<n> | SI-… (several, separated by commas)", means="Where in the source the statement comes from: a paragraph, table, figure, page or equation.", reads=["build", "check", "mark", "unread", "progress", "show", "scan"], writes=["split", "experiment"] + _ADD),
+    "loc": dict(on=["evidence"], form="\"<six to twelve consecutive words of the anchored paragraph>\"", means="A short phrase that confirms the anchor and places the card's highlight on the PDF.", reads=["check", "mark", "split", "scan"], writes=_ADD),
+    "missing": dict(on=["evidence"], many=True, form="<kind> — <what the source does not give>", values=MISSING, means="Something the card needs that the source itself does not give: a hole in the evidence.", reads=["check", "gaps"], writes=_ADD),
+    "equation": dict(on=["evidence"], many=True, form="<LaTeX> (eq. <n>)", means="An equation the source prints or defines in words, in LaTeX.", reads=["check", "latex", "scan"], writes=_ADD),
+    "computed": dict(on=["evidence"], form="<op> of <column> [where <column> = <value>] [in <sheet or file>]", means="How the authors computed the value from a data file the card anchors, so that check can recompute it.", reads=["check"], writes=_ADD),
+    "via": dict(on=["evidence"], form="table | figure | si | inferred", values=VIA, means="Where the statement came from when not from the running text.", reads=["check"], writes=_ADD),
+    "null": dict(on=["evidence"], form="true", means="The card reports a null or negative result.", reads=["build", "contradictions", "facts", "table"], writes=_ADD),
+    "flag": dict(on=["evidence"], many=True, form="<a doubt about the extraction>", means="A doubt about how the card was extracted, for a person to settle.", reads=["check", "health", "progress", "report"], writes=_ADD),
+    "ref": dict(on=["evidence"], types=["cited"], form="<the reference as the source gives it>", means="On a cited card, the work the background statement is taken from.", reads=["check", "genealogy"], writes=_ADD),
+    "also_cited_by": dict(on=["evidence"], types=["cited"], many=True, form="[[P###]] — <why>", means="Another source that cites the same background claim, so it is carded once.", reads=_LINK, writes=["brain-mesh-add-paper"]),
+    "lens": dict(on=["evidence"], form="L<###>", means="The lens pass that added the card.", reads=[], writes=["brain-mesh-add-paper"]),
+    "asof": dict(on=["evidence"], form="<year>", means="The year a claim is true as of, where it is older than the paper reporting it.", reads=["build", "chronology", "tidy", "handover"], writes=["brain-mesh-add-paper"]),
+    "superseded_by": dict(on=["evidence"], many=True, form="[[<card>]] — <what changed>", means="A dated claim that later work overtook: right when written, no longer asserted, and not a contradiction.", reads=_LINK + ["chronology", "health", "report"], writes=["brain-mesh-housekeeping", "brain-mesh-add-paper"]),
+    "chronology_checked": dict(on=["evidence", "claims"] + [p[1] for p in PAGES.values()], many=True, form="<card> - <what changed>", means="The card was reviewed after something it rests on was settled as superseded.", reads=["health"], writes=[]),
+    "obtained_by": dict(on=["evidence"], types=["observation"], many=True, form="[[<method card>]] — <why>", means="The method card this observation was made with.", reads=_LINK + ["table", "report", "transfer", "experiment"], writes=["handover"] + _ADD),
+    "based_on": dict(on=["evidence"], types=["claim", "model"], many=True, form="[[<card>]] — <why>", means="The observations this claim or model rests on.", reads=_LINK + ["table", "claims"], writes=["handover"] + _ADD),
+    "qualifies": dict(on=["evidence"], types=["limitation"], many=True, form="[[<card>]] — <why>", means="The statement this limitation restricts.", reads=_LINK + ["table"], writes=["handover"] + _ADD),
+    "underlies": dict(on=["evidence"], types=["assumption"], many=True, form="[[<card>]] — <why>", means="The statement that needs this assumption.", reads=_LINK + ["claims"], writes=["handover"] + _ADD),
+    "supports": dict(on=["evidence"], many=True, form="[[<card>]] — <why>", means="Another card this one agrees with.", reads=_LINK + ["claims", "assumptions"], writes=["handover"] + _ADD),
+    "contradicts": dict(on=["evidence"], many=True, form="[[<card>]] — <why>", means="Another card this one disagrees with; a candidate for the contradictions register.", reads=_LINK + ["contradictions"], writes=["handover"] + _ADD),
+    "replicates": dict(on=["evidence"], many=True, form="[[<card>]] — <why>", means="The same measurement under the same conditions in an independent source.", reads=_LINK + ["assumptions"], writes=["handover"] + _ADD),
+    "extends": dict(on=["evidence"], many=True, form="[[<card>]] — <why>", means="A card this one follows on from: further conditions, a next step, a refinement.", reads=_LINK, writes=["handover"] + _ADD),
+    "uses_data": dict(on=["evidence", "source", "code"], many=True, form="[[D###]] — <what for>", means="A data set the card rests on.", reads=_LINK + ["independence", "mentions"], writes=["experiment"] + _ADD),
+    "uses_code": dict(on=["evidence"], many=True, form="[[C###]] — <what for>", means="A code base the card rests on.", reads=_LINK + ["mentions"], writes=_ADD),
+    # source cards
+    "authors": dict(on=["source", "reference"], form="<Surname, I.>; <Surname, I.> (ending ; others for et al.)", means="The work's authors, separated by semicolons, which the independence check compares.", reads=["build", "check", "independence", "cite", "chronology"], writes=["cite", "queue", "experiment"] + _ADD),
+    "year": dict(on=["source", "reference", "dataset"], form="<year>", means="The year of the work, from which the brain dates its claims.", reads=["build", "check", "chronology", "cite"], writes=["cite", "queue", "experiment"] + _ADD),
+    "venue": dict(on=["source"], form="<journal> <volume>, <pages>", means="Where the source was published.", reads=["build", "gapsdoc"], writes=_ADD),
+    "doi": dict(on=["source", "reference", "dataset", "code"], form="<DOI>", means="The work's DOI, by which works are matched and looked up.", reads=["build", "check", "cite", "queue", "forward"], writes=["cite", "queue"] + _ADD),
+    "coverage": dict(on=["source"], many=True, form="<unit> | <depth> | <what it holds>", values=DEPTHS, means="How closely one section, table, figure or supplementary item was read; the record of what has not been.", reads=["build", "check", "progress", "gaps", "health", "report"], writes=["experiment"] + _ADD),
+    "pass": dict(on=["source"], many=True, form="<date> | <kind> | <cards> | <verification>", means="One extraction pass over the source.", reads=["progress", "chronology", "report"], writes=_ADD),
+    "question": dict(on=["source"], form="<the question the study asks, in one sentence>", means="The study profile: the question the study asks.", reads=["check", "table", "report", "zoom"], writes=_ADD),
+    "design": dict(on=["source"], many=True, form="<design> — <what was done>", values=list(DESIGNS), means="The study profile: one study in the paper and its design, which sets what its results can establish.", reads=["check", "table", "report", "routes", "zoom"], writes=["experiment"] + _ADD),
+    "sample": dict(on=["source"], form="<what was studied and how many>", means="The study profile: what was studied, and how many.", reads=["check", "table", "report", "routes"], writes=_ADD),
+    "framework": dict(on=["source"], form="<the theory or model the study works within> | none stated", means="The study profile: the theory or model the study works within.", reads=["check", "table", "report"], writes=_ADD),
+    "experiment": dict(on=["source"], form="[[E###]]", means="On an own result, the registered experiment it comes from.", reads=[], writes=["brain-mesh-add-paper"]),
+    "run_of": dict(on=["source"], form="[[E###]] — the experiment this runs", means="On a run sealed as an own result, the experiment it ran (a record, never written by hand).", reads=["check", "experiment"], writes=["experiment"]),
+    "ran": dict(on=["source"], form="<date> <time>", means="On a run sealed as an own result, when it finished (a record, never written by hand).", reads=["check", "experiment"], writes=["experiment"]),
+    "commit": dict(on=["source", "code"], form="<git commit> | not a git repository at the time of sealing", means="The commit of the code that ran, or on a code card the commit the studies used.", reads=["experiment"], writes=["experiment", "brain-mesh-add-paper"]),
+    "environment": dict(on=["source"], form="<interpreter and packages> (<how found>)", means="On a run sealed as an own result, the environment it ran in (a record, never written by hand).", reads=["experiment"], writes=["experiment"]),
+    "files": dict(on=["source"], form="<n> in the run folder, <n> stored here, <n> data files recorded by checksum", means="On a run sealed as an own result, how many files were sealed into it (a record, never written by hand).", reads=["experiment"], writes=["experiment"]),
+    # concept cards
+    "unit": dict(on=["concept"], form="<unit> | 1 | categorical", means="A variable's unit: 1 for dimensionless, categorical when its values are concepts.", reads=["check", "table", "adopt", "concept", "staged"], writes=["propose", "adopt", "brain-mesh"]),
+    "broader": dict(on=["concept"], many=True, form="[[<concept>]]", means="The concept this one is a kind of.", reads=_LINK + ["zoom", "spaces", "parents", "adopt"], writes=["adopt", "parents", "propose", "brain-mesh"]),
+    "part_of": dict(on=["concept"], many=True, form="[[<concept>]]", means="The concept this one is a part of.", reads=_LINK + ["zoom", "spaces", "parents"], writes=["adopt", "parents", "propose", "brain-mesh"]),
+    "measured_by": dict(on=["concept"], many=True, form="[[<technique>]]", means="A technique that measures this variable.", reads=_LINK + ["table", "definitions", "spaces"], writes=["handover", "brain-mesh"]),
+    "affects": dict(on=["concept"], many=True, form="[[<concept>]] — <basis>: <reason, citing the card it rests on>", values=list(BASES), means="A scientific claim that this concept affects another, with its basis (the values) as the first word of the reason.", reads=_LINK + ["facts", "implied", "spaces", "table"], writes=["handover", "brain-mesh"]),
+    "related": dict(on=["concept"], many=True, form="[[<concept>]] — <how>", means="Another concept this one is related to in some other way.", reads=_LINK + ["spaces"], writes=["handover", "brain-mesh"]),
+    "adopted": dict(on=["concept"], form="<date>", means="When the user adopted the concept; the sweep owed for it is counted from here (a record, never written by hand).", reads=["check", "sync", "sweep"], writes=["adopt"]),
+    "proposed": dict(on=["concept"], form="<P### | ledger> <date>", means="Where and when the concept was proposed, carried onto its card when it is adopted.", reads=[], writes=["propose"]),
+    "no_parent": dict(on=["concept"], form="<date> — <why>", means="The user's word that the concept has no parent in the brain (never written by hand).", reads=["adopt", "parents", "health"], writes=["adopt", "parents"]),
+    "abstract_scan": dict(on=["concept"], form="<none | title | claims | all> — <why>", values=list(ABSTRACT_SCAN), means="Where a mention of the concept in an indexed abstract counts.", reads=["build", "check", "scan"], writes=["brain-mesh-concept-scan"]),
+    "scan_names": dict(on=["concept"], form="aliases | title, aliases", means="Which of the concept's names the scan looks for, for a slug that is an everyday word.", reads=["build", "check", "scan"], writes=["brain-mesh-concept-scan"]),
+    "space": dict(on=["concept"], form="<space>[/<level>] | <from> -> <to | any> | none — <why>", means="The representation space the concept belongs to, or the mapping between two it is about; inherited by the concepts under it.", reads=["build", "check", "spaces", "health", "merge"], writes=["spaces", "merge"]),
+    "space_role": dict(on=["concept"], form="<property> [— <of what>]", values=sorted(list(SPACE_ROLES) + list(MAP_ROLES) + [MAP_WHOLE]), means="The part the concept plays in its space, or the property of a mapping it is about.", reads=["build", "check", "spaces", "health", "merge"], writes=["spaces", "merge"]),
+    "space_kept": dict(on=["concept"], form="<date> — <why>", means="The user's word that a placement the cards seem to doubt stands.", reads=["spaces", "health", "merge"], writes=["spaces"]),
+    "wikipedia": dict(on=["concept"], form="<article title> | none", means="The Wikipedia article that `beyond wiki` reads for the concept, or none.", reads=["beyond"], writes=["brain-mesh-beyond"]),
+    "priority": dict(on=["gap"], form="<number>", means="The old gap priority from before card priorities; build converts it into the card's priority.", reads=["build", "check"], writes=[]),
+    # reference cards: the bibliographic fields (REF_FIELDS), then the citation index and the reading queue
+    "title": dict(on=["reference"], form="<title>", means="The cited work's title.", reads=["build", "check", "cite", "queue"], writes=["cite", "queue"]),
+    "journal": dict(on=["reference"], form="<journal>", means="The journal of a cited article.", reads=["build", "cite"], writes=["cite", "queue"]),
+    "booktitle": dict(on=["reference"], form="<book title>", means="The book a cited chapter or paper appears in.", reads=["build"], writes=["cite", "queue"]),
+    "series": dict(on=["reference"], form="<series>", means="The series a cited book or volume belongs to.", reads=["build"], writes=["cite", "queue"]),
+    "volume": dict(on=["reference"], form="<volume>", means="The volume of a cited work.", reads=["build", "cite"], writes=["cite", "queue"]),
+    "pages": dict(on=["reference"], form="<first>-<last>", means="The pages of a cited work.", reads=["build", "cite"], writes=["cite", "queue"]),
+    "publisher": dict(on=["reference"], form="<publisher>", means="The publisher of a cited work.", reads=["build"], writes=["cite", "queue"]),
+    "pmid": dict(on=["reference"], form="<PubMed id>", means="The cited work's PubMed id.", reads=["build"], writes=["cite", "queue"]),
+    "arxiv": dict(on=["reference"], form="<arXiv id>", means="The cited work's arXiv id.", reads=["build"], writes=["cite", "queue"]),
+    "url": dict(on=["reference", "dataset", "code"], form="<URL>", means="Where the work, data set or code can be found.", reads=["build", "check", "mentions"], writes=["cite", "queue", "brain-mesh-add-paper"]),
+    "cited_by": dict(on=["reference"], many=True, form="[[P###]] ref <n> — <the paragraphs that cite it>", means="A source in the brain that cites the work: its number in that source's list and where it is cited.", reads=["build", "check", "literature", "relevance", "merge"], writes=["cite", "merge"]),
+    "held": dict(on=["reference"], form="[[P###]]", means="The source card the cited work became once it was read into the brain.", reads=["build", "check", "queue", "genealogy"], writes=["build", "cite"]),
+    "indexed": dict(on=["reference"], form="<date> — <where the abstract came from>", means="The work was indexed from its abstract; an indexed claim is never evidence.", reads=["check", "literature", "beyond", "health"], writes=["brain-mesh-citation-index"]),
+    "concept_decided": dict(on=["reference"], many=True, form="[[<concept>]] — <why the work is not about it>", means="A concept an indexed abstract names that the work is judged not to be about.", reads=["build", "check", "scan"], writes=["brain-mesh-concept-scan", "brain-mesh-citation-index"]),
+    "foundational": dict(on=["reference"], form="<why>", means="An old work the field still rests on, kept at full weight in the reading queue.", reads=["build", "health"], writes=["brain-mesh-citation-index"]),
+    "cited_count": dict(on=["reference"], form="<n> (<where the count came from>, <date>)", means="An external citation count copied from a record, which can make an old work foundational.", reads=["build", "health"], writes=["brain-mesh-citation-index"]),
+    "suggested_by": dict(on=["reference"], many=True, form="<date> [high] <who> — <what it would fill>", means="One suggestion to read the work; suggestions accumulate and raise it in the reading queue.", reads=["build", "check", "queue", "health"], writes=["queue", "outside", "prior-art", "build"]),
+    "queued": dict(on=["reference"], form="<date> — <by>", means="The user decided to fetch the work.", reads=["build", "queue"], writes=["queue"]),
+    "skipped": dict(on=["reference"], form="<date> — <why>", means="The user decided not to read the work.", reads=[], writes=["queue"]),
+    "relevance": dict(on=["reference"], form="<date> <band> — <why>", values=RELEVANCE_BANDS, means="How far the cited work overlaps the brain's subject.", reads=["relevance"], writes=["relevance"]),
+    # claims cards
+    "main_claim": dict(on=["claims"], form="<the claim as a sentence> — [[P###-###]] states it; rests on [[…]]; feeds [[K###]] | no finding yet", means="The paper's main claim in its authors' voice, tied to the paper's own evidence and the findings it feeds.", reads=_LINK + ["claims", "zoom"], writes=["brain-mesh-add-paper"]),
+    "sub_claim": dict(on=["claims"], many=True, form="<the claim as a sentence> — [[P###-###]] states it; rests on [[…]]; feeds [[K###]] | no finding yet", means="One of at most five claims the main claim depends on.", reads=_LINK + ["claims", "zoom"], writes=["brain-mesh-add-paper"]),
+    # synthesis, workbench and discovery cards
+    "support": dict(on=["finding"], many=True, form="[[<card>]] — <why>", means="Evidence for the finding.", reads=_LINK + ["place", "independence", "health", "moderators"], writes=["brain-mesh", "brain-mesh-add-paper"]),
+    "against": dict(on=["finding"], many=True, form="[[<card>]] — <why>", means="Evidence against the finding.", reads=_LINK + ["place", "contradictions", "moderators"], writes=["brain-mesh", "brain-mesh-add-paper"]),
+    "independent": dict(on=["finding"], many=True, form="[[P###]], [[P###]] — <why>", means="Grouped sources that are independent for this finding, and why.", reads=["check", "independence"], writes=["brain-mesh"]),
+    "sides": dict(on=["tension", "contradiction"], many=True, form="[[<card>]] — <the side>", means="One side of the disagreement.", reads=_LINK + ["contradictions", "facts", "draft"], writes=["contradictions", "brain-mesh"]),
+    "explained_by": dict(on=["tension", "contradiction"], many=True, form="[[<card>]] — <why>", means="What makes both sides true.", reads=_LINK + ["place", "report"], writes=["brain-mesh", "brain-mesh-add-paper"]),
+    "resolved_by": dict(on=["tension", "contradiction"], many=True, form="[[<card>]] — <why>", means="The evidence that settled the disagreement, showing one side wrong.", reads=_LINK + ["place", "report"], writes=["brain-mesh", "brain-mesh-add-paper"]),
+    "tension": dict(on=["contradiction"], form="[[X###]] — <why>", means="The tension the contradiction feeds.", reads=_LINK, writes=["brain-mesh"]),
+    "logged_by": dict(on=["contradiction"], form="<who found it: the import of P###, a concept scan, a miner, the user>", means="Who or what found the contradiction.", reads=["build", "contradictions"], writes=["contradictions"]),
+    "dissolved": dict(on=["contradiction"], form="<why it was not a contradiction after all>", means="Why the logged contradiction turned out not to be one.", reads=["check"], writes=["brain-mesh"]),
+    "from": dict(on=["gap", "analogy", "seed"], many=True, form="[[<card>]] — <why>", means="What raised the gap, the analogy or the seed.", reads=_LINK, writes=["brain-mesh-gaps", "brain-mesh-discover"]),
+    "closed_by": dict(on=["gap"], many=True, form="[[<card>]] — <why>", means="What closed the gap.", reads=_LINK + ["place"], writes=["brain-mesh-gaps", "brain-mesh-experiment"]),
+    "searched": dict(on=["gap"], form="<date>", means="When the literature was last searched for the gap's answer.", reads=["check", "health", "gapsdoc", "prior-art"], writes=["prior-art", "brain-mesh-gaps", "brain-mesh-prior-art"]),
+    "dropped": dict(on=["gap", "seed"], form="<date> — <why>", means="Why the gap or the seed was dropped.", reads=["check"], writes=["brain-mesh-gaps", "brain-mesh-discover"]),
+    "explains": dict(on=["hypothesis", "theory"], many=True, form="[[<card>]] — <why>", means="A finding, tension or contradiction the hypothesis or theory accounts for.", reads=_LINK + ["place", "theories"], writes=["brain-mesh-experiment", "brain-mesh-discover"]),
+    "rivals": dict(on=["hypothesis", "theory"], many=True, form="[[<card>]] — <why>", means="A rival account of the same thing.", reads=_LINK + ["experiment"], writes=["brain-mesh-experiment", "brain-mesh-discover"]),
+    "deepened": dict(on=["hypothesis"], form="<date> <n> cards, <n> concepts", means="When `hypothesis deepen` last filled the card's Connections (a record, never written by hand).", reads=["check", "health", "hypothesis"], writes=["hypothesis"]),
+    "tests": dict(on=["experiment"], many=True, form="[[H###]] — <why>", means="The hypothesis the experiment decides.", reads=_LINK + ["experiment"], writes=["experiment", "brain-mesh-experiment"]),
+    "addresses": dict(on=["experiment"], many=True, form="[[<gap, tension or contradiction>]] — <what it would settle>", means="An open question the experiment would settle.", reads=_LINK + ["gaps", "gapsdoc"], writes=["experiment", "brain-mesh-experiment"]),
+    "uses": dict(on=["experiment"], many=True, form="[[<card>]] — <what for>", means="Evidence, data or code the experiment uses.", reads=_LINK + ["experiment", "health"], writes=["experiment", "brain-mesh-experiment"]),
+    "results": dict(on=["experiment"], form="[[P###]] — the run and its sealed output", means="The own-result source the experiment's run was sealed as (a record, never written by hand).", reads=_LINK + ["experiment"], writes=["experiment"]),
+    "registered": dict(on=["experiment"], form="<date> <time> — <what was sealed>", means="When the analysis plan, predictions and decision rule were sealed (a record, never written by hand).", reads=["check", "health", "chronology"], writes=["experiment"]),
+    "swept": dict(on=["experiment"], form="<date> <dimensions swept>", means="When `experiment new` swept the ontology into the card, and which dimensions (a record, never written by hand).", reads=["check", "experiment"], writes=["experiment"]),
+    "from_proposal": dict(on=["experiment"], form="<proposal id> — accepted by the user from campaign <name>", means="The campaign proposal the study was promoted from (a record, never written by hand).", reads=[], writes=["experiment"]),
+    "conflicts_with": dict(on=["theory"], many=True, form="[[<card>]] — <why>", means="A finding the theory is in conflict with.", reads=_LINK + ["place", "theories"], writes=["brain-mesh-discover"]),
+    "includes": dict(on=["theory"], many=True, form="[[<card>]] — <why>", means="A narrower account the theory includes.", reads=_LINK, writes=["brain-mesh-discover"]),
+    "maps": dict(on=["analogy"], many=True, form="[[<base>]] = [[<target>]] — <role>", means="One correspondence of the analogy, between the base system and the target.", reads=_LINK + ["analogies"], writes=["brain-mesh-discover"]),
+    "promoted_to": dict(on=["seed"], form="[[<card>]] — <why>", means="The card the seed became.", reads=_LINK + ["check"], writes=["brain-mesh-discover"]),
+    "answered_by": dict(on=["seed"], many=True, form="[[<card>]] — <why>", means="What already answers the seed.", reads=_LINK + ["discover"], writes=["brain-mesh-discover"]),
+    "graded": dict(on=["finding", "tension", "gap", "hypothesis", "theory", "analogy", "contradiction"], many=True, form="<date> <status> — <why>", means="One change of the card's status with its reason; the last line must match the status.", reads=["build", "check", "chronology", "report", "place"], writes=["build", "contradictions", "prior-art", "brain-mesh"]),
+    "reviewed": dict(on=_SYN + ["experiment"], many=True, form="<date> <P### or id> — <what changes | untouched: <why>>", means="The decision recorded on an open card after a paper or a search that bears on it.", reads=["check", "place", "chronology", "report"], writes=["brain-mesh-add-paper", "brain-mesh-prior-art", "brain-mesh-experiment"]),
+    "literature_checked": dict(on=_SYN, many=True, form="<date> — <n> indexed works read; agree [[R…]]; disagree [[R…]] (queued); answer [[R…]] | none", means="The card was checked against the indexed works that bear on it.", reads=["literature"], writes=["brain-mesh-citation-index"]),
+    "mined": dict(on=[p[1] for p in PAGES.values()], form="<signal key> | <date> | <score> | <sources>", means="The miner signal the card came from, so `discover --recheck` can tell whether it still stands.", reads=["discover", "check", "health", "report"], writes=["brain-mesh-discover"]),
+    "route": dict(on=["seed", "hypothesis", "gap", "experiment"], form="<route> — <need>", means="The opportunity from `routes` the card was made from.", reads=[], writes=["brain-mesh"]),
+    # data-set and code cards
+    "used_by": dict(on=["dataset", "code"], many=True, form="[[P###]] — <how the study uses it>", means="A study that uses the data set or the code, and how.", reads=_LINK + ["independence", "mentions"], writes=["brain-mesh-add-paper"]),
+    "derived_from": dict(on=["dataset"], many=True, form="[[D###]] — <how>", means="A data set this one was built from.", reads=_LINK + ["independence"], writes=["brain-mesh-add-paper"]),
+    "depends_on": dict(on=["code"], many=True, form="[[C###]] — <what for>", means="Other code this code depends on.", reads=_LINK, writes=["brain-mesh-add-paper"]),
+    "role": dict(on=["dataset"], form="lookup", values=["lookup"], means="A resource the studies only look things up in, whose sharing does not make two studies dependent.", reads=["check", "independence"], writes=["brain-mesh-add-paper"]),
+    "name": dict(on=["dataset", "code"], form="<name>", means="The data set's or the code's name.", reads=["build", "mentions", "independence"], writes=["brain-mesh-add-paper"]),
+    "version": dict(on=["dataset", "code"], form="<version>", means="The version of the data set or code the studies used.", reads=[], writes=["brain-mesh-add-paper"]),
+    "creators": dict(on=["dataset"], form="<who made it>", means="Who made the data set.", reads=[], writes=["brain-mesh-add-paper"]),
+    "accession": dict(on=["dataset"], form="<accession>", means="The data set's accession in its repository.", reads=["check", "mentions"], writes=["brain-mesh-add-paper"]),
+    "licence": dict(on=["dataset", "code"], form="<licence>", means="The licence the data set or code is under.", reads=[], writes=["brain-mesh-add-paper"]),
+    "size": dict(on=["dataset"], form="<size>", means="How large the data set is.", reads=[], writes=["brain-mesh-add-paper"]),
+    "samples": dict(on=["dataset"], form="<what the samples are, and how many>", means="What the data set's samples are.", reads=[], writes=["brain-mesh-add-paper"]),
+    "variables": dict(on=["dataset"], form="<the variables it records>", means="The variables the data set records.", reads=[], writes=["brain-mesh-add-paper"]),
+    "modality": dict(on=["dataset"], form="<modality>", means="What kind of data it is.", reads=[], writes=["brain-mesh-add-paper"]),
+    "format": dict(on=["dataset"], form="<file format>", means="The data set's file format.", reads=[], writes=["brain-mesh-add-paper"]),
+    "collection": dict(on=["dataset"], form="<how it was collected>", means="How the data were collected.", reads=[], writes=["brain-mesh-add-paper"]),
+    "repo": dict(on=["code"], form="<repository URL>", means="Where the code's repository is.", reads=["check", "mentions"], writes=["brain-mesh-add-paper"]),
+    "language": dict(on=["code"], form="<programming language>", means="The language the code is written in.", reads=[], writes=["brain-mesh-add-paper"]),
+    "last_push": dict(on=["code"], form="<date>", means="When the code's repository last changed.", reads=[], writes=["brain-mesh-add-paper"]),
+}
+# Lines that the source writes or FORMATS.md shows in the `key::` form and that are not card lines: they sit in files
+# that are not cards, or they are placeholders. `structures --verify` does not ask them for an entry above.
+NOT_CARD_LINES = {
+    "key": "a placeholder for any Codes line in the documentation", "relation": "a placeholder in FORMATS.md for any link key",
+    "none": "ledger/pilot-propositions/lines.md, the proposition pilot's lines", "proposition": "ledger/pilot-propositions/lines.md, the proposition pilot's lines",
+    "outcome": "the result file of the proposition pilot and of a campaign's proof of concept",
+    "decided": "a source's scan worklist, P###_scan.md", "not_key": "a source's scan worklist, P###_scan.md",
+    "raw": "a source's checked reference list, P###_refs.md", "cited_at": "a source's checked reference list, P###_refs.md",
+    "status": "a campaign's CAMPAIGN.md and its proposals (on a card the status is in the front matter)", "constraint": "a campaign's CAMPAIGN.md",
+    "history": "a campaign's proposal files", "killed_by": "a campaign's proposal files", "merged_into": "a campaign's proposal files",
+    "round": "a campaign's preregistration of a proof of concept", "scale": "the research profile, PROFILE.md",
+}
+
 
 # ---------------------------------------------------------------------------------------------------------------------
 # The register of stored structures (1.48.0). Anything the tooling keeps for longer than one command is a structure: a
@@ -15750,6 +15934,65 @@ def structures_scan(src):
     return dict(files=files, settings=set(re.findall(r'cfg(?:\[|\.get\()"([a-z_]+)"', src)), lines=set(re.findall(r'["\'n]- ([a-z_]+):: ', src)) | set(re.findall(r'\\n- ([a-z_]+):: ', src)))
 
 
+def formats_lines(text):
+    """The card lines a format document shows, by a fixed rule: a code span (one pair of backticks on one line) whose
+    text begins with `key::` or `- key::`, and a line beginning `- key:: ` inside a fenced code block. A key named in
+    plain words or in a span without its `::` (`obtained_by`) is not counted, nor a front-matter key (`status:`), nor a
+    `- key::` line of a ledger file that a span shows (those are listed in NOT_CARD_LINES). So the registry is asked
+    only for what the document presents as a line to write on a card."""
+    fence = re.compile(r"^```[^\n]*\n(.*?)^```[^\n]*$", re.S | re.M)
+    out = {k for blk in fence.findall(text) for k in re.findall(r"^- ([a-z_]+):: ", blk, re.M)}
+    for span in re.findall(r"`([^`\n]+)`", fence.sub("", text)):
+        mo = re.match(r"(?:- )?([a-z_]+)::", span)
+        if mo: out.add(mo.group(1))
+    return out
+
+
+def card_kind(c):
+    """A card's kind in the vocabulary of the registry's `on`: its family, or for a synthesis, workbench or discovery
+    page its type (finding, gap, theory …)."""
+    return PAGES[c.id[0]][1] if c.fam == "page" and c.id[:1] in PAGES else c.fam
+
+
+def cmd_markers(usage):
+    """`schema --markers`: every card line the tooling knows, as JSON with sorted keys, so a program adding a line can
+    see what exists first. With `--usage`, run inside a vault, each entry also says how many cards carry the line
+    (`carried`) and how many could, being of a kind and evidence type it may sit on (`permitted`)."""
+    out = {k: dict(e, many=bool(e.get("many"))) for k, e in MARKERS.items()}
+    if usage:
+        m = Mesh(find_root()); cards = list(m.cards.values()); carried = Counter(k for c in cards for k in {k for k, _v in c.codes})
+        for k, e in out.items():
+            e["carried"] = carried[k]
+            e["permitted"] = sum(1 for c in cards if card_kind(c) in e["on"] and not (e.get("types") and c.fam == "evidence" and c.type not in e["types"]))
+    print(json.dumps(out, indent=1, sort_keys=True, ensure_ascii=False))
+
+
+def markers_problems(repo, src, cmds):
+    """What `structures --verify` refuses in the registry of card lines: a line the code writes (structures_scan, and
+    the keys of LINK_KEYS, REF_FIELDS and RECORD_KEYS, which the code writes by name) or that FORMATS.md documents
+    (formats_lines) with no entry; an entry with no `on`, `form` or `means`, or naming a kind of card, an evidence type,
+    a command, a miner or a skill that does not exist."""
+    bad, fp = [], J(repo, "skills", "brain-mesh", "FORMATS.md")
+    body = src[:src.index("CARD_KINDS = [")] + src[src.index("STRUCTURES = ["):] if "CARD_KINDS = [" in src else src
+    code = structures_scan(body)["lines"] | set(LINK_KEYS) | set(REF_FIELDS) | set(RECORD_KEYS)
+    doc = formats_lines(rd(fp)) if os.path.exists(fp) else set()
+    for x in sorted((code | doc) - set(MARKERS) - set(NOT_CARD_LINES)):
+        why = " and ".join(w for w, s_ in (("the code writes", code), ("skills/brain-mesh/FORMATS.md documents", doc)) if x in s_)
+        bad.append(f"the card line '{x}', which {why}, has no entry in MARKERS. Add one that says which cards it sits on, the form of its value, what it records, and what reads and writes it; if it is not a card line, name where it sits in NOT_CARD_LINES.")
+    names = set(cmds) | set(MINERS) | {d for d in os.listdir(J(repo, "skills")) if os.path.isdir(J(repo, "skills", d))}
+    for k, e in sorted(MARKERS.items()):
+        for f in ("on", "form", "means"):
+            if not e.get(f): bad.append(f"MARKERS '{k}': no '{f}'. Every entry says which cards the line sits on, the form of its value and what it records.")
+        for x in e.get("on") or []:
+            if x not in CARD_KINDS: bad.append(f"MARKERS '{k}': '{x}' is not a kind of card ({', '.join(CARD_KINDS)})")
+        for x in e.get("types") or []:
+            if x not in EVIDENCE_TYPES: bad.append(f"MARKERS '{k}': '{x}' is not an evidence type")
+        for f in ("reads", "writes"):
+            for x in e.get(f) or []:
+                if x not in names: bad.append(f"MARKERS '{k}': its '{f}' names '{x}', which is not a command, a miner or a skill")
+    return bad
+
+
 def cmd_structures(args):
     """`structures` prints the register: every structure the tooling keeps and its maintenance plan. `structures
     --verify`, run from the repository by the test suite, checks that every entry is whole and points at things that
@@ -15791,6 +16034,7 @@ def cmd_structures(args):
         if s.get("weekly") and not re.match(r"(none needed: |reports |prints |runs |names |regenerates |builds )", s["weekly"]): bad.append(f"{s['name']}: its 'weekly' says neither what the scheduled run does about it (reports, prints, runs, names, regenerates or builds something) nor 'none needed: <why>'")
     hk = J(repo, "skills", "brain-mesh-housekeeping", "SKILL.md")
     if "structures --weekly" not in (rd(hk) if os.path.exists(hk) else ""): bad.append("skills/brain-mesh-housekeeping/SKILL.md does not send a scheduled run to `structures --weekly`")
+    bad += markers_problems(repo, src, cmds)
     have = structures_scan(src)
     for kind in ("files", "settings", "lines"):
         known = set(STRUCTURES_BEFORE[kind]) | {x for s in STRUCTURES for x in s.get(kind, [])}
@@ -15798,6 +16042,25 @@ def cmd_structures(args):
             bad.append(f"a new stored structure needs a maintenance plan: the tooling keeps the {kind[:-1]} '{x}' and no entry of STRUCTURES names it. Add an entry that says where it is stored, what writes it, what checks it, what reminds a session when work on it is owed, where it is documented, what happens to it on a merge, a retirement or an upgrade, and which test covers it.")
     if bad: sys.exit("structures --verify: " + str(len(bad)) + " to put right\n- " + "\n- ".join(bad))
     print(f"structures: {len(STRUCTURES)} structures have a maintenance plan, each whole and pointing at things that exist; the {len(have['files'])} files, {len(have['settings'])} settings and {len(have['lines'])} card lines this tooling keeps are all accounted for.")
+    print(f"markers: the registry of card lines (`schema --markers`) has {len(MARKERS)} entries, each whole and naming commands, miners and skills that exist; every card line the code writes or FORMATS.md documents has one.")
+
+
+ARGS_NEEDED = {  # commands that cannot start without their arguments: (how many, what to give, the usage line). Without this
+    # they stopped with a Python traceback (IndexError) where they should say what they need (1.51.0)
+    "init": (3, "give the folder, the vault's name and its topic", "init <dir> <name> <topic>"),
+    "upgrade": (1, "name the vault to update, running this from the repository copy", "upgrade <vault>"),
+    "repoinfo": (1, "give the repository's address", "repoinfo <github-url>"),
+    "anchor": (1, "name the source and its file", "anchor <P###> <file> [--force] | anchor <P###> --si <files...> | anchor <P###> --correction <pdf>"),
+    "progress": (1, "name the source", "progress <P###>"), "place": (1, "name the source or the card", "place <P###|id> [--by-card]"),
+    "refs": (1, "name the source", "refs <P###> [--force]"), "claims": (1, "name the source", "claims <P###>"),
+    "mentions": (1, "name the source", "mentions <P###>"), "remove": (1, "name the card", "remove <id> [--force] [--why \"<reason>\"]"),
+    "cite": (1, "name the source", "cite <P###> [--update] [--force]"), "equations": (1, "name the source whose equations to list", "equations <P###> [--si]"),
+    "latex": (1, "name the card", "latex <card id>"), "id": (1, "say which kind of id", "id <P|K|X|G|H|E|D|C|R|L|P###>"),
+    "split": (1, "name the batch file", "split <batch.md> [--update]"), "related": (1, "name the source", "related <P###>"),
+    "neighbours": (1, "name the card or the source", "neighbours <id|P###>"), "impact": (1, "name the card or the source", "impact <id|P###>"),
+    "merge": (2, "name the card to keep and the card to fold into it", "merge <keep> <drop>"), "dismiss": (2, "give the signal's key and the reason", "dismiss <signal key> <reason>"),
+    "sample": (1, "name the source", "sample <P###> [n]"), "unread": (1, "name the source", "unread <P###> [min chars]"),
+}
 
 
 def main():
@@ -15808,6 +16071,8 @@ def main():
     a = sys.argv[1:]
     if not a or a[0] in ("help", "-h", "--help"): print(HELP); return
     c, a = a[0], a[1:]
+    if c in ARGS_NEEDED and len([x for x in a if not x.startswith("--")]) < ARGS_NEEDED[c][0]:
+        sys.exit(f"{c}: {ARGS_NEEDED[c][1]}, as in `python3 tools/mesh.py {ARGS_NEEDED[c][2]}`.")
     if c == "init": return cmd_init(a[0], a[1], a[2])
     if c == "version":
         if "--latest" in a: print(tooling_line() or f"brain-mesh {VERSION}: no newer release was found (or the repository could not be asked).")
@@ -15816,6 +16081,7 @@ def main():
     if c == "structures": return cmd_structures(a)
     if c == "upgrade": return cmd_upgrade(a[0])
     if c == "schema":
+        if "--markers" in a: return cmd_markers("--usage" in a)
         print(json.dumps({"schema": SCHEMA, "study_designs (what each can establish)": {d: t for d, (t, _b) in DESIGNS.items()}, "relation_basis": BASES, "evidence_types": EVIDENCE_TYPES, "evidence_status": EVIDENCE_STATUS, "origin (default authors)": ORIGIN, "via (default text)": VIA, "evidence_relations": EVIDENCE_RELS, "pages (folder, type, status, link keys)": PAGES, "gap_kinds": GAP_KINDS, "concept_kinds": CONCEPT_KINDS, "concept_relations": CONCEPT_RELS, "inverse_labels_in_linked_from": INVERSE, "source_status": SOURCE_STATUS, "coverage_depths": DEPTHS, "source_kinds": SOURCE_KINDS, "reference_status": REF_STATUS, "reference_fields": REF_FIELDS, "priority": PRIORITY, "data_and_code_status": ACCESS, "claims_status": CLAIMS_STATUS, "record_lines (written by the tooling, never by hand)": RECORD_KEYS}, indent=1)); return
     if c == "repoinfo": return cmd_repoinfo(a[0])
     root = find_root()

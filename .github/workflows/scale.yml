@@ -1,0 +1,22 @@
+# Holds a synthetic vault of 400 sources to its time and memory budgets (2.0.1). Too slow for every pull request:
+# it runs weekly and on demand.
+name: scale
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  scale:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: What the tooling needs
+        run: python -m pip install -q pymupdf
+      - name: The scale budgets
+        run: bash tests/scale.sh

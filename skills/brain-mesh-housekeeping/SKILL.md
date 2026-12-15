@@ -133,6 +133,9 @@ A change that would re-read or re-code cards already in the brain (a new card li
 5. A failed pilot stays on record. The change is dropped, or redesigned and sealed again under a new name; the old marks are never edited.
 
 `pilot list` gives each pilot's state, `pilot show <name>` its lines, and `health` lists the pilots sealed and not yet scored and names those that failed. The proposition pilot (`pilot prepare | seal --pass <n> | score | status`) keeps its own commands (`brain-mesh-gaps`).
+## When the vault grows (2.0.1)
+
+Measured on synthetic vaults made by `tests/scale.py` on two cores: at 100 sources (about 11,000 evidence cards) `health` takes 5 s, `check` 9 s, `discover` 13 s and `routes --readiness` 8 s, none above 0.35 GB of memory; at 400 sources (about 43,000 cards) they take 49 s, 86 s, 152 s and 58 s, at most 1.25 GB. A real vault's cards and source texts are longer, so `check` and `health` take longer there. At 400 sources discovery over the whole brain counts over half a million signals, far more than anyone can judge, though it prints only the head of each miner: once a vault is large, run discovery with a focus, `discover <miner> --focus <concept>` (or `--focus topic:<slug>` from `zoom`), rather than over the whole brain. `bash tests/scale.sh` measures it again.
 
 ## Versioning and safety
 

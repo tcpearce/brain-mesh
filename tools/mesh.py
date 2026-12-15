@@ -8935,8 +8935,11 @@ def measures(m, cid):
     """How each source defines and measures a concept: {source: {defs: [definition cards], methods: [method cards],
     techniques: {technique concepts}, example: an observation of it}}."""
     out = defaultdict(lambda: {"defs": [], "methods": [], "techniques": set(), "example": None})
-    for c in sorted(m.evidence(), key=lambda c: c.id):
-        if cid not in m.terms(c): continue
+    if "_by_term" not in m.__dict__:  # every concept's evidence cards in id order, built once: a scan of every card for each concept took minutes in a large brain (1.53.0)
+        m._by_term = defaultdict(list)
+        for c in sorted(m.evidence(), key=lambda c: c.id):
+            for t in m.terms(c): m._by_term[t].append(c)
+    for c in m._by_term.get(cid, []):
         r = out[c.id[:4]]
         if c.type == "definition":  # a definition card defines the concepts its title names; if it names none, every concept it links
             named = [t for t in m.terms(c) if (m._crx.setdefault((t, False), concept_rx(m.cards[t]))[0] or re.compile(r"(?!x)x")).search(c.title)]
@@ -9178,10 +9181,13 @@ def working_on(m, cid):
 
 def fresh_signals(m, miners=None):
     """Discovery signals that are neither housekeeping, nor rejected, nor already held by a stamped card: {miner: rows}."""
-    rows, rej = mine(m, miners or MINERS)[0], judged(m)
-    held = {k for _c, k, *_r in stamps(m)}
+    rej, held = judged(m), {k for _c, k, *_r in stamps(m)}
     settled = lambda r: r[1] in held or (r[1] in rej and not set(r[5]) - rej[r[1]][2])  # set aside, and no source added since bears on it
-    return {mn: [r for r in rs if not settled(r) and not any(r[1].startswith(h) for h in HOUSEKEEPING)] for mn, rs in rows.items()}
+    # 1.53.0: rows are dropped as they are mined, not after, and the links miner is not run: every one of its signals is
+    # housekeeping. In a large brain they were most of the memory routes took.
+    want = [mn for mn in (miners or MINERS) if mn != "links"]
+    keep = {mn: Kept(None, lambda r: (-r[0], r[1]), lambda r: not settled(r) and not any(r[1].startswith(h) for h in HOUSEKEEPING)) for mn in want}
+    return dict(mine(m, want, keep)[0])
 
 
 def write_report(m, kind, slug, L, subject=""):
@@ -11537,8 +11543,65 @@ def cooccurrence(m):
     return pair
 
 
-def mine(m, want):
-    """Run the miners. Returns ({miner: [(score, key, text, [detail lines], concepts, basis sources)]} best first, {miner: note})."""
+def link_candidates(m, pool, by_t, w, floor):
+    """The pairs of cards of different sources that share a concept in by_t and could reach `relevance` >= floor, as
+    (id, id) with the first id the smaller, in order. Every pair that shares a by_t concept used to be stored and
+    scored: at 400 sources that is tens of millions of pairs and gigabytes (1.53.0). relevance is 0.75 S / sqrt(wa wb)
+    + 0.25 J, S the weight of the concepts two cards share and J the overlap of their title words, which is at most
+    the shorter title's share of the longer. A pair whose bound falls short of the floor is passed over; pairs that
+    share exactly one concept are passed over by the weight of the second card alone, without visiting them, and
+    pairs sharing two or more are found by set intersections, which run in C. The yield is exactly the pairs that can
+    pass; the bounds keep a margin so that rounding never drops one."""
+    terms = {c.id: m.terms(c) for c in pool}
+    wv = {t: w(t) for ts in terms.values() for t in ts}
+    wt = {i: sum(w(t) for t in ts) for i, ts in terms.items()}  # as relevance sums it
+    nt = {c.id: len(toks(c.title) - STOP) for c in pool}
+    groups = defaultdict(set)  # every concept, rare or not, to the pool cards that name it
+    for i, ts in terms.items():
+        for t in ts: groups[t].add(i)
+    byw = {t: sorted((wt[c.id], c.id) for c in cs_) for t, cs_ in by_t.items()}  # each rare concept's cards by their summed weight
+    k = ((floor - 0.25) / 0.75) ** 2  # a pair sharing one concept t needs w(t)^2 / (wa wb) >= k
+    sq = {i: math.sqrt(v) for i, v in wt.items()}
+    for x in sorted({c.id for cs_ in by_t.values() for c in cs_}):
+        rare = [t for t in terms[x] if t in by_t]
+        if not rare: continue
+        wa, tx, sx, nx, others = wt[x], terms[x], sq[x], nt[x], [groups[t] for t in terms[x]]
+        cand = set()
+        for t in rare:  # pairs sharing two or more concepts, one of them rare
+            g = groups[t]
+            for o in others:
+                if o is not g: cand |= g & o
+        for t in rare:  # pairs sharing one concept: by the second card's weight alone, without visiting the rest
+            lim = (wv[t] ** 2 / k / wa) * (1 + 1e-6) if wa > 0 and wv[t] > 0 else None
+            cand.update(y for _wb, y in (byw[t][:bisect.bisect_right(byw[t], (lim, "\uffff"))] if lim is not None else byw[t]))
+        for y in sorted(y for y in cand if y > x and y[:4] != x[:4]):
+            S = 0.0
+            for t in tx & terms[y]: S += wv[t]
+            ny = nt[y]; den = sx * sq[y] or 1.0
+            if 0.75 * S / den + 0.25 * (min(nx, ny) / max(nx, ny) if nx and ny else 0.0) >= floor - 1e-9: yield x, y
+
+
+class Kept:
+    """What a caller of the miners will read of one miner's signals: an exact count of those it accepts, and only the
+    best `top` of them by its own order. A large brain raises hundreds of thousands of signals and a reader sees a few
+    (1.53.0): holding them all took gigabytes. accept(row) says whether a row counts; order(row) is the caller's sort
+    key, a total order, so the rows kept are exactly the head of the full sorted list."""
+    def __init__(self, top, order, accept=None):
+        self.top, self.order, self.accept, self.n, self.rows = top, order, accept, 0, []
+    def push(self, row):
+        if self.accept is not None and not self.accept(row): return
+        self.n += 1; self.rows.append(row)
+        if self.top is not None and len(self.rows) > 4 * self.top + 256: self.rows.sort(key=self.order); del self.rows[self.top:]
+    def head(self):
+        self.rows.sort(key=self.order)
+        if self.top is not None: del self.rows[self.top:]
+        return self.rows
+
+
+def mine(m, want, keep=None):
+    """Run the miners. Returns ({miner: [(score, key, text, [detail lines], concepts, basis sources)]} best first, {miner: note}).
+    keep: {miner: Kept} to hold only what the caller reads, with exact counts (1.53.0); the rows of those miners then
+    come back as the Kept's head, in its order."""
     ev, rows, seen, notes = m.evidence(), defaultdict(list), set(), {}
     df = Counter(t for c in ev + m.pages("K") for t in m.terms(c)); n_ = len(ev) + len(m.pages("K")) + 1
     w = lambda t: math.log(n_ / df[t]) if df[t] else 0.0  # rarity over evidence and findings only, so writing discovery cards never moves a score
@@ -11547,7 +11610,9 @@ def mine(m, want):
     def add(miner, score, key, text, lines, cs, basis):
         k = f"{miner}:{key}"
         if k in seen: return
-        seen.add(k); rows[miner].append((round(score, 2), k, text, lines, tuple(sorted(set(cs))), tuple(sorted(srcs_of(m, basis)))))
+        seen.add(k); row = (round(score, 2), k, text, lines, tuple(sorted(set(cs))), tuple(sorted(srcs_of(m, basis))))
+        if keep is not None and miner in keep: keep[miner].push(row)
+        else: rows[miner].append(row)
     def eff_line(a, b, e): return f"{a} → {b} ({e['sign']}, basis {e.get('rel') or 'data'}): {e['how']}, {' '.join(e['basis'][:5]) or 'no basis cited on the concept card'}"
     nulls, (_ag, free) = null_results(m), logged_pairs(m)
     withheld = Counter()
@@ -11632,13 +11697,18 @@ def mine(m, want):
         for c in ev:
             for w_, v_, t_ in m.whens(c):
                 if t_ and w_: valof[v_].add(w_)
-        acc = defaultdict(list)
-        for b in sorted(nb):
-            if len(nb[b]) > 150: continue  # a hub joins everything to everything and says nothing
-            for a, c in itertools.combinations(sorted(nb[b]), 2):
-                if c in nb[a] or (a, c) in related or valof[a] & valof[c] or len(nb[b][a] | nb[b][c]) < 2: continue  # held together already, siblings, or both halves from one source
-                acc[(a, c)].append(b)
-        for (a, c), mids in acc.items():
+        def acc():
+            """Each pair (a, c) with the concepts b that join them, a's pairs at a time: holding every pair of a large
+            brain at once took gigabytes (1.53.0)."""
+            for a in sorted(nb):
+                got = defaultdict(list)
+                for b in nb[a]:
+                    if len(nb[b]) > 150: continue  # a hub joins everything to everything and says nothing
+                    for c in nb[b]:
+                        if c <= a or c in nb[a] or (a, c) in related or valof[a] & valof[c] or len(nb[b][a] | nb[b][c]) < 2: continue  # held together already, siblings, or both halves from one source
+                        got[c].append(b)
+                for c in sorted(got): yield (a, c), got[c]
+        for (a, c), mids in acc():
             mids.sort(key=lambda b: (-w(b), b))
             ka, kc = kind(a), kind(c)
             if "technique" in (ka, kc) and ka != kc: t_, x_ = (a, c) if ka == "technique" else (c, a); q = f"Has [[{t_}]] ever been applied to [[{x_}]]? No evidence card or finding holds both"
@@ -11874,8 +11944,7 @@ def mine(m, want):
         for c in pool:
             for t in m.terms(c):
                 if pdf_[t] <= cap: by_t[t].append(c)
-        cand = {(a.id, b.id) for cs_ in by_t.values() for a, b in itertools.combinations(sorted(cs_, key=lambda c: c.id), 2) if a.id[:4] != b.id[:4]}
-        for x, y in sorted(cand):
+        for x, y in link_candidates(m, pool, by_t, w, 0.45):
             a, b = m.cards[x], m.cards[y]
             if m.linked(a, b): continue
             sc = relevance(m, a, b, w)
@@ -11886,6 +11955,8 @@ def mine(m, want):
     mine_more(m, want, add, ev, pg, w, kind)
     for mn, k in withheld.items(): notes[mn] = (notes.get(mn, "") + " " if notes.get(mn) else "") + f"{k} signal{'s' if k > 1 else ''} withheld: they predict an effect that evidence in the brain looked for and did not find, and no logged contradiction frees that evidence."
     for k in rows: rows[k].sort(key=lambda r: (-r[0], r[1]))
+    for k, kp in (keep or {}).items():
+        if k in want: rows[k] = kp.head()
     return rows, notes
 
 
@@ -13948,7 +14019,7 @@ def cmd_discover(m, args):
         if tf[6:] not in T_: sys.exit(f"discover: no topic '{tf[6:]}'. `zoom` lists the topics: " + ", ".join(sorted(T_)))
     focus = (tf if tf.startswith("topic:") else need(m, tf).id) if tf else None
     fset = set(topics(m)[0][tf[6:]]) if tf.startswith("topic:") else {focus}
-    (rows, notes), rej = mine(m, want), judged(m)
+    rej = judged(m)
     carded, closed = defaultdict(list), defaultdict(list)  # signal key -> live cards carrying its stamp; -> closed ones (dropped, answered, refuted …) with the sources stamped
     for c in sorted((c for c in m.cards.values() if c.fam == "page" and not c.get("retired")), key=lambda c: c.id):
         for v in c.all("mined"):
@@ -13958,21 +14029,27 @@ def cmd_discover(m, args):
             else: closed[mo.group(1)].append((c.id, c.status, set(mo.group(4).split())))
     synth = [c for c in m.cards.values() if c.fam == "page" and c.id[0] != "S" and not c.get("retired")]
     touched = lambda cs: [p.id for p in synth if len(cs) >= 2 and set(cs) <= m.terms(p)][:3]
+    def judged_as(r):
+        rj = rej.get(r[1])
+        if not rj and closed.get(r[1]) and not carded.get(r[1]):  # a card made from it was closed: treat as judged
+            cl = closed[r[1]]; rj = ("", 0, set().union(*[x[2] for x in cl]), "card " + ", ".join(f"{i} {st}" for i, st, _s in cl))
+        return rj
+    hidden = Counter()
+    def counts(r):
+        if focus and not fset & set(r[4]): return False
+        rj = judged_as(r)
+        if rj and not set(r[5]) - rj[2] and "--all" not in flags: hidden[0] += 1; return False
+        return True
+    # 1.53.0: only the rows printed are kept, with every count exact; a large brain raises too many to hold
+    keep = {mn: Kept(top if top >= 0 else None, lambda r: (bool(carded.get(r[1])), -r[0], r[1]), counts) for mn in want}
+    rows, notes = mine(m, want, keep)
     print(f"Mining {len(m.evidence())} evidence cards, {len(synth)} synthesis and workbench cards and {sum(1 for c in m.cards.values() if c.fam == 'concept')} concepts" + (f" around {focus}" if focus and focus.startswith("topic:") else f" around [[{focus}]]" if focus else ""))
-    total = hidden = 0
+    total, hidden = 0, hidden[0]
     for miner in want:
-        shown = []
-        for r in rows.get(miner, []):
-            if focus and not fset & set(r[4]): continue
-            rj = rej.get(r[1])
-            if not rj and closed.get(r[1]) and not carded.get(r[1]):  # a card made from it was closed: treat as judged
-                cl = closed[r[1]]; rj = ("", 0, set().union(*[x[2] for x in cl]), "card " + ", ".join(f"{i} {st}" for i, st, _s in cl))
-            if rj and not set(r[5]) - rj[2] and "--all" not in flags: hidden += 1; continue
-            shown.append((bool(carded.get(r[1])), -r[0], r[1], r, rj))
-        shown.sort(key=lambda x: x[:3])
-        print(f"\n## {miner}: {MINER_DESC[miner]} ({len(shown)})")
+        shown, n_all = [(r, judged_as(r)) for r in rows.get(miner, [])], keep[miner].n
+        print(f"\n## {miner}: {MINER_DESC[miner]} ({n_all})")
         if miner in notes: print("  " + notes[miner])
-        for n_, (_c, _s, _k, r, rj) in enumerate(shown[:top], 1):
+        for n_, (r, rj) in enumerate(shown[:top], 1):
             sc, key, text, lines, cs, src = r
             cc = [c for c in cs if c in m.cards and m.cards[c].fam == "concept"]
             if brief: print(f"  {n_}. [{sc:g}] {one(plain(text), 220)} · key {key}" + (" · REOPENED" if rj else "")); continue
@@ -13982,8 +14059,8 @@ def cmd_discover(m, args):
             if rj: tags.append(f"REOPENED: judged before{' on ' + rj[0] if rj[0] else ''} ({one(rj[3], 60)}); new sources since: {' '.join(sorted(set(src) - rj[2])) or 'none'}")
             print("       " + " · ".join(tags))
             if not carded.get(key): print(f"       stamp: {stamp_line(r)}")
-        if len(shown) > top: print(f"  … {len(shown) - top} more (" + (f"`mesh.py discover {miner}`" if brief else "--top N") + ")")
-        total += len(shown)
+        if n_all > top: print(f"  … {n_all - top} more (" + (f"`mesh.py discover {miner}`" if brief else "--top N") + ")")
+        total += n_all
     if brief: print("\nThis is the overview: the head of every miner, without its detail lines. Name a miner for its cards, tags and stamp lines (`mesh.py discover moderators`), or `--full` for all of them at once; `mesh.py routes` is the agenda that draws on them all.")
     print(f"\n{total} signals" + (f"; {hidden} hidden because they were rejected and nothing new bears on them (--all shows them)" if hidden else "") +
           ". These are prompts, not findings. Judge each against its cards and the PDF, and against every fact and piece of evidence on its concepts (`mesh.py facts`): a proposal may go against evidence only where a logged contradiction frees it. Then propose the worthwhile ones to the user as cards (brain-mesh-discover). Paste the stamp into each accepted card; record each rejection with `mesh.py dismiss <key> <reason>`.")

@@ -5060,4 +5060,13 @@ grep -q "^Reading queue, ways to rise: marked high by you 1; marked high by the 
 python3 tools/mesh.py structures --weekly > wk5.txt 2>&1; grep -q "the contradictions register\*\*: reports the possible contradictions not on the register, the open contradictions nothing works on" wk5.txt && grep -q "the ways of rising in it that nothing feeds" wk5.txt && pass "the weekly list sends the run to what health now prints" || { cat wk5.txt; fail "weekly: the register's lines"; }
 cd "$ROOT"
 
+# 1.53.0: the scale generator, and discovery holding only what it prints with every count exact
+rm -rf "$T/sc"; python3 "$ROOT/tests/scale.py" make "$T/sc" --sources 6 --cards-per-source 20 --seed 3 > /dev/null; cd "$T/sc"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py check > sc1.txt 2>&1 || true
+grep -q "^check: 0 errors" sc1.txt && pass "the scale generator makes a vault the tool builds with no errors" || { head -20 sc1.txt; fail "the scale generator makes a vault the tool builds with no errors"; }
+python3 tools/mesh.py discover > sc2.txt 2>&1 && grep -q "^## bridges: .*([0-9]*)$" sc2.txt && grep -q "^[0-9]* signals" sc2.txt && pass "discover runs on a generated vault" || { tail -20 sc2.txt; fail "discover runs on a generated vault"; }
+n=$(grep "^## bridges: " sc2.txt | sed 's/.*(\([0-9]*\))$/\1/'); python3 tools/mesh.py discover bridges --top 100000 > sc3.txt 2>&1
+[ "$n" -gt 3 ] && [ "$(grep -c '^  [0-9]*\. \[' sc3.txt)" = "$n" ] && grep -q "^  … $((n - 3)) more" sc2.txt && pass "a miner's count is the number of signals it lists in full, and the overview's 'more' line is that count less those shown" || { echo "count $n"; grep -c '^  [0-9]*\. \[' sc3.txt; fail "discover counts"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

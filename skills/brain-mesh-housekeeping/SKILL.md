@@ -122,6 +122,10 @@ Log the result, for example `audit: 30 cards across P004, P011, P019; 1 correcte
 
 **Practice against the skills.** After a long session, or one that needed scripts of its own, compare what was done by hand with what the skills and `mesh.py` say. Every ad hoc script, workaround and correction the user gave is either a gap in the method or a departure from it. File each gap as an issue on the method's repository and close it there with a test (`brain-mesh-access`, section 8), and fix any departure in the vault. The user asked for this on 2026-11-27: practice that lives only in one session's scripts is lost to the next.
 
+## When the vault grows (1.53.0)
+
+Measured on synthetic vaults made by `tests/scale.py` on two cores: at 100 sources (about 11,000 evidence cards) `health` takes 5 s, `check` 9 s, `discover` 13 s and `routes --readiness` 8 s, none above 0.35 GB of memory; at 400 sources (about 43,000 cards) they take 49 s, 86 s, 152 s and 58 s, at most 1.25 GB. A real vault's cards and source texts are longer, so `check` and `health` take longer there. At 400 sources discovery over the whole brain counts over half a million signals, far more than anyone can judge, though it prints only the head of each miner: once a vault is large, run discovery with a focus, `discover <miner> --focus <concept>` (or `--focus topic:<slug>` from `zoom`), rather than over the whole brain. `bash tests/scale.sh` measures it again.
+
 ## Versioning and safety
 
 - One writer at a time. If the vault is in git, `python3 tools/mesh.py sync` before starting and `sync "<what changed>"` after each completed operation (`brain-mesh-access`).

@@ -115,6 +115,8 @@ The observation, paper or experiment that would answer it.
 
 `kind` is one of: untested-region, unreplicated, unresolved-tension, unexplained, untested-assumption, unvalidated-model, unmeasured, open-question, method, scope. The title states the unknown as a full sentence or question. `from::` lists the cards that reveal the gap.
 
+**What would close it, in a format-2 vault** (2.0.0): the section's answer also goes into Codes, once, as `- closes_when:: <the evidence that would close it>`, so the gap can be closed by the evidence and not by a judgement made after the fact: `- closes_when:: film thickness measured by ellipsometry in acetonitrile at 25 and 45 °C`. `check` warns of a `fillable` or `confirmed` gap without one. A closed gap keeps the line as the record of what closed it.
+
 Status moves through: `open` (found, not yet searched), `fillable` (papers found, not yet added), `confirmed` (searched; the literature does not answer it), `planned` (an experiment is registered against it), `closed` (answered; `closed_by::` names the cards), `dropped` (ill-posed or not worth pursuing, with the reason in the prose).
 
 ## 4. Take each gap up the ladder

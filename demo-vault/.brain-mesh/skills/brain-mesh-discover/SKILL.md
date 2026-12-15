@@ -303,6 +303,17 @@ updated: 2026-11-21
 
 Status: `active`, `strained`, `abandoned`, each change with a `graded::` line. Every verdict (`explains`, `conflicts_with`) is a judgement and goes to the user like a proposal.
 
+**Commitments and predictions, in a format-2 vault** (2.0.0). The numbered **Commitments** go into Codes as `commits::` lines, each numbered once (`C1`, `C2` …, never reused), with the assumption cards it rests on; each **Discriminating prediction** becomes a `predicts::` line that names the commitment it follows from, the variable as a link, what the variable does (`rises`, `falls`, `unchanged` or `= <value with unit>`), the conditions after ` — when `, the assumption cards it needs after `; needs`, and last how it was reached (`deduced`, `computed`, `plausible` or `speculative`):
+
+```markdown
+- commits:: C1 — water uptake on heating swells the network and distorts the cavities; rests on [[P001-009]]
+- commits:: C2 — heating without solvent uptake leaves the cavities intact
+- predicts:: C1 → [[film-thickness]] rises — when [[temperature]] = 45 degC, [[solvent]] = [[water]]; deduced
+- predicts:: C2 → [[binding-capacity]] unchanged — when [[solvent]] = [[acetonitrile]]; needs [[P001-009]]; deduced
+```
+
+`check` refuses a number used twice and a prediction from a commitment the theory does not have, and says in plain words what is wrong with a prediction it cannot read. A theory card is still written only on the vault owner's word; these lines are part of the card the user accepts, not a way round that rule. `routes --readiness` counts the predictions recorded and how many have an observation of their variable under their conditions; `health` lists the assumptions marked untested that a prediction needs. The forms are in `skills/brain-mesh/FORMATS.md`, Format 2.
+
 **Analogy** (`analogies/A###-<slug>.md`): a structural mapping between two systems; the left of each mapping is the base side.
 
 ```markdown

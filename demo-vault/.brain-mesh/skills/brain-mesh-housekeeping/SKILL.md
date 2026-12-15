@@ -122,6 +122,18 @@ Log the result, for example `audit: 30 cards across P004, P011, P019; 1 correcte
 
 **Practice against the skills.** After a long session, or one that needed scripts of its own, compare what was done by hand with what the skills and `mesh.py` say. Every ad hoc script, workaround and correction the user gave is either a gap in the method or a departure from it. File each gap as an issue on the method's repository and close it there with a test (`brain-mesh-access`, section 8), and fix any departure in the vault. The user asked for this on 2026-11-27: practice that lives only in one session's scripts is lost to the next.
 
+## Sealing a pilot (2.0.0)
+
+A change that would re-read or re-code cards already in the brain (a new card line written across old cards, a migration, a recode by a new rule) is first tried on a sample, and its pass marks are fixed before anything is scored, so that no mark can be moved once the result is seen.
+
+1. Write the sample into the vault: a file listing what the pilot runs on, one item a line (source ids, card ids, pairs). Lines that are blank or begin with `#` are not items.
+2. Ask the vault's owner for the marks. They are the owner's decision, never the session's: what is measured, and the value it must reach.
+3. Seal: `python3 tools/mesh.py pilot seal <name> --mark "correct >= 0.9" [--mark "false-joins <= 3" ...] --sample <file> --note "<what is being tried>"`. It records the marks and the sample's checksum in `ledger/pilots.md`. A name is sealed once; `prepare`, `seal`, `score`, `status`, `list` and `show` cannot be names.
+4. Run the pilot on the sample, write each measure as a `<measure> = <number>` line in a results file, and score: `python3 tools/mesh.py pilot score <name> --from <file>`. It refuses while a sealed measure has no result or the sample has changed since sealing, and records the result whichever way it falls. It passes only when every mark is met.
+5. A failed pilot stays on record. The change is dropped, or redesigned and sealed again under a new name; the old marks are never edited.
+
+`pilot list` gives each pilot's state, `pilot show <name>` its lines, and `health` lists the pilots sealed and not yet scored and names those that failed. The proposition pilot (`pilot prepare | seal --pass <n> | score | status`) keeps its own commands (`brain-mesh-gaps`).
+
 ## Versioning and safety
 
 - One writer at a time. If the vault is in git, `python3 tools/mesh.py sync` before starting and `sync "<what changed>"` after each completed operation (`brain-mesh-access`).
@@ -134,6 +146,8 @@ Log the result, for example `audit: 30 cards across P004, P011, P019; 1 correcte
 Where scheduled tasks are available and the vault is somewhere a scheduled run can reach (a git repository, say), offer a weekly or monthly maintenance run. The run clones the vault and runs `sync`: its `build` makes the connections that need no judgement and `sync` commits and pushes them, so the vault's connections are resolved on schedule by default. It then runs `health` and `gaps` and reports the queues, any errors and what is left to mesh (`ledger/concept-coverage.md`, the handover items waiting). Apart from those connections it edits nothing: It may also assemble the what-changed digest (`report changes`) in its own copy and include it. everything that needs judgement it reports, and the next working session acts on the report. Never schedule it while extraction agents are writing in the vault's working copy on someone's computer: that copy must not pull until they have reported.
 
 **What the run reports is the tooling's list, not the prompt's (1.49.0).** After `sync`, the run prints `python3 tools/mesh.py structures --weekly` and reports on every line of it: each structure the tooling keeps says there what a weekly run is to say about it, so a structure added to the tooling is covered at the next run with no change to the scheduled task. Write the task's prompt to say that, and not to carry a list of its own, which goes stale the first time the tooling grows (a run written in November reported nothing on spaces, parents or parallels in December). The same output ends with whether the vault's tooling is behind the repository. A vault whose tooling is too old to have the command is reported as behind, first, before anything else. The run reports; it places no concept, sets no priority and edits no card.
+
+**The weekly record of counts (2.0.0).** Where the vault's owner has allowed the run to commit it, the run also writes one line of counts with `python3 tools/mesh.py weekly --write`, appended to `ledger/weekly.md`: the date, the tool version, and the counts it watches (sources and those read in full, evidence cards, concepts and those in no space, the last check's errors and warnings, contradictions, parallels, proposals, decisions owed after a paper, the reading queue, the vault's format). It is the one file the run writes by its own command, besides what `sync` commits, and it refuses a second line on the same date. It is for trends: `weekly --trend` shows the last lines and what moved, and the run reports each count that moved against the line before. Nothing else in the vault is changed by it.
 
 ## Report
 
@@ -153,6 +167,30 @@ Where the vault names spaces, four things decay if nobody looks, and `health` li
 **The stop (1.49.0).** A reminder does not force anything. Over the ceiling of concepts in no space (10; `space_ceiling` in `MESH.json`, which only the user changes; 0 switches it off) no new paper can be started: `id P`, `anchor` of a new source, the first `split` and `progress` on a paper with no cards all stop and name the concepts. Placing them on the user's word lifts it.
 
 Retiring a concept that carries a space line leaves everything under it in no space: move the line to its replacement first, on the user's word. A space or a level is not renamed: name the new one, re-set the concepts that carried the old, then take the old from `MESH.json` on the user's word; `check` warns of any line still naming it. After naming a space, `python3 tools/mesh.py spaces colours` gives it a colour in Obsidian's graph on that machine.
+
+## Moving a vault to format 2 (2.0.0)
+
+Format 2 adds the card lines that theories need: on a model card what goes in, what comes out and what was fitted (`input::`, `output::`, `parameter::`), the data a model or result was fitted and tested on (`fitted_on::`, `tested_on::`), an assumption's kind and standing (`assumption::`), and the bound of a null result. A vault built at format 1 is brought up to them with `python3 tools/mesh.py migrate`, source by source, in three levels:
+
+- **Level 0, mechanical.** `migrate start` declares format 2 for the whole vault (`"schema": 2` in `MESH.json`) and starts `ledger/migration.md` with every source that holds evidence cards at level 0. It is the owner's decision: it refuses until the vault's git repository has the tag `format-1-final` (the restore point: `git tag format-1-final` on the last format-1 commit, pushed with `git push origin format-1-final`) and while the working tree has uncommitted changes.
+- **Level 1, proposed from the cards.** `migrate propose P012` writes `P012_migration.md` in the source's folder: a numbered list of candidate lines drafted by fixed rules from what the cards already say (no model is asked), each with its card and the words it rests on, and the source's speculative claims listed as possible predictions. A reader completes each candidate in the file, replacing every question in angle brackets, then `migrate accept P012 all` (or numbers, with `--except`) writes them onto the cards and records level 1.
+- **Level 2, re-read.** A lens pass over the source (`brain-mesh-add-paper`, **Lens pass**) finds what the cards could not give, its cards carrying `- lens:: L007`; `migrate done P012 2 --lens L007` records it.
+
+`migrate status` shows where every source stands. The safeguards:
+
+- **Additive only.** Migration adds lines; it never touches a card's prose, anchor, location or any other line. The one line it replaces is a null result's `null::` line, by the bound the reader completes; the review file shows the old line.
+- **One commit per source per level,** named for both: `python3 tools/mesh.py sync "migrate P012 level 1"`. A batch that fails its audit is then one `git revert`.
+- **Idempotent.** `start`, `accept` and `done` run twice change nothing the second time.
+- **No line the paper does not state.** A candidate the source does not bear out is left out (`--except`). A reader's own inference carries `origin:: claude`; what the paper lacks goes on the card as `missing::`. No evidence status is changed.
+- **Agents write only inside their own source folder.** In a migration batch (`brain-mesh-batch`) each agent completes its source's review file; the launching session runs `accept` and `done` and commits, one source at a time, since the ledger is shared.
+
+After every batch:
+
+1. `python3 tools/mesh.py build`, and `check` at 0 errors.
+2. **The sample audit.** `migrate audit --sample` (at least 20 lines, or a tenth of those added, whichever is more; the same draw all day) prints lines the batches added, each with its card and `loc::`. A reader who did not write them checks each against the source, then `migrate audit record --checked <n> --correct <k>`. Below the mark (0.95, or the one sealed in `ledger/pilots.md` as `migration-audit`) the batch is reverted, the guidance that led to the errors corrected and the batch redone.
+3. **The regrade list.** `health` then shows which findings no longer match their evidence once the new lines are read: work that queue.
+
+`sync` says how many sources are at each level while any is below level 2 or a batch awaits audit, and `health` lists them; a format-1 vault hears nothing of it. Upgrading the tooling never moves a vault to format 2.
 
 ## The register of structures (1.48.0)
 

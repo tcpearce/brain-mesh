@@ -90,6 +90,7 @@ Cards are written in Claude's and the user's own words and can be shared. Publis
 - A vault made before source checksums existed: run `python3 tools/mesh.py seal` once to record them, then `build` to create the marked PDFs.
 - `MESH.json` records the schema number the vault was built with, and `python3 tools/mesh.py schema` prints what the tooling enforces.
 - If the card format changes, write a one-off migration script, run it on a copy of the vault, `build`, and compare card counts and error counts before replacing the original. Log the migration.
+- **Format 2 is the owner's decision (2.0.0).** Upgrading the tool never changes a vault's format: a format-1 vault stays at format 1, unchanged byte for byte, whatever release it runs. Only `python3 tools/mesh.py migrate start`, run on the owner's word after they have tagged the last format-1 commit `format-1-final`, declares format 2; `brain-mesh-housekeeping`, **Moving a vault to format 2**, says how the sources are then brought up to it.
 
 ## Spaces are optional, and the user's (1.47.0)
 

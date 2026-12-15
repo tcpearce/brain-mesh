@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.52.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.0.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -17,6 +17,13 @@ PARTS = {"": "b", "_SI": "s", "_correction": "c"}  # parts of a source: main tex
 REF_FIELDS = ("authors", "year", "title", "journal", "booktitle", "series", "volume", "pages", "publisher", "doi", "pmid", "arxiv", "url", "kind")
 REF_STATUS = ["not-held", "suggested", "queued", "held", "skip"]  # a cited work: not in the brain, recommended by a skill (`queue add`), asked for, in the brain, decided against
 MISSING = ["method", "basis", "data", "statistics", "sample-size", "definition"]  # what a source can fail to give: `- missing:: method — ...`
+# Format 2 (2.0.0): the vocabularies of the lines theories need. Read and checked only in a vault at format 2.
+ASSUMPTION_KINDS = ["mathematical", "structural", "mechanistic", "statistical", "biological", "experimental", "measurement", "approximation"]  # what sort of thing an assumption card assumes
+ASSUMPTION_STANDINGS = ["established", "supported", "untested", "convenient", "contested", "contradicted"]  # how far the evidence bears it out
+PARAMETER_STATES = ["fitted", "fixed", "free"]  # a model's parameter: fitted to data, fixed at a stated value, or left free
+TEST_DATA_KINDS = ["held out", "cross-validated", "the fitting data"]  # what a result was tested on, measured against what it was fitted on
+PREDICTION_DIRECTIONS = ["rises", "falls", "unchanged", "equals"]  # what a prediction says of its variable (`= <value>` is equals)
+PREDICTION_BASES = ["deduced", "computed", "plausible", "speculative"]  # how a prediction was reached: proved from the commitments, computed from a model, argued, or guessed
 EVIDENCE_RELS = ["obtained_by", "based_on", "qualifies", "underlies", "supports", "contradicts", "replicates", "extends", "superseded_by", "uses_data", "uses_code"]
 ACCESS = ["open", "on-request", "restricted", "unavailable", "unknown"]
 PRIORITY = ["high", "normal", "low"]  # attention, never evidence: front matter `priority:`, absent = normal
@@ -452,6 +459,115 @@ def in_base(m, p):
     if k == "ci95": u = (abs(u[1] - u[0]) / 2 if isinstance(u, tuple) else u) / 1.96
     elif k == "range" or isinstance(u, tuple): u = None
     return (p["number"] * fac if p.get("number") is not None else None), (abs(u) * fac if u is not None else None)
+# Format 2 (2.0.0): the card lines theories need, read in parts. A theory can be compared with another, its predictions
+# checked and models composed only where the cards say what goes into a model and what comes out, what a result was
+# fitted and tested on, what a theory is committed to and what it predicts, and what an assumption is and how far it
+# stands. The readers below take a card or a line and never a vault, so other commands and tests can call them alone.
+F2_ID = re.compile(r"(P\d{3}-\d{3}|[A-Z]\d{4}|[A-Z]\d{3})(?=-|$)")
+def f2_link(t):
+    """A link target as an id: the card id at the start of a file name ([[D001-film-series]] is D001), or the target
+    itself (a concept's file name is its id)."""
+    t = t.strip(); mo = F2_ID.match(t)
+    return mo.group(1) if mo else t
+def f2_links(v): return [f2_link(t) for t, _a, _d in WIKI.findall(v)]
+def model_interface(c):
+    """{"input": [(concept, note)], "output": [...], "parameter": [(concept, state, value or "", note)]} of an evidence
+    card: what goes into a model, what comes out, and which parameters were fitted, fixed or left free. A line with no
+    link gives an empty concept; a state that is not one of PARAMETER_STATES is kept as written, for check to name."""
+    out = {"input": [], "output": [], "parameter": []}
+    for k in ("input", "output"):
+        for v in c.all(k): out[k].append(((f2_links(v.split(" — ")[0]) or [""])[0], reason(v)))
+    for v in c.all("parameter"):
+        head, rest = (f2_links(v.split(" — ")[0]) or [""])[0], reason(v)
+        st, _s, note = rest.partition(";")
+        st = st.strip(); state, _e, val = st.partition("=")
+        out["parameter"].append((head, " ".join(state.split()).lower(), val.strip(), note.strip()))
+    return out
+def data_lineage(c):
+    """{"fitted_on": [(D id, part)], "tested_on": [(D id, kind, note)]}: what a result was fitted on and what it was
+    tested on, so a fit is never taken for a test. One tuple per line, from its first link."""
+    out = {"fitted_on": [], "tested_on": []}
+    for v in c.all("fitted_on"): out["fitted_on"].append(((f2_links(v.split(" — ")[0]) or [""])[0], reason(v)))
+    for v in c.all("tested_on"):
+        kind, _s, note = reason(v).partition(";")
+        out["tested_on"].append(((f2_links(v.split(" — ")[0]) or [""])[0], " ".join(kind.split()).lower(), note.strip()))
+    return out
+COMMIT_RE = re.compile(r"\s*C(\d+)\s+—\s+(.+?)\s*(?:;\s*rests on\s+(.*?))?\s*$")
+def commitments(c):
+    """[(n, proposition, [assumption card ids])] of a theory card: what the account is committed to, numbered so its
+    predictions can name the commitment they follow from. A line not in the form `C<n> — <proposition>` is left out
+    here; check names it."""
+    out = []
+    for v in c.all("commits"):
+        mo = COMMIT_RE.match(v)
+        if mo and plain(mo.group(2)).strip(): out.append((int(mo.group(1)), mo.group(2).strip(), f2_links(mo.group(3) or "")))
+    return out
+def prediction_parts(line):
+    """A `predicts::` line read in parts: {commitment, variable, direction, value, when, needs, basis, problems}.
+    `C1 → [[binding-capacity]] falls — when [[temperature]] = 45 degC, [[solvent]] = [[water]]; needs [[P001-009]];
+    deduced`. On a hypothesis card the `C<n> → ` is left out. Each piece that cannot be read is left empty and said in
+    `problems`, in plain words, so the line can be put right; an empty list means the line is well formed."""
+    out = dict(commitment=None, variable="", direction="", value=None, when=[], needs=[], basis="", problems=[])
+    P = out["problems"]; t = " ".join(line.replace("->", "→").split())
+    mo = re.match(r"C(\d+)\s*→\s*", t)
+    if mo: out["commitment"], t = int(mo.group(1)), t[mo.end():]
+    elif re.match(r"C\d+\b", t): P.append("the commitment number must be followed by → (or ->) and the variable")
+    segs, depth, cur = [], 0, ""  # split at each ';' outside brackets, so a value's note may hold one: (SD; n = 3)
+    for ch in t:
+        depth += (ch in "([") - (ch in ")]")
+        if ch == ";" and depth <= 0: segs.append(cur.strip()); cur = ""
+        else: cur += ch
+    segs.append(cur.strip())
+    head, cond = (segs[0].split(" — ", 1) + [""])[:2]
+    mv = re.match(r"\[\[([^\]|#]+)[^\]]*\]\]\s*(.*)$", head.strip())
+    if not mv: P.append("it must name the variable as a link: [[<variable>]] rises, falls, unchanged or = <value with unit>")
+    else:
+        out["variable"], d = f2_link(mv.group(1)), mv.group(2).strip()
+        if d.startswith("="):
+            out["direction"], vt = "equals", d[1:].strip()
+            out["value"] = value_parts(vt)
+            if out["value"]["number"] is None and not WIKI.search(vt): P.append(f"'= {vt}' gives no number (write '= <value with unit>')" if vt else "'=' is followed by no value")
+        elif d in PREDICTION_DIRECTIONS[:3]: out["direction"] = d
+        else: P.append(f"'{d}' is not a direction: write rises, falls, unchanged or = <value with unit>" if d else "it says nothing of the variable: write rises, falls, unchanged or = <value with unit>")
+    cond = cond.strip()
+    if cond:
+        if not cond.startswith("when "): P.append(f"the part after ' — ' must begin 'when [[<variable>]] = <value>' (got '{one(cond, 40)}')")
+        else:
+            for x in re.split(r",\s*(?=\[\[)", cond[5:].strip()):
+                mw = re.match(r"\[\[([^\]|#]+)[^\]]*\]\]\s*=\s*(.+)$", x.strip())
+                if mw: out["when"].append((f2_link(mw.group(1)), mw.group(2).strip()))
+                else: P.append(f"the condition '{one(x, 40)}' must read [[<variable>]] = <value>")
+    for x in segs[1:]:
+        if x.startswith("needs"):
+            ls = f2_links(x)
+            if ls: out["needs"] += ls
+            else: P.append("'needs' must link the assumption cards the prediction needs")
+        elif x in PREDICTION_BASES:
+            if out["basis"]: P.append(f"it gives two bases, {out['basis']} and {x}")
+            else: out["basis"] = x
+        elif x: P.append(f"'{one(x, 40)}' is not understood: after ';' come 'needs [[<assumption card>]]' and then one of {', '.join(PREDICTION_BASES)}")
+    if not out["basis"]: P.append("it does not say how it was reached: end it with '; deduced', '; computed', '; plausible' or '; speculative'")
+    return out
+def predictions(c):
+    """The `predicts::` lines of a theory or hypothesis card, each read by prediction_parts."""
+    return [prediction_parts(v) for v in c.all("predicts")]
+def assumption_parts(c):
+    """(kind, standing, note) of an assumption card's `assumption::` line, or None where it has none: what sort of
+    thing is assumed and how far the evidence bears it out, so that what rests on an untested assumption can be found."""
+    v = c.get("assumption")
+    if not v: return None
+    head, _s, note = v.partition(" — ")
+    parts = [x.strip().lower() for x in head.split(";")]
+    return (parts[0], parts[1] if len(parts) > 1 else "", note.strip())
+F2_LINES = {  # 2.0.0: where each format-2 line belongs: (kinds of card, evidence types or None, in words)
+    "input": (("evidence",), ("model",), "an evidence card of type model"), "output": (("evidence",), ("model",), "an evidence card of type model"),
+    "parameter": (("evidence",), ("model",), "an evidence card of type model"),
+    "fitted_on": (("evidence",), ("model", "observation"), "an evidence card of type model or observation"),
+    "tested_on": (("evidence",), ("model", "observation"), "an evidence card of type model or observation"),
+    "commits": (("theory",), None, "a theory card"), "predicts": (("theory", "hypothesis"), None, "a theory or hypothesis card"),
+    "assumption": (("evidence",), ("assumption",), "an evidence card of type assumption"), "closes_when": (("gap",), None, "a gap card"),
+}
+F2_SINGLE = ("assumption", "closes_when")  # the two format-2 lines a card carries once
 GREEK_LETTERS = dict(zip("αβγδεζηθικλμνξοπρστυφχψω", "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split()))
 def member_slug(name):
     """A member's name as one key: lower case, every run of other characters a hyphen. The sign of an optical rotation
@@ -1239,7 +1355,9 @@ class Mesh:
         if s._proposed is None: s._proposed = set(s.staged())
         return s._proposed
     def terms(s, c):
-        if c.id not in s._terms: s._terms[c.id] = {i for k, v in c.codes if k in ("concepts", "value", "when", "maps") for i in s.ids(v)[0] if s.cards[i].fam == "concept"}
+        if c.id not in s._terms:  # 2.0.0: in a format-2 vault a model's interface names its concepts too
+            keys = ("concepts", "value", "when", "maps") + (("input", "output", "parameter") if format2(s) and c.fam == "evidence" else ())
+            s._terms[c.id] = {i for k, v in c.codes if k in keys for i in s.ids(v)[0] if s.cards[i].fam == "concept"}
         return s._terms[c.id]
     def part(s, key):
         """What check needs of one piece of a card's anchored material, worked out once per run: [it has text, its
@@ -1859,7 +1977,93 @@ class Mesh:
             W.append(f"{pid_}: {n_} 'cites:: ref N' line{'s are' if n_ != 1 else ' is'} not linked yet ({', '.join(ids_[:6])}{' …' if len(ids_) > 6 else ''}); run `mesh.py cite {pid_}` at the merge")
         for nm, ids_ in sorted(plinks.items()):
             W.append(f"[[{nm}]] is a proposed concept ({', '.join(s.staged()[nm])}), not yet a card, linked by {len(ids_)} card{'s' * (len(ids_) > 1)} ({', '.join(sorted(ids_)[:4])}{' …' if len(ids_) > 4 else ''}): the user makes it a card (`adopt {nm}`), or fold it into a concept (`adopt {nm} into <concept>`), or turn it down (`reject {nm} \"<why>\"`)")
+        if format2(s): s.check_f2(E, W, only)  # 2.0.0: the lines theories need, in a format-2 vault only
         return notes
+
+    def check_f2(s, E, W, only=None):
+        """The lines theories need (2.0.0), checked only in a vault at format 2, so a format-1 vault's check is unchanged.
+        Errors where a line cannot mean what it says: on the wrong kind of card, linking the wrong kind of card, a
+        commitment number used twice, a prediction from a commitment the theory does not have, an assumption's kind or
+        standing outside the lists. Warnings where a line is weaker than it looks, and where a line is owed: on a source
+        that `migrate` has brought to level 1 or more, a model with an equation owes its interface and an assumption
+        card its kind and standing. A fit tested on its own data is said to be no independent test."""
+        lv = migration_levels(s.root)
+        concept = lambda t: t in s.cards and s.cards[t].fam == "concept"
+        assumption_card = lambda t: t in s.cards and s.cards[t].fam == "evidence" and s.cards[t].type == "assumption"
+        for c in sorted(s.cards.values(), key=lambda c: c.id):
+            i, pid, kind = c.id, c.id[:4], card_kind(c)
+            if only and not (c.fam == "evidence" and pid == only): continue
+            if not c.has_codes or c.get("retired"): continue
+            for k, (kinds, types, where) in F2_LINES.items():
+                if c.all(k) and not (kind in kinds and (types is None or c.type in types)):
+                    E.append(f"{i}: '{k}::' belongs on {where}, not on {'an evidence card of type ' + (c.type or '?') if c.fam == 'evidence' else 'a ' + kind + ' card'}; move it or remove it")
+                elif k in F2_SINGLE and len(c.all(k)) > 1: W.append(f"{i}: carries {len(c.all(k))} '{k}::' lines; keep one")
+            ok = lambda k: c.all(k) and kind in F2_LINES[k][0] and (F2_LINES[k][1] is None or c.type in F2_LINES[k][1])
+            for k in ("input", "output", "parameter"):
+                if not ok(k): continue
+                for v in c.all(k):
+                    ts = [t.strip() for t, _a, _d in WIKI.findall(v.split(" — ")[0])]
+                    if not ts: E.append(f"{i}: '{k}::' must begin with a [[variable]] concept link, then ' — ' and " + ("fitted, fixed = <value> or free" if k == "parameter" else "what it is here, with its unit")); continue
+                    r_ = s.resolve(ts[0])
+                    if not r_ and ts[0] in s.proposed(): continue
+                    if not concept(r_): E.append(f"{i}: '{k}::' links {r_ or ts[0]}, which is not a concept card; it must link the variable it is about"); continue
+                    if s.cards[r_].get("kind") != "variable": W.append(f"{i}: '{k}::' links {r_}, whose kind is {s.cards[r_].get('kind') or 'not given'}, not variable: a model's {k}s are variables")
+                    if k != "parameter" and len(reason(v).split()) < 2: W.append(f"{i}: '{k}:: [[{r_}]]' needs ' — ' and what it is here, with its unit")
+                for cid_, st_, val_, _n in model_interface(c)["parameter"]:
+                    if st_ not in PARAMETER_STATES: W.append(f"{i}: the parameter {cid_ or '?'} is '{st_ or 'not stated'}': write fitted, fixed = <value> or free after ' — '")
+                    elif st_ == "fixed" and not val_: W.append(f"{i}: the parameter {cid_ or '?'} is fixed but gives no value: write 'fixed = <value with unit>'")
+            dl = data_lineage(c)
+            for k in ("fitted_on", "tested_on"):
+                if not ok(k): continue
+                for v in c.all(k):
+                    ts = [s.resolve(t) or t.strip() for t, _a, _d in WIKI.findall(v.split(" — ")[0])]
+                    bad = [t for t in ts if not (t in s.cards and s.cards[t].fam == "page" and t[0] == "D")]
+                    if not ts or bad: E.append(f"{i}: '{k}::' must link a data-set card (D###)" + (f", not {', '.join(bad)}" if bad else ""))
+                for d_, kd_, _n in (dl["tested_on"] if k == "tested_on" else []):
+                    if kd_ not in TEST_DATA_KINDS: W.append(f"{i}: 'tested_on:: [[{d_}]]' says '{kd_ or 'nothing'}'; write held out, cross-validated or the fitting data after ' — '")
+            if ok("tested_on"):
+                fit_, test_ = {d_ for d_, _p in dl["fitted_on"]}, [(d_, kd_) for d_, kd_, _n in dl["tested_on"]]
+                if any(kd_ == "the fitting data" for _d, kd_ in test_) or (fit_ and all(d_ in fit_ for d_, _k in test_)):
+                    W.append(f"{i}: tested on the data it was fitted on ({', '.join(sorted({d_ for d_, _k in test_}))}): not an independent test of the model. Say so where the result is used, and look for held-out data")
+            if ok("commits"):
+                seen = Counter()
+                for v in c.all("commits"):
+                    mo = COMMIT_RE.match(v)
+                    if not mo or not plain(mo.group(2)).strip(): E.append(f"{i}: 'commits:: {one(v, 50)}' must read 'C<n> — <one proposition>', optionally '; rests on [[<assumption card>]]'"); continue
+                    seen[int(mo.group(1))] += 1
+                    for t in f2_links(mo.group(3) or ""):
+                        if not assumption_card(s.resolve(t) or t): W.append(f"{i}: C{mo.group(1)} rests on {t}, which is not an assumption card")
+                for n_ in sorted(x for x, k_ in seen.items() if k_ > 1): E.append(f"{i}: the commitment number C{n_} is used {seen[n_]} times; number each commitment once")
+            if ok("predicts"):
+                have = {n_ for n_, _p, _a in commitments(c)}
+                for v, pp in zip(c.all("predicts"), predictions(c)):
+                    lab = f"{i}: 'predicts:: {one(v, 60)}'"
+                    var = s.resolve(pp["variable"]) if pp["variable"] else None
+                    if not concept(var) and pp["variable"] not in s.proposed(): E.append(f"{lab} names no variable that resolves to a concept card")
+                    elif concept(var) and s.cards[var].get("kind") != "variable": W.append(f"{lab}: {var} is a {s.cards[var].get('kind') or 'concept'}, not a variable")
+                    if kind == "theory":
+                        if pp["commitment"] is None: E.append(f"{lab} names no commitment: on a theory card it begins 'C<n> → ', the commitment it follows from")
+                        elif pp["commitment"] not in have: E.append(f"{lab} names C{pp['commitment']}, which is not one of this theory's commitments ({', '.join(f'C{x}' for x in sorted(have)) or 'it has none'})")
+                    elif pp["commitment"] is not None: W.append(f"{lab}: a hypothesis has no numbered commitments; leave out 'C{pp['commitment']} → '")
+                    if pp["problems"]: W.append(f"{lab}: " + "; ".join(pp["problems"]))
+                    for t in pp["needs"]:
+                        if not assumption_card(s.resolve(t) or t): W.append(f"{lab} needs {t}, which is not an assumption card")
+            if ok("assumption"):
+                kd_, st_, _n = assumption_parts(c)
+                if kd_ not in ASSUMPTION_KINDS: E.append(f"{i}: the assumption's kind '{kd_}' is not one of {', '.join(ASSUMPTION_KINDS)}")
+                if st_ not in ASSUMPTION_STANDINGS: E.append(f"{i}: the assumption's standing '{st_ or 'not given'}' is not one of {', '.join(ASSUMPTION_STANDINGS)} (the line reads '<kind>; <standing>')")
+            if ok("closes_when") and len(plain(c.get("closes_when")).split()) < 3: W.append(f"{i}: 'closes_when::' should say in a few words what evidence would close the gap")
+            if c.fam == "evidence" and lv.get(pid, 2) >= 1:  # owed on a migrated source, and on one the ledger does not name (extracted under format 2)
+                if c.type == "model" and c.all("equation") and not (c.all("input") and c.all("output")):
+                    W.append(f"{i}: owed: a model with an equation and no '- {'input' if not c.all('input') else 'output'}::' line, on a migrated source. Add '- input:: [[<variable>]] — <what it is here, with its unit>' for each input and '- output:: [[<variable>]] — <what it is here, with its unit>' for what it gives")
+                if c.type == "assumption" and not c.get("assumption"):
+                    W.append(f"{i}: owed: an assumption card with no '- assumption:: <kind>; <standing>' line, on a migrated source (kinds: {', '.join(ASSUMPTION_KINDS)}; standings: {', '.join(ASSUMPTION_STANDINGS)})")
+            if kind == "gap" and c.status in ("fillable", "confirmed") and not c.get("closes_when"):
+                W.append(f"{i}: a {c.status} gap with no closure line: add '- closes_when:: <the evidence that would close it>'")
+            if kind == "finding" and c.status in ("probable", "established"):
+                sup = [s.cards[t] for v in c.all("support") for t in s.ids(v)[0] if s.cards[t].fam == "evidence"]
+                if sup and all(e.get("origin") == "claude" for e in sup):
+                    W.append(f"{i}: graded {c.status}, but every card it rests on is the brain's own reading (origin:: claude), which is not independent support. Cite the authors' own cards, or grade it tentative")
 
     def figure_values(s, c, pid, an, vals, W):
         """A value read from a figure needs its reading error, and must match a row of the panel's data file
@@ -4660,6 +4864,11 @@ def cmd_health(m):
     except Exception as e_: print(f"\n## Parallel results: could not be counted ({type(e_).__name__})")
     fl_ = forward_log(m).get("works") or {}; fa_ = forward_abstracts(m)
     sec("Citing works with a DOI whose abstract no service has been asked for (`mesh.py forward abstracts`)", [f"{len([k_ for k_, w_ in fl_.items() if w_.get('doi') and k_ not in fa_ and not w_.get('abstract_tried')])} of {len(fl_)} citing works"] if any(w_.get("doi") and k_ not in fa_ and not w_.get("abstract_tried") for k_, w_ in fl_.items()) else [])
+    if os.path.exists(J(m.root, "ledger", PILOTS_LEDGER)):  # 2.0.0: only where a pilot was ever sealed, so a vault with none prints as before
+        ps_ = pilots_read(m.root)
+        sec("Pilots sealed and not yet scored (`mesh.py pilot score <name> --from <results>`; the marks are the owner's and do not move)", [f"{n_}: sealed {e_['sealed']['date']}, marks {'; '.join(' '.join(x) for x in e_['sealed']['marks'])}" + (f" ({e_['sealed']['note']})" if e_["sealed"]["note"] else "") for n_, e_ in ps_.items() if e_["sealed"] and not e_["scored"]])
+        fl_p = [n_ for n_, e_ in ps_.items() if pilot_state(e_) == "failed"]
+        if fl_p: print(f"  Failed and on record: {', '.join(fl_p)}. Each change is dropped, or redesigned and sealed under a new name (`mesh.py pilot show <name>`).")
     sec("Focus: cards you set to high priority", [f"{row(c)} [{c.fam}; lifts {lifted[c.id]} cards]" for c in sorted(m.cards.values(), key=lambda c: c.id) if c.priority == "high" and prio_setter(c) == "you"], 40)
     jx = Counter(prio_setter(c) for c in m.cards.values() if c.priority == "high" and not c.get("retired") and prio_setter(c) != "you")  # 1.39.0
     if jx: print(f"  Not recorded as yours: {sum(jx.values())} set high (" + "; ".join(x for x in (f"{jx['indexer']} by the citation indexer" if jx["indexer"] else "", f"{jx['unrecorded']} before 1.39.0 recorded who sets a priority" if jx["unrecorded"] else "") if x) + "); the reading queue lists them with their reasons")
@@ -4667,7 +4876,12 @@ def cmd_health(m):
     hotc = {c.id for c in con if c.priority == "high"}
     # 1.50.1: the contradictions register's queues print in every vault. The disagreements section used to print only
     # where a concept was set high, so a vault with none heard nothing of its register in health or a weekly run.
+    if format2(m) and os.path.exists(migration_ledger_path(m.root)):  # 2.0.0: moving to format 2, source by source
+        lv_ = migration_levels(m.root)
+        sec("Sources not yet migrated to level 2, by level (`mesh.py migrate status`)", [f"level {n_}: {', '.join(ps_[:20])}{' …' if len(ps_) > 20 else ''} ({len(ps_)})" for n_ in (0, 1) for ps_ in [[p_ for p_ in migration_sources(m) if lv_.get(p_) == n_]] if ps_])
+        sec("Migration batches awaiting audit, or failed (`mesh.py migrate audit --sample`; a failed one is reverted and redone)", [f"{r_['pid']} level {r_['level']}, written at {r_['commit']}: awaiting audit" for r_ in migration_pending(m.root)] + [f"{r_['pid']}: {r_['what']} (audit {r_['audit']})" for r_ in migration_failed(m.root)])
     if format2(m): sec("Units on values that are not declared (`mesh.py units`)", [f"{u}: {n} value line{'s' * (n != 1)} on {', '.join(ys[:4])}{' …' if len(ys) > 4 else ''}; never compared with values in the other units of those variables" for u, ys, n in units_undeclared(m)])  # 1.52.0
+    if format2(m): sec("Assumptions marked untested that a prediction needs (test them, or say in the prediction how much rests on them)", [f"{a_} {one(m.cards[a_].title, 90)} [needed by {', '.join(ps_)}]" for a_, ps_ in untested_needed(m)])  # 2.0.0
     meas = [e for e in m.evidence() if e.get("value") and (m.terms(e) & hotc)] if hotc else []
     sec("Disagreements on high-priority concepts: same quantity, same conditions, beyond error (tension candidates)", [f"{a.id} ({va:g}) vs {b.id} ({vb:g})" + (" [same finding or tension already?]" if m.linked(a, b) else "") for a, b, va, vb in m.disagreements(meas)])
     if not hotc: print("  No concept is set high, so none is looked for here; the possible contradictions below cover every concept.")
@@ -4734,6 +4948,84 @@ def cmd_health(m):
     rj = judged(m)
     if rj: print(f"\nRejected signals on record: {len(rj)} (ledger/signals.md); `discover --recheck` lists any that new sources re-open.")
     print(f"\nRetired cards kept as pointers: {sum(1 for c in m.cards.values() if c.get('retired'))}. Run `check` for errors and duplicate warnings, `gaps` for research signals.")
+
+WEEKLY_LEDGER = "weekly.md"  # ledger/: one line of counts a weekly run, for trend-keeping (2.0.0)
+MIGRATION_LEDGER = "migration.md"  # ledger/: format 2's migration of each source, read here only to count its levels
+WEEKLY_HEADER = """# The weekly record of counts
+
+Written only by `mesh.py weekly --write`, one line a weekly maintenance run, and never edited by hand. Each line holds
+the same counts in the same `key=value` form, so `mesh.py weekly --trend` can show what moved from one run to the
+next. A count of `-` means it could not be taken that week (no `index/check.txt`, no spaces named).
+
+"""
+
+
+def weekly_counts(m):
+    """[(key, value)]: the counts a weekly run keeps for trends, each taken by the function `health`, `sync` or
+    `routes --readiness` already uses, so the line never disagrees with what those commands say. The check's errors
+    and warnings are read from index/check.txt, the last build's, rather than by checking again."""
+    srcs = [c for c in m.cards.values() if c.fam == "source" and not c.get("retired")]
+    live = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
+    loose = spaces_unplaced(m)
+    cp = J(m.root, "index", "check.txt"); ct = rd(cp).splitlines() if os.path.exists(cp) else None
+    try: par = sum(len(g["pairs"]) for g in parallel_groups(m)[0])
+    except Exception: par = "-"
+    out = [("date", TODAY), ("version", VERSION), ("sources", len(srcs)),
+           ("sources_read_in_full", sum(1 for c in srcs if not [u for u in unread_units(c) if not u.lower().startswith("reference")])),
+           ("evidence_cards", len(m.evidence())), ("concepts", len(live)), ("concepts_in_no_space", "-" if loose is None else len(loose)),
+           ("check_errors", "-" if ct is None else sum(1 for l in ct if l.startswith("ERROR "))), ("check_warnings", "-" if ct is None else sum(1 for l in ct if l.startswith("warn "))),
+           ("open_contradictions", sum(1 for c in m.pages("V") if c.status == "open" and not c.get("retired"))),
+           ("contradictions_not_logged", len(open_candidates(m))), ("parallels_not_judged", par), ("proposals_waiting", len(m.staged())),
+           ("after_paper_undecided", len(review_due(m))), ("reading_queue", len(queue_rows_suggested(m))), ("format", 2 if format2(m) else 1)]
+    mp = J(m.root, "ledger", MIGRATION_LEDGER)
+    if format2(m) and os.path.exists(mp):  # read defensively: a line it cannot read is left out, the newest line of a source stands
+        last = {}
+        for l in rd(mp).splitlines():
+            mo = re.match(r"- (\d{4}-\d\d-\d\d) \| (P\d{3}) \| ([\w-]+)\b", l.strip())
+            if mo and mo.group(1) >= last.get(mo.group(2), ("",))[0]: last[mo.group(2)] = (mo.group(1), mo.group(3))
+        for lvl, n in sorted(Counter(v for _d, v in last.values()).items()): out.append((f"migration_{lvl}", n))
+    return out
+
+
+def weekly_read(root):
+    """[{key: value}] of the lines in ledger/weekly.md, oldest first."""
+    p = J(root, "ledger", WEEKLY_LEDGER)
+    return [dict(kv.split("=", 1) for kv in l[2:].split("; ") if "=" in kv) for l in (rd(p).splitlines() if os.path.exists(p) else []) if l.startswith("- date=")]
+
+
+def cmd_weekly(m, args):
+    """`weekly` prints one line of counts for trend-keeping: the date, the tool version and the counts a weekly
+    maintenance run watches. `--write` appends it to ledger/weekly.md, once a date; `--trend [n]` shows the last n
+    lines (8) with what moved since the line before. The one file a scheduled run writes besides what sync commits."""
+    bad = [a for a in args if a not in ("--write", "--trend") and not (a.isdigit() and "--trend" in args)]
+    if bad: sys.exit(f"weekly: unknown argument '{bad[0]}' (use --write, or --trend [n])")
+    if "--trend" in args:
+        n = next((int(a) for a in args if a.isdigit()), 8); rows = weekly_read(m.root)
+        if not rows: sys.exit("weekly --trend: ledger/weekly.md holds no line yet (`mesh.py weekly --write` writes one)")
+        rows = rows[-(n + 1):]; shown = rows[1:] if len(rows) > n else rows
+        keys = [k for k in dict.fromkeys(k for r in shown for k in r) if k not in ("date", "version")]
+        w = max(len(k) for k in keys + ["count"]) + 2; cw = 16
+        print(f"The last {len(shown)} weekly line{'s' * (len(shown) != 1)} (ledger/weekly.md); in brackets, the change since the line before.\n")
+        print(("count".ljust(w) + "".join(r.get("date", "?").ljust(cw) for r in shown)).rstrip())
+        print(("version".ljust(w) + "".join(r.get("version", "?").ljust(cw) for r in shown)).rstrip())
+        for k in keys:
+            cells = []
+            for i in range(len(rows) - len(shown), len(rows)):
+                r = rows[i]; v = r.get(k, ""); prev = rows[i - 1].get(k) if i else None
+                d = (int(v) - int(prev)) if i and v.isdigit() and prev is not None and prev.isdigit() else None
+                cells.append((v or "·") + (f" ({d:+d})" if d else (" (new)" if i and v and prev is None else "")))
+            print((k.ljust(w) + "".join(c.ljust(cw) for c in cells)).rstrip())
+        moved = [k for k in keys if len(rows) > 1 and rows[-1].get(k) != rows[-2].get(k)]
+        print(f"\nMoved since the line before: {', '.join(moved) if moved else 'nothing'}.")
+        return
+    line = "; ".join(f"{k}={v}" for k, v in weekly_counts(m))
+    print(line)
+    if "--write" in args:
+        if any(r.get("date") == TODAY for r in weekly_read(m.root)): sys.exit(f"weekly --write: ledger/{WEEKLY_LEDGER} already holds a line for {TODAY}; one line a date, and a line is never rewritten")
+        p = J(m.root, "ledger", WEEKLY_LEDGER); os.makedirs(J(m.root, "ledger"), exist_ok=True)
+        wr(p, (rd(p).rstrip("\n") + "\n" if os.path.exists(p) else WEEKLY_HEADER) + "- " + line + "\n")
+        print(f"weekly: the line is added to ledger/{WEEKLY_LEDGER}. Run `mesh.py sync` to send it to GitHub.")
+
 
 def cmd_impact(m, i):
     """Everything that rests, directly or through other cards, on a card or a whole source."""
@@ -5158,13 +5450,20 @@ def handover_waiting(m):
 SPACES_INDEX = "spaces.json"   # index/: each concept's place at the last build, so a build can say what moved (1.47.0)
 
 
+def spaces_unplaced(m, sm=None):
+    """The concepts in no space, as `sync`, `health` and `weekly` count them; None where the vault names no space."""
+    if not spaces_declared(m): return None
+    sm = space_map(m)[0] if sm is None else sm
+    return [i for i in sorted(c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired")) if i not in sm]
+
+
 def spaces_line(m):
     """Said at the end of every sync and at the top of `health` where the vault names spaces (1.47.0), so concepts in no
     space cannot pile up unseen as proposals once did."""
     sp = spaces_declared(m)
     if not sp: return ""
     sm, clash = space_map(m); live = sorted(c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired"))
-    loose = [i for i in live if i not in sm]
+    loose = spaces_unplaced(m, sm)
     if not loose and not clash: return f"Spaces: every one of the {len(live)} concepts is placed."
     out = []
     if loose: out.append(f"Concepts in no space: {len(loose)} ({', '.join(loose[:8])}{' …' if len(loose) > 8 else ''}). Show the user the list (`mesh.py spaces`) and place them on their word (`mesh.py spaces set <concept> <space | <from> to <to> | none>`); a concept that is a kind or a part of a placed one needs only its parent link.")
@@ -5743,6 +6042,159 @@ def pilot_score(m, links, items, parsed):
     return out
 
 
+# Sealed pilots for any name (2.0.0). A change that would re-read or re-code cards already in the brain is first tried
+# on a sample, with pass marks the vault's owner fixes and seals before anything is scored, so a mark cannot be moved
+# once the result is seen. The proposition pilot above keeps its own commands; these serve every other pilot.
+PILOTS_LEDGER = "pilots.md"  # ledger/: one line when a pilot is sealed and one when it is scored (2.0.0)
+PILOT_WORDS = ("prepare", "seal", "score", "status", "list", "show")  # the subcommands, refused as pilot names
+PILOT_OPS = (">=", "<=", ">", "<")
+PILOTS_HEADER = """# Sealed pilots
+
+Written only by `mesh.py pilot seal` and `mesh.py pilot score`. Never edit it by hand.
+
+A change that would re-read or re-code cards already in the brain is first tried on a sample. Before anything is
+scored, the vault's owner fixes the pass marks and the sample; `pilot seal` records them here with the sample's
+checksum, so neither a mark nor the sample can be changed once a result is seen without it showing. `pilot score`
+records the result whichever way it falls, and a pilot passes only when every mark is met. A failed pilot stays on
+record: the change is dropped, or redesigned and sealed again under a new name.
+
+One line a step: `- <date> | <name> | sealed | <marks> | sample <file> sha256:<first 16 hex> (<n> items) | <note>`,
+then `- <date> | <name> | scored | <measure> = <value> (mark <op> <value>: met|missed); ... | passed|failed`.
+
+"""
+
+
+def pilot_number(t):
+    """A mark's or a result's value as a number, or None where it is not one."""
+    try: x = float(str(t).replace("−", "-"))
+    except ValueError: return None
+    return x if math.isfinite(x) else None
+
+
+def pilot_sample_items(text):
+    """The items of a sample file: one a line, blank lines and lines beginning with # left out."""
+    return [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith("#")]
+
+
+def pilots_read(root):
+    """{name: {"sealed": {...} or None, "scored": {...} or None, "lines": [the name's lines]}} from ledger/pilots.md,
+    in the order the pilots were sealed. A line it cannot read is left out."""
+    p = J(root, "ledger", PILOTS_LEDGER); out = {}
+    for l in (rd(p).splitlines() if os.path.exists(p) else []):
+        mo = re.match(r"- (\d{4}-\d\d-\d\d) \| ([A-Za-z0-9][A-Za-z0-9-]*) \| (sealed|scored) \| (.*)$", l)
+        if not mo: continue
+        d, name, step, rest = mo.groups(); e = out.setdefault(name, {"sealed": None, "scored": None, "lines": []}); e["lines"].append(l)
+        parts = rest.split(" | ")
+        if step == "sealed" and e["sealed"] is None and len(parts) >= 2:
+            marks = [mk for mk in (re.match(r"([A-Za-z][\w-]*) (>=|<=|>|<) (\S+)$", x.strip()) for x in parts[0].split("; ")) if mk]
+            sm = re.match(r"sample (.+) sha256:([0-9a-f]{16}) \((\d+) items?\)$", parts[1])
+            e["sealed"] = dict(date=d, marks=[mk.groups() for mk in marks], sample=sm.group(1) if sm else "", sha=sm.group(2) if sm else "", n=int(sm.group(3)) if sm else 0, note=" | ".join(parts[2:]))
+        elif step == "scored" and e["scored"] is None:
+            e["scored"] = dict(date=d, results=parts[0], verdict=parts[-1].strip() if len(parts) > 1 else "")
+    return out
+
+
+def pilot_mark(root, name, measure, op=None):
+    """The sealed value of a pilot's mark on a measure (the first, or the one with that op), as a number, or None
+    where the pilot is not sealed or has no such mark. Other features read their own pilot's mark through this, so a
+    threshold is never typed twice (the migration's sample audit reads `migration-audit`, measure `correct`)."""
+    e = pilots_read(root).get(name)
+    for ms, o, v in ((e or {}).get("sealed") or {}).get("marks", []):
+        if ms == measure and (op is None or o == op): return pilot_number(v)
+    return None
+
+
+def pilot_state(e):
+    """'sealed and not scored', 'passed' or 'failed'."""
+    return "sealed and not scored" if not e["scored"] else ("passed" if e["scored"]["verdict"] == "passed" else "failed")
+
+
+def cmd_pilots(m, args):
+    """`pilot seal <name> --mark "<measure> <op> <value>" ... --sample <file> [--note "<what>"]`, `pilot score <name>
+    --from <results file>`, `pilot list` and `pilot show <name>` (2.0.0): sealed pilots for any change, recorded in
+    ledger/pilots.md. The marks and the sample are the owner's decision, sealed before anything is scored; a result is
+    recorded whichever way it falls."""
+    root, sub = m.root, args[0]; led = J(root, "ledger", PILOTS_LEDGER); ps = pilots_read(root)
+    def append(line):
+        os.makedirs(J(root, "ledger"), exist_ok=True)
+        wr(led, (rd(led).rstrip("\n") + "\n" if os.path.exists(led) else PILOTS_HEADER) + line + "\n")
+    if sub == "list":
+        if not ps: print("pilot list: no pilot has been sealed (ledger/pilots.md holds none)."); return
+        print(f"Pilots sealed in this vault ({len(ps)}; ledger/pilots.md):")
+        for name, e in ps.items():
+            s_ = e["sealed"] or {}; marks = "; ".join(" ".join(x) for x in s_.get("marks", []))
+            print(f"  {name}: {pilot_state(e)}" + (f" on {e['scored']['date']}" if e["scored"] else f", sealed {s_.get('date', '?')}") + f" (marks: {marks or 'none read'})")
+        return
+    if len(args) < 2: sys.exit(f"pilot {sub}: name the pilot, as in `mesh.py pilot {sub} <name>`" + (" (`mesh.py pilot list` lists them)" if sub != "seal" else ""))
+    name = args[1]
+    if sub == "show":
+        if name not in ps: sys.exit(f"pilot show: no pilot named '{name}' has been sealed (`mesh.py pilot list` lists them)")
+        print("\n".join(ps[name]["lines"])); print(f"State: {pilot_state(ps[name])}."); return
+    opts, it, bad = {"--mark": []}, iter(args[2:]), []
+    for a_ in it:
+        if a_ in ("--mark", "--sample", "--note", "--from"):
+            v_ = next(it, None)
+            if v_ is None: sys.exit(f"pilot {sub}: {a_} needs a value")
+            if a_ == "--mark": opts["--mark"].append(v_)
+            else: opts[a_] = v_
+        else: bad.append(a_)
+    if bad: sys.exit(f"pilot {sub}: unexpected '{bad[0]}'. " + ('Use `pilot seal <name> --mark "<measure> >= <value>" [--mark ...] --sample <file> [--note "<what is being tried>"]`.' if sub == "seal" else "Use `pilot score <name> --from <results file>`."))
+    if sub == "seal":
+        if name in PILOT_WORDS: sys.exit(f"pilot seal: '{name}' is one of the pilot command's own words ({', '.join(PILOT_WORDS)}) and cannot name a pilot")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", name): sys.exit(f"pilot seal: '{name}' is not a short name: letters, digits and hyphens only, as in `migration-audit`")
+        if name in ps: sys.exit(f"pilot seal: a pilot named '{name}' was sealed on {(ps[name]['sealed'] or {}).get('date', '?')}. Its marks stand once sealed; a second attempt is a new pilot under a new name")
+        if not opts["--mark"]: sys.exit('pilot seal: give at least one mark, `--mark "<measure> >= <value>"` (or <=, >, <). The marks are the vault owner\'s to set, before anything is scored')
+        if not opts.get("--sample"): sys.exit("pilot seal: give the sample, `--sample <file>`: a file in the vault listing what the pilot runs on, one item a line. Its checksum is sealed with the marks")
+        marks, seen = [], set()
+        for x in opts["--mark"]:
+            mo = re.fullmatch(r"\s*([A-Za-z][\w-]*)\s*(>=|<=|>|<)\s*(\S+)\s*", x)
+            if not mo or pilot_number(mo.group(3)) is None: sys.exit(f"pilot seal: cannot read the mark '{x}': write `<measure> <op> <value>`, op one of {', '.join(PILOT_OPS)} and the value a number, as in `correct >= 0.9`")
+            if mo.group(1, 2) in seen: sys.exit(f"pilot seal: the mark '{mo.group(1)} {mo.group(2)}' is given twice")
+            seen.add(mo.group(1, 2)); marks.append(mo.groups())
+        sp = opts["--sample"]; full = os.path.abspath(sp) if os.path.exists(sp) else os.path.abspath(J(root, sp))
+        try: inside = os.path.commonpath([full, os.path.abspath(root)]) == os.path.abspath(root)
+        except ValueError: inside = False
+        if not inside: sys.exit(f"pilot seal: the sample '{sp}' is not in the vault. Put the list in the vault (a file under ledger/ or notes/, say) so that it travels with the seal")
+        if not os.path.isfile(full): sys.exit(f"pilot seal: there is no sample file '{sp}'")
+        items = pilot_sample_items(rd(full)); rel = os.path.relpath(full, root).replace(os.sep, "/")
+        if not items: sys.exit(f"pilot seal: the sample {rel} lists nothing (one item a line; blank lines and lines beginning with # do not count)")
+        if "|" in rel: sys.exit("pilot seal: the sample's file name may not contain '|'")
+        sha = hashlib.sha256(open(full, "rb").read()).hexdigest()[:16]; note = " ".join((opts.get("--note") or "").replace("|", "/").split()) or "no note given"
+        mtext = "; ".join(" ".join(x) for x in marks)
+        append(f"- {TODAY} | {name} | sealed | {mtext} | sample {rel} sha256:{sha} ({len(items)} item{'s' * (len(items) != 1)}) | {note}")
+        print(f"pilot seal: sealed '{name}' with the mark{'s' * (len(marks) != 1)} {mtext}, on the sample {rel} ({len(items)} item{'s' * (len(items) != 1)}, sha256 {sha}), in ledger/{PILOTS_LEDGER}.")
+        print("The marks and the sample are the vault owner's decision: seal only on their word, and before anything is scored. Once sealed they do not move; a second attempt is a new pilot under a new name.")
+        print(f"Next: run the pilot on the sample, write each measure as a `<measure> = <number>` line in a results file, then `mesh.py pilot score {name} --from <file>`. Run `mesh.py sync` to send it to GitHub.")
+        return
+    if sub == "score":
+        e = ps.get(name)
+        if not e or not e["sealed"]: sys.exit(f"pilot score: no pilot named '{name}' has been sealed. The marks are sealed first, on the owner's word: `mesh.py pilot seal {name} --mark ... --sample <file>`")
+        if e["scored"]: sys.exit(f"pilot score: '{name}' was scored on {e['scored']['date']} and {e['scored']['verdict']}. A result stands once recorded; a second attempt is a new pilot under a new name")
+        if not opts.get("--from"): sys.exit(f"pilot score: give the results, `--from <file>`: one `<measure> = <number>` line for each sealed measure")
+        rf = opts["--from"]; rf = rf if os.path.exists(rf) else J(root, rf)
+        if not os.path.isfile(rf): sys.exit(f"pilot score: there is no results file '{opts['--from']}'")
+        got = {}
+        for l in rd(rf).splitlines():
+            mo = re.fullmatch(r"\s*([A-Za-z][\w-]*)\s*=\s*(\S+)\s*", l)
+            if mo and pilot_number(mo.group(2)) is not None:
+                if mo.group(1) in got and pilot_number(got[mo.group(1)]) != pilot_number(mo.group(2)): sys.exit(f"pilot score: the results give '{mo.group(1)}' twice, as {got[mo.group(1)]} and {mo.group(2)}. Give each measure once")
+                got[mo.group(1)] = mo.group(2)
+        s_ = e["sealed"]; miss = sorted({ms for ms, _o, _v in s_["marks"] if ms not in got})
+        if miss: sys.exit(f"pilot score: the results have no line for {', '.join(miss)}. Every sealed measure needs one (`<measure> = <number>`); nothing was recorded")
+        sf = J(root, s_["sample"])
+        now = hashlib.sha256(open(sf, "rb").read()).hexdigest()[:16] if os.path.isfile(sf) else None
+        if now != s_["sha"]: sys.exit(f"pilot score: the sample {s_['sample']} " + ("is gone" if now is None else f"has changed since it was sealed on {s_['date']} (sha256 {s_['sha']}, now {now})") + ", so the results are not of the sealed sample. Score from the sample as sealed (git keeps it), or seal a new pilot under a new name; nothing was recorded")
+        cmp_ = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, "<": lambda a, b: a < b}
+        rows = [(ms, got[ms], o, v, cmp_[o](pilot_number(got[ms]), pilot_number(v))) for ms, o, v in s_["marks"]]
+        ok = all(r[4] for r in rows)
+        append(f"- {TODAY} | {name} | scored | " + "; ".join(f"{ms} = {g} (mark {o} {v}: {'met' if hit else 'missed'})" for ms, g, o, v, hit in rows) + f" | {'passed' if ok else 'failed'}")
+        for ms, g, o, v, hit in rows: print(f"  {ms} = {g}: mark {o} {v} {'met' if hit else 'MISSED'}")
+        print(f"pilot score: '{name}' {'PASSED: every mark is met' if ok else 'FAILED: ' + str(sum(1 for r in rows if not r[4])) + ' of ' + str(len(rows)) + ' marks missed'}. The result is recorded in ledger/{PILOTS_LEDGER} either way, and it stands."
+              + ("" if ok else " Drop the change, or redesign it and seal it again under a new name.") + " Run `mesh.py sync` to send it to GitHub.")
+        return
+    sys.exit(f"pilot: unknown form '{sub}'")
+
+
 def cmd_pilot(m, args):
     """The proposition pilot (1.39.5): can a proposition line, written for each card without sight of the others,
     recover the answers the brain already knows? `pilot prepare` lists every card of a known answer (a card that a
@@ -5750,7 +6202,14 @@ def cmd_pilot(m, args):
     ledger/pilot-propositions/worklist.md, with lines.md to fill. `pilot seal --pass <n> [--max-joins <k>]` fixes, on
     the user's word and before any line is written, how many of the known answers the lines must recover and how many
     answering cards a posing card may join at the median. `pilot score` counts, once every item has its line, and
-    writes result.md. `pilot status` says where it stands."""
+    writes result.md. `pilot status` says where it stands.
+    Any other pilot (2.0.0) is named, and served by cmd_pilots. The dispatch: `pilot list` and `pilot show <name>` are
+    the named pilots'; `pilot seal` and `pilot score` followed by a word that does not begin with `--` take that word
+    as the pilot's name; `pilot seal` or `pilot score` with no name and `--mark`, `--sample` or `--from` is refused as
+    a named form missing its name; everything else (`pilot`, `prepare`, `status`, `seal --pass`, `score` alone) is the
+    proposition pilot's, exactly as before."""
+    if args and (args[0] in ("list", "show") or (args[0] in ("seal", "score") and len(args) > 1 and not args[1].startswith("--"))): return cmd_pilots(m, args)
+    if args and args[0] in ("seal", "score") and any(x in args for x in ("--mark", "--sample", "--from")): sys.exit(f"pilot {args[0]}: name the pilot first, as in `mesh.py pilot {args[0]} <name> " + ('--mark "<measure> >= <value>" --sample <file>`' if args[0] == "seal" else "--from <results file>`"))
     d, wl, ln, sealp, resp = pilot_paths(m)
     sub = args[0] if args else "status"
     links = pilot_links(m); items = pilot_items(links)
@@ -8342,7 +8801,15 @@ def independent_groups(m, pids, waived=()):
 
 
 def support_sources(m, k):
-    return sorted({t[:4] for v in k.all("support") for t in m.ids(v)[0] if m.cards[t].fam == "evidence"})
+    """The sources a finding's support comes from, which independent_groups then groups. In a format-2 vault (2.0.0) a
+    card that is the brain's own reading (`- origin:: claude`) brings no source of its own: Claude's reading of a paper
+    is not a second piece of evidence, so it neither adds a group nor joins one. A source still counts through any
+    card of its authors' own that the finding cites."""
+    f2 = format2(m)
+    return sorted({t[:4] for v in k.all("support") for t in m.ids(v)[0] if m.cards[t].fam == "evidence" and not (f2 and m.cards[t].get("origin") == "claude")})
+def own_readings(m, k):
+    """The cards a finding cites as support that are the brain's own reading, which format 2 does not count (2.0.0)."""
+    return sorted({t for v in k.all("support") for t in m.ids(v)[0] if m.cards[t].fam == "evidence" and m.cards[t].get("origin") == "claude"}) if format2(m) else []
 
 
 def lookup_note(m, pids=None):
@@ -8971,6 +9438,7 @@ def cmd_independence(m, args):
         for _g, why in gs:
             for w_ in why: print(f"   not independent: {w_}")
         for v in k.all("independent"): print(f"   declared independent: {plain(v)}")
+        if own_readings(m, k): print(f"   not counted, the brain's own reading (origin:: claude): {', '.join(own_readings(m, k))}")
         if lookup_note(m, srcs): print("   " + lookup_note(m, srcs))
     if not args: print("\nGrade a finding on its independent groups, not on its number of papers. If two grouped sources are independent for a finding (different data, different laboratories' work), say so on the finding: '- independent:: [[P001]], [[P003]] — <why>'.")
 
@@ -9607,7 +10075,7 @@ def report_robustness(m):
     for k in ks:
         sup = [m.cards[t] for v in k.all("support") for t in m.ids(v)[0] if m.cards[t].fam == "evidence"]
         agn = [m.cards[t] for v in k.all("against") for t in m.ids(v)[0]]
-        srcs = sorted({c.id[:4] for c in sup}); gs = independent_groups(m, srcs, waived_pairs(m, k))
+        srcs = support_sources(m, k); gs = independent_groups(m, srcs, waived_pairs(m, k))  # the same sources in format 1; format 2 leaves out the brain's own readings
         des = sorted({d for p_ in srcs if p_ in m.cards for d, _n in study(m.cards[p_])["designs"]})
         soft = [c.id for c in sup if c.status not in ("measured", "derived", "reported")]
         fl = []
@@ -11498,7 +11966,7 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [tooling_line()] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [migration_line(m), tooling_line()] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -13344,8 +13812,9 @@ def theory_readiness(m):
     judged_ = {x for t in theories for k in ("explains", "conflicts_with") for v in t.all(k) for x in m.ids(v)[0]}
     contra = [v for v in live("V") if v.status == "open"]
     nulls = [c for c in ev if c.get("null")]
-    sensitivity = lambda c: any(" — " in v and v.split(" — ", 1)[1].strip() for v in c.all("null"))
-    return [
+    f2 = format2(m)  # 2.0.0: in format 2, '— no bound given' says the test's sensitivity is not stated, so it is not counted as stating it
+    sensitivity = lambda c: any(" — " in v and v.split(" — ", 1)[1].strip() and not (f2 and v.split(" — ", 1)[1].strip().lower().startswith("no bound given")) for v in c.all("null"))
+    R = [
         ("model cards with an equation", sum(1 for c in models if c.all("equation")), len(models), "composing models across stages; testing a model's form against new data"),
         ("assumption cards linked to the statement they underlie", sum(1 for c in assum if c.all("underlies")), len(assum), "seeing what falls when an assumption fails; comparing rival accounts"),
         ("hypotheses graded at least once since they were written", sum(1 for h in hyps if graded_(h)), len(hyps), "knowing which accounts have survived a test"),
@@ -13356,6 +13825,44 @@ def theory_readiness(m):
         ("open contradictions that something works on", sum(1 for v in contra if working_on(m, v.id)), len(contra), "theories and experiments from the clashes the brain holds"),
         ("null results that say how sensitive the test was", sum(1 for c in nulls if sensitivity(c)), len(nulls), "telling no effect from a test too weak to see one"),
     ]
+    if not f2: return R
+    # Format 2 (2.0.0): the lines theories need. Interfaces and standings are owed only on sources `migrate` has
+    # brought to level 1 or more, so those two lines count only there.
+    lv = migration_levels(m.root); mig = lambda c: lv.get(c.id[:4], 2) >= 1
+    mm, ma = [c for c in models if mig(c)], [c for c in assum if mig(c)]
+    stands = lambda c: (assumption_parts(c) or ("", "", ""))[:2]
+    preds = [(p_, pp) for p_ in theories + hyps for pp in predictions(p_)]
+    gclose = [g for g in live("G") if g.status in ("fillable", "confirmed")]
+    R += [
+        ("model cards with an input and an output, in migrated sources", sum(1 for c in mm if c.all("input") and c.all("output")), len(mm), "composing models across stages: what goes in and what comes out"),
+        ("assumption cards with a kind and a standing, in migrated sources", sum(1 for c in ma if stands(c)[0] in ASSUMPTION_KINDS and stands(c)[1] in ASSUMPTION_STANDINGS), len(ma), "seeing which predictions rest on what is untested"),
+        ("predictions recorded on theory and hypothesis cards", len(preds), None, "checking a theory against new data; telling rival accounts apart"),
+        ("predictions with an observation of their variable under their conditions", sum(1 for _p, pp in preds if observed(m, pp)), len(preds), "knowing which predictions have been put to the test"),
+        ("fillable and confirmed gaps that say what would close them", sum(1 for g in gclose if g.get("closes_when")), len(gclose), "knowing when a gap is closed; designing the experiment that closes it"),
+    ]
+    return R + migration_readiness(m)
+
+
+def untested_needed(m):
+    """[(assumption card, [the theory and hypothesis cards whose predictions need it])] for the assumption cards marked
+    untested (2.0.0). A prediction needs an assumption it names after 'needs', and those its commitment rests on."""
+    need = defaultdict(set)
+    for p_ in [x for x in m.pages("TH") if not x.get("retired")]:
+        rests = {n_: a_ for n_, _t, a_ in commitments(p_)}
+        for pp in predictions(p_):
+            for t in pp["needs"] + rests.get(pp["commitment"], []): need[m.resolve(t) or t].add(p_.id)
+    return [(a_, sorted(ps_)) for a_, ps_ in sorted(need.items()) if a_ in m.cards and m.cards[a_].fam == "evidence" and not m.cards[a_].get("retired")
+            and (assumption_parts(m.cards[a_]) or ("", ""))[1] == "untested"]
+
+
+def observed(m, pp):
+    """Whether an observation card in the brain bears on a prediction (2.0.0): it carries a value of the predicted
+    variable, and a condition on each variable the prediction names in its 'when'. Whether the value agrees is not
+    judged here: this says only that the prediction can be checked."""
+    var = m.resolve(pp["variable"]) if pp["variable"] else None
+    if not var: return False
+    want = {m.resolve(w) or w for w, _v in pp["when"]}
+    return any(m.pair(v)[0] == var and want <= {w for w, _x, _t in m.whens(c)} for c in m.evidence() if c.type == "observation" for v in c.all("value"))
 
 
 def changes_lines(ch, n=10):
@@ -15683,6 +16190,458 @@ def camp_close(m, cd, conf):
     print(f"written: {os.path.relpath(J(cd, 'REPORT.md'), m.root)}; {len(ranked)} live proposals with a score, {len(nulls)} informative nulls, {len(dls)} download requests; campaign closed")
 
 
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Moving a vault to format 2 (2.0.0). Format 2 adds card lines that theories need (input::, output::, parameter::,
+# fitted_on::, tested_on::, assumption::, a bound on null::). An existing vault is brought up to them source by source
+# in levels: 0 declares the format, 1 adds what the cards already say (drafted here by fixed rules, completed and
+# accepted by a reader), 2 adds what only a re-reading of the source can (a lens pass). Migration only ever adds lines,
+# so a vault can always be taken back to its last format-1 commit (the tag format-1-final). Nothing here calls a model.
+MIGRATION_TAG = "format-1-final"
+MIGRATION_KEYS = ("input", "output", "parameter", "fitted_on", "tested_on", "assumption", "null")
+ASSUMPTION_KINDS = ["mathematical", "structural", "mechanistic", "statistical", "biological", "experimental", "measurement", "approximation"]
+ASSUMPTION_STANDINGS = ["established", "supported", "untested", "convenient", "contested", "contradicted"]
+MIGRATION_QUESTION = re.compile(r"<[^<>\n]*\?>")   # what a drafted line leaves for the reader: <which part?>
+MIGRATION_LINE_RX = re.compile(r"^- (\d{4}-\d\d-\d\d) \| (P\d{3}) \| ([012]) \| (\S+) \| (.*) \| audit (pending|none|passed \d+ of \d+|failed \d+ of \d+)\s*$")
+MIGRATION_HEADER = """# Migration to format 2
+
+One line for each step a source takes towards format 2, newest last; the newest line for a source says its level.
+Written by `mesh.py migrate`, never by hand. Level 0: the vault declared format 2 (`migrate start`). Level 1: lines
+drafted from the source's own cards were completed and accepted by a reader (`migrate propose`, `migrate accept`).
+Level 2: a lens pass re-read the source for what the cards could not give (`migrate done`).
+
+Each line: date | source | level | commit | what was done | audit. The commit is the short hash of HEAD when the line
+was written, which is before the migration's own commit: the batch is the commit after it, made by `mesh.py sync`.
+Audit: none (nothing to check), pending (a reader who did not write the lines is still to check a sample), passed or
+failed k of n (`migrate audit record`). A failed batch is reverted and redone; its result line carries the level below.
+The vault was tagged format-1-final in git before the first line: `git checkout format-1-final` is the vault as it was.
+
+"""
+
+
+def mline(key, rest):
+    """A card line of the given key. Built from the key, so that every format-2 key is named in one place (MIGRATION_KEYS)."""
+    return f"- {key}:: {rest}"
+
+
+def migrate_line_ok(kind, text):
+    """Whether a migrated line's value has the form format 2 asks for. Small checks of the forms alone, standing in for
+    the format-2 line checks: where those exist, they are the authority and these give way to them."""
+    t, link = text.strip(), r"\[\[[^\]]+\]\]"
+    if MIGRATION_QUESTION.search(t): return False
+    if kind in ("input", "output"): return bool(re.fullmatch(link + r"\s+—\s+\S.*", t))
+    if kind == "parameter": return bool(re.fullmatch(link + r"\s+—\s+(?:fitted|free|fixed\s*=\s*[^;\s][^;]*?)\s*(?:;\s*\S.*)?", t))
+    if kind == "fitted_on": return bool(re.fullmatch(r"\[\[D\d{3}[^\]]*\]\]\s+—\s+\S.*", t))
+    if kind == "tested_on": return bool(re.fullmatch(r"\[\[D\d{3}[^\]]*\]\]\s+—\s+(?:held out|cross-validated|the fitting data)\b.*", t))
+    if kind == "assumption": return bool(re.fullmatch(r"(?:" + "|".join(ASSUMPTION_KINDS) + r");\s*(?:" + "|".join(ASSUMPTION_STANDINGS) + r")(?:\s+—\s+\S.*)?", t))
+    if kind == "null": return bool(re.fullmatch(r"true\s+—\s+(?:bound\s+\S.*|no bound given)", t))
+    return False
+
+
+def migration_ledger_path(root): return J(root, "ledger", MIGRATION_LEDGER)
+
+
+def migration_rows(root):
+    """Every line of the migration ledger as a dict, oldest first."""
+    p = migration_ledger_path(root)
+    out = []
+    for line in (rd(p).splitlines() if os.path.exists(p) else []):
+        mo = MIGRATION_LINE_RX.match(line)
+        if mo: out.append(dict(date=mo.group(1), pid=mo.group(2), level=int(mo.group(3)), commit=mo.group(4), what=mo.group(5).strip(), audit=mo.group(6)))
+    return out
+
+
+def migration_levels(root):
+    """{P###: level} from the newest line per source in ledger/migration.md (append-only; the newest line stands)."""
+    return {r["pid"]: r["level"] for r in migration_rows(root)}
+
+
+def source_level(m, pid):
+    """The migration level of one source (2.0.0): 0 in a format-1 vault; in a format-2 vault the level the ledger gives
+    it, and 2 for a source the ledger does not name. Such a source was added after the migration began, or the vault
+    was made at format 2, so it was extracted under format 2's rules from the start and owes every format-2 line."""
+    if not format2(m): return 0
+    return migration_levels(m.root).get(pid, 2)
+
+
+def needs_level(m, pid, n):
+    """True when the source is at migration level n or more, so a format-2 feature may read the absence of a line on its
+    cards as absence. False means not migrated that far: the feature must report the matter as unknown. A format-1 vault
+    is at no level. A source the ledger does not name in a format-2 vault was added after the migration began, and was
+    extracted under format 2's rules from the start."""
+    return source_level(m, pid) >= n
+
+
+def migration_pending(root):
+    """The batches awaiting audit: the pending lines of each source written after that source's last audit result."""
+    rows, out = migration_rows(root), []
+    for i, r in enumerate(rows):
+        if r["audit"] == "pending" and not any(x["pid"] == r["pid"] and re.match(r"(passed|failed) ", x["audit"]) for x in rows[i + 1:]): out.append(r)
+    return out
+
+
+def migration_failed(root):
+    """The sources whose newest ledger line is a failed audit: their batch is to be reverted and redone."""
+    last = {}
+    for r in migration_rows(root): last[r["pid"]] = r
+    return [r for r in last.values() if r["audit"].startswith("failed")]
+
+
+def migration_sources(m):
+    """The sources that hold evidence cards: the only ones migration has anything to do for."""
+    return sorted({c.id[:4] for c in m.evidence()})
+
+
+def migration_counts(m):
+    """(sources at each level 0, 1, 2; sources added after the start; batches pending; batches failed)."""
+    lv, by = migration_levels(m.root), Counter()
+    srcs = migration_sources(m)
+    for p in srcs:
+        if p in lv: by[lv[p]] += 1
+    return by, [p for p in srcs if p not in lv], migration_pending(m.root), migration_failed(m.root)
+
+
+def migration_line(m):
+    """Said at the end of every sync in a format-2 vault while any source is below level 2 or a batch awaits audit."""
+    if not format2(m) or not os.path.exists(migration_ledger_path(m.root)): return ""
+    by, _new, pend, failed = migration_counts(m)
+    if not by[0] and not by[1] and not pend and not failed: return ""
+    s = lambda n, w: f"{n} {w}{'s' * (n != 1)}"
+    return (f"Migration: {s(by[0], 'source')} at level 0, {by[1]} at level 1, {by[2]} at level 2; {s(len(pend), 'batch').replace('batchs', 'batches')} await{'s' * (len(pend) == 1)} audit"
+            + (f"; {len(failed)} failed {'its' if len(failed) == 1 else 'their'} audit and {'is' if len(failed) == 1 else 'are'} to be reverted and redone" if failed else "") + " (`mesh.py migrate status`)")
+
+
+def migration_readiness(m):
+    """The lines `routes --readiness` adds in a format-2 vault (2.0.0): how far the sources with evidence cards have been
+    migrated, since a line a source has not been migrated to is unknown there, not absent."""
+    if not format2(m): return []
+    srcs = migration_sources(m)
+    at = lambda n: sum(1 for p in srcs if needs_level(m, p, n))
+    return [("sources migrated to level 1 or more", at(1), len(srcs), "reading a missing input, fitting set or assumption's standing as absent rather than not yet looked for"),
+            ("sources migrated to level 2", at(2), len(srcs), "the same, for what only a re-reading of the source can supply")]
+
+
+def migration_review_path(m, pid): return J(SRC(m.root, pid), pid + "_migration.md")
+
+
+def migration_blocks(text):
+    """The candidates of a review file: [dict(n, card, what, line, key, value, replaces, accepted, start, end)]. A
+    candidate is a `### n. P###-### · …` heading, then its line indented four spaces (so that it is not read as a line of
+    the file itself), then what it rests on; `Accepted on <date>.` marks one written onto its card."""
+    L, out, cur = text.split("\n"), [], None
+    for i, l in enumerate(L):
+        h = re.match(r"^### (\d+)\. (P\d{3}-\d{3}) · (.*)$", l)
+        if h or l.startswith("## ") or (l.startswith("### ") and not h):
+            if cur: cur["end"] = i; out.append(cur); cur = None
+        if h: cur = dict(n=int(h.group(1)), card=h.group(2), what=h.group(3).strip(), line="", key="", value="", replaces="", accepted="", start=i); continue
+        if not cur: continue
+        mo = re.match(r"^    (- ([a-z_]+)::\s*(.*?))\s*$", l)
+        if mo and not cur["line"]: cur.update(line=mo.group(1), key=mo.group(2), value=mo.group(3))
+        rp = re.match(r"^Replaces the line: `(.*)`\s*$", l)
+        if rp: cur["replaces"] = rp.group(1)
+        ac = re.match(r"^Accepted on (\d{4}-\d\d-\d\d)\.", l)
+        if ac: cur["accepted"] = ac.group(1)
+    if cur: cur["end"] = len(L); out.append(cur)
+    return out
+
+
+def migration_drafts(m, pid):
+    """The candidate lines for one source, by the fixed rules: [(card, what, line, rests on, replaces)], and the
+    speculative claim cards to list. Nothing is guessed that the card does not say; what it does not say is left as a
+    question in angle brackets, for the reader."""
+    ev = sorted(m.evidence(pid), key=lambda c: c.id)
+    con = lambda t: m.cards.get(t) if t in m.cards and m.cards[t].fam == "concept" else None
+    out, spec = [], []
+    links = lambda v: [x for x in m.ids(v)[0]]
+    for c in ev:
+        have = {k: c.all(k) for k in MIGRATION_KEYS}
+        linked_vars = {x for k in ("input", "output", "parameter") for v in have[k] for x in links(v)}
+        if c.type == "model":
+            outs = []
+            for v in c.all("value"):
+                mo = re.match(r"\s*\[\[([^\]|#\\]+)", v); t = m.resolve(mo.group(1)) if mo else None
+                if t and con(t) and con(t).get("kind") == "variable" and t not in outs: outs.append(t)
+            seen = []
+            for k, v in c.codes:
+                if k in ("id", "anchor", "loc", "cites") + MIGRATION_KEYS: continue
+                for t in links(v):
+                    if not con(t) or con(t).get("kind") != "variable" or t in seen: continue
+                    seen.append(t)
+                    if t in linked_vars: continue  # the card already says what this variable is
+                    if t in outs: out.append((c, "model card: the variable its value lines report", mline("output", f"[[{t}]] — <what is it here?>"), f"- {k}:: {v}", ""))
+                    else: out.append((c, "model card: a variable it names", mline("input", f"[[{t}]] — <input, output or parameter?>"), f"- {k}:: {v}", ""))
+        if c.type in ("model", "observation"):
+            dsets = []
+            for v in c.all("uses_data"): dsets += [(t, f"- uses_data:: {v}", c.id) for t in links(v) if t[:1] == "D"]
+            for v in c.all("obtained_by"):
+                for t in links(v):
+                    mc = m.cards.get(t)
+                    if mc and mc.fam == "evidence" and mc.type == "method":
+                        for w in mc.all("uses_data"): dsets += [(d, f"- uses_data:: {w} (on its method card {mc.id})", mc.id) for d in links(w) if d[:1] == "D"]
+            done = {x for v in have["fitted_on"] + have["tested_on"] for x in links(v)}
+            for d, why, _frm in dsets:
+                if d in done: continue
+                done.add(d); out.append((c, f"{c.type} card: a data set it rests on", mline("fitted_on", f"[[{d}]] — <which part?>"), why, ""))
+        if c.type == "assumption" and not have["assumption"]:
+            out.append((c, "assumption card: its kind and standing", mline("assumption", "<kind?>; <standing?> — <note?>"), f"# {c.title}", ""))
+        for v in have["null"]:
+            if not migrate_line_ok("null", v):
+                out.append((c, f"{c.type} card: a null result's bound", mline("null", '<true — bound and the effect size, or true — no bound given?>'), f"# {c.title}", mline("null", v).rstrip()))
+        if c.type == "claim" and c.status == "speculated": spec.append(c)
+    return out, spec
+
+
+def migration_review_text(m, pid, drafts, spec, kept, start=1):
+    """The review file of a source: the numbered candidates, the speculative claims, what was accepted earlier."""
+    loc = lambda c: (c.get("loc") or "").strip()
+    L = [f"# {pid}: candidate lines for format 2 (review file of {TODAY})", "",
+         "Drafted by `mesh.py migrate propose` from what this source's cards already say, by fixed rules; nothing here is read from the paper itself. "
+         "Complete each candidate by editing its indented line: replace every question in angle brackets `<…?>` with the answer the source gives, "
+         "change `input` to `output` or `parameter` where that is what the variable is, and delete a candidate's line where the source does not bear it out. "
+         "Write nothing the paper does not state; what the paper lacks goes on the card as a `missing::` line, by hand, and your own inference carries `origin:: claude`.", "",
+         "Forms: `input:: [[variable]] — what it is here` · `output:: [[variable]] — what it is here` · `parameter:: [[variable]] — fitted | fixed = <value> | free; note` · "
+         "`fitted_on:: [[D###]] — which part` · `tested_on:: [[D###]] — held out | cross-validated | the fitting data` · "
+         "`assumption:: <kind>; <standing> — note`, kinds " + ", ".join(ASSUMPTION_KINDS) + "; standings " + ", ".join(ASSUMPTION_STANDINGS) + " · "
+         "`null:: true — bound <effect size>` or `null:: true — no bound given`.", ""]
+    L += [f"## Candidates ({len(drafts)})", ""]
+    if not drafts: L += ["Nothing to draft: no card of this source has a variable, a data set, an assumption or a null result that format 2 asks a line for. Accepting records the source at level 1.", ""]
+    for n, (c, what, line, rests, repl) in enumerate(drafts, start):
+        L += [f"### {n}. {c.id} · {what}", "", "    " + line, ""]
+        if repl: L += [f"Replaces the line: `{repl}`", ""]
+        L += [f"Rests on: `{rests}`" if rests.startswith("- ") else f"Rests on the card's title: {rests[2:]}", f"Card: [[{c.name}|{c.id}]]" + (f" · loc: {loc(c)}" if loc(c) else ""), ""]
+    if spec:
+        L += [f"## Possible predictions the authors state ({len(spec)})", "", "Claims the authors put forward as speculation. Not drafted as lines: consider each when theory or hypothesis cards are written (`predicts::`, `commits::`).", ""]
+        L += [f"- [[{c.name}|{c.id}]] {c.title}" + (f" · loc: {loc(c)}" if loc(c) else "") for c in spec] + [""]
+    if kept: L += ["## Accepted earlier", ""] + kept + [""]
+    L += ["## How to accept", "",
+          f"When every candidate you want is complete: `mesh.py migrate accept {pid} all` (or the numbers, `migrate accept {pid} 1,3-5`; `--except 2` leaves some out). "
+          "Accept refuses a candidate that still holds a question, or whose line is not in a form format 2 takes, and writes nothing then. "
+          "It adds the lines to their cards and changes nothing else on them (a null result's line is the one line it replaces), and records the source at level 1. "
+          f"Then `mesh.py sync \"migrate {pid} level 1\"`, so that the batch is one commit of its own."]
+    return "\n".join(L).rstrip("\n") + "\n"
+
+
+def migrate_need2(m, what):
+    if not format2(m): sys.exit(f"migrate {what}: this vault is at format 1. Moving it to format 2 is the owner's decision: `mesh.py migrate status` says what `migrate start` would do.")
+    if not os.path.exists(migration_ledger_path(m.root)): sys.exit(f"migrate {what}: this vault declares format 2 but has no ledger/{MIGRATION_LEDGER}; run `mesh.py migrate start` to start it.")
+
+
+def migrate_pid(m, a, what):
+    pid = (a or "").upper()[:4]
+    if not re.fullmatch(r"P\d{3}", pid) or pid not in m.cards: sys.exit(f"migrate {what}: name a source, as in `migrate {what} P001`")
+    if not m.evidence(pid): sys.exit(f"migrate {what}: {pid} holds no evidence cards, so there is nothing to migrate")
+    return pid
+
+
+def migrate_append(root, rows):
+    p = migration_ledger_path(root)
+    wr(p, rd(p).rstrip("\n") + "\n" + "".join(rows))
+
+
+def migrate_head(root):
+    r = git(root, "rev-parse", "--short", "HEAD", check=False)
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else "-"
+
+
+def migration_sealed_mark(root):
+    """The pass mark sealed for migration audits in ledger/pilots.md, if a pilot sealed one: a line
+    `- <date> | migration-audit | sealed | correct >= <value> | …`. The newest sealed line stands; None where there is none."""
+    p, mark = J(root, "ledger", "pilots.md"), None
+    for mo in re.finditer(r"^- \d{4}-\d\d-\d\d \| migration-audit \| sealed \| correct >= ([0-9.]+%?)\s*(?:\||$)", rd(p) if os.path.exists(p) else "", re.M):
+        v = mo.group(1)
+        try: mark = float(v[:-1]) / 100 if v.endswith("%") else float(v)
+        except ValueError: pass
+    return mark
+
+
+def migration_audit_items(m):
+    """The lines that the batches awaiting audit added: (source, level, card id, line, loc)."""
+    items = []
+    for r in migration_pending(m.root):
+        pid = r["pid"]
+        if r["level"] == 1:
+            p = migration_review_path(m, pid)
+            for b in migration_blocks(rd(p) if os.path.exists(p) else ""):
+                if b["accepted"] and b["accepted"] >= r["date"] and b["card"] in m.cards: items.append((pid, 1, b["card"], b["line"], m.cards[b["card"]].get("loc")))
+        elif r["level"] == 2:
+            lens = (re.search(r"\bL\d{3}\b", r["what"]) or [None])[0]
+            for c in m.evidence(pid):
+                if lens and any(v.strip().split()[:1] == [lens] for v in c.all("lens")): items.append((pid, 2, c.id, f"# {c.title}", c.get("loc")))
+    return sorted(set(items))
+
+
+def cmd_migrate(m, args):
+    """`migrate status | start | propose <P###> | accept <P###> <numbers|all> [--except n,n] | done <P###> 2 --lens <L###> |
+    audit --sample [--share f] [--min n] | audit record --checked n --correct k [--mark f]`: bring a format-1 vault to
+    format 2, source by source in levels, only ever adding lines, each batch recorded in ledger/migration.md (2.0.0)."""
+    a = list(args); sub = a[0] if a else "status"; root = m.root
+    if sub == "status":
+        srcs = migration_sources(m)
+        if not format2(m):
+            print(f"migrate: this vault is at format 1. `migrate start` would declare format 2 (\"schema\": 2 in MESH.json) and start ledger/{MIGRATION_LEDGER} "
+                  f"with the {len(srcs)} source{'s' * (len(srcs) != 1)} that hold evidence cards at level 0; it changes no card. It needs a git tag `{MIGRATION_TAG}` on the last format-1 commit, "
+                  f"as the restore point, and a clean working tree. Moving to format 2 is the owner's decision. Nothing was changed.")
+            return
+        if not os.path.exists(migration_ledger_path(root)): print(f"migrate: this vault declares format 2 and has no migration ledger; `mesh.py migrate start` starts it."); return
+        by, new, pend, failed = migration_counts(m); lv = migration_levels(root)
+        print(f"migrate: this vault is at format 2. Of the {len(srcs)} sources with evidence cards: {by[0]} at level 0, {by[1]} at level 1, {by[2]} at level 2" + (f"; {len(new)} added after the migration began, extracted under format 2" if new else "") + ".")
+        for n_ in (0, 1):
+            ps = [p for p in srcs if lv.get(p) == n_]
+            if ps: print(f"  level {n_}: {', '.join(ps[:30])}{' …' if len(ps) > 30 else ''}")
+        waiting = [p for p in srcs if os.path.exists(migration_review_path(m, p)) and any(not b["accepted"] for b in migration_blocks(rd(migration_review_path(m, p))))]
+        print(f"Review files with candidates not yet accepted: {', '.join(waiting) if waiting else 'none'}" + (" (complete them, then `mesh.py migrate accept <P###> all`)" if waiting else ""))
+        print(f"Batches awaiting audit: {len(pend)}" + (" (" + ", ".join(f"{r['pid']} level {r['level']}" for r in pend) + "; `mesh.py migrate audit --sample`)" if pend else ""))
+        if failed: print(f"Batches that failed their audit, to be reverted and redone: " + ", ".join(f"{r['pid']} ({r['what']})" for r in failed))
+        if lv and not by[0] and not by[1] and not pend and not failed: print("Every source is at level 2 and every batch has passed its audit: the migration is complete.")
+        return
+    if sub == "start":
+        if format2(m) and os.path.exists(migration_ledger_path(root)):
+            print(f"migrate start: already done; this vault is at format 2 and ledger/{MIGRATION_LEDGER} is kept. Nothing was changed."); return
+        if git(root, "rev-parse", "--is-inside-work-tree", check=False).returncode:
+            sys.exit(f"migrate start: this vault is not a git repository, so it has no restore point. Format 2 is started only on a vault kept in git, tagged `{MIGRATION_TAG}`.")
+        if git(root, "rev-parse", "-q", "--verify", f"refs/tags/{MIGRATION_TAG}", check=False).returncode:
+            sys.exit(f"migrate start: no git tag `{MIGRATION_TAG}`. That tag is the restore point: the vault as it was at format 1. Starting the move to format 2 is the vault owner's decision; "
+                     f"on their word, commit everything and tag it: `git tag {MIGRATION_TAG}` (and `git push origin {MIGRATION_TAG}`), then run `migrate start` again.")
+        if git(root, "status", "--porcelain", check=False).stdout.strip():
+            sys.exit("migrate start: the working tree has uncommitted changes. Commit them first (`mesh.py sync`), so that the move to format 2 starts from a committed state.")
+        cfg = json.loads(rd(J(root, "MESH.json"))); cfg["schema"] = 2; wr(J(root, "MESH.json"), json.dumps(cfg, indent=1, ensure_ascii=False) + "\n")
+        p, head, srcs = migration_ledger_path(root), migrate_head(root), migration_sources(m)
+        if not os.path.exists(p): wr(p, MIGRATION_HEADER)
+        have = migration_levels(root)
+        migrate_append(root, [f"- {TODAY} | {s} | 0 | {head} | format 2 declared for the vault | audit none\n" for s in srcs if s not in have])
+        print(f"migrate start: the vault now declares format 2 (\"schema\": 2 in MESH.json); ledger/{MIGRATION_LEDGER} records {len(srcs)} source{'s' * (len(srcs) != 1)} at level 0. No card was changed. "
+              f"Next, source by source: `mesh.py migrate propose <P###>`. Run `mesh.py sync \"migrate: format 2 declared\"` to send it to GitHub.")
+        return
+    if sub == "propose":
+        migrate_need2(m, "propose"); pid = migrate_pid(m, a[1] if len(a) > 1 else "", "propose")
+        p = migration_review_path(m, pid); old = migration_blocks(rd(p)) if os.path.exists(p) else []
+        done_by_reader = [b["n"] for b in old if not b["accepted"] and b["line"] and not MIGRATION_QUESTION.search(b["line"])]
+        if done_by_reader and "--again" not in a:
+            sys.exit(f"migrate propose: {relp(p, root)} has candidates a reader has completed and not yet accepted (no. {', '.join(map(str, done_by_reader))}). Accept them first (`migrate accept {pid} …`), or draft afresh with `--again`, which loses those edits.")
+        text = rd(p) if os.path.exists(p) else ""
+        kept = [l for b in old if b["accepted"] for l in text.split("\n")[b["start"]:b["end"]]]
+        drafts, spec = migration_drafts(m, pid)
+        wr(p, migration_review_text(m, pid, drafts, spec, [l for l in kept], max([b["n"] for b in old if b["accepted"]] or [0]) + 1))
+        print(f"migrate propose: {relp(p, root)}: {len(drafts)} candidate line{'s' * (len(drafts) != 1)}" + (f" and {len(spec)} speculative claim{'s' * (len(spec) != 1)} listed as possible predictions" if spec else "")
+              + (". A reader completes each candidate in the file, then `mesh.py migrate accept " + pid + " all`." if drafts else ". Nothing to draft: `mesh.py migrate accept " + pid + " all` records the source at level 1."))
+        return
+    if sub == "accept":
+        migrate_need2(m, "accept"); pid = migrate_pid(m, a[1] if len(a) > 1 else "", "accept")
+        p = migration_review_path(m, pid)
+        if not os.path.exists(p): sys.exit(f"migrate accept: no review file for {pid}; run `mesh.py migrate propose {pid}` first")
+        rest = a[2:]; exc = set(number_spec(rest[rest.index("--except") + 1:], "migrate accept")) if "--except" in rest else set()
+        take = rest[:rest.index("--except")] if "--except" in rest else rest
+        if not take: sys.exit(f"migrate accept: give the numbers to accept (1,3 or 2-6), or all, as in `migrate accept {pid} all`")
+        text = rd(p); blocks = migration_blocks(text); byn = {b["n"]: b for b in blocks}
+        want = sorted(byn) if take == ["all"] else number_spec(take, "migrate accept")
+        unknown = [n for n in want if n not in byn]
+        if unknown: sys.exit(f"migrate accept: {pid}'s review file has no candidate numbered {', '.join(map(str, unknown))}")
+        todo = [byn[n] for n in want if n not in exc and not byn[n]["accepted"]]
+        bad = []
+        for b in todo:
+            c = m.cards.get(b["card"])
+            if not b["line"]: bad.append(f"{b['n']} ({b['card']}): has no line; leave it out with --except {b['n']}")
+            elif MIGRATION_QUESTION.search(b["line"]): bad.append(f"{b['n']} ({b['card']}): not completed, still asks {', '.join(MIGRATION_QUESTION.findall(b['line']))}")
+            elif b["key"] not in MIGRATION_KEYS: bad.append(f"{b['n']} ({b['card']}): '{b['key']}::' is not a line migration writes ({', '.join(MIGRATION_KEYS)})")
+            elif not migrate_line_ok(b["key"], b["value"]): bad.append(f"{b['n']} ({b['card']}): '{b['line']}' is not in the form format 2 takes for {b['key']}::")
+            elif not c or c.fam != "evidence" or not c.id.startswith(pid + "-"): bad.append(f"{b['n']}: {b['card']} is not an evidence card of {pid}")
+            elif b["key"] in ("input", "output", "parameter") and c.type != "model": bad.append(f"{b['n']} ({b['card']}): {b['key']}:: belongs on a model card, and this is a {c.type} card")
+            elif b["key"] in ("fitted_on", "tested_on") and c.type not in ("model", "observation"): bad.append(f"{b['n']} ({b['card']}): {b['key']}:: belongs on a model or observation card")
+            elif b["key"] == "assumption" and c.type != "assumption": bad.append(f"{b['n']} ({b['card']}): assumption:: belongs on an assumption card")
+            elif b["key"] in ("input", "output", "parameter", "fitted_on", "tested_on"):
+                t = (m.ids(b["value"])[0] or [None])[0]
+                if not t: bad.append(f"{b['n']} ({b['card']}): its link names no card in the brain")
+                elif b["key"] in ("fitted_on", "tested_on") and not t.startswith("D"): bad.append(f"{b['n']} ({b['card']}): {b['key']}:: names a data-set card (D###), not {t}")
+                elif b["key"] in ("input", "output", "parameter") and (m.cards[t].fam != "concept" or m.cards[t].get("kind") != "variable"): bad.append(f"{b['n']} ({b['card']}): [[{t}]] is not a variable")
+            if b["key"] == "null" and not b["replaces"] and b["line"] and not bad: bad.append(f"{b['n']} ({b['card']}): a null:: candidate must name the line it replaces")
+        if bad: sys.exit("migrate accept: nothing was written. Complete or leave out these candidates first:\n- " + "\n- ".join(bad))
+        lv1 = migration_levels(root).get(pid, 0) >= 1
+        if not todo:
+            if blocks or lv1: print(f"migrate accept: every candidate asked for is already accepted; nothing was added to {pid}'s cards and nothing recorded."); return
+            migrate_append(root, [f"- {TODAY} | {pid} | 1 | {migrate_head(root)} | accepted 0 of 0 proposed candidate lines: nothing to draft | audit none\n"])
+            print(f"migrate accept: {pid} had nothing to draft and is at level 1. Run `mesh.py sync \"migrate {pid} level 1\"` to send it to GitHub as a commit of its own."); return
+        written, already, edits = 0, 0, {}
+        for b in todo:
+            c = m.cards[b["card"]]; raw = edits.get(c.id, c.raw)
+            codes_ = raw.partition("\n## Codes\n")[2].split("\n## Linked from")[0]
+            norm = lambda l: " ".join(WIKI.sub(lambda w: "[[" + (m.resolve(w.group(1)) or w.group(1).strip()) + "]]", l).split())  # build writes a link's full card name
+            if norm(b["line"]) in {norm(l) for l in codes_.split("\n")}: already += 1; continue
+            if b["key"] == "null":
+                rx = re.compile(r"(?m)^" + re.escape(b["replaces"]) + r"[ \t]*$")
+                if not rx.search(codes_): sys.exit(f"migrate accept: nothing was written. {c.id} no longer has the line `{b['replaces']}` that candidate {b['n']} replaces; run `migrate propose {pid}` again")
+                head_, sep_, tail_ = raw.partition("\n## Codes\n"); new = head_ + sep_ + rx.sub(lambda _m: b["line"], tail_, count=1)
+                ol, nl = raw.split("\n"), new.split("\n")
+                if len(ol) != len(nl) or sum(1 for x, y in zip(ol, nl) if x != y) != 1: sys.exit(f"migrate accept: nothing was written. Replacing the null:: line of {c.id} would have changed more than that line")
+            else:
+                new = add_code_line(raw, b["key"], b["line"])
+                if new.replace(b["line"] + "\n", "", 1) != raw: sys.exit(f"migrate accept: nothing was written. Adding to {c.id} would have changed more than one line")
+            edits[c.id] = new; written += 1
+        for cid, new in edits.items(): wr(m.cards[cid].path, new)
+        L = text.split("\n")
+        for b in sorted(todo, key=lambda b: -b["end"]):
+            k = b["end"]
+            while k > b["start"] and not L[k - 1].strip(): k -= 1
+            L.insert(k, f"Accepted on {TODAY}.")
+        wr(p, "\n".join(L))
+        migrate_append(root, [f"- {TODAY} | {pid} | 1 | {migrate_head(root)} | accepted {len(todo)} of {len(blocks)} proposed candidate lines ({written} written, {already} already on their cards) | audit {'pending' if written else 'none'}\n"])
+        print(f"migrate accept: {written} line{'s' * (written != 1)} written onto {len(edits)} card{'s' * (len(edits) != 1)} of {pid}" + (f", {already} already there" if already else "") + f"; {pid} is at level 1"
+              + (", its batch awaiting audit" if written else "") + f". Run `mesh.py sync \"migrate {pid} level 1\"` to send it to GitHub as a commit of its own, so that a failed audit can be undone with `git revert`.")
+        return
+    if sub == "done":
+        migrate_need2(m, "done"); pid = migrate_pid(m, a[1] if len(a) > 1 else "", "done")
+        if len(a) < 3 or a[2] != "2" or "--lens" not in a or a.index("--lens") + 1 >= len(a): sys.exit(f"migrate done: give the level and the lens pass, as in `migrate done {pid} 2 --lens L003`")
+        lens = a[a.index("--lens") + 1].upper()
+        if lens not in m.lenses: sys.exit(f"migrate done: ledger/lenses.md has no lens pass {lens}. Level 2 is a re-reading of the source: record it as `## {lens} — <the question>` there (brain-mesh-add-paper, Lens pass) and add its cards with `- lens:: {lens}`.")
+        lv = migration_levels(root).get(pid)
+        if lv is None or lv < 1: sys.exit(f"migrate done: {pid} is not at level 1 yet; `migrate propose {pid}` and `migrate accept {pid}` come first")
+        if lv >= 2: print(f"migrate done: {pid} is already at level 2; nothing recorded."); return
+        n_ = sum(1 for c in m.evidence(pid) if any(v.strip().split()[:1] == [lens] for v in c.all("lens")))
+        migrate_append(root, [f"- {TODAY} | {pid} | 2 | {migrate_head(root)} | lens pass {lens}: {n_} card{'s' * (n_ != 1)} {'carry' if n_ != 1 else 'carries'} it | audit {'pending' if n_ else 'none'}\n"])
+        print(f"migrate done: {pid} is at level 2 by lens pass {lens} ({n_} card{'s' * (n_ != 1)} {'carry' if n_ != 1 else 'carries'} it" + (", awaiting audit" if n_ else "") + f"). Run `mesh.py sync \"migrate {pid} level 2\"` to send it to GitHub as a commit of its own.")
+        return
+    if sub == "audit":
+        migrate_need2(m, "audit")
+        if "record" in a:
+            opt = lambda k: a[a.index(k) + 1] if k in a and a.index(k) + 1 < len(a) else None
+            try: n_, k_ = int(opt("--checked")), int(opt("--correct"))
+            except (TypeError, ValueError): sys.exit("migrate audit record: give --checked <n> --correct <k>, the lines a reader checked and how many were right")
+            if n_ < 1 or k_ < 0 or k_ > n_: sys.exit("migrate audit record: --correct must be between 0 and --checked, and --checked at least 1")
+            sealed, mark = migration_sealed_mark(root), 0.95
+            if opt("--mark") is not None:
+                try: mark = float(opt("--mark"))
+                except ValueError: sys.exit("migrate audit record: --mark is a fraction, such as 0.95")
+            if sealed is not None:
+                if opt("--mark") is not None and abs(mark - sealed) > 1e-9: sys.exit(f"migrate audit record: the mark is sealed at {sealed:g} in ledger/pilots.md (migration-audit), so it cannot be set to {mark:g} after the audit")
+                mark = sealed
+            pend = migration_pending(root)
+            if not pend: sys.exit("migrate audit record: no batch is awaiting audit")
+            ok = k_ / n_ >= mark - 1e-12; res = f"{'passed' if ok else 'failed'} {k_} of {n_}"
+            rows = []
+            for r in sorted(pend, key=lambda r: (r["pid"], r["level"] if ok else -r["level"])):
+                rows.append(f"- {TODAY} | {r['pid']} | {r['level'] if ok else r['level'] - 1} | {r['commit']} | audit of the level {r['level']} batch written at {r['commit']}" + ("" if ok else ": to be reverted") + f" | audit {res}\n")
+            migrate_append(root, rows)
+            src_ = "the mark sealed in ledger/pilots.md" if sealed is not None else "the mark"
+            if ok: print(f"migrate audit record: {k_} of {n_} correct meets {src_} of {mark:g}; {len(pend)} batch{'es' * (len(pend) != 1)} passed. Run `mesh.py sync \"migrate: audit passed\"` to send it to GitHub.")
+            else: print(f"migrate audit record: {k_} of {n_} correct is below {src_} of {mark:g}; {len(pend)} batch{'es' * (len(pend) != 1)} failed and are to be reverted: for each, `git revert <the commit after the one named>` "
+                       "(one commit per source per level makes each a single revert; in ledger/migration.md keep every line). Then correct the guidance that led to the errors and redo the batch (`migrate propose`, `migrate accept`). "
+                       "Batches: " + ", ".join(f"{r['pid']} level {r['level']} (after {r['commit']})" for r in pend) + ". Run `mesh.py sync \"migrate: audit failed\"` to send the record to GitHub.")
+            return
+        if "--sample" not in a: sys.exit("migrate audit: `migrate audit --sample [--share 0.1] [--min 20]` draws the lines to check; `migrate audit record --checked n --correct k` records the result")
+        try: share = float(a[a.index("--share") + 1]) if "--share" in a else 0.1; mn = int(a[a.index("--min") + 1]) if "--min" in a else 20
+        except (ValueError, IndexError): sys.exit("migrate audit --sample: --share is a fraction and --min a whole number")
+        items = migration_audit_items(m)
+        if not items: print("migrate audit: no batch is awaiting audit, or the batches awaiting it added no lines."); return
+        k = min(len(items), max(mn, math.ceil(share * len(items))))
+        pick = sorted(random.Random(f"migration-audit {TODAY}").sample(items, k))
+        print(f"migrate audit: {k} of the {len(items)} lines added by the {len(migration_pending(m.root))} batches awaiting audit, drawn at random (the same draw all of {TODAY}). "
+              "A reader who did not write them checks each against the source at its loc, and counts those the paper bears out:")
+        for i, (pid, lvl, cid, line, loc) in enumerate(pick, 1):
+            print(f"{i}. {cid} (level {lvl}) {line}" + (f"\n   loc: {loc}" if loc else "\n   loc: none on the card"))
+        print(f"\nThen `mesh.py migrate audit record --checked {k} --correct <how many were right>`. Nothing was written.")
+        return
+    sys.exit("migrate: status | start | propose <P###> | accept <P###> <numbers|all> [--except n,n] | done <P###> 2 --lens <L###> | audit --sample [--share f] [--min n] | audit record --checked n --correct k [--mark f]")
+
+
 HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
@@ -15759,6 +16718,11 @@ propose <slug> "<definition>" [--from P###] [--kind k] [--unit u] [--broader <co
 adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low "<why>"] [--kind k --unit u]   make a proposed concept a card (the user's call), with the parent link every adoption carries; n is its number in the review list; refused while value lines use it and it is not a variable, and where another concept holds its name (--take-name: they are different things, and the name leaves the other)
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
+pilot seal <name> --mark "<measure> >= <value>" [--mark ...] --sample <file> [--note "<what is tried>"] | pilot score <name> --from <results file> | pilot list | pilot show <name>
+                              a sealed pilot for any change that would re-read or re-code cards: the owner's marks (op >=, <=, > or <) and the
+                              sample's checksum sealed before anything is scored, the result recorded whichever way it falls (ledger/pilots.md).
+                              A name after `seal` or `score` makes the form a named pilot's; `seal --pass`, `score` alone, `prepare` and
+                              `status` stay the proposition pilot's
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
 structures [--verify | --weekly]   every structure the tooling keeps (a file, a setting, a line on a card) with its maintenance plan: where it is stored, what writes, checks and reminds, where it is documented, what happens on a merge or an upgrade, which test covers it. --verify, from the repository, refuses a structure with no plan; `--weekly` prints what a scheduled maintenance run reports for each.
 spaces doubts   the concepts typed as about a mapping to one space whose cards mostly name another: well formed, and perhaps wrong; `spaces doubts keep <concept> "<why>"` records the user's answer that one stands
@@ -15768,6 +16732,10 @@ spaces colours   give each space a colour in Obsidian's graph view (.obsidian/gr
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
 spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces
 units | units set <unit> <base> <factor>   the unit conversions the vault declares (MESH.json "units"; 1 <unit> = <factor> <base>, the vault owner's statement) and the units on value lines that are not declared, whose values a format-2 vault never compares with values in another unit of the same variable
+migrate [status | start | propose <P###> [--again] | accept <P###> <numbers|all> [--except n,n] | done <P###> 2 --lens <L###> | audit --sample [--share 0.1] [--min 20] | audit record --checked n --correct k [--mark f]]
+                              move a format-1 vault to format 2 (2.0.0), source by source, only ever adding lines: start (needs the git tag format-1-final and a clean tree; the owner's decision) declares it;
+                              propose drafts candidate lines from a source's cards into P###_migration.md for a reader to complete; accept writes them onto the cards (level 1); done records a lens pass (level 2);
+                              audit draws a repeatable sample of the lines added for a reader to check, and records the result; all kept in ledger/migration.md
 parallels | parallels <n> | parallels dismiss <n> "<why>"   the results of different sources on one variable under the same conditions that nobody has judged, by quantity (ledger/parallels.md); a card says which odorant, receptor or other named thing it is about with `- when:: [[<the class>]] = <its name>`, and two cards that name different ones are not one quantity
 under <name|n> <concept> ["<why>"]   no new concept and no alias: the cards that linked the proposal link the parent, the word stays in their prose, and the name is not proposed again
 reject <name|n> "<why>"         turn a proposed concept down: links become plain words, and the name is not proposed again
@@ -15781,6 +16749,9 @@ handover <P###...> | --all [--apply]  what extraction agents handed over (hub fa
 related <P###>                synthesis and workbench cards, and sources, sharing concepts with a source
 neighbours <id|P###>          per card: likely duplicates, and cards in other sources to link, ranked by rare shared concepts; one line a candidate, the calls explained once
 health                        housekeeping queues: stale hubs, findings to re-grade, old searches, unused evidence
+weekly [--write | --trend [n]]  one line of counts for trend-keeping (date, version, sources, cards, concepts, check, contradictions,
+                              parallels, proposals, decisions owed, queue, format); --write appends it to ledger/weekly.md once a date;
+                              --trend shows the last n lines (8) with what moved since the line before
 impact <id|P###>              everything that rests on a card or a source (for corrections and retractions)
 merge <keep> <drop>           redirect links from one card to another and retire the second as a pointer
 mark [P###] [--force]         rewrite the marked PDF copies (build does this when cards change)
@@ -15848,7 +16819,7 @@ MARKERS = {
     "equation": dict(on=["evidence"], many=True, form="<LaTeX> (eq. <n>)", means="An equation the source prints or defines in words, in LaTeX.", reads=["check", "latex", "scan"], writes=_ADD),
     "computed": dict(on=["evidence"], form="<op> of <column> [where <column> = <value>] [in <sheet or file>]", means="How the authors computed the value from a data file the card anchors, so that check can recompute it.", reads=["check"], writes=_ADD),
     "via": dict(on=["evidence"], form="table | figure | si | inferred", values=VIA, means="Where the statement came from when not from the running text.", reads=["check"], writes=_ADD),
-    "null": dict(on=["evidence"], form="true", means="The card reports a null or negative result.", reads=["build", "contradictions", "facts", "table"], writes=_ADD),
+    "null": dict(on=["evidence"], form="true [— bound <effect size with unit> | — no bound given | — <how sensitive the test was>]", means="The card reports a null or negative result, and where the source gives it, the smallest effect the test could have seen.", reads=["build", "contradictions", "facts", "table", "routes"], writes=_ADD),
     "flag": dict(on=["evidence"], many=True, form="<a doubt about the extraction>", means="A doubt about how the card was extracted, for a person to settle.", reads=["check", "health", "progress", "report"], writes=_ADD),
     "ref": dict(on=["evidence"], types=["cited"], form="<the reference as the source gives it>", means="On a cited card, the work the background statement is taken from.", reads=["check", "genealogy"], writes=_ADD),
     "also_cited_by": dict(on=["evidence"], types=["cited"], many=True, form="[[P###]] — <why>", means="Another source that cites the same background claim, so it is carded once.", reads=_LINK, writes=["brain-mesh-add-paper"]),
@@ -15977,6 +16948,16 @@ MARKERS = {
     "repo": dict(on=["code"], form="<repository URL>", means="Where the code's repository is.", reads=["check", "mentions"], writes=["brain-mesh-add-paper"]),
     "language": dict(on=["code"], form="<programming language>", means="The language the code is written in.", reads=[], writes=["brain-mesh-add-paper"]),
     "last_push": dict(on=["code"], form="<date>", means="When the code's repository last changed.", reads=[], writes=["brain-mesh-add-paper"]),
+    # format 2 (2.0.0): what theories need, checked only in a vault at format 2 and owed only on migrated sources
+    "input": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable that goes into the model, so models can be composed across stages.", reads=["check", "routes"], writes=["split"] + _ADD),
+    "output": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable the model gives.", reads=["check", "routes"], writes=["split"] + _ADD),
+    "parameter": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — fitted | fixed = <value> | free [; <note>]", values=PARAMETER_STATES, means="A parameter of the model, and whether it was fitted to data, fixed at a stated value or left free.", reads=["check"], writes=["split"] + _ADD),
+    "fitted_on": dict(on=["evidence"], types=["model", "observation"], many=True, form="[[D###]] — <which part of it>", means="The data set, or the part of it, that the model or result was fitted on.", reads=["check"], writes=["split"] + _ADD),
+    "tested_on": dict(on=["evidence"], types=["model", "observation"], many=True, form="[[D###]] — held out | cross-validated | the fitting data [; <note>]", values=TEST_DATA_KINDS, means="The data the model or result was tested on, and how it stands to the fitting data; a test on the fitting data is no independent test.", reads=["check"], writes=["split"] + _ADD),
+    "commits": dict(on=["theory"], many=True, form="C<n> — <one proposition> [; rests on [[<assumption card>]], …]", means="One numbered commitment of the theory: a proposition an observation could contradict, and the assumptions it rests on.", reads=["check", "health"], writes=["brain-mesh-discover"]),
+    "predicts": dict(on=["theory", "hypothesis"], many=True, form="[C<n> → ][[<variable>]] rises | falls | unchanged | = <value with unit> [— when [[<variable>]] = <value>, …] [; needs [[<assumption card>]]]; deduced | computed | plausible | speculative", values={"direction": PREDICTION_DIRECTIONS, "basis": PREDICTION_BASES}, means="A prediction: on a theory card from a numbered commitment, what a variable does under stated conditions, what it needs and how it was reached.", reads=["check", "routes", "health"], writes=["brain-mesh-discover", "brain-mesh-experiment"]),
+    "assumption": dict(on=["evidence"], types=["assumption"], form="<kind>; <standing> [— <note>]", values={"kind": ASSUMPTION_KINDS, "standing": ASSUMPTION_STANDINGS}, means="What sort of thing the assumption is and how far the evidence bears it out.", reads=["check", "routes", "health"], writes=["split"] + _ADD),
+    "closes_when": dict(on=["gap"], form="<the evidence that would close it, in at least three words>", means="What evidence would close the gap.", reads=["check", "routes"], writes=["brain-mesh-gaps"]),
 }
 # Lines that the source writes or FORMATS.md shows in the `key::` form and that are not card lines: they sit in files
 # that are not cards, or they are placeholders. `structures --verify` does not ask them for an entry above.
@@ -16002,6 +16983,46 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
+    dict(name="a model's interface", weekly="reports the model cards in migrated sources with no input or output, from `check`", since="2.0.0", lines=["input", "output", "parameter"],
+         stored="`- input::`, `- output::` and `- parameter::` lines in the Codes of an evidence card of type model, each linking a variable concept",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check, in a format-2 vault only: each line sits on a model card and links a concept card, warned where the concept is not a variable; a parameter says fitted, fixed = <value> or free",
+         reminded_by="check warns of a model card with an equation and no input or output line on a source migrate has brought to level 1 or more", marks=["owed: a model with an equation"],
+         documented_in=["brain-mesh-add-paper"], keyword="input::",
+         survives="a concept merge points the links at the concept kept, as it does every link; a retired card is not checked; upgrade leaves cards alone, and a format-1 vault ignores the lines",
+         tested_by="a model's input, output and parameter lines are read and must link concepts"),
+    dict(name="what a result was fitted and tested on", weekly="reports the results tested on their fitting data, from `check`", since="2.0.0", lines=["fitted_on", "tested_on"],
+         stored="`- fitted_on::` and `- tested_on::` lines in the Codes of an evidence card of type model or observation, each linking a data-set card",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check, in a format-2 vault only: each line sits on a model or observation and links a data-set card; a test says held out, cross-validated or the fitting data",
+         reminded_by="check warns of a result tested on the data it was fitted on: not an independent test of the model", marks=["not an independent test of the model"],
+         documented_in=["brain-mesh-add-paper"], keyword="tested_on::",
+         survives="a data-set merge points the links at the card kept, as it does every link; upgrade leaves cards alone, and a format-1 vault ignores the lines",
+         tested_by="a result tested on its fitting data is marked as not an independent test"),
+    dict(name="commitments and predictions", weekly="reports the predictions recorded and how many have no checked observation, from `routes --readiness`", since="2.0.0", lines=["commits", "predicts"],
+         stored="`- commits::` lines on a theory card, numbered C1, C2 …; `- predicts::` lines on a theory card (each from a commitment) or a hypothesis card",
+         written_by="build (it keeps them in Codes and moves one written below Linked from back up); otherwise by hand on the vault owner's word as brain-mesh-discover and brain-mesh-experiment say",
+         checked_by="check, in a format-2 vault only: a commitment number is used once and the line reads C<n> — <proposition>; a prediction on a theory names a commitment it has; every prediction names a variable; prediction_parts says what else is wrong",
+         reminded_by="routes --readiness counts the predictions recorded and those with an observation of their variable under their conditions", marks=["predictions with an observation of their variable under their conditions"],
+         documented_in=["brain-mesh-discover", "brain-mesh-experiment"], keyword="predicts::",
+         survives="numbers are never reused on a card; a retired theory or hypothesis is not checked; upgrade leaves cards alone, and a format-1 vault ignores the lines",
+         tested_by="commitment numbers are unique and a prediction must name one that exists"),
+    dict(name="an assumption's kind and standing", weekly="reports the assumptions marked untested that a prediction needs", since="2.0.0", lines=["assumption"],
+         stored="one `- assumption:: <kind>; <standing>` line in the Codes of an evidence card of type assumption",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check, in a format-2 vault only: the kind and the standing come from ASSUMPTION_KINDS and ASSUMPTION_STANDINGS, and the line sits on an assumption card",
+         reminded_by="health, in a format-2 vault, lists the assumptions marked untested that a prediction needs; check warns of an assumption card with none on a migrated source", marks=["Assumptions marked untested that a prediction needs"],
+         documented_in=["brain-mesh-add-paper"], keyword="assumption::",
+         survives="the standing is changed by hand as evidence arrives; a retired card is not checked; upgrade leaves cards alone, and a format-1 vault ignores the line",
+         tested_by="an assumption's kind and standing come from the lists"),
+    dict(name="what would close a gap", weekly="reports the fillable and confirmed gaps with no closure line, from `check`", since="2.0.0", lines=["closes_when"],
+         stored="one `- closes_when::` line in the Codes of a gap card: the evidence that would close it",
+         written_by="build (it keeps it in Codes); otherwise by hand as brain-mesh-gaps says",
+         checked_by="check, in a format-2 vault only: it sits on a gap card and says something in three words or more",
+         reminded_by="check warns of a fillable or confirmed gap with no closure line", marks=["gap with no closure line"],
+         documented_in=["brain-mesh-gaps"], keyword="closes_when::",
+         survives="a closed gap keeps it as the record of what closed it; upgrade leaves cards alone, and a format-1 vault ignores the line",
+         tested_by="a gap that is fillable or confirmed with no closure line is warned about"),
     dict(name="the units a vault declares as convertible", weekly="reports the units found on values that are not declared and so are never compared", since="1.52.0", settings=["units"],
          stored="MESH.json \"units\": each unit with its base unit and the factor that converts it (1 µM = 1e-06 M)",
          written_by="units set", checked_by="units set refuses a factor that is not a positive number; units reads an entry it cannot use as no conversion and says so",
@@ -16009,9 +17030,17 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper"], keyword="mesh.py units",
          survives="upgrade leaves MESH.json alone. A merge of two variables leaves the table as it is: it is keyed by unit, not by concept. Value lines are only read, never rewritten, so nothing on a card changes when a conversion is added",
          tested_by="units set records a conversion and refuses a factor that is not a positive number"),
+    dict(name="the migration ledger and review files", weekly="reports the sources at each migration level, the batches awaiting audit and those that failed, from `health`", since="2.0.0",
+         files=["ledger/migration.md"],
+         stored="ledger/migration.md: one line per step a source takes to format 2 (date | source | level | commit | what was done | audit), newest last; sources/*/P###_migration.md: each source's review file of candidate lines, those accepted marked with their date. The restore point is the git tag format-1-final. A pass mark sealed in ledger/pilots.md (migration-audit) is read, never written",
+         written_by="migrate start, migrate propose, migrate accept, migrate done, migrate audit record", checked_by="migrate accept refuses a candidate not completed or not in the form format 2 takes and then writes nothing; migrate start refuses without the tag or with uncommitted changes; migrate done refuses a lens pass that ledger/lenses.md does not hold",
+         reminded_by="sync, in a format-2 vault, says how many sources are at each level and how many batches await audit; health lists the sources below level 2 and the batches awaiting audit or failed", marks=["def migration_line", "Sources not yet migrated to level 2", "Migration batches awaiting audit, or failed"],
+         documented_in=["brain-mesh-housekeeping", "brain-mesh-setup", "brain-mesh-batch"], keyword="migrate",
+         survives="append-only: the newest line for a source stands and none is rewritten; a failed audit's line carries the level below, and its batch is undone with git revert (one commit per source per level). The lines migration adds are ordinary Codes lines and follow a merge or a retirement as any other does. upgrade never changes a vault's format: only migrate start does, on the owner's word",
+         tested_by="migrate start declares format 2, starts the ledger and is harmless twice"),
     dict(name="the vault's format", weekly="none needed: set once when a vault moves to a new format, and every command reads it", since="1.52.0", settings=["schema"],
          stored="MESH.json \"schema\": 1 for a format-1 vault (what init writes), 2 or more where the vault has moved to format 2",
-         written_by="init", checked_by="none needed: a value that is missing or not a number is read as format 1, so a vault never moves by accident",
+         written_by="init, migrate start (2.0.0)", checked_by="none needed: a value that is missing or not a number is read as format 1, so a vault never moves by accident",
          reminded_by="none needed: format 2 is switched on by the vault owner's decision, not owed by any work", documented_in=["brain-mesh-add-paper"], keyword="format-2",
          survives="upgrade leaves MESH.json alone, so a vault stays at its format until its owner changes it",
          tested_by="a format-1 vault's parallels, contradictions and constraints output is unchanged"),
@@ -16084,6 +17113,20 @@ STRUCTURES = [
          documented_in=["brain-mesh-gaps"], keyword="pilot",
          survives="kept as a record; nothing reads it again",
          tested_by="pilot score refuses until the pass mark is sealed"),
+    dict(name="sealed pilots", weekly="reports the pilots sealed and not yet scored, and any that failed, from `health`", since="2.0.0", files=["ledger/pilots.md"],
+         stored="ledger/pilots.md: one line when a pilot is sealed (its marks, its sample file with the file's checksum and item count, a note) and one when it is scored (each result against its mark, and passed or failed)",
+         written_by="pilot seal, pilot score", checked_by="pilot seal refuses a name already sealed and a pilot with no mark or no sample; pilot score refuses a sealed measure with no result, a sample changed since sealing, and a pilot already scored",
+         reminded_by="health lists the pilots sealed and not yet scored, and names those that failed", marks=["Pilots sealed and not yet scored", "Failed and on record"],
+         documented_in=["brain-mesh-housekeeping"], keyword="pilot seal",
+         survives="kept as a record: a line is never rewritten, and a merge, a retirement or an upgrade leaves the file alone. The sample file stays in the vault so that its checksum can be checked again; a pilot is never re-sealed, a second attempt takes a new name",
+         tested_by="pilot seal records the marks and the sample's checksum, and a sealed name cannot be sealed again"),
+    dict(name="the weekly record of counts", weekly="runs `weekly --write` and reports each count that moved against the previous line", since="2.0.0", files=["ledger/weekly.md"],
+         stored="ledger/weekly.md: one line of `key=value` counts a weekly run, dated and with the tool's version. ledger/migration.md, format 2's record of each source's migration, is read here only to count the sources at each level; the migration keeps it",
+         written_by="weekly --write", checked_by="weekly --write refuses a second line for the same date; weekly --trend reads only the lines it can parse",
+         reminded_by="none needed: written by the weekly scheduled run itself, which `structures --weekly` sends to it",
+         documented_in=["brain-mesh-housekeeping"], keyword="weekly --write",
+         survives="upgrade leaves the ledger alone. A count a later release adds shows as new in the trend and one it drops as blank; nothing on a card is read for it beyond what health and sync read, and nothing is changed",
+         tested_by="weekly --write appends the line once a day and never twice"),
     # What the tooling kept before the register, each given its plan in 1.49.0.
     dict(name="the reading queue and the citation index", weekly="regenerates and commits the queue, reports the works to read next and the ways of rising in it that nothing feeds, from the queue's 'ways to rise' line (also in `health`)", since="before 1.39",
          files=["ledger/reading-queue.md"], settings=["queue_half_life", "queue_foundational_citations"], lines=["queued", "suggested_by", "relevance", "held", "indexed", "cited_by", "cited_at", "cites"],
@@ -16369,6 +17412,7 @@ def main():
     elif c == "pilot": cmd_pilot(m, a)
     elif c == "parallels": cmd_parallels(m, a)
     elif c == "units": cmd_units(m, a)
+    elif c == "migrate": cmd_migrate(m, a)
     elif c == "spaces": cmd_spaces(m, a)
     elif c == "parents": cmd_parents(m, a)
     elif c == "adopt":
@@ -16421,6 +17465,7 @@ def main():
     elif c == "related": cmd_related(m, a[0])
     elif c == "neighbours": cmd_neighbours(m, a[0])
     elif c == "health": cmd_health(m)
+    elif c == "weekly": cmd_weekly(m, a)
     elif c == "impact": cmd_impact(m, a[0])
     elif c == "merge": cmd_merge(m, a[0], a[1])
     elif c == "mark":

@@ -6,6 +6,7 @@ export PYTHONUTF8=1  # the inline Python below opens files without an encoding; 
 export BRAIN_MESH_NO_VERSION_CHECK=1  # sync asks GitHub whether the tooling is behind (1.49.0); the tests do not use the network
 export BRAIN_MESH_NO_RESOLVE=1  # build makes connections by itself (1.34.0); section 58 tests that, the other sections test their own feature without it
 pass() { echo "ok   $1"; }; fail() { echo "FAIL $1"; exit 1; }
+BEFORE_FORMAT2=25e86c5f665b2dc98332d9bfb730fe4ee64a80c5  # release 1.50.1, the last tool with no format-2 code: the tests that show a format-1 vault is unchanged run it beside the present tool
 
 # 1. versions agree
 [ "$(python3 "$MESH" version)" = "$(tr -d '[:space:]' < "$ROOT/VERSION")" ] && pass "VERSION file matches tools/mesh.py" || fail "VERSION file and tools/mesh.py disagree"
@@ -5058,6 +5059,221 @@ sed -i 's/^- cited_count:: 120 (OpenAlex, 2026-12-15)$/- cited_count:: 800 (Open
 python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py health > wk4.txt 2>&1
 grep -q "^Reading queue, ways to rise: marked high by you 1; marked high by the indexer 1; carrying \`foundational::\` 1; with a \`cited_count::\` of 500 or more 1\. Each is fed\.$" wk4.txt && pass "once each way is fed, the line says so" || { grep "ways to rise" wk4.txt; fail "weekly: queue paths fed"; }
 python3 tools/mesh.py structures --weekly > wk5.txt 2>&1; grep -q "the contradictions register\*\*: reports the possible contradictions not on the register, the open contradictions nothing works on" wk5.txt && grep -q "the ways of rising in it that nothing feeds" wk5.txt && pass "the weekly list sends the run to what health now prints" || { cat wk5.txt; fail "weekly: the register's lines"; }
+cd "$ROOT"
+
+# 1.52.0: routes --readiness reports what theory work needs
+rm -rf "$T/thr"; cp -r "$ROOT/demo-vault" "$T/thr"; cd "$T/thr"; cp "$MESH" tools/mesh.py
+git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
+python3 - <<'PY'
+import glob, os
+d = glob.glob("sources/P001-*/")[0]
+card = lambda name, typ, status, title, codes: open(os.path.join(d, name + ".md"), "w").write(
+    f"---\ntype: {typ}\nstatus: {status}\nupdated: 2026-12-01\n---\n# {title}\n\n{title}.\n\n## Codes\n" + "".join(f"- {c}\n" for c in codes))
+card("P001-012-capacity-falls-linearly-with-temperature", "model", "derived", "Binding capacity falls linearly with temperature in water",
+     ["id:: P001-012", "equation:: Q(T) = Q_0 - k (T - T_0) (eq. 1)", "when:: [[solvent]] = [[water]]", "concepts:: [[binding-capacity]], [[temperature]]"])
+card("P001-013-swelling-proportional-to-temperature", "model", "derived", "Swelling rises in proportion to temperature",
+     ["id:: P001-013", "concepts:: [[swelling]], [[temperature]]"])
+card("P001-014-film-thickness-uniform", "assumption", "asserted", "The film thickness is assumed uniform across the substrate",
+     ["id:: P001-014", "concepts:: [[film-thickness]]"])
+n = glob.glob("sources/P002-*/P002-004-*.md")[0]
+txt = open(n).read(); open(n, "w").write(txt.replace("- null:: true\n", "- null:: true — a change above 0.3 would have been seen (n = 4)\n"))
+PY
+BRAIN_MESH_NO_VERSION_CHECK=1 python3 tools/mesh.py routes --readiness > out.txt 2>&1
+BRAIN_MESH_NO_VERSION_CHECK=1 python3 "$T/old_mesh.py" routes --readiness > old.txt 2>&1
+grep -q "^What theory work needs:" out.txt && grep -q "^- hypotheses graded at least once since they were written: 1 of 1 (100%) · limits:" out.txt \
+  && grep -q "^- theory cards: 0 · limits: comparing rival accounts" out.txt && grep -q "^- open contradictions that something works on: 0 of 0 (0%)" out.txt \
+  && grep -q "^- null results that say how sensitive the test was: 1 of 1 (100%)" out.txt && grep -q "^- experiments finished: 1 of 1 (100%)" out.txt \
+  && pass "routes --readiness reports what theory work needs" || { cat out.txt; fail "routes --readiness reports what theory work needs"; }
+grep -q "^- model cards with an equation: 1 of 2 (50%) · limits:" out.txt && pass "a model card with an equation is counted, one without is not" || { cat out.txt; fail "a model card with an equation is counted, one without is not"; }
+grep -q "^- assumption cards linked to the statement they underlie: 1 of 2 (50%) · limits:" out.txt && pass "an assumption card linked to what it underlies is counted" || { cat out.txt; fail "an assumption card linked to what it underlies is counted"; }
+head -n "$(( $(grep -n "^What theory work needs:" out.txt | cut -d: -f1) - 2 ))" out.txt > first.txt
+grep -q "^- theory cards: 0 · limits: decisive-test, concept-transfer" old.txt && cmp -s old.txt first.txt \
+  && pass "the first block of the readiness report is unchanged" || { diff old.txt first.txt; fail "the first block of the readiness report is unchanged"; }
+# 1.52.0: format 2, a value read in parts, and the units a vault declares convertible
+rm -rf "$T/vp"; cp -r "$ROOT/demo-vault" "$T/vp"; cd "$T/vp"; cp "$MESH" tools/mesh.py
+python3 - "$MESH" > vp1.txt 2>&1 <<'PY' && pass "value_parts gives the same number as value_number for every value line" || { cat vp1.txt; fail "value_parts gives the same number as value_number for every value line"; }
+import glob, importlib.util, re, sys
+sp = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+rests = [re.sub(r"^\s*\[\[[^\]]*\]\]\s*=\s*", "", l.split("value::", 1)[1]) for f in glob.glob("**/*.md", recursive=True) for l in open(f, encoding="utf-8") if l.startswith("- value::")]
+assert len(rests) >= 10, len(rests)
+rests += ["3.2 ± 0.4 µM (n = 6)", "0.80 (n = 15 panelists)", "41% (95% CI 35 to 47)", "5000 molecules (approximate)", "12 to 45 nm", "12–45 nm", "12-45 nm", "pEC50 6.2", "OR1A1 responds",
+          "GCaMP6f signal 0.4", "C6–C25 alkanes, 3 of them", "6x55 grid", "−3.5e-2 mol/L", "+4 °C", "no significant change, p = 0.41 (n = 4)", "[[film-thickness]] 200 nm", "about 5 nM in water", "", "n = 4", "5nM", "25%", "(7) 8", "1e5 copies", "2.5 ± (SD)"]
+for r in rests:
+    mo, p = M.value_number(r), M.value_parts(r)
+    want = float(mo.group(0).replace("−", "-")) if mo else None
+    assert p["number"] == want, (r, p["number"], want)
+print("ok", len(rests))
+PY
+python3 - "$MESH" > vp2.txt 2>&1 <<'PY' && pass "value_parts reads a unit, an uncertainty with its kind, a range and n" || { cat vp2.txt; fail "value_parts reads a unit, an uncertainty with its kind, a range and n"; }
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+P = M.value_parts
+def eq(t, **kw):
+    p = P(t)
+    for k, v in kw.items(): assert p[k] == v, (t, k, p[k], v)
+eq("3.2 ± 0.4 µM (n = 6)", number=3.2, unit="µM", uncertainty=0.4, uncertainty_kind="unstated", n=6, note="(n = 6)")
+eq("2.1 ± 0.3 nM (mean ± SD, n = 5)", unit="nM", uncertainty=0.3, uncertainty_kind="sd", n=5)
+eq("4.0 +/- 0.5 mg g-1 (s.e.m.)", unit="mg g-1", uncertainty=0.5, uncertainty_kind="sem")
+eq("1.1 ± 0.2 (95% confidence interval, n = 12)", uncertainty_kind="ci95", n=12)
+eq("41% (95% CI 35 to 47)", number=41.0, unit="%", uncertainty=(35.0, 47.0), uncertainty_kind="ci95")
+eq("12 to 45 nm", number=12.0, unit="nm", uncertainty=(12.0, 45.0), uncertainty_kind="range")
+eq("12–45 nm", unit="nm", uncertainty=(12.0, 45.0), uncertainty_kind="range")
+eq("0.80 (n = 15 panelists)", number=0.8, unit="", n=15)
+eq("5000 molecules (approximate)", unit="molecules", note="(approximate)")
+eq("18 % increase", unit="%", note="increase")
+eq("41% ± 3%", unit="%", uncertainty=3.0)
+eq("5 nM, measured at 25 °C", unit="nM", note="measured at 25 °C")
+print("ok")
+PY
+python3 - "$MESH" > vp3.txt 2>&1 <<'PY' && pass "value_parts leaves empty what it cannot read" || { cat vp3.txt; fail "value_parts leaves empty what it cannot read"; }
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+P = M.value_parts
+p = P("OR1A1 responds strongly"); assert p["number"] is None and p["unit"] == "" and p["uncertainty"] is None and p["uncertainty_kind"] == "" and p["n"] is None, p
+p = P("1.2 ± 0.1 (SD and SEM both reported)"); assert p["uncertainty"] == 0.1 and p["uncertainty_kind"] == "unstated", p   # two kinds named: not guessed
+p = P("7 (n = 3 films; n = 4 runs)"); assert p["n"] is None, p                                              # two different counts
+p = P("5 nM in water at room temperature"); assert p["unit"] == "", p                                     # a phrase, not a unit
+p = P("3.3 times higher than in water"); assert p["unit"] == "", p
+p = P("0.41"); assert (p["unit"], p["uncertainty"], p["uncertainty_kind"], p["n"], p["note"]) == ("", None, "", None, ""), p
+print("ok")
+PY
+# the fixture: film thickness measured by two sources in nm and in µm, and once in film layers, which no table converts
+mkv() {  # mkv <source folder glob> <id> <slug> <value> <temperature> <solvent>
+  cat > "$(ls -d sources/$1*)/$2-$3.md" <<CARD
+---
+type: observation
+status: measured
+updated: 2026-12-15
+---
+# Film thickness under test
+
+The film was $4 thick.
+
+## Codes
+- id:: $2
+- value:: [[film-thickness]] = $4
+- when:: [[temperature]] = $5
+- when:: [[solvent]] = [[$6]]
+CARD
+}
+mkv P001 P001-090 thickness-a "200 nm (n = 3)" "60 degC" water
+mkv P002 P002-090 thickness-a "0.2 µm (n = 3)" "60 degC" water
+mkv P001 P001-091 thickness-b "150 ± 10 nm (SD, n = 3)" "70 degC" water
+mkv P002 P002-091 thickness-b "0.5 ± 0.02 µm (SD, n = 3)" "70 degC" water
+mkv P001 P001-092 thickness-c "300 nm" "80 degC" acetonitrile
+mkv P003 P003-092 thickness-c "40 layers" "80 degC" acetonitrile
+git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
+same=1
+for cmd in "parallels" "contradictions" "discover constraints --full" "discover contradictions --full" "parallels 1"; do
+  python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; cp ledger/parallels.md old_par.md 2>/dev/null || true
+  python3 tools/mesh.py $cmd > new.txt 2>&1 || true
+  cmp -s old.txt new.txt || { echo "differs: $cmd"; diff old.txt new.txt | head -20; same=0; }
+  [ ! -f old_par.md ] || cmp -s old_par.md ledger/parallels.md || { echo "ledger/parallels.md differs after $cmd"; same=0; }
+done
+python3 tools/mesh.py parallels | grep -q "\[\[film-thickness\]\] (observation) · solvent = acetonitrile; temperature = 80 degC" || same=0  # the units fixture is in play
+[ $same = 1 ] && pass "a format-1 vault's parallels, contradictions and constraints output is unchanged" || fail "a format-1 vault's parallels, contradictions and constraints output is unchanged"
+python3 tools/mesh.py health > h1.txt 2>&1
+! grep -q "Units on values that are not declared" h1.txt || { grep -A3 "Units on values" h1.txt; fail "health lists the units that are not declared, in a format-2 vault only"; }
+python3 - <<'PY'
+import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
+PY
+python3 tools/mesh.py contradictions > c1.txt 2>&1; python3 tools/mesh.py parallels > p1.txt 2>&1; python3 tools/mesh.py discover constraints --full > d1.txt 2>&1
+grep -q "Left out as not comparable: 3 pairs of values in units that are not declared convertible" c1.txt && grep -q "Left out as not comparable: 3 pairs" p1.txt \
+  && ! grep -q "P001-091 and P002-091" c1.txt && ! grep -q "P001-092" p1.txt && grep -c "Left out as not comparable" c1.txt | grep -qx 1 \
+  && grep -q "values in units that cannot be compared (µm, nm\|values in units that cannot be compared (nm, " d1.txt && grep -q "not declared convertible, so they are never compared with each other: \`mesh.py units\`" d1.txt \
+  && pass "in a format-2 vault values in units that are not declared convertible are not compared, and the output says how many" || { cat c1.txt p1.txt d1.txt; fail "in a format-2 vault values in units that are not declared convertible are not compared, and the output says how many"; }
+python3 tools/mesh.py units > u1.txt 2>&1
+grep -q "^Not declared: values in these units are never compared with each other (4):" u1.txt && grep -q "^- µm: 2 value lines, on film-thickness" u1.txt && grep -q "^- layers: 1 value line, on film-thickness" u1.txt || { cat u1.txt; fail "units lists what is not declared"; }
+python3 tools/mesh.py health > h2.txt 2>&1
+grep -q "^## Units on values that are not declared (\`mesh.py units\`) (4)" h2.txt && grep -q "  layers: 1 value line on film-thickness" h2.txt && pass "health lists the units that are not declared, in a format-2 vault only" || { grep -A4 "Units on" h2.txt; fail "health lists the units that are not declared, in a format-2 vault only"; }
+ok=1
+for bad in 0 -1 abc nan inf; do python3 tools/mesh.py units set nm m -- "$bad" > /dev/null 2>&1 && ok=0; python3 tools/mesh.py units set nm m "$bad" > us.txt 2>&1 && ok=0; grep -q "the factor must be a positive number" us.txt || ok=0; done
+python3 tools/mesh.py units set nm nm 1 > /dev/null 2>&1 && ok=0
+grep -q '"units"' MESH.json && ok=0
+python3 tools/mesh.py units set nm m 1e-9 > us1.txt 2>&1 && python3 tools/mesh.py units set µm m 1e-6 > us2.txt 2>&1 || ok=0
+grep -q "recorded 1 nm = 1e-09 m in MESH.json, as the vault owner's statement. Run \`mesh.py sync\` to send it to GitHub." us1.txt || ok=0
+python3 -c "import json; d = json.load(open('MESH.json', encoding='utf-8'))['units']; assert d == {'nm': ['m', 1e-9], 'µm': ['m', 1e-6]}, d" || ok=0
+python3 tools/mesh.py units > u2.txt 2>&1; grep -q "^- 1 µm = 1e-06 m" u2.txt && grep -q "^- layers: 1 value line" u2.txt && ! grep -q "^- nm:" u2.txt || ok=0
+[ $ok = 1 ] && pass "units set records a conversion and refuses a factor that is not a positive number" || { cat us.txt us1.txt u2.txt MESH.json; fail "units set records a conversion and refuses a factor that is not a positive number"; }
+python3 tools/mesh.py contradictions > c2.txt 2>&1; python3 tools/mesh.py parallels > p2.txt 2>&1; python3 tools/mesh.py discover constraints --full > d2.txt 2>&1
+grep -q "P001-091 and P002-091 measure film-thickness under the same conditions and disagree beyond their errors (150 nm against 0.5 µm)" c2.txt && ! grep -q "P001-090 and P002-090" c2.txt \
+  && grep -q "Left out as not comparable: 1 pair of values" c2.txt && grep -q "Left out as not comparable: 1 pair " p2.txt \
+  && grep -q "\[\[film-thickness\]\] (observation) · solvent = water; temperature = 60 degC · 2 cards from 2 sources · 1 pair not judged, 1 with the same value" p2.txt \
+  && grep -q "in m: solvent = water, temperature = 70 degC: 1.5e-07 ± 1e-08 P001-091; 5e-07 ± 2e-08 P002-091  ← disagree beyond their errors" d2.txt \
+  && pass "in a format-2 vault two values in declared units are compared after conversion" || { cat c2.txt p2.txt d2.txt; fail "in a format-2 vault two values in declared units are compared after conversion"; }
+cd "$ROOT"
+# 1.51.0: the registry of card lines (schema --markers, MARKERS) and usage lines for commands given no argument
+cd "$ROOT"
+python3 - "$MESH" <<'PY' && pass "schema --markers lists every card line the tooling writes or documents" || fail "schema --markers lists every card line the tooling writes or documents"
+import sys, json, subprocess, importlib.util
+r = subprocess.run([sys.executable, sys.argv[1], "schema", "--markers"], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+d = json.loads(r.stdout); assert r.stdout == json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False) + "\n", "not stable, sorted JSON"
+spec = importlib.util.spec_from_file_location("mesh", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+src = open(sys.argv[1], encoding="utf-8").read(); body = src[:src.index("CARD_KINDS = [")] + src[src.index("STRUCTURES = ["):]
+fm = open(sys.argv[1].replace("tools/mesh.py", "skills/brain-mesh/FORMATS.md"), encoding="utf-8").read()
+want = (m.structures_scan(body)["lines"] | set(m.LINK_KEYS) | set(m.REF_FIELDS) | set(m.RECORD_KEYS) | m.formats_lines(fm)) - set(m.NOT_CARD_LINES)
+assert not want - set(d), sorted(want - set(d))
+assert len(d) >= 100 and {"value", "when", "anchor", "loc", "cites", "suggested_by", "space_role", "main_claim", "graded", "used_by"} <= set(d)
+for k, e in d.items(): assert e["on"] and e["form"] and e["means"] and isinstance(e["reads"], list) and isinstance(e["writes"], list) and isinstance(e["many"], bool), k
+assert d["value"]["on"] == ["evidence"] and d["value"]["many"] and d["obtained_by"]["types"] == ["observation"] and d["missing"]["values"] == m.MISSING
+assert {"decided", "relation", "proposition"} <= m.formats_lines(fm) and not {"decided", "relation", "proposition", "status"} & set(d)  # not card lines: named in NOT_CARD_LINES
+assert m.formats_lines("A `obtained_by` link, `status:` in front matter, `- when:: x` and `cites::` in prose\n```markdown\n- id:: P001-004\nstatus: measured\n  - loc:: indented\n```\n") == {"when", "cites", "id"}
+PY
+python3 - "$T" <<'PY' && pass "a card line with no entry in the registry is refused" || fail "a card line with no entry in the registry is refused"
+import sys, subprocess, os, shutil
+T = sys.argv[1]; d = os.path.join(T, "mk"); shutil.rmtree(d, ignore_errors=True); os.makedirs(os.path.join(d, "tools")); shutil.copytree("skills", os.path.join(d, "skills")); shutil.copytree("tests", os.path.join(d, "tests"))
+src = open("tools/mesh.py", encoding="utf-8").read(); mp = os.path.join(d, "tools", "mesh.py")
+run = lambda: subprocess.run([sys.executable, mp, "structures", "--verify"], capture_output=True, text=True)
+a = "\ndef stamp_line(r):"; assert src.count(a) == 1
+open(mp, "w", encoding="utf-8").write(src.replace(a, '\ndef swelling_note(c): return "- swelling_ratio:: " + c\n' + a))  # the code writes a new line and the registry has no entry
+r = run(); assert r.returncode != 0 and "the card line 'swelling_ratio', which the code writes, has no entry in MARKERS" in r.stderr, r.stdout + r.stderr
+open(mp, "w", encoding="utf-8").write(src); fp = os.path.join(d, "skills", "brain-mesh", "FORMATS.md")
+s = open(fp, encoding="utf-8").read(); open(fp, "w", encoding="utf-8").write(s + "\n- `- film_batch:: <the batch the film was cast in>` on evidence cards.\n")  # the document shows a new line
+r = run(); assert r.returncode != 0 and "the card line 'film_batch', which skills/brain-mesh/FORMATS.md documents, has no entry in MARKERS" in r.stderr, r.stdout + r.stderr
+open(fp, "w", encoding="utf-8").write(s)
+a = '    "loc": dict('; assert src.count(a) == 1
+open(mp, "w", encoding="utf-8").write(src.replace(a, '    "loc_was": dict('))  # an entry dropped: loc is written and documented and now has none
+r = run(); assert r.returncode != 0 and "the card line 'loc', which the code writes and skills/brain-mesh/FORMATS.md documents, has no entry in MARKERS" in r.stderr, r.stdout + r.stderr
+open(mp, "w", encoding="utf-8").write(src); r = run(); assert r.returncode == 0, r.stdout + r.stderr
+PY
+python3 - "$T" <<'PY' && pass "a registry entry naming a command that does not exist is refused" || fail "a registry entry naming a command that does not exist is refused"
+import sys, subprocess, os, shutil
+T = sys.argv[1]; d = os.path.join(T, "mk2"); shutil.rmtree(d, ignore_errors=True); os.makedirs(os.path.join(d, "tools")); shutil.copytree("skills", os.path.join(d, "skills")); shutil.copytree("tests", os.path.join(d, "tests"))
+src = open("tools/mesh.py", encoding="utf-8").read(); mp = os.path.join(d, "tools", "mesh.py")
+run = lambda: subprocess.run([sys.executable, mp, "structures", "--verify"], capture_output=True, text=True)
+a = "\n# Lines that the source writes or FORMATS.md shows"; assert src.count(a) == 1
+for extra, said in (('MARKERS["equation"]["reads"] = ["check", "swellcheck"]', "MARKERS 'equation': its 'reads' names 'swellcheck', which is not a command, a miner or a skill"),
+                    ('MARKERS["loc"]["writes"] = ["brain-mesh-film-skill"]', "MARKERS 'loc': its 'writes' names 'brain-mesh-film-skill', which is not a command, a miner or a skill"),
+                    ('MARKERS["loc"]["on"] = []', "MARKERS 'loc': no 'on'"), ('MARKERS["stat"]["means"] = ""', "MARKERS 'stat': no 'means'"),
+                    ('MARKERS["value"]["on"] = ["film"]', "MARKERS 'value': 'film' is not a kind of card")):
+    open(mp, "w", encoding="utf-8").write(src.replace(a, "\n" + extra + a))
+    r = run(); assert r.returncode != 0 and said in r.stderr, (extra, r.stdout + r.stderr)
+PY
+rm -rf "$T/mu"; cp -r "$ROOT/demo-vault" "$T/mu"; cd "$T/mu"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py schema --markers --usage > mu.json 2> mu.err; python3 tools/mesh.py schema --markers > mp.json
+python3 - <<'PY' && pass "schema --markers --usage counts the cards that carry a line and those that could" || { cat mu.err; fail "schema --markers --usage counts the cards that carry a line and those that could"; }
+import json, glob, re
+d = json.load(open("mu.json")); ev = [f for f in glob.glob("sources/*/P[0-9][0-9][0-9]-[0-9][0-9][0-9]*.md")]
+carry = lambda k, fs: sum(1 for f in fs if re.search(r"^- " + k + r"::", open(f).read().split("\n## Linked from")[0], re.M))
+assert d["anchor"]["permitted"] == len(ev) and d["anchor"]["carried"] == carry("anchor", ev), (d["anchor"], len(ev))
+obs = [f for f in ev if re.search(r"^type: observation$", open(f).read(), re.M)]
+assert d["obtained_by"]["permitted"] == len(obs) and d["obtained_by"]["carried"] == carry("obtained_by", ev) > 0, d["obtained_by"]
+assert d["graded"]["carried"] > 0 and d["suggested_by"]["carried"] == 0 and all(e["permitted"] >= 0 and e["carried"] >= 0 for e in d.values())
+assert "carried" not in json.load(open("mp.json"))["value"]
+PY
+python3 tools/mesh.py schema > sc.txt; python3 tools/mesh.py schema --usage > sc2.txt
+python3 - <<'PY' && pass "plain schema output is unchanged" || fail "plain schema output is unchanged"
+import json
+t = open("sc.txt").read(); d = json.loads(t); assert t == open("sc2.txt").read()
+assert list(d) == ["schema", "study_designs (what each can establish)", "relation_basis", "evidence_types", "evidence_status", "origin (default authors)", "via (default text)", "evidence_relations", "pages (folder, type, status, link keys)", "gap_kinds", "concept_kinds", "concept_relations", "inverse_labels_in_linked_from", "source_status", "coverage_depths", "source_kinds", "reference_status", "reference_fields", "priority", "data_and_code_status", "claims_status", "record_lines (written by the tooling, never by hand)"], list(d)
+assert "markers" not in t.lower() and t.startswith('{\n "schema": 1,')
+PY
+python3 tools/mesh.py equations > eq.txt 2>&1 && fail "equations with no source prints its usage" || { grep -q "^equations: name the source whose equations to list, as in \`python3 tools/mesh.py equations <P###> \[--si\]\`\.$" eq.txt && ! grep -q "Traceback" eq.txt && pass "equations with no source prints its usage" || { cat eq.txt; fail "equations with no source prints its usage"; }; }
+bad=""; for c in init upgrade repoinfo anchor progress place refs claims mentions remove cite equations latex id split related neighbours impact merge dismiss sample unread; do
+  python3 tools/mesh.py $c > na.txt 2>&1 && bad="$bad $c(ran)"; grep -q "Traceback" na.txt && bad="$bad $c"; [ "$(wc -l < na.txt)" -eq 1 ] && grep -q "^$c: .*, as in \`python3 tools/mesh.py $c" na.txt || bad="$bad $c(message)"
+done
+python3 tools/mesh.py merge P001-003 > na.txt 2>&1 || true; grep -q "^merge: name the card to keep and the card to fold into it" na.txt || bad="$bad merge-one"
+[ -z "$bad" ] && pass "a command given no argument prints its usage, not a traceback" || fail "a command given no argument prints its usage, not a traceback:$bad"
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

@@ -74,7 +74,7 @@ Make four passes. Each pass is exhaustive for its types, with no judgement about
 
 Writing each card:
 
-- Every number that states a result is coded: one `value::` line per quantity (a card may have several), and `stat::` for test statistics such as `t = 5.4, d.f. = 987, P < 0.0001`.
+- Every number that states a result is coded: one `value::` line per quantity (a card may have several), and `stat::` for test statistics such as `t = 5.4, d.f. = 987, P < 0.0001`. Write the unit, the uncertainty with its kind, and n, as `= 3.2 ± 0.4 µM (mean ± SD, n = 6)`: a format-2 vault reads these parts and compares values only in units it can convert (`mesh.py units`).
 - Link each observation to the method card that produced it (`obtained_by`) and each claim to the evidence it rests on (`based_on`). When the source does not say, record that instead: `- missing:: method — the paper does not say how the 500,000 molecules were chosen`, or `missing:: basis`, `data`, `statistics`, `sample-size`, `definition`. Check the supplementary material first. These lines are evidence about the evidence, and `brain-mesh-gaps` uses them.
 - One statement per card, readable alone. Name the system, the conditions and the direction of the effect. Put conditions on every card even when the paper gives them once.
 - One card per finding-bearing statement or comparison, not one per table cell. Expect roughly 40 to 150 cards for a paper.

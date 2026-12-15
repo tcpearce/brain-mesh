@@ -5060,4 +5060,118 @@ grep -q "^Reading queue, ways to rise: marked high by you 1; marked high by the 
 python3 tools/mesh.py structures --weekly > wk5.txt 2>&1; grep -q "the contradictions register\*\*: reports the possible contradictions not on the register, the open contradictions nothing works on" wk5.txt && grep -q "the ways of rising in it that nothing feeds" wk5.txt && pass "the weekly list sends the run to what health now prints" || { cat wk5.txt; fail "weekly: the register's lines"; }
 cd "$ROOT"
 
+# 2.0.0: format 2, a value read in parts, and the units a vault declares convertible
+rm -rf "$T/vp"; cp -r "$ROOT/demo-vault" "$T/vp"; cd "$T/vp"; cp "$MESH" tools/mesh.py
+python3 - "$MESH" > vp1.txt 2>&1 <<'PY' && pass "value_parts gives the same number as value_number for every value line" || { cat vp1.txt; fail "value_parts gives the same number as value_number for every value line"; }
+import glob, importlib.util, re, sys
+sp = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+rests = [re.sub(r"^\s*\[\[[^\]]*\]\]\s*=\s*", "", l.split("value::", 1)[1]) for f in glob.glob("**/*.md", recursive=True) for l in open(f, encoding="utf-8") if l.startswith("- value::")]
+assert len(rests) >= 10, len(rests)
+rests += ["3.2 ± 0.4 µM (n = 6)", "0.80 (n = 15 panelists)", "41% (95% CI 35 to 47)", "5000 molecules (approximate)", "12 to 45 nm", "12–45 nm", "12-45 nm", "pEC50 6.2", "OR1A1 responds",
+          "GCaMP6f signal 0.4", "C6–C25 alkanes, 3 of them", "6x55 grid", "−3.5e-2 mol/L", "+4 °C", "no significant change, p = 0.41 (n = 4)", "[[film-thickness]] 200 nm", "about 5 nM in water", "", "n = 4", "5nM", "25%", "(7) 8", "1e5 copies", "2.5 ± (SD)"]
+for r in rests:
+    mo, p = M.value_number(r), M.value_parts(r)
+    want = float(mo.group(0).replace("−", "-")) if mo else None
+    assert p["number"] == want, (r, p["number"], want)
+print("ok", len(rests))
+PY
+python3 - "$MESH" > vp2.txt 2>&1 <<'PY' && pass "value_parts reads a unit, an uncertainty with its kind, a range and n" || { cat vp2.txt; fail "value_parts reads a unit, an uncertainty with its kind, a range and n"; }
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+P = M.value_parts
+def eq(t, **kw):
+    p = P(t)
+    for k, v in kw.items(): assert p[k] == v, (t, k, p[k], v)
+eq("3.2 ± 0.4 µM (n = 6)", number=3.2, unit="µM", uncertainty=0.4, uncertainty_kind="unstated", n=6, note="(n = 6)")
+eq("2.1 ± 0.3 nM (mean ± SD, n = 5)", unit="nM", uncertainty=0.3, uncertainty_kind="sd", n=5)
+eq("4.0 +/- 0.5 mg g-1 (s.e.m.)", unit="mg g-1", uncertainty=0.5, uncertainty_kind="sem")
+eq("1.1 ± 0.2 (95% confidence interval, n = 12)", uncertainty_kind="ci95", n=12)
+eq("41% (95% CI 35 to 47)", number=41.0, unit="%", uncertainty=(35.0, 47.0), uncertainty_kind="ci95")
+eq("12 to 45 nm", number=12.0, unit="nm", uncertainty=(12.0, 45.0), uncertainty_kind="range")
+eq("12–45 nm", unit="nm", uncertainty=(12.0, 45.0), uncertainty_kind="range")
+eq("0.80 (n = 15 panelists)", number=0.8, unit="", n=15)
+eq("5000 molecules (approximate)", unit="molecules", note="(approximate)")
+eq("18 % increase", unit="%", note="increase")
+eq("41% ± 3%", unit="%", uncertainty=3.0)
+eq("5 nM, measured at 25 °C", unit="nM", note="measured at 25 °C")
+print("ok")
+PY
+python3 - "$MESH" > vp3.txt 2>&1 <<'PY' && pass "value_parts leaves empty what it cannot read" || { cat vp3.txt; fail "value_parts leaves empty what it cannot read"; }
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+P = M.value_parts
+p = P("OR1A1 responds strongly"); assert p["number"] is None and p["unit"] == "" and p["uncertainty"] is None and p["uncertainty_kind"] == "" and p["n"] is None, p
+p = P("1.2 ± 0.1 (SD and SEM both reported)"); assert p["uncertainty"] == 0.1 and p["uncertainty_kind"] == "unstated", p   # two kinds named: not guessed
+p = P("7 (n = 3 films; n = 4 runs)"); assert p["n"] is None, p                                              # two different counts
+p = P("5 nM in water at room temperature"); assert p["unit"] == "", p                                     # a phrase, not a unit
+p = P("3.3 times higher than in water"); assert p["unit"] == "", p
+p = P("0.41"); assert (p["unit"], p["uncertainty"], p["uncertainty_kind"], p["n"], p["note"]) == ("", None, "", None, ""), p
+print("ok")
+PY
+# the fixture: film thickness measured by two sources in nm and in µm, and once in film layers, which no table converts
+mkv() {  # mkv <source folder glob> <id> <slug> <value> <temperature> <solvent>
+  cat > "$(ls -d sources/$1*)/$2-$3.md" <<CARD
+---
+type: observation
+status: measured
+updated: 2026-12-15
+---
+# Film thickness under test
+
+The film was $4 thick.
+
+## Codes
+- id:: $2
+- value:: [[film-thickness]] = $4
+- when:: [[temperature]] = $5
+- when:: [[solvent]] = [[$6]]
+CARD
+}
+mkv P001 P001-090 thickness-a "200 nm (n = 3)" "60 degC" water
+mkv P002 P002-090 thickness-a "0.2 µm (n = 3)" "60 degC" water
+mkv P001 P001-091 thickness-b "150 ± 10 nm (SD, n = 3)" "70 degC" water
+mkv P002 P002-091 thickness-b "0.5 ± 0.02 µm (SD, n = 3)" "70 degC" water
+mkv P001 P001-092 thickness-c "300 nm" "80 degC" acetonitrile
+mkv P003 P003-092 thickness-c "40 layers" "80 degC" acetonitrile
+git -C "$ROOT" show origin/main:tools/mesh.py > "$T/old_mesh.py"
+same=1
+for cmd in "parallels" "contradictions" "discover constraints --full" "discover contradictions --full" "parallels 1"; do
+  python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; cp ledger/parallels.md old_par.md 2>/dev/null || true
+  python3 tools/mesh.py $cmd > new.txt 2>&1 || true
+  cmp -s old.txt new.txt || { echo "differs: $cmd"; diff old.txt new.txt | head -20; same=0; }
+  [ ! -f old_par.md ] || cmp -s old_par.md ledger/parallels.md || { echo "ledger/parallels.md differs after $cmd"; same=0; }
+done
+python3 tools/mesh.py parallels | grep -q "\[\[film-thickness\]\] (observation) · solvent = acetonitrile; temperature = 80 degC" || same=0  # the units fixture is in play
+[ $same = 1 ] && pass "a format-1 vault's parallels, contradictions and constraints output is unchanged" || fail "a format-1 vault's parallels, contradictions and constraints output is unchanged"
+python3 tools/mesh.py health > h1.txt 2>&1
+! grep -q "Units on values that are not declared" h1.txt || { grep -A3 "Units on values" h1.txt; fail "health lists the units that are not declared, in a format-2 vault only"; }
+python3 - <<'PY'
+import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
+PY
+python3 tools/mesh.py contradictions > c1.txt 2>&1; python3 tools/mesh.py parallels > p1.txt 2>&1; python3 tools/mesh.py discover constraints --full > d1.txt 2>&1
+grep -q "Left out as not comparable: 3 pairs of values in units that are not declared convertible" c1.txt && grep -q "Left out as not comparable: 3 pairs" p1.txt \
+  && ! grep -q "P001-091 and P002-091" c1.txt && ! grep -q "P001-092" p1.txt && grep -c "Left out as not comparable" c1.txt | grep -qx 1 \
+  && grep -q "values in units that cannot be compared (µm, nm\|values in units that cannot be compared (nm, " d1.txt && grep -q "not declared convertible, so they are never compared with each other: \`mesh.py units\`" d1.txt \
+  && pass "in a format-2 vault values in units that are not declared convertible are not compared, and the output says how many" || { cat c1.txt p1.txt d1.txt; fail "in a format-2 vault values in units that are not declared convertible are not compared, and the output says how many"; }
+python3 tools/mesh.py units > u1.txt 2>&1
+grep -q "^Not declared: values in these units are never compared with each other (4):" u1.txt && grep -q "^- µm: 2 value lines, on film-thickness" u1.txt && grep -q "^- layers: 1 value line, on film-thickness" u1.txt || { cat u1.txt; fail "units lists what is not declared"; }
+python3 tools/mesh.py health > h2.txt 2>&1
+grep -q "^## Units on values that are not declared (\`mesh.py units\`) (4)" h2.txt && grep -q "  layers: 1 value line on film-thickness" h2.txt && pass "health lists the units that are not declared, in a format-2 vault only" || { grep -A4 "Units on" h2.txt; fail "health lists the units that are not declared, in a format-2 vault only"; }
+ok=1
+for bad in 0 -1 abc nan inf; do python3 tools/mesh.py units set nm m -- "$bad" > /dev/null 2>&1 && ok=0; python3 tools/mesh.py units set nm m "$bad" > us.txt 2>&1 && ok=0; grep -q "the factor must be a positive number" us.txt || ok=0; done
+python3 tools/mesh.py units set nm nm 1 > /dev/null 2>&1 && ok=0
+grep -q '"units"' MESH.json && ok=0
+python3 tools/mesh.py units set nm m 1e-9 > us1.txt 2>&1 && python3 tools/mesh.py units set µm m 1e-6 > us2.txt 2>&1 || ok=0
+grep -q "recorded 1 nm = 1e-09 m in MESH.json, as the vault owner's statement. Run \`mesh.py sync\` to send it to GitHub." us1.txt || ok=0
+python3 -c "import json; d = json.load(open('MESH.json', encoding='utf-8'))['units']; assert d == {'nm': ['m', 1e-9], 'µm': ['m', 1e-6]}, d" || ok=0
+python3 tools/mesh.py units > u2.txt 2>&1; grep -q "^- 1 µm = 1e-06 m" u2.txt && grep -q "^- layers: 1 value line" u2.txt && ! grep -q "^- nm:" u2.txt || ok=0
+[ $ok = 1 ] && pass "units set records a conversion and refuses a factor that is not a positive number" || { cat us.txt us1.txt u2.txt MESH.json; fail "units set records a conversion and refuses a factor that is not a positive number"; }
+python3 tools/mesh.py contradictions > c2.txt 2>&1; python3 tools/mesh.py parallels > p2.txt 2>&1; python3 tools/mesh.py discover constraints --full > d2.txt 2>&1
+grep -q "P001-091 and P002-091 measure film-thickness under the same conditions and disagree beyond their errors (150 nm against 0.5 µm)" c2.txt && ! grep -q "P001-090 and P002-090" c2.txt \
+  && grep -q "Left out as not comparable: 1 pair of values" c2.txt && grep -q "Left out as not comparable: 1 pair " p2.txt \
+  && grep -q "\[\[film-thickness\]\] (observation) · solvent = water; temperature = 60 degC · 2 cards from 2 sources · 1 pair not judged, 1 with the same value" p2.txt \
+  && grep -q "in m: solvent = water, temperature = 70 degC: 1.5e-07 ± 1e-08 P001-091; 5e-07 ± 2e-08 P002-091  ← disagree beyond their errors" d2.txt \
+  && pass "in a format-2 vault two values in declared units are compared after conversion" || { cat c2.txt p2.txt d2.txt; fail "in a format-2 vault two values in declared units are compared after conversion"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

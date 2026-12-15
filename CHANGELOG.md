@@ -2,6 +2,17 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.0.1 (2026-12-15)
+
+A brain of 400 sources stays usable. Nothing a command prints changes.
+
+- **`discover` and `routes --readiness` no longer run out of memory in a large brain.** On a synthetic vault of 400 sources and 43,000 evidence cards they stopped with a memory error at 3 GB; they now finish in about 150 s at 1.05 GB and 58 s at 1.24 GB. On a working vault of about 100 sources `discover` goes from 42 s to 23 s and `routes --readiness` from 41 s to 12 s.
+- The links miner no longer stores every pair of cards that share a concept: it finds candidate pairs by set intersection and passes over pairs that provably cannot reach its threshold, so its signals are unchanged. The bridges miner builds one concept's pairs at a time. The definitions miner looks each concept's cards up in an index.
+- `discover` holds only the signals it prints; every count, the "… N more" lines included, stays exact. `routes` and the views that rank by heat drop settled and housekeeping signals as they are mined, and no longer run the links miner, whose signals are all housekeeping.
+- **Outputs are identical**: `discover` in all its forms, the full lists of the links and bridges miners, `routes`, `routes --readiness`, `agenda` and `zoom` were compared before and after on the demo vault, on a 100-source synthetic vault and on a working vault.
+- **`tests/scale.py`** makes a synthetic vault with a real vault's statistics and measures each command's time and peak memory; **`tests/scale.sh`** holds the 400-source vault to budgets. It is too slow for `tests/run.sh`, which gets a small generated vault, and runs weekly and on demand on GitHub (`.github/workflows/scale.yml`).
+- The housekeeping skill gains "When the vault grows". README: a change to a miner, `routes`, `health` or `check` is also run through `tests/scale.sh`.
+
 ## 2.0.0 (2026-12-15)
 
 Format 2: the card lines theories need, the way an existing vault is brought up to them, and the proof that a vault which has not moved is untouched. The major number changes because the card format does. Every vault stays at format 1 until its owner runs `migrate start`; upgrading the tool never changes a vault's format.

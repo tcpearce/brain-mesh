@@ -5771,6 +5771,13 @@ rm -rf "$T/migA" "$T/migB"; cp -r "$ROOT/demo-vault" "$T/migA"; cp -r "$ROOT/dem
 for v in migA migB; do (cd "$T/$v" && python3 tools/mesh.py build > "$T/$v.build" 2>&1; python3 tools/mesh.py check > "$T/$v.check" 2>&1; python3 tools/mesh.py migrate status > /dev/null 2>&1 || true); done
 cmp -s "$T/migA.build" "$T/migB.build" && cmp -s "$T/migA.check" "$T/migB.check" && diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB" > /dev/null \
   && pass "a format-1 vault's build and check are unchanged by the migrate code" || { diff "$T/migA.build" "$T/migB.build"; diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB"; fail "a format-1 vault's build and check are unchanged by the migrate code"; }
+# 2.0.1: the scale generator, and discovery holding only what it prints with every count exact
+rm -rf "$T/sc"; python3 "$ROOT/tests/scale.py" make "$T/sc" --sources 6 --cards-per-source 20 --seed 3 > /dev/null; cd "$T/sc"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py check > sc1.txt 2>&1 || true
+grep -q "^check: 0 errors" sc1.txt && pass "the scale generator makes a vault the tool builds with no errors" || { head -20 sc1.txt; fail "the scale generator makes a vault the tool builds with no errors"; }
+python3 tools/mesh.py discover > sc2.txt 2>&1 && grep -q "^## bridges: .*([0-9]*)$" sc2.txt && grep -q "^[0-9]* signals" sc2.txt && pass "discover runs on a generated vault" || { tail -20 sc2.txt; fail "discover runs on a generated vault"; }
+n=$(grep "^## bridges: " sc2.txt | sed 's/.*(\([0-9]*\))$/\1/'); python3 tools/mesh.py discover bridges --top 100000 > sc3.txt 2>&1
+[ "$n" -gt 3 ] && [ "$(grep -c '^  [0-9]*\. \[' sc3.txt)" = "$n" ] && grep -q "^  … $((n - 3)) more" sc2.txt && pass "a miner's count is the number of signals it lists in full, and the overview's 'more' line is that count less those shown" || { echo "count $n"; grep -c '^  [0-9]*\. \[' sc3.txt; fail "discover counts"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

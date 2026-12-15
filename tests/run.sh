@@ -5200,7 +5200,9 @@ grep -q "P001-091 and P002-091 measure film-thickness under the same conditions 
   && grep -q "\[\[film-thickness\]\] (observation) · solvent = water; temperature = 60 degC · 2 cards from 2 sources · 1 pair not judged, 1 with the same value" p2.txt \
   && grep -q "in m: solvent = water, temperature = 70 degC: 1.5e-07 ± 1e-08 P001-091; 5e-07 ± 2e-08 P002-091  ← disagree beyond their errors" d2.txt \
   && pass "in a format-2 vault two values in declared units are compared after conversion" || { cat c2.txt p2.txt d2.txt; fail "in a format-2 vault two values in declared units are compared after conversion"; }
+cd "$ROOT"
 # 1.51.0: the registry of card lines (schema --markers, MARKERS) and usage lines for commands given no argument
+cd "$ROOT"
 python3 - "$MESH" <<'PY' && pass "schema --markers lists every card line the tooling writes or documents" || fail "schema --markers lists every card line the tooling writes or documents"
 import sys, json, subprocess, importlib.util
 r = subprocess.run([sys.executable, sys.argv[1], "schema", "--markers"], capture_output=True, text=True); assert r.returncode == 0, r.stderr

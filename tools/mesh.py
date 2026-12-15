@@ -4660,6 +4660,11 @@ def cmd_health(m):
     except Exception as e_: print(f"\n## Parallel results: could not be counted ({type(e_).__name__})")
     fl_ = forward_log(m).get("works") or {}; fa_ = forward_abstracts(m)
     sec("Citing works with a DOI whose abstract no service has been asked for (`mesh.py forward abstracts`)", [f"{len([k_ for k_, w_ in fl_.items() if w_.get('doi') and k_ not in fa_ and not w_.get('abstract_tried')])} of {len(fl_)} citing works"] if any(w_.get("doi") and k_ not in fa_ and not w_.get("abstract_tried") for k_, w_ in fl_.items()) else [])
+    if os.path.exists(J(m.root, "ledger", PILOTS_LEDGER)):  # 2.0.0: only where a pilot was ever sealed, so a vault with none prints as before
+        ps_ = pilots_read(m.root)
+        sec("Pilots sealed and not yet scored (`mesh.py pilot score <name> --from <results>`; the marks are the owner's and do not move)", [f"{n_}: sealed {e_['sealed']['date']}, marks {'; '.join(' '.join(x) for x in e_['sealed']['marks'])}" + (f" ({e_['sealed']['note']})" if e_["sealed"]["note"] else "") for n_, e_ in ps_.items() if e_["sealed"] and not e_["scored"]])
+        fl_p = [n_ for n_, e_ in ps_.items() if pilot_state(e_) == "failed"]
+        if fl_p: print(f"  Failed and on record: {', '.join(fl_p)}. Each change is dropped, or redesigned and sealed under a new name (`mesh.py pilot show <name>`).")
     sec("Focus: cards you set to high priority", [f"{row(c)} [{c.fam}; lifts {lifted[c.id]} cards]" for c in sorted(m.cards.values(), key=lambda c: c.id) if c.priority == "high" and prio_setter(c) == "you"], 40)
     jx = Counter(prio_setter(c) for c in m.cards.values() if c.priority == "high" and not c.get("retired") and prio_setter(c) != "you")  # 1.39.0
     if jx: print(f"  Not recorded as yours: {sum(jx.values())} set high (" + "; ".join(x for x in (f"{jx['indexer']} by the citation indexer" if jx["indexer"] else "", f"{jx['unrecorded']} before 1.39.0 recorded who sets a priority" if jx["unrecorded"] else "") if x) + "); the reading queue lists them with their reasons")
@@ -4734,6 +4739,84 @@ def cmd_health(m):
     rj = judged(m)
     if rj: print(f"\nRejected signals on record: {len(rj)} (ledger/signals.md); `discover --recheck` lists any that new sources re-open.")
     print(f"\nRetired cards kept as pointers: {sum(1 for c in m.cards.values() if c.get('retired'))}. Run `check` for errors and duplicate warnings, `gaps` for research signals.")
+
+WEEKLY_LEDGER = "weekly.md"  # ledger/: one line of counts a weekly run, for trend-keeping (2.0.0)
+MIGRATION_LEDGER = "migration.md"  # ledger/: format 2's migration of each source, read here only to count its levels
+WEEKLY_HEADER = """# The weekly record of counts
+
+Written only by `mesh.py weekly --write`, one line a weekly maintenance run, and never edited by hand. Each line holds
+the same counts in the same `key=value` form, so `mesh.py weekly --trend` can show what moved from one run to the
+next. A count of `-` means it could not be taken that week (no `index/check.txt`, no spaces named).
+
+"""
+
+
+def weekly_counts(m):
+    """[(key, value)]: the counts a weekly run keeps for trends, each taken by the function `health`, `sync` or
+    `routes --readiness` already uses, so the line never disagrees with what those commands say. The check's errors
+    and warnings are read from index/check.txt, the last build's, rather than by checking again."""
+    srcs = [c for c in m.cards.values() if c.fam == "source" and not c.get("retired")]
+    live = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
+    loose = spaces_unplaced(m)
+    cp = J(m.root, "index", "check.txt"); ct = rd(cp).splitlines() if os.path.exists(cp) else None
+    try: par = sum(len(g["pairs"]) for g in parallel_groups(m)[0])
+    except Exception: par = "-"
+    out = [("date", TODAY), ("version", VERSION), ("sources", len(srcs)),
+           ("sources_read_in_full", sum(1 for c in srcs if not [u for u in unread_units(c) if not u.lower().startswith("reference")])),
+           ("evidence_cards", len(m.evidence())), ("concepts", len(live)), ("concepts_in_no_space", "-" if loose is None else len(loose)),
+           ("check_errors", "-" if ct is None else sum(1 for l in ct if l.startswith("ERROR "))), ("check_warnings", "-" if ct is None else sum(1 for l in ct if l.startswith("warn "))),
+           ("open_contradictions", sum(1 for c in m.pages("V") if c.status == "open" and not c.get("retired"))),
+           ("contradictions_not_logged", len(open_candidates(m))), ("parallels_not_judged", par), ("proposals_waiting", len(m.staged())),
+           ("after_paper_undecided", len(review_due(m))), ("reading_queue", len(queue_rows_suggested(m))), ("format", 2 if format2(m) else 1)]
+    mp = J(m.root, "ledger", MIGRATION_LEDGER)
+    if format2(m) and os.path.exists(mp):  # read defensively: a line it cannot read is left out, the newest line of a source stands
+        last = {}
+        for l in rd(mp).splitlines():
+            mo = re.match(r"- (\d{4}-\d\d-\d\d) \| (P\d{3}) \| ([\w-]+)\b", l.strip())
+            if mo and mo.group(1) >= last.get(mo.group(2), ("",))[0]: last[mo.group(2)] = (mo.group(1), mo.group(3))
+        for lvl, n in sorted(Counter(v for _d, v in last.values()).items()): out.append((f"migration_{lvl}", n))
+    return out
+
+
+def weekly_read(root):
+    """[{key: value}] of the lines in ledger/weekly.md, oldest first."""
+    p = J(root, "ledger", WEEKLY_LEDGER)
+    return [dict(kv.split("=", 1) for kv in l[2:].split("; ") if "=" in kv) for l in (rd(p).splitlines() if os.path.exists(p) else []) if l.startswith("- date=")]
+
+
+def cmd_weekly(m, args):
+    """`weekly` prints one line of counts for trend-keeping: the date, the tool version and the counts a weekly
+    maintenance run watches. `--write` appends it to ledger/weekly.md, once a date; `--trend [n]` shows the last n
+    lines (8) with what moved since the line before. The one file a scheduled run writes besides what sync commits."""
+    bad = [a for a in args if a not in ("--write", "--trend") and not (a.isdigit() and "--trend" in args)]
+    if bad: sys.exit(f"weekly: unknown argument '{bad[0]}' (use --write, or --trend [n])")
+    if "--trend" in args:
+        n = next((int(a) for a in args if a.isdigit()), 8); rows = weekly_read(m.root)
+        if not rows: sys.exit("weekly --trend: ledger/weekly.md holds no line yet (`mesh.py weekly --write` writes one)")
+        rows = rows[-(n + 1):]; shown = rows[1:] if len(rows) > n else rows
+        keys = [k for k in dict.fromkeys(k for r in shown for k in r) if k not in ("date", "version")]
+        w = max(len(k) for k in keys + ["count"]) + 2; cw = 16
+        print(f"The last {len(shown)} weekly line{'s' * (len(shown) != 1)} (ledger/weekly.md); in brackets, the change since the line before.\n")
+        print(("count".ljust(w) + "".join(r.get("date", "?").ljust(cw) for r in shown)).rstrip())
+        print(("version".ljust(w) + "".join(r.get("version", "?").ljust(cw) for r in shown)).rstrip())
+        for k in keys:
+            cells = []
+            for i in range(len(rows) - len(shown), len(rows)):
+                r = rows[i]; v = r.get(k, ""); prev = rows[i - 1].get(k) if i else None
+                d = (int(v) - int(prev)) if i and v.isdigit() and prev is not None and prev.isdigit() else None
+                cells.append((v or "·") + (f" ({d:+d})" if d else (" (new)" if i and v and prev is None else "")))
+            print((k.ljust(w) + "".join(c.ljust(cw) for c in cells)).rstrip())
+        moved = [k for k in keys if len(rows) > 1 and rows[-1].get(k) != rows[-2].get(k)]
+        print(f"\nMoved since the line before: {', '.join(moved) if moved else 'nothing'}.")
+        return
+    line = "; ".join(f"{k}={v}" for k, v in weekly_counts(m))
+    print(line)
+    if "--write" in args:
+        if any(r.get("date") == TODAY for r in weekly_read(m.root)): sys.exit(f"weekly --write: ledger/{WEEKLY_LEDGER} already holds a line for {TODAY}; one line a date, and a line is never rewritten")
+        p = J(m.root, "ledger", WEEKLY_LEDGER); os.makedirs(J(m.root, "ledger"), exist_ok=True)
+        wr(p, (rd(p).rstrip("\n") + "\n" if os.path.exists(p) else WEEKLY_HEADER) + "- " + line + "\n")
+        print(f"weekly: the line is added to ledger/{WEEKLY_LEDGER}. Run `mesh.py sync` to send it to GitHub.")
+
 
 def cmd_impact(m, i):
     """Everything that rests, directly or through other cards, on a card or a whole source."""
@@ -5158,13 +5241,20 @@ def handover_waiting(m):
 SPACES_INDEX = "spaces.json"   # index/: each concept's place at the last build, so a build can say what moved (1.47.0)
 
 
+def spaces_unplaced(m, sm=None):
+    """The concepts in no space, as `sync`, `health` and `weekly` count them; None where the vault names no space."""
+    if not spaces_declared(m): return None
+    sm = space_map(m)[0] if sm is None else sm
+    return [i for i in sorted(c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired")) if i not in sm]
+
+
 def spaces_line(m):
     """Said at the end of every sync and at the top of `health` where the vault names spaces (1.47.0), so concepts in no
     space cannot pile up unseen as proposals once did."""
     sp = spaces_declared(m)
     if not sp: return ""
     sm, clash = space_map(m); live = sorted(c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired"))
-    loose = [i for i in live if i not in sm]
+    loose = spaces_unplaced(m, sm)
     if not loose and not clash: return f"Spaces: every one of the {len(live)} concepts is placed."
     out = []
     if loose: out.append(f"Concepts in no space: {len(loose)} ({', '.join(loose[:8])}{' …' if len(loose) > 8 else ''}). Show the user the list (`mesh.py spaces`) and place them on their word (`mesh.py spaces set <concept> <space | <from> to <to> | none>`); a concept that is a kind or a part of a placed one needs only its parent link.")
@@ -5743,6 +5833,159 @@ def pilot_score(m, links, items, parsed):
     return out
 
 
+# Sealed pilots for any name (2.0.0). A change that would re-read or re-code cards already in the brain is first tried
+# on a sample, with pass marks the vault's owner fixes and seals before anything is scored, so a mark cannot be moved
+# once the result is seen. The proposition pilot above keeps its own commands; these serve every other pilot.
+PILOTS_LEDGER = "pilots.md"  # ledger/: one line when a pilot is sealed and one when it is scored (2.0.0)
+PILOT_WORDS = ("prepare", "seal", "score", "status", "list", "show")  # the subcommands, refused as pilot names
+PILOT_OPS = (">=", "<=", ">", "<")
+PILOTS_HEADER = """# Sealed pilots
+
+Written only by `mesh.py pilot seal` and `mesh.py pilot score`. Never edit it by hand.
+
+A change that would re-read or re-code cards already in the brain is first tried on a sample. Before anything is
+scored, the vault's owner fixes the pass marks and the sample; `pilot seal` records them here with the sample's
+checksum, so neither a mark nor the sample can be changed once a result is seen without it showing. `pilot score`
+records the result whichever way it falls, and a pilot passes only when every mark is met. A failed pilot stays on
+record: the change is dropped, or redesigned and sealed again under a new name.
+
+One line a step: `- <date> | <name> | sealed | <marks> | sample <file> sha256:<first 16 hex> (<n> items) | <note>`,
+then `- <date> | <name> | scored | <measure> = <value> (mark <op> <value>: met|missed); ... | passed|failed`.
+
+"""
+
+
+def pilot_number(t):
+    """A mark's or a result's value as a number, or None where it is not one."""
+    try: x = float(str(t).replace("−", "-"))
+    except ValueError: return None
+    return x if math.isfinite(x) else None
+
+
+def pilot_sample_items(text):
+    """The items of a sample file: one a line, blank lines and lines beginning with # left out."""
+    return [l.strip() for l in text.splitlines() if l.strip() and not l.strip().startswith("#")]
+
+
+def pilots_read(root):
+    """{name: {"sealed": {...} or None, "scored": {...} or None, "lines": [the name's lines]}} from ledger/pilots.md,
+    in the order the pilots were sealed. A line it cannot read is left out."""
+    p = J(root, "ledger", PILOTS_LEDGER); out = {}
+    for l in (rd(p).splitlines() if os.path.exists(p) else []):
+        mo = re.match(r"- (\d{4}-\d\d-\d\d) \| ([A-Za-z0-9][A-Za-z0-9-]*) \| (sealed|scored) \| (.*)$", l)
+        if not mo: continue
+        d, name, step, rest = mo.groups(); e = out.setdefault(name, {"sealed": None, "scored": None, "lines": []}); e["lines"].append(l)
+        parts = rest.split(" | ")
+        if step == "sealed" and e["sealed"] is None and len(parts) >= 2:
+            marks = [mk for mk in (re.match(r"([A-Za-z][\w-]*) (>=|<=|>|<) (\S+)$", x.strip()) for x in parts[0].split("; ")) if mk]
+            sm = re.match(r"sample (.+) sha256:([0-9a-f]{16}) \((\d+) items?\)$", parts[1])
+            e["sealed"] = dict(date=d, marks=[mk.groups() for mk in marks], sample=sm.group(1) if sm else "", sha=sm.group(2) if sm else "", n=int(sm.group(3)) if sm else 0, note=" | ".join(parts[2:]))
+        elif step == "scored" and e["scored"] is None:
+            e["scored"] = dict(date=d, results=parts[0], verdict=parts[-1].strip() if len(parts) > 1 else "")
+    return out
+
+
+def pilot_mark(root, name, measure, op=None):
+    """The sealed value of a pilot's mark on a measure (the first, or the one with that op), as a number, or None
+    where the pilot is not sealed or has no such mark. Other features read their own pilot's mark through this, so a
+    threshold is never typed twice (the migration's sample audit reads `migration-audit`, measure `correct`)."""
+    e = pilots_read(root).get(name)
+    for ms, o, v in ((e or {}).get("sealed") or {}).get("marks", []):
+        if ms == measure and (op is None or o == op): return pilot_number(v)
+    return None
+
+
+def pilot_state(e):
+    """'sealed and not scored', 'passed' or 'failed'."""
+    return "sealed and not scored" if not e["scored"] else ("passed" if e["scored"]["verdict"] == "passed" else "failed")
+
+
+def cmd_pilots(m, args):
+    """`pilot seal <name> --mark "<measure> <op> <value>" ... --sample <file> [--note "<what>"]`, `pilot score <name>
+    --from <results file>`, `pilot list` and `pilot show <name>` (2.0.0): sealed pilots for any change, recorded in
+    ledger/pilots.md. The marks and the sample are the owner's decision, sealed before anything is scored; a result is
+    recorded whichever way it falls."""
+    root, sub = m.root, args[0]; led = J(root, "ledger", PILOTS_LEDGER); ps = pilots_read(root)
+    def append(line):
+        os.makedirs(J(root, "ledger"), exist_ok=True)
+        wr(led, (rd(led).rstrip("\n") + "\n" if os.path.exists(led) else PILOTS_HEADER) + line + "\n")
+    if sub == "list":
+        if not ps: print("pilot list: no pilot has been sealed (ledger/pilots.md holds none)."); return
+        print(f"Pilots sealed in this vault ({len(ps)}; ledger/pilots.md):")
+        for name, e in ps.items():
+            s_ = e["sealed"] or {}; marks = "; ".join(" ".join(x) for x in s_.get("marks", []))
+            print(f"  {name}: {pilot_state(e)}" + (f" on {e['scored']['date']}" if e["scored"] else f", sealed {s_.get('date', '?')}") + f" (marks: {marks or 'none read'})")
+        return
+    if len(args) < 2: sys.exit(f"pilot {sub}: name the pilot, as in `mesh.py pilot {sub} <name>`" + (" (`mesh.py pilot list` lists them)" if sub != "seal" else ""))
+    name = args[1]
+    if sub == "show":
+        if name not in ps: sys.exit(f"pilot show: no pilot named '{name}' has been sealed (`mesh.py pilot list` lists them)")
+        print("\n".join(ps[name]["lines"])); print(f"State: {pilot_state(ps[name])}."); return
+    opts, it, bad = {"--mark": []}, iter(args[2:]), []
+    for a_ in it:
+        if a_ in ("--mark", "--sample", "--note", "--from"):
+            v_ = next(it, None)
+            if v_ is None: sys.exit(f"pilot {sub}: {a_} needs a value")
+            if a_ == "--mark": opts["--mark"].append(v_)
+            else: opts[a_] = v_
+        else: bad.append(a_)
+    if bad: sys.exit(f"pilot {sub}: unexpected '{bad[0]}'. " + ('Use `pilot seal <name> --mark "<measure> >= <value>" [--mark ...] --sample <file> [--note "<what is being tried>"]`.' if sub == "seal" else "Use `pilot score <name> --from <results file>`."))
+    if sub == "seal":
+        if name in PILOT_WORDS: sys.exit(f"pilot seal: '{name}' is one of the pilot command's own words ({', '.join(PILOT_WORDS)}) and cannot name a pilot")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", name): sys.exit(f"pilot seal: '{name}' is not a short name: letters, digits and hyphens only, as in `migration-audit`")
+        if name in ps: sys.exit(f"pilot seal: a pilot named '{name}' was sealed on {(ps[name]['sealed'] or {}).get('date', '?')}. Its marks stand once sealed; a second attempt is a new pilot under a new name")
+        if not opts["--mark"]: sys.exit('pilot seal: give at least one mark, `--mark "<measure> >= <value>"` (or <=, >, <). The marks are the vault owner\'s to set, before anything is scored')
+        if not opts.get("--sample"): sys.exit("pilot seal: give the sample, `--sample <file>`: a file in the vault listing what the pilot runs on, one item a line. Its checksum is sealed with the marks")
+        marks, seen = [], set()
+        for x in opts["--mark"]:
+            mo = re.fullmatch(r"\s*([A-Za-z][\w-]*)\s*(>=|<=|>|<)\s*(\S+)\s*", x)
+            if not mo or pilot_number(mo.group(3)) is None: sys.exit(f"pilot seal: cannot read the mark '{x}': write `<measure> <op> <value>`, op one of {', '.join(PILOT_OPS)} and the value a number, as in `correct >= 0.9`")
+            if mo.group(1, 2) in seen: sys.exit(f"pilot seal: the mark '{mo.group(1)} {mo.group(2)}' is given twice")
+            seen.add(mo.group(1, 2)); marks.append(mo.groups())
+        sp = opts["--sample"]; full = os.path.abspath(sp) if os.path.exists(sp) else os.path.abspath(J(root, sp))
+        try: inside = os.path.commonpath([full, os.path.abspath(root)]) == os.path.abspath(root)
+        except ValueError: inside = False
+        if not inside: sys.exit(f"pilot seal: the sample '{sp}' is not in the vault. Put the list in the vault (a file under ledger/ or notes/, say) so that it travels with the seal")
+        if not os.path.isfile(full): sys.exit(f"pilot seal: there is no sample file '{sp}'")
+        items = pilot_sample_items(rd(full)); rel = os.path.relpath(full, root).replace(os.sep, "/")
+        if not items: sys.exit(f"pilot seal: the sample {rel} lists nothing (one item a line; blank lines and lines beginning with # do not count)")
+        if "|" in rel: sys.exit("pilot seal: the sample's file name may not contain '|'")
+        sha = hashlib.sha256(open(full, "rb").read()).hexdigest()[:16]; note = " ".join((opts.get("--note") or "").replace("|", "/").split()) or "no note given"
+        mtext = "; ".join(" ".join(x) for x in marks)
+        append(f"- {TODAY} | {name} | sealed | {mtext} | sample {rel} sha256:{sha} ({len(items)} item{'s' * (len(items) != 1)}) | {note}")
+        print(f"pilot seal: sealed '{name}' with the mark{'s' * (len(marks) != 1)} {mtext}, on the sample {rel} ({len(items)} item{'s' * (len(items) != 1)}, sha256 {sha}), in ledger/{PILOTS_LEDGER}.")
+        print("The marks and the sample are the vault owner's decision: seal only on their word, and before anything is scored. Once sealed they do not move; a second attempt is a new pilot under a new name.")
+        print(f"Next: run the pilot on the sample, write each measure as a `<measure> = <number>` line in a results file, then `mesh.py pilot score {name} --from <file>`. Run `mesh.py sync` to send it to GitHub.")
+        return
+    if sub == "score":
+        e = ps.get(name)
+        if not e or not e["sealed"]: sys.exit(f"pilot score: no pilot named '{name}' has been sealed. The marks are sealed first, on the owner's word: `mesh.py pilot seal {name} --mark ... --sample <file>`")
+        if e["scored"]: sys.exit(f"pilot score: '{name}' was scored on {e['scored']['date']} and {e['scored']['verdict']}. A result stands once recorded; a second attempt is a new pilot under a new name")
+        if not opts.get("--from"): sys.exit(f"pilot score: give the results, `--from <file>`: one `<measure> = <number>` line for each sealed measure")
+        rf = opts["--from"]; rf = rf if os.path.exists(rf) else J(root, rf)
+        if not os.path.isfile(rf): sys.exit(f"pilot score: there is no results file '{opts['--from']}'")
+        got = {}
+        for l in rd(rf).splitlines():
+            mo = re.fullmatch(r"\s*([A-Za-z][\w-]*)\s*=\s*(\S+)\s*", l)
+            if mo and pilot_number(mo.group(2)) is not None:
+                if mo.group(1) in got and pilot_number(got[mo.group(1)]) != pilot_number(mo.group(2)): sys.exit(f"pilot score: the results give '{mo.group(1)}' twice, as {got[mo.group(1)]} and {mo.group(2)}. Give each measure once")
+                got[mo.group(1)] = mo.group(2)
+        s_ = e["sealed"]; miss = sorted({ms for ms, _o, _v in s_["marks"] if ms not in got})
+        if miss: sys.exit(f"pilot score: the results have no line for {', '.join(miss)}. Every sealed measure needs one (`<measure> = <number>`); nothing was recorded")
+        sf = J(root, s_["sample"])
+        now = hashlib.sha256(open(sf, "rb").read()).hexdigest()[:16] if os.path.isfile(sf) else None
+        if now != s_["sha"]: sys.exit(f"pilot score: the sample {s_['sample']} " + ("is gone" if now is None else f"has changed since it was sealed on {s_['date']} (sha256 {s_['sha']}, now {now})") + ", so the results are not of the sealed sample. Score from the sample as sealed (git keeps it), or seal a new pilot under a new name; nothing was recorded")
+        cmp_ = {">=": lambda a, b: a >= b, "<=": lambda a, b: a <= b, ">": lambda a, b: a > b, "<": lambda a, b: a < b}
+        rows = [(ms, got[ms], o, v, cmp_[o](pilot_number(got[ms]), pilot_number(v))) for ms, o, v in s_["marks"]]
+        ok = all(r[4] for r in rows)
+        append(f"- {TODAY} | {name} | scored | " + "; ".join(f"{ms} = {g} (mark {o} {v}: {'met' if hit else 'missed'})" for ms, g, o, v, hit in rows) + f" | {'passed' if ok else 'failed'}")
+        for ms, g, o, v, hit in rows: print(f"  {ms} = {g}: mark {o} {v} {'met' if hit else 'MISSED'}")
+        print(f"pilot score: '{name}' {'PASSED: every mark is met' if ok else 'FAILED: ' + str(sum(1 for r in rows if not r[4])) + ' of ' + str(len(rows)) + ' marks missed'}. The result is recorded in ledger/{PILOTS_LEDGER} either way, and it stands."
+              + ("" if ok else " Drop the change, or redesign it and seal it again under a new name.") + " Run `mesh.py sync` to send it to GitHub.")
+        return
+    sys.exit(f"pilot: unknown form '{sub}'")
+
+
 def cmd_pilot(m, args):
     """The proposition pilot (1.39.5): can a proposition line, written for each card without sight of the others,
     recover the answers the brain already knows? `pilot prepare` lists every card of a known answer (a card that a
@@ -5750,7 +5993,14 @@ def cmd_pilot(m, args):
     ledger/pilot-propositions/worklist.md, with lines.md to fill. `pilot seal --pass <n> [--max-joins <k>]` fixes, on
     the user's word and before any line is written, how many of the known answers the lines must recover and how many
     answering cards a posing card may join at the median. `pilot score` counts, once every item has its line, and
-    writes result.md. `pilot status` says where it stands."""
+    writes result.md. `pilot status` says where it stands.
+    Any other pilot (2.0.0) is named, and served by cmd_pilots. The dispatch: `pilot list` and `pilot show <name>` are
+    the named pilots'; `pilot seal` and `pilot score` followed by a word that does not begin with `--` take that word
+    as the pilot's name; `pilot seal` or `pilot score` with no name and `--mark`, `--sample` or `--from` is refused as
+    a named form missing its name; everything else (`pilot`, `prepare`, `status`, `seal --pass`, `score` alone) is the
+    proposition pilot's, exactly as before."""
+    if args and (args[0] in ("list", "show") or (args[0] in ("seal", "score") and len(args) > 1 and not args[1].startswith("--"))): return cmd_pilots(m, args)
+    if args and args[0] in ("seal", "score") and any(x in args for x in ("--mark", "--sample", "--from")): sys.exit(f"pilot {args[0]}: name the pilot first, as in `mesh.py pilot {args[0]} <name> " + ('--mark "<measure> >= <value>" --sample <file>`' if args[0] == "seal" else "--from <results file>`"))
     d, wl, ln, sealp, resp = pilot_paths(m)
     sub = args[0] if args else "status"
     links = pilot_links(m); items = pilot_items(links)
@@ -15759,6 +16009,11 @@ propose <slug> "<definition>" [--from P###] [--kind k] [--unit u] [--broader <co
 adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low "<why>"] [--kind k --unit u]   make a proposed concept a card (the user's call), with the parent link every adoption carries; n is its number in the review list; refused while value lines use it and it is not a variable, and where another concept holds its name (--take-name: they are different things, and the name leaves the other)
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
+pilot seal <name> --mark "<measure> >= <value>" [--mark ...] --sample <file> [--note "<what is tried>"] | pilot score <name> --from <results file> | pilot list | pilot show <name>
+                              a sealed pilot for any change that would re-read or re-code cards: the owner's marks (op >=, <=, > or <) and the
+                              sample's checksum sealed before anything is scored, the result recorded whichever way it falls (ledger/pilots.md).
+                              A name after `seal` or `score` makes the form a named pilot's; `seal --pass`, `score` alone, `prepare` and
+                              `status` stay the proposition pilot's
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
 structures [--verify | --weekly]   every structure the tooling keeps (a file, a setting, a line on a card) with its maintenance plan: where it is stored, what writes, checks and reminds, where it is documented, what happens on a merge or an upgrade, which test covers it. --verify, from the repository, refuses a structure with no plan; `--weekly` prints what a scheduled maintenance run reports for each.
 spaces doubts   the concepts typed as about a mapping to one space whose cards mostly name another: well formed, and perhaps wrong; `spaces doubts keep <concept> "<why>"` records the user's answer that one stands
@@ -15781,6 +16036,9 @@ handover <P###...> | --all [--apply]  what extraction agents handed over (hub fa
 related <P###>                synthesis and workbench cards, and sources, sharing concepts with a source
 neighbours <id|P###>          per card: likely duplicates, and cards in other sources to link, ranked by rare shared concepts; one line a candidate, the calls explained once
 health                        housekeeping queues: stale hubs, findings to re-grade, old searches, unused evidence
+weekly [--write | --trend [n]]  one line of counts for trend-keeping (date, version, sources, cards, concepts, check, contradictions,
+                              parallels, proposals, decisions owed, queue, format); --write appends it to ledger/weekly.md once a date;
+                              --trend shows the last n lines (8) with what moved since the line before
 impact <id|P###>              everything that rests on a card or a source (for corrections and retractions)
 merge <keep> <drop>           redirect links from one card to another and retire the second as a pointer
 mark [P###] [--force]         rewrite the marked PDF copies (build does this when cards change)
@@ -16084,6 +16342,20 @@ STRUCTURES = [
          documented_in=["brain-mesh-gaps"], keyword="pilot",
          survives="kept as a record; nothing reads it again",
          tested_by="pilot score refuses until the pass mark is sealed"),
+    dict(name="sealed pilots", weekly="reports the pilots sealed and not yet scored, and any that failed, from `health`", since="2.0.0", files=["ledger/pilots.md"],
+         stored="ledger/pilots.md: one line when a pilot is sealed (its marks, its sample file with the file's checksum and item count, a note) and one when it is scored (each result against its mark, and passed or failed)",
+         written_by="pilot seal, pilot score", checked_by="pilot seal refuses a name already sealed and a pilot with no mark or no sample; pilot score refuses a sealed measure with no result, a sample changed since sealing, and a pilot already scored",
+         reminded_by="health lists the pilots sealed and not yet scored, and names those that failed", marks=["Pilots sealed and not yet scored", "Failed and on record"],
+         documented_in=["brain-mesh-housekeeping"], keyword="pilot seal",
+         survives="kept as a record: a line is never rewritten, and a merge, a retirement or an upgrade leaves the file alone. The sample file stays in the vault so that its checksum can be checked again; a pilot is never re-sealed, a second attempt takes a new name",
+         tested_by="pilot seal records the marks and the sample's checksum, and a sealed name cannot be sealed again"),
+    dict(name="the weekly record of counts", weekly="runs `weekly --write` and reports each count that moved against the previous line", since="2.0.0", files=["ledger/weekly.md", "ledger/migration.md"],
+         stored="ledger/weekly.md: one line of `key=value` counts a weekly run, dated and with the tool's version. ledger/migration.md, format 2's record of each source's migration, is read here only to count the sources at each level; the migration keeps it",
+         written_by="weekly --write", checked_by="weekly --write refuses a second line for the same date; weekly --trend reads only the lines it can parse",
+         reminded_by="none needed: written by the weekly scheduled run itself, which `structures --weekly` sends to it",
+         documented_in=["brain-mesh-housekeeping"], keyword="weekly --write",
+         survives="upgrade leaves the ledger alone. A count a later release adds shows as new in the trend and one it drops as blank; nothing on a card is read for it beyond what health and sync read, and nothing is changed",
+         tested_by="weekly --write appends the line once a day and never twice"),
     # What the tooling kept before the register, each given its plan in 1.49.0.
     dict(name="the reading queue and the citation index", weekly="regenerates and commits the queue, reports the works to read next and the ways of rising in it that nothing feeds, from the queue's 'ways to rise' line (also in `health`)", since="before 1.39",
          files=["ledger/reading-queue.md"], settings=["queue_half_life", "queue_foundational_citations"], lines=["queued", "suggested_by", "relevance", "held", "indexed", "cited_by", "cited_at", "cites"],
@@ -16421,6 +16693,7 @@ def main():
     elif c == "related": cmd_related(m, a[0])
     elif c == "neighbours": cmd_neighbours(m, a[0])
     elif c == "health": cmd_health(m)
+    elif c == "weekly": cmd_weekly(m, a)
     elif c == "impact": cmd_impact(m, a[0])
     elif c == "merge": cmd_merge(m, a[0], a[1])
     elif c == "mark":

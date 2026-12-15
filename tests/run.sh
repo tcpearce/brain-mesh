@@ -5397,6 +5397,251 @@ EV=$(sed -n 's/.*evidence_cards=\([0-9]*\);.*/\1/p' w1.txt)
 grep -q "^count  *2026-01-05  *$D$" w5.txt && grep -q "^sources  *2  *3 (+1)$" w5.txt && grep -q "^evidence_cards  *20  *$EV (+$((EV - 20)))$" w5.txt && grep -q "^concepts_in_no_space  *-  *-$" w5.txt \
   && grep -q "^Moved since the line before: sources, evidence_cards\.$" w5.txt \
   && pass "weekly --trend shows what moved since the line before" || { cat w5.txt ledger/weekly.md; fail "weekly --trend shows what moved since the line before"; }
+# 2.0.0: the card lines of format 2: what theories need recorded so they can be compared, their predictions checked and models composed
+cd "$ROOT"
+cat > "$T/f2fix.py" <<'PY'
+# The format-2 fixtures (2.0.0), on a copy of the demo vault: a model card with its interface, two data-set cards,
+# an assumption's kind and standing, a theory with commitments and predictions, a hypothesis's prediction, a gap's
+# closure line and a null result's bound. Each line is the example FORMATS.md gives. Run in the vault's folder.
+import glob, os, re, sys
+def put(path, text): os.makedirs(os.path.dirname(path), exist_ok=True); open(path, "w", encoding="utf-8").write(text)
+def add(glob_, lines):
+    f = glob.glob(glob_)[0]; t = open(f, encoding="utf-8").read()
+    t = re.sub(r"(\n## Codes\n(?:- .*\n)*)", lambda mo: mo.group(1) + "".join(f"- {l}\n" for l in lines), t, count=1)
+    open(f, "w", encoding="utf-8").write(t)
+d1 = glob.glob("sources/P001-*/")[0]
+for n, (nm, what) in enumerate((("Film series A", "capacities of 12 films between 25 and 45 °C"), ("Film series B", "capacities of six films from a second batch")), 1):
+    put(f"data-sets/D00{n}-film-series-{'ab'[n - 1]}.md", f"---\ntype: dataset\nstatus: unavailable\nupdated: 2026-12-01\n---\n# {nm}: {what}\n\n**What it is.** {what.capitalize()}, measured by batch rebinding.\n\n## Codes\n- id:: D00{n}\n- name:: {nm}\n- used_by:: [[P001]] — the films the model is fitted and tested on\n- concepts:: [[binding-capacity]], [[imprinted-polymer-film]]\n")
+put(os.path.join(d1, "P001-012-capacity-falls-linearly-with-temperature.md"),
+    "---\ntype: model\nstatus: derived\nupdated: 2026-12-01\n---\n# Binding capacity falls linearly with temperature in water\n\n"
+    "In [[water]], [[binding-capacity|binding capacity]] falls linearly with [[temperature]] between 25 and 45 °C:\n\n$$Q(T) = Q_0 - k (T - T_0)$$\n\n"
+    "**Source:** Smith & Jones 2021, Results, p. 1 · [[P001.pdf#page=1|open page]]\n\n## Codes\n- id:: P001-012\n- equation:: Q(T) = Q_0 - k (T - T_0) (eq. 1)\n"
+    "- anchor:: [[P001_text#^b0002]]\n- loc:: \"Binding capacity decreased from 4.2 to 1.3 as temperature rose\"\n- when:: [[solvent]] = [[water]]\n- concepts:: [[imprinted-polymer-film]]\n"
+    "- input:: [[temperature]] — the rebinding temperature, in degC\n- output:: [[binding-capacity]] — analyte bound per gram of dry film, in mg g-1\n"
+    "- parameter:: [[binding-capacity]] — fitted; Q_0, the capacity at the reference temperature\n- parameter:: [[temperature]] — fixed = 25 degC; T_0, the reference temperature\n"
+    "- fitted_on:: [[D001]] — capacities of 12 films between 25 and 45 °C\n- tested_on:: [[D002]] — held out; six films from a second batch\n")
+add("sources/P001-*/P001-009-*.md", ["assumption:: experimental; untested — no kinetic data are shown at either temperature"])
+add("gaps/G002-*.md", ["closes_when:: film thickness measured by ellipsometry in acetonitrile at 25 and 45 °C"])
+add("hypotheses/H001-*.md", ["predicts:: [[binding-capacity]] = 4.0 ± 0.3 mg g-1 — when [[temperature]] = 25 degC, [[solvent]] = [[water]]; computed"])
+put("theories/T001-capacity-loss-is-swelling.md",
+    "---\ntype: theory\nstatus: active\nupdated: 2026-12-01\n---\n# Capacity loss on heating is solvent uptake swelling the network\n\n"
+    "**Core claim.** Heating lowers binding capacity only where the film takes up the solvent: water swells the network and distorts the cavities.\n\n"
+    "## Codes\n- id:: T001\n- explains:: [[K001]] — water uptake rises with temperature\n- concepts:: [[binding-capacity]], [[swelling]], [[water]], [[temperature]]\n"
+    "- graded:: 2026-12-01 active — written from the claims of P001 and P002\n"
+    "- commits:: C1 — water uptake on heating swells the network and distorts the cavities; rests on [[P001-009]]\n"
+    "- commits:: C2 — heating without solvent uptake leaves the cavities intact\n"
+    "- predicts:: C1 → [[film-thickness]] rises — when [[temperature]] = 45 degC, [[solvent]] = [[water]]; deduced\n"
+    "- predicts:: C2 → [[binding-capacity]] unchanged — when [[solvent]] = [[acetonitrile]]; needs [[P001-009]]; deduced\n")
+nf = glob.glob("sources/P002-*/P002-004-*.md")[0]; t = open(nf, encoding="utf-8").read()
+open(nf, "w", encoding="utf-8").write(t.replace("- null:: true\n", "- null:: true — bound 0.3 mg g-1 (power 0.8, n = 4)\n"))
+if "schema2" in sys.argv[1:]:
+    import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
+PY
+f2vault() { rm -rf "$T/$1"; cp -r "$ROOT/demo-vault" "$T/$1"; cd "$T/$1"; cp "$MESH" tools/mesh.py; python3 "$T/f2fix.py" $2 > /dev/null; }
+f2edit() { python3 - "$@" <<'PY'
+import glob, sys
+f = glob.glob(sys.argv[1])[0]; t = open(f, encoding="utf-8").read()
+for k in range(2, len(sys.argv), 2):
+    assert sys.argv[k] in t, (f, sys.argv[k]); t = t.replace(sys.argv[k], sys.argv[k + 1], 1)
+open(f, "w", encoding="utf-8").write(t)
+PY
+}
+git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
+# format 1: the same vault, every format-2 line on it, some on the wrong card and one card the brain's own reading
+f2vault f2a ""
+f2edit "sources/P001-*/P001-003-*.md" "## Codes
+" "## Codes
+- commits:: C1 — misplaced on an observation
+- input:: [[D001]] — not a concept
+- closes_when:: two
+"
+f2edit "sources/P003-*/P003-001-*.md" "## Codes
+" "## Codes
+- origin:: claude
+"
+f2edit "sources/P003-*/P003-002-*.md" "## Codes
+" "## Codes
+- origin:: claude
+"
+same=1
+for cmd in "check" "health" "independence" "independence K001"; do
+  python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; python3 tools/mesh.py $cmd > new.txt 2>&1 || true
+  cmp -s old.txt new.txt || { echo "differs: $cmd"; diff old.txt new.txt | head -20; same=0; }
+done
+python3 tools/mesh.py routes --readiness > rd.txt 2>&1
+grep -q "^- null results that say how sensitive the test was: 1 of 1" rd.txt && ! grep -q "in migrated sources\|predictions recorded\|what would close them" rd.txt || { cat rd.txt; same=0; }
+python3 tools/mesh.py independence K001 | grep -q "2 sources, 2 independent groups: P001 | P003" || same=0
+[ $same = 1 ] && pass "a format-1 vault ignores the format-2 lines and its check output is unchanged" || fail "a format-1 vault ignores the format-2 lines and its check output is unchanged"
+cd "$ROOT"
+# format 2: the examples FORMATS.md gives pass check as they stand
+f2vault f2b schema2
+python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py check > c0.txt 2>&1
+grep -q "^check: 0 errors, 0 warnings" c0.txt || { cat c0.txt; fail "a model's input, output and parameter lines are read and must link concepts"; }
+python3 - "$MESH" > mi.txt 2>&1 <<'PY' || { cat mi.txt; fail "a model's input, output and parameter lines are read and must link concepts"; }
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+m = M.Mesh(".")
+mi = M.model_interface(m.cards["P001-012"])
+assert mi["input"] == [("temperature", "the rebinding temperature, in degC")], mi
+assert mi["output"] == [("binding-capacity", "analyte bound per gram of dry film, in mg g-1")], mi
+assert mi["parameter"] == [("binding-capacity", "fitted", "", "Q_0, the capacity at the reference temperature"), ("temperature", "fixed", "25 degC", "T_0, the reference temperature")], mi
+assert "P001-012" in m.cards["temperature"].raw or "P001-012" in {c.id for c in m.cards.values() if "temperature" in m.terms(c)}
+PY
+f2edit "sources/P001-*/P001-012-*.md" "- input:: [[temperature]]" "- input:: [[D001]] — the film series
+- input:: [[temperature]]" "- parameter:: [[temperature]] — fixed = 25 degC" "- parameter:: [[swelling]] — fixed
+- parameter:: [[film-thickness]] — guessed
+- parameter:: [[temperature]] — fixed = 25 degC"
+python3 tools/mesh.py check > c1.txt 2>&1 || true
+grep -q "^ERROR P001-012: 'input::' links D001, which is not a concept card" c1.txt && grep -q "^warn  P001-012: 'parameter::' links swelling, whose kind is concept, not variable" c1.txt \
+  && grep -q "^warn  P001-012: the parameter film-thickness is 'guessed'" c1.txt && grep -q "^warn  P001-012: the parameter swelling is fixed but gives no value" c1.txt \
+  && pass "a model's input, output and parameter lines are read and must link concepts" || { cat c1.txt; fail "a model's input, output and parameter lines are read and must link concepts"; }
+cd "$ROOT"
+f2vault f2c schema2
+f2edit "sources/P001-*/P001-003-*.md" "## Codes
+" "## Codes
+- commits:: C1 — misplaced on an observation
+- input:: [[temperature]] — on an observation
+- fitted_on:: [[D001]] — an observation may say what it was fitted on
+"
+f2edit "hypotheses/H001-*.md" "## Codes
+" "## Codes
+- closes_when:: a gap's line on a hypothesis
+"
+python3 tools/mesh.py check > c1.txt 2>&1 || true
+grep -q "^ERROR P001-003: 'commits::' belongs on a theory card, not on an evidence card of type observation" c1.txt && grep -q "^ERROR P001-003: 'input::' belongs on an evidence card of type model, not on an evidence card of type observation" c1.txt \
+  && grep -q "^ERROR H001: 'closes_when::' belongs on a gap card, not on a hypothesis card" c1.txt && ! grep -q "P001-003: 'fitted_on::' belongs" c1.txt \
+  && pass "a line on the wrong kind of card is an error" || { cat c1.txt; fail "a line on the wrong kind of card is an error"; }
+cd "$ROOT"
+f2vault f2d schema2
+f2edit "sources/P001-*/P001-012-*.md" "- fitted_on:: [[D001]]" "- fitted_on:: [[P001-003]] — the observation
+- fitted_on:: [[D001]]" "- tested_on:: [[D002]] — held out" "- tested_on:: [[binding-capacity]] — held out
+- tested_on:: [[D002]] — held out"
+python3 tools/mesh.py check > c1.txt 2>&1 || true
+grep -q "^ERROR P001-012: 'fitted_on::' must link a data-set card (D###), not P001-003" c1.txt && grep -q "^ERROR P001-012: 'tested_on::' must link a data-set card (D###), not binding-capacity" c1.txt \
+  && [ "$(grep -c "must link a data-set card" c1.txt)" = 2 ] \
+  && pass "fitted_on and tested_on must link data-set cards" || { cat c1.txt; fail "fitted_on and tested_on must link data-set cards"; }
+cd "$ROOT"
+f2vault f2e schema2
+python3 tools/mesh.py check > c0.txt 2>&1 || true
+f2edit "sources/P001-*/P001-012-*.md" "- tested_on:: [[D002]] — held out" "- tested_on:: [[D001]] — held out"
+python3 tools/mesh.py check > c1.txt 2>&1 || true
+f2edit "sources/P001-*/P001-012-*.md" "- tested_on:: [[D001]] — held out" "- tested_on:: [[D002]] — the fitting data; the authors call it validation"
+python3 tools/mesh.py check > c2.txt 2>&1 || true
+! grep -q "independent test" c0.txt && grep -q "^warn  P001-012: tested on the data it was fitted on (D001): not an independent test of the model" c1.txt \
+  && grep -q "^warn  P001-012: tested on the data it was fitted on (D002): not an independent test of the model" c2.txt \
+  && pass "a result tested on its fitting data is marked as not an independent test" || { cat c0.txt c1.txt c2.txt; fail "a result tested on its fitting data is marked as not an independent test"; }
+cd "$ROOT"
+f2vault f2f schema2
+f2edit "theories/T001-*.md" "- commits:: C2 — heating" "- commits:: C1 — a second first commitment
+- commits:: C4 misplaced dash
+- commits:: C2 — heating" "; needs [[P001-009]]; deduced" "; needs [[P001-009]]; deduced
+- predicts:: C3 → [[binding-capacity]] falls; deduced
+- predicts:: [[binding-capacity]] falls; plausible
+- predicts:: C2 → [[no-such-variable]] rises; deduced"
+python3 tools/mesh.py check > c1.txt 2>&1 || true
+grep -q "^ERROR T001: the commitment number C1 is used 2 times; number each commitment once" c1.txt && grep -q "^ERROR T001: 'commits:: C4 misplaced dash' must read 'C<n> — <one proposition>'" c1.txt \
+  && grep -q "^ERROR T001: 'predicts:: C3 → \[\[binding-capacity\]\] falls; deduced' names C3, which is not one of this theory's commitments (C1, C2)" c1.txt \
+  && grep -q "^ERROR T001: 'predicts:: \[\[binding-capacity\]\] falls; plausible' names no commitment" c1.txt \
+  && grep -q "^ERROR T001: 'predicts:: C2 → \[\[no-such-variable\]\] rises; deduced' names no variable that resolves to a concept card" c1.txt \
+  && pass "commitment numbers are unique and a prediction must name one that exists" || { cat c1.txt; fail "commitment numbers are unique and a prediction must name one that exists"; }
+cd "$ROOT"
+python3 - "$MESH" > "$T/pp.txt" 2>&1 <<'PY' && pass "prediction_parts reads the commitment, variable, direction, conditions, assumptions and basis" || { cat "$T/pp.txt"; fail "prediction_parts reads the commitment, variable, direction, conditions, assumptions and basis"; }
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+p = M.prediction_parts("C2 → [[binding-capacity]] unchanged — when [[solvent]] = [[acetonitrile]], [[temperature]] = 45 degC; needs [[P001-009-equilibrium-assumed-within-60-min]]; deduced")
+assert (p["commitment"], p["variable"], p["direction"], p["value"], p["basis"], p["problems"]) == (2, "binding-capacity", "unchanged", None, "deduced", []), p
+assert p["when"] == [("solvent", "[[acetonitrile]]"), ("temperature", "45 degC")] and p["needs"] == ["P001-009"], p
+q = M.prediction_parts("[[binding-capacity]] = 4.0 ± 0.3 mg g-1 (SD; n = 4) -> ignored — when [[temperature]] = 25 degC; computed")
+assert q["commitment"] is None and q["direction"] == "equals" and q["basis"] == "computed", q
+r = M.prediction_parts("C1 -> [[film-thickness]] rises; speculative")
+assert (r["commitment"], r["direction"], r["when"], r["needs"], r["basis"], r["problems"]) == (1, "rises", [], [], "speculative", []), r
+v = M.prediction_parts("[[binding-capacity]] = 4.0 ± 0.3 mg g-1 (SD; n = 4) — when [[temperature]] = 25 degC; computed")
+assert v["value"]["number"] == 4.0 and v["value"]["unit"] == "mg g-1" and v["value"]["n"] == 4 and v["problems"] == [], v
+PY
+f2vault f2g schema2
+python3 - "$MESH" > pm.txt 2>&1 <<'PY' || { cat pm.txt; fail "a malformed prediction says what is wrong with it"; }
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+P = lambda l: " | ".join(M.prediction_parts(l)["problems"])
+assert "'sinks' is not a direction" in P("[[binding-capacity]] sinks; deduced"), P("[[binding-capacity]] sinks; deduced")
+assert "must begin 'when [[<variable>]] = <value>'" in P("[[binding-capacity]] falls — if [[temperature]] = 45 degC; deduced")
+assert "it must name the variable as a link" in P("binding capacity falls; deduced")
+assert "it does not say how it was reached" in P("[[binding-capacity]] falls")
+assert "it gives two bases, deduced and computed" in P("[[binding-capacity]] falls; deduced; computed")
+assert "'maybe' is not understood" in P("[[binding-capacity]] falls; maybe; deduced")
+assert "'=' is followed by no value" in P("[[binding-capacity]] = ; deduced")
+assert "must be followed by →" in P("C1 [[binding-capacity]] falls; deduced")
+PY
+f2edit "hypotheses/H001-*.md" "; computed" "; computed
+- predicts:: [[binding-capacity]] sinks — when [[temperature]] = 45 degC
+- predicts:: C1 → [[binding-capacity]] falls; plausible
+- predicts:: [[binding-capacity]] falls; needs [[K001]]; plausible"
+python3 tools/mesh.py check > c1.txt 2>&1 || true
+grep -q "^warn  H001: 'predicts:: \[\[binding-capacity\]\] sinks — when \[\[temperature\]\] = 45 degC': 'sinks' is not a direction: write rises, falls, unchanged or = <value with unit>; it does not say how it was reached" c1.txt \
+  && grep -q "^warn  H001: 'predicts:: C1 → \[\[binding-capacity\]\] falls; plausible': a hypothesis has no numbered commitments; leave out 'C1 → '" c1.txt \
+  && grep -q "^warn  H001: 'predicts:: \[\[binding-capacity\]\] falls; needs \[\[K001\]\]; plausible' needs K001, which is not an assumption card" c1.txt && ! grep -q "^ERROR H001" c1.txt \
+  && pass "a malformed prediction says what is wrong with it" || { cat c1.txt; fail "a malformed prediction says what is wrong with it"; }
+cd "$ROOT"
+f2vault f2h schema2
+f2edit "sources/P001-*/P001-009-*.md" "- assumption:: experimental; untested" "- assumption:: guessed; unknown"
+python3 tools/mesh.py check > c1.txt 2>&1 || true
+f2edit "sources/P001-*/P001-009-*.md" "- assumption:: guessed; unknown" "- assumption:: measurement"
+python3 tools/mesh.py check > c2.txt 2>&1 || true
+python3 tools/mesh.py schema --markers > mk.txt 2>&1
+grep -q "^ERROR P001-009: the assumption's kind 'guessed' is not one of mathematical, structural, mechanistic, statistical, biological, experimental, measurement, approximation" c1.txt \
+  && grep -q "^ERROR P001-009: the assumption's standing 'unknown' is not one of established, supported, untested, convenient, contested, contradicted" c1.txt \
+  && grep -q "^ERROR P001-009: the assumption's standing 'not given'" c2.txt && ! grep -q "assumption's kind" c2.txt \
+  && python3 -c "import json,sys; d=json.load(open('mk.txt')); a=d['assumption']; assert a['values']['kind'][0]=='mathematical' and 'untested' in a['values']['standing'] and a['types']==['assumption']; assert d['tested_on']['values'][2]=='the fitting data'" \
+  && pass "an assumption's kind and standing come from the lists" || { cat c1.txt c2.txt; fail "an assumption's kind and standing come from the lists"; }
+cd "$ROOT"
+f2vault f2i schema2
+f2edit "gaps/G002-*.md" "- closes_when:: film thickness measured by ellipsometry in acetonitrile at 25 and 45 °C
+" ""
+python3 tools/mesh.py check > c1.txt 2>&1 || true
+f2edit "gaps/G001-*.md" "status: closed" "status: fillable"
+python3 tools/mesh.py check > c2.txt 2>&1 || true
+grep -q "^warn  G002: a confirmed gap with no closure line: add '- closes_when:: <the evidence that would close it>'" c1.txt && ! grep -q "G001: a .* gap with no closure line" c1.txt \
+  && grep -q "^warn  G001: a fillable gap with no closure line" c2.txt \
+  && pass "a gap that is fillable or confirmed with no closure line is warned about" || { cat c1.txt c2.txt; fail "a gap that is fillable or confirmed with no closure line is warned about"; }
+cd "$ROOT"
+f2vault f2j schema2
+f2edit "sources/P001-*/P001-012-*.md" "- input:: [[temperature]] — the rebinding temperature, in degC
+" ""
+f2edit "sources/P001-*/P001-009-*.md" "- assumption:: experimental; untested — no kinetic data are shown at either temperature
+" ""
+python3 tools/mesh.py check > c1.txt 2>&1 || true
+printf -- '- 2026-12-01 | P001 | 0 | - | registered | audit none\n- 2026-12-14 | P001 | 1 | abc1234 | value lines read in parts | audit pending\n- 2026-12-14 | P002 | 1 | abc1234 | value lines read in parts | audit pending\n' > ledger/migration.md
+python3 tools/mesh.py check > c2.txt 2>&1 || true
+! grep -q "owed" c1.txt && grep -q "^warn  P001-012: owed: a model with an equation and no '- input::' line, on a migrated source. Add '- input:: \[\[<variable>\]\] — <what it is here, with its unit>'" c2.txt \
+  && grep -q "^warn  P001-009: owed: an assumption card with no '- assumption:: <kind>; <standing>' line, on a migrated source" c2.txt && [ "$(grep -c "owed" c2.txt)" = 2 ] \
+  && python3 -c "import importlib.util,sys; sp=importlib.util.spec_from_file_location('mesh','tools/mesh.py'); M=importlib.util.module_from_spec(sp); sp.loader.exec_module(M); assert M.migration_levels('.')=={'P001':1,'P002':1}, M.migration_levels('.')" \
+  && pass "a model card with an equation and no interface is owed only once its source is migrated" || { cat c1.txt c2.txt; fail "a model card with an equation and no interface is owed only once its source is migrated"; }
+cd "$ROOT"
+f2vault f2k schema2
+for c in P003-001 P003-002; do f2edit "sources/P003-*/$c-*.md" "## Codes
+" "## Codes
+- origin:: claude
+"; done
+python3 tools/mesh.py independence K001 > i1.txt 2>&1
+python3 tools/mesh.py check > c1.txt 2>&1 || true
+for c in P001-003 P001-004; do f2edit "sources/P001-*/$c-*.md" "## Codes
+" "## Codes
+- origin:: claude
+"; done
+python3 tools/mesh.py check > c2.txt 2>&1 || true
+grep -q "1 source, 1 independent group: P001$" i1.txt && grep -q "not counted, the brain's own reading (origin:: claude): P003-001, P003-002" i1.txt && ! grep -q "K001: graded" c1.txt \
+  && grep -q "^warn  K001: graded probable, but every card it rests on is the brain's own reading (origin:: claude), which is not independent support" c2.txt \
+  && pass "a card that is the brain's own reading adds no independent group in a format-2 vault" || { cat i1.txt c1.txt c2.txt; fail "a card that is the brain's own reading adds no independent group in a format-2 vault"; }
+cd "$ROOT"
+f2vault f2l schema2
+printf -- '- 2026-12-14 | P001 | 1 | abc1234 | value lines read in parts | audit pending\n' > ledger/migration.md
+python3 tools/mesh.py routes --readiness > rd.txt 2>&1; python3 tools/mesh.py health > h1.txt 2>&1
+grep -q "^- model cards with an input and an output, in migrated sources: 1 of 1 (100%)" rd.txt && grep -q "^- assumption cards with a kind and a standing, in migrated sources: 1 of 1 (100%)" rd.txt \
+  && grep -q "^- predictions recorded on theory and hypothesis cards: 3 · limits:" rd.txt && grep -q "^- predictions with an observation of their variable under their conditions: 3 of 3 (100%)" rd.txt \
+  && grep -q "^- fillable and confirmed gaps that say what would close them: 1 of 1 (100%)" rd.txt \
+  && grep -q "^- null results that say how sensitive the test was: 1 of 1 (100%)" rd.txt \
+  && grep -A1 "^## Assumptions marked untested that a prediction needs" h1.txt | grep -q "P001-009 .*\[needed by T001\]" \
+  && pass "readiness counts interfaces, standings, predictions and closure lines in a format-2 vault" || { cat rd.txt; grep -A3 "Assumptions marked" h1.txt; fail "readiness counts interfaces, standings, predictions and closure lines in a format-2 vault"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

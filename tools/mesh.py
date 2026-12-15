@@ -17,6 +17,13 @@ PARTS = {"": "b", "_SI": "s", "_correction": "c"}  # parts of a source: main tex
 REF_FIELDS = ("authors", "year", "title", "journal", "booktitle", "series", "volume", "pages", "publisher", "doi", "pmid", "arxiv", "url", "kind")
 REF_STATUS = ["not-held", "suggested", "queued", "held", "skip"]  # a cited work: not in the brain, recommended by a skill (`queue add`), asked for, in the brain, decided against
 MISSING = ["method", "basis", "data", "statistics", "sample-size", "definition"]  # what a source can fail to give: `- missing:: method — ...`
+# Format 2 (2.0.0): the vocabularies of the lines theories need. Read and checked only in a vault at format 2.
+ASSUMPTION_KINDS = ["mathematical", "structural", "mechanistic", "statistical", "biological", "experimental", "measurement", "approximation"]  # what sort of thing an assumption card assumes
+ASSUMPTION_STANDINGS = ["established", "supported", "untested", "convenient", "contested", "contradicted"]  # how far the evidence bears it out
+PARAMETER_STATES = ["fitted", "fixed", "free"]  # a model's parameter: fitted to data, fixed at a stated value, or left free
+TEST_DATA_KINDS = ["held out", "cross-validated", "the fitting data"]  # what a result was tested on, measured against what it was fitted on
+PREDICTION_DIRECTIONS = ["rises", "falls", "unchanged", "equals"]  # what a prediction says of its variable (`= <value>` is equals)
+PREDICTION_BASES = ["deduced", "computed", "plausible", "speculative"]  # how a prediction was reached: proved from the commitments, computed from a model, argued, or guessed
 EVIDENCE_RELS = ["obtained_by", "based_on", "qualifies", "underlies", "supports", "contradicts", "replicates", "extends", "superseded_by", "uses_data", "uses_code"]
 ACCESS = ["open", "on-request", "restricted", "unavailable", "unknown"]
 PRIORITY = ["high", "normal", "low"]  # attention, never evidence: front matter `priority:`, absent = normal
@@ -452,6 +459,126 @@ def in_base(m, p):
     if k == "ci95": u = (abs(u[1] - u[0]) / 2 if isinstance(u, tuple) else u) / 1.96
     elif k == "range" or isinstance(u, tuple): u = None
     return (p["number"] * fac if p.get("number") is not None else None), (abs(u) * fac if u is not None else None)
+# Format 2 (2.0.0): the card lines theories need, read in parts. A theory can be compared with another, its predictions
+# checked and models composed only where the cards say what goes into a model and what comes out, what a result was
+# fitted and tested on, what a theory is committed to and what it predicts, and what an assumption is and how far it
+# stands. The readers below take a card or a line and never a vault, so other commands and tests can call them alone.
+F2_ID = re.compile(r"(P\d{3}-\d{3}|[A-Z]\d{4}|[A-Z]\d{3})(?=-|$)")
+def f2_link(t):
+    """A link target as an id: the card id at the start of a file name ([[D001-film-series]] is D001), or the target
+    itself (a concept's file name is its id)."""
+    t = t.strip(); mo = F2_ID.match(t)
+    return mo.group(1) if mo else t
+def f2_links(v): return [f2_link(t) for t, _a, _d in WIKI.findall(v)]
+def model_interface(c):
+    """{"input": [(concept, note)], "output": [...], "parameter": [(concept, state, value or "", note)]} of an evidence
+    card: what goes into a model, what comes out, and which parameters were fitted, fixed or left free. A line with no
+    link gives an empty concept; a state that is not one of PARAMETER_STATES is kept as written, for check to name."""
+    out = {"input": [], "output": [], "parameter": []}
+    for k in ("input", "output"):
+        for v in c.all(k): out[k].append(((f2_links(v.split(" — ")[0]) or [""])[0], reason(v)))
+    for v in c.all("parameter"):
+        head, rest = (f2_links(v.split(" — ")[0]) or [""])[0], reason(v)
+        st, _s, note = rest.partition(";")
+        st = st.strip(); state, _e, val = st.partition("=")
+        out["parameter"].append((head, " ".join(state.split()).lower(), val.strip(), note.strip()))
+    return out
+def data_lineage(c):
+    """{"fitted_on": [(D id, part)], "tested_on": [(D id, kind, note)]}: what a result was fitted on and what it was
+    tested on, so a fit is never taken for a test. One tuple per line, from its first link."""
+    out = {"fitted_on": [], "tested_on": []}
+    for v in c.all("fitted_on"): out["fitted_on"].append(((f2_links(v.split(" — ")[0]) or [""])[0], reason(v)))
+    for v in c.all("tested_on"):
+        kind, _s, note = reason(v).partition(";")
+        out["tested_on"].append(((f2_links(v.split(" — ")[0]) or [""])[0], " ".join(kind.split()).lower(), note.strip()))
+    return out
+COMMIT_RE = re.compile(r"\s*C(\d+)\s+—\s+(.+?)\s*(?:;\s*rests on\s+(.*?))?\s*$")
+def commitments(c):
+    """[(n, proposition, [assumption card ids])] of a theory card: what the account is committed to, numbered so its
+    predictions can name the commitment they follow from. A line not in the form `C<n> — <proposition>` is left out
+    here; check names it."""
+    out = []
+    for v in c.all("commits"):
+        mo = COMMIT_RE.match(v)
+        if mo and plain(mo.group(2)).strip(): out.append((int(mo.group(1)), mo.group(2).strip(), f2_links(mo.group(3) or "")))
+    return out
+def prediction_parts(line):
+    """A `predicts::` line read in parts: {commitment, variable, direction, value, when, needs, basis, problems}.
+    `C1 → [[binding-capacity]] falls — when [[temperature]] = 45 degC, [[solvent]] = [[water]]; needs [[P001-009]];
+    deduced`. On a hypothesis card the `C<n> → ` is left out. Each piece that cannot be read is left empty and said in
+    `problems`, in plain words, so the line can be put right; an empty list means the line is well formed."""
+    out = dict(commitment=None, variable="", direction="", value=None, when=[], needs=[], basis="", problems=[])
+    P = out["problems"]; t = " ".join(line.replace("->", "→").split())
+    mo = re.match(r"C(\d+)\s*→\s*", t)
+    if mo: out["commitment"], t = int(mo.group(1)), t[mo.end():]
+    elif re.match(r"C\d+\b", t): P.append("the commitment number must be followed by → (or ->) and the variable")
+    segs, depth, cur = [], 0, ""  # split at each ';' outside brackets, so a value's note may hold one: (SD; n = 3)
+    for ch in t:
+        depth += (ch in "([") - (ch in ")]")
+        if ch == ";" and depth <= 0: segs.append(cur.strip()); cur = ""
+        else: cur += ch
+    segs.append(cur.strip())
+    head, cond = (segs[0].split(" — ", 1) + [""])[:2]
+    mv = re.match(r"\[\[([^\]|#]+)[^\]]*\]\]\s*(.*)$", head.strip())
+    if not mv: P.append("it must name the variable as a link: [[<variable>]] rises, falls, unchanged or = <value with unit>")
+    else:
+        out["variable"], d = f2_link(mv.group(1)), mv.group(2).strip()
+        if d.startswith("="):
+            out["direction"], vt = "equals", d[1:].strip()
+            out["value"] = value_parts(vt)
+            if out["value"]["number"] is None and not WIKI.search(vt): P.append(f"'= {vt}' gives no number (write '= <value with unit>')" if vt else "'=' is followed by no value")
+        elif d in PREDICTION_DIRECTIONS[:3]: out["direction"] = d
+        else: P.append(f"'{d}' is not a direction: write rises, falls, unchanged or = <value with unit>" if d else "it says nothing of the variable: write rises, falls, unchanged or = <value with unit>")
+    cond = cond.strip()
+    if cond:
+        if not cond.startswith("when "): P.append(f"the part after ' — ' must begin 'when [[<variable>]] = <value>' (got '{one(cond, 40)}')")
+        else:
+            for x in re.split(r",\s*(?=\[\[)", cond[5:].strip()):
+                mw = re.match(r"\[\[([^\]|#]+)[^\]]*\]\]\s*=\s*(.+)$", x.strip())
+                if mw: out["when"].append((f2_link(mw.group(1)), mw.group(2).strip()))
+                else: P.append(f"the condition '{one(x, 40)}' must read [[<variable>]] = <value>")
+    for x in segs[1:]:
+        if x.startswith("needs"):
+            ls = f2_links(x)
+            if ls: out["needs"] += ls
+            else: P.append("'needs' must link the assumption cards the prediction needs")
+        elif x in PREDICTION_BASES:
+            if out["basis"]: P.append(f"it gives two bases, {out['basis']} and {x}")
+            else: out["basis"] = x
+        elif x: P.append(f"'{one(x, 40)}' is not understood: after ';' come 'needs [[<assumption card>]]' and then one of {', '.join(PREDICTION_BASES)}")
+    if not out["basis"]: P.append("it does not say how it was reached: end it with '; deduced', '; computed', '; plausible' or '; speculative'")
+    return out
+def predictions(c):
+    """The `predicts::` lines of a theory or hypothesis card, each read by prediction_parts."""
+    return [prediction_parts(v) for v in c.all("predicts")]
+def assumption_parts(c):
+    """(kind, standing, note) of an assumption card's `assumption::` line, or None where it has none: what sort of
+    thing is assumed and how far the evidence bears it out, so that what rests on an untested assumption can be found."""
+    v = c.get("assumption")
+    if not v: return None
+    head, _s, note = v.partition(" — ")
+    parts = [x.strip().lower() for x in head.split(";")]
+    return (parts[0], parts[1] if len(parts) > 1 else "", note.strip())
+F2_LINES = {  # 2.0.0: where each format-2 line belongs: (kinds of card, evidence types or None, in words)
+    "input": (("evidence",), ("model",), "an evidence card of type model"), "output": (("evidence",), ("model",), "an evidence card of type model"),
+    "parameter": (("evidence",), ("model",), "an evidence card of type model"),
+    "fitted_on": (("evidence",), ("model", "observation"), "an evidence card of type model or observation"),
+    "tested_on": (("evidence",), ("model", "observation"), "an evidence card of type model or observation"),
+    "commits": (("theory",), None, "a theory card"), "predicts": (("theory", "hypothesis"), None, "a theory or hypothesis card"),
+    "assumption": (("evidence",), ("assumption",), "an evidence card of type assumption"), "closes_when": (("gap",), None, "a gap card"),
+}
+F2_SINGLE = ("assumption", "closes_when")  # the two format-2 lines a card carries once
+def migration_levels(root):
+    """{P###: level} from ledger/migration.md, where `migrate` records each source it brings to format 2, one line a
+    step: `- <date> | <P###> | <level> | <commit or -> | <what was done> | audit <…>`. The newest line for a source gives
+    its level; a source with no line, or a vault with no file, is at level 0. A line owed by format 2 is owed only on a
+    source at level 1 or more, so a vault can move to format 2 before every source is migrated."""
+    p, out, when = J(root, "ledger", "migration.md"), {}, {}
+    if not os.path.exists(p): return out
+    for line in rd(p).splitlines():
+        mo = re.match(r"\s*-\s*(\d{4}-\d\d-\d\d)\s*\|\s*(P\d{3})\s*\|\s*([012])\s*\|", line)
+        if mo and mo.group(1) >= when.get(mo.group(2), ""): when[mo.group(2)], out[mo.group(2)] = mo.group(1), int(mo.group(3))
+    return out
 GREEK_LETTERS = dict(zip("αβγδεζηθικλμνξοπρστυφχψω", "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi omega".split()))
 def member_slug(name):
     """A member's name as one key: lower case, every run of other characters a hyphen. The sign of an optical rotation
@@ -1239,7 +1366,9 @@ class Mesh:
         if s._proposed is None: s._proposed = set(s.staged())
         return s._proposed
     def terms(s, c):
-        if c.id not in s._terms: s._terms[c.id] = {i for k, v in c.codes if k in ("concepts", "value", "when", "maps") for i in s.ids(v)[0] if s.cards[i].fam == "concept"}
+        if c.id not in s._terms:  # 2.0.0: in a format-2 vault a model's interface names its concepts too
+            keys = ("concepts", "value", "when", "maps") + (("input", "output", "parameter") if format2(s) and c.fam == "evidence" else ())
+            s._terms[c.id] = {i for k, v in c.codes if k in keys for i in s.ids(v)[0] if s.cards[i].fam == "concept"}
         return s._terms[c.id]
     def part(s, key):
         """What check needs of one piece of a card's anchored material, worked out once per run: [it has text, its
@@ -1859,7 +1988,93 @@ class Mesh:
             W.append(f"{pid_}: {n_} 'cites:: ref N' line{'s are' if n_ != 1 else ' is'} not linked yet ({', '.join(ids_[:6])}{' …' if len(ids_) > 6 else ''}); run `mesh.py cite {pid_}` at the merge")
         for nm, ids_ in sorted(plinks.items()):
             W.append(f"[[{nm}]] is a proposed concept ({', '.join(s.staged()[nm])}), not yet a card, linked by {len(ids_)} card{'s' * (len(ids_) > 1)} ({', '.join(sorted(ids_)[:4])}{' …' if len(ids_) > 4 else ''}): the user makes it a card (`adopt {nm}`), or fold it into a concept (`adopt {nm} into <concept>`), or turn it down (`reject {nm} \"<why>\"`)")
+        if format2(s): s.check_f2(E, W, only)  # 2.0.0: the lines theories need, in a format-2 vault only
         return notes
+
+    def check_f2(s, E, W, only=None):
+        """The lines theories need (2.0.0), checked only in a vault at format 2, so a format-1 vault's check is unchanged.
+        Errors where a line cannot mean what it says: on the wrong kind of card, linking the wrong kind of card, a
+        commitment number used twice, a prediction from a commitment the theory does not have, an assumption's kind or
+        standing outside the lists. Warnings where a line is weaker than it looks, and where a line is owed: on a source
+        that `migrate` has brought to level 1 or more, a model with an equation owes its interface and an assumption
+        card its kind and standing. A fit tested on its own data is said to be no independent test."""
+        lv = migration_levels(s.root)
+        concept = lambda t: t in s.cards and s.cards[t].fam == "concept"
+        assumption_card = lambda t: t in s.cards and s.cards[t].fam == "evidence" and s.cards[t].type == "assumption"
+        for c in sorted(s.cards.values(), key=lambda c: c.id):
+            i, pid, kind = c.id, c.id[:4], card_kind(c)
+            if only and not (c.fam == "evidence" and pid == only): continue
+            if not c.has_codes or c.get("retired"): continue
+            for k, (kinds, types, where) in F2_LINES.items():
+                if c.all(k) and not (kind in kinds and (types is None or c.type in types)):
+                    E.append(f"{i}: '{k}::' belongs on {where}, not on {'an evidence card of type ' + (c.type or '?') if c.fam == 'evidence' else 'a ' + kind + ' card'}; move it or remove it")
+                elif k in F2_SINGLE and len(c.all(k)) > 1: W.append(f"{i}: carries {len(c.all(k))} '{k}::' lines; keep one")
+            ok = lambda k: c.all(k) and kind in F2_LINES[k][0] and (F2_LINES[k][1] is None or c.type in F2_LINES[k][1])
+            for k in ("input", "output", "parameter"):
+                if not ok(k): continue
+                for v in c.all(k):
+                    ts = [t.strip() for t, _a, _d in WIKI.findall(v.split(" — ")[0])]
+                    if not ts: E.append(f"{i}: '{k}::' must begin with a [[variable]] concept link, then ' — ' and " + ("fitted, fixed = <value> or free" if k == "parameter" else "what it is here, with its unit")); continue
+                    r_ = s.resolve(ts[0])
+                    if not r_ and ts[0] in s.proposed(): continue
+                    if not concept(r_): E.append(f"{i}: '{k}::' links {r_ or ts[0]}, which is not a concept card; it must link the variable it is about"); continue
+                    if s.cards[r_].get("kind") != "variable": W.append(f"{i}: '{k}::' links {r_}, whose kind is {s.cards[r_].get('kind') or 'not given'}, not variable: a model's {k}s are variables")
+                    if k != "parameter" and len(reason(v).split()) < 2: W.append(f"{i}: '{k}:: [[{r_}]]' needs ' — ' and what it is here, with its unit")
+                for cid_, st_, val_, _n in model_interface(c)["parameter"]:
+                    if st_ not in PARAMETER_STATES: W.append(f"{i}: the parameter {cid_ or '?'} is '{st_ or 'not stated'}': write fitted, fixed = <value> or free after ' — '")
+                    elif st_ == "fixed" and not val_: W.append(f"{i}: the parameter {cid_ or '?'} is fixed but gives no value: write 'fixed = <value with unit>'")
+            dl = data_lineage(c)
+            for k in ("fitted_on", "tested_on"):
+                if not ok(k): continue
+                for v in c.all(k):
+                    ts = [s.resolve(t) or t.strip() for t, _a, _d in WIKI.findall(v.split(" — ")[0])]
+                    bad = [t for t in ts if not (t in s.cards and s.cards[t].fam == "page" and t[0] == "D")]
+                    if not ts or bad: E.append(f"{i}: '{k}::' must link a data-set card (D###)" + (f", not {', '.join(bad)}" if bad else ""))
+                for d_, kd_, _n in (dl["tested_on"] if k == "tested_on" else []):
+                    if kd_ not in TEST_DATA_KINDS: W.append(f"{i}: 'tested_on:: [[{d_}]]' says '{kd_ or 'nothing'}'; write held out, cross-validated or the fitting data after ' — '")
+            if ok("tested_on"):
+                fit_, test_ = {d_ for d_, _p in dl["fitted_on"]}, [(d_, kd_) for d_, kd_, _n in dl["tested_on"]]
+                if any(kd_ == "the fitting data" for _d, kd_ in test_) or (fit_ and all(d_ in fit_ for d_, _k in test_)):
+                    W.append(f"{i}: tested on the data it was fitted on ({', '.join(sorted({d_ for d_, _k in test_}))}): not an independent test of the model. Say so where the result is used, and look for held-out data")
+            if ok("commits"):
+                seen = Counter()
+                for v in c.all("commits"):
+                    mo = COMMIT_RE.match(v)
+                    if not mo or not plain(mo.group(2)).strip(): E.append(f"{i}: 'commits:: {one(v, 50)}' must read 'C<n> — <one proposition>', optionally '; rests on [[<assumption card>]]'"); continue
+                    seen[int(mo.group(1))] += 1
+                    for t in f2_links(mo.group(3) or ""):
+                        if not assumption_card(s.resolve(t) or t): W.append(f"{i}: C{mo.group(1)} rests on {t}, which is not an assumption card")
+                for n_ in sorted(x for x, k_ in seen.items() if k_ > 1): E.append(f"{i}: the commitment number C{n_} is used {seen[n_]} times; number each commitment once")
+            if ok("predicts"):
+                have = {n_ for n_, _p, _a in commitments(c)}
+                for v, pp in zip(c.all("predicts"), predictions(c)):
+                    lab = f"{i}: 'predicts:: {one(v, 60)}'"
+                    var = s.resolve(pp["variable"]) if pp["variable"] else None
+                    if not concept(var) and pp["variable"] not in s.proposed(): E.append(f"{lab} names no variable that resolves to a concept card")
+                    elif concept(var) and s.cards[var].get("kind") != "variable": W.append(f"{lab}: {var} is a {s.cards[var].get('kind') or 'concept'}, not a variable")
+                    if kind == "theory":
+                        if pp["commitment"] is None: E.append(f"{lab} names no commitment: on a theory card it begins 'C<n> → ', the commitment it follows from")
+                        elif pp["commitment"] not in have: E.append(f"{lab} names C{pp['commitment']}, which is not one of this theory's commitments ({', '.join(f'C{x}' for x in sorted(have)) or 'it has none'})")
+                    elif pp["commitment"] is not None: W.append(f"{lab}: a hypothesis has no numbered commitments; leave out 'C{pp['commitment']} → '")
+                    if pp["problems"]: W.append(f"{lab}: " + "; ".join(pp["problems"]))
+                    for t in pp["needs"]:
+                        if not assumption_card(s.resolve(t) or t): W.append(f"{lab} needs {t}, which is not an assumption card")
+            if ok("assumption"):
+                kd_, st_, _n = assumption_parts(c)
+                if kd_ not in ASSUMPTION_KINDS: E.append(f"{i}: the assumption's kind '{kd_}' is not one of {', '.join(ASSUMPTION_KINDS)}")
+                if st_ not in ASSUMPTION_STANDINGS: E.append(f"{i}: the assumption's standing '{st_ or 'not given'}' is not one of {', '.join(ASSUMPTION_STANDINGS)} (the line reads '<kind>; <standing>')")
+            if ok("closes_when") and len(plain(c.get("closes_when")).split()) < 3: W.append(f"{i}: 'closes_when::' should say in a few words what evidence would close the gap")
+            if c.fam == "evidence" and lv.get(pid, 0) >= 1:  # owed only on a source that has been migrated
+                if c.type == "model" and c.all("equation") and not (c.all("input") and c.all("output")):
+                    W.append(f"{i}: owed: a model with an equation and no '- {'input' if not c.all('input') else 'output'}::' line, on a migrated source. Add '- input:: [[<variable>]] — <what it is here, with its unit>' for each input and '- output:: [[<variable>]] — <what it is here, with its unit>' for what it gives")
+                if c.type == "assumption" and not c.get("assumption"):
+                    W.append(f"{i}: owed: an assumption card with no '- assumption:: <kind>; <standing>' line, on a migrated source (kinds: {', '.join(ASSUMPTION_KINDS)}; standings: {', '.join(ASSUMPTION_STANDINGS)})")
+            if kind == "gap" and c.status in ("fillable", "confirmed") and not c.get("closes_when"):
+                W.append(f"{i}: a {c.status} gap with no closure line: add '- closes_when:: <the evidence that would close it>'")
+            if kind == "finding" and c.status in ("probable", "established"):
+                sup = [s.cards[t] for v in c.all("support") for t in s.ids(v)[0] if s.cards[t].fam == "evidence"]
+                if sup and all(e.get("origin") == "claude" for e in sup):
+                    W.append(f"{i}: graded {c.status}, but every card it rests on is the brain's own reading (origin:: claude), which is not independent support. Cite the authors' own cards, or grade it tentative")
 
     def figure_values(s, c, pid, an, vals, W):
         """A value read from a figure needs its reading error, and must match a row of the panel's data file
@@ -4673,6 +4888,7 @@ def cmd_health(m):
     # 1.50.1: the contradictions register's queues print in every vault. The disagreements section used to print only
     # where a concept was set high, so a vault with none heard nothing of its register in health or a weekly run.
     if format2(m): sec("Units on values that are not declared (`mesh.py units`)", [f"{u}: {n} value line{'s' * (n != 1)} on {', '.join(ys[:4])}{' …' if len(ys) > 4 else ''}; never compared with values in the other units of those variables" for u, ys, n in units_undeclared(m)])  # 1.52.0
+    if format2(m): sec("Assumptions marked untested that a prediction needs (test them, or say in the prediction how much rests on them)", [f"{a_} {one(m.cards[a_].title, 90)} [needed by {', '.join(ps_)}]" for a_, ps_ in untested_needed(m)])  # 2.0.0
     meas = [e for e in m.evidence() if e.get("value") and (m.terms(e) & hotc)] if hotc else []
     sec("Disagreements on high-priority concepts: same quantity, same conditions, beyond error (tension candidates)", [f"{a.id} ({va:g}) vs {b.id} ({vb:g})" + (" [same finding or tension already?]" if m.linked(a, b) else "") for a, b, va, vb in m.disagreements(meas)])
     if not hotc: print("  No concept is set high, so none is looked for here; the possible contradictions below cover every concept.")
@@ -8592,7 +8808,15 @@ def independent_groups(m, pids, waived=()):
 
 
 def support_sources(m, k):
-    return sorted({t[:4] for v in k.all("support") for t in m.ids(v)[0] if m.cards[t].fam == "evidence"})
+    """The sources a finding's support comes from, which independent_groups then groups. In a format-2 vault (2.0.0) a
+    card that is the brain's own reading (`- origin:: claude`) brings no source of its own: Claude's reading of a paper
+    is not a second piece of evidence, so it neither adds a group nor joins one. A source still counts through any
+    card of its authors' own that the finding cites."""
+    f2 = format2(m)
+    return sorted({t[:4] for v in k.all("support") for t in m.ids(v)[0] if m.cards[t].fam == "evidence" and not (f2 and m.cards[t].get("origin") == "claude")})
+def own_readings(m, k):
+    """The cards a finding cites as support that are the brain's own reading, which format 2 does not count (2.0.0)."""
+    return sorted({t for v in k.all("support") for t in m.ids(v)[0] if m.cards[t].fam == "evidence" and m.cards[t].get("origin") == "claude"}) if format2(m) else []
 
 
 def lookup_note(m, pids=None):
@@ -9221,6 +9445,7 @@ def cmd_independence(m, args):
         for _g, why in gs:
             for w_ in why: print(f"   not independent: {w_}")
         for v in k.all("independent"): print(f"   declared independent: {plain(v)}")
+        if own_readings(m, k): print(f"   not counted, the brain's own reading (origin:: claude): {', '.join(own_readings(m, k))}")
         if lookup_note(m, srcs): print("   " + lookup_note(m, srcs))
     if not args: print("\nGrade a finding on its independent groups, not on its number of papers. If two grouped sources are independent for a finding (different data, different laboratories' work), say so on the finding: '- independent:: [[P001]], [[P003]] — <why>'.")
 
@@ -9857,7 +10082,7 @@ def report_robustness(m):
     for k in ks:
         sup = [m.cards[t] for v in k.all("support") for t in m.ids(v)[0] if m.cards[t].fam == "evidence"]
         agn = [m.cards[t] for v in k.all("against") for t in m.ids(v)[0]]
-        srcs = sorted({c.id[:4] for c in sup}); gs = independent_groups(m, srcs, waived_pairs(m, k))
+        srcs = support_sources(m, k); gs = independent_groups(m, srcs, waived_pairs(m, k))  # the same sources in format 1; format 2 leaves out the brain's own readings
         des = sorted({d for p_ in srcs if p_ in m.cards for d, _n in study(m.cards[p_])["designs"]})
         soft = [c.id for c in sup if c.status not in ("measured", "derived", "reported")]
         fl = []
@@ -13594,8 +13819,9 @@ def theory_readiness(m):
     judged_ = {x for t in theories for k in ("explains", "conflicts_with") for v in t.all(k) for x in m.ids(v)[0]}
     contra = [v for v in live("V") if v.status == "open"]
     nulls = [c for c in ev if c.get("null")]
-    sensitivity = lambda c: any(" — " in v and v.split(" — ", 1)[1].strip() for v in c.all("null"))
-    return [
+    f2 = format2(m)  # 2.0.0: in format 2, '— no bound given' says the test's sensitivity is not stated, so it is not counted as stating it
+    sensitivity = lambda c: any(" — " in v and v.split(" — ", 1)[1].strip() and not (f2 and v.split(" — ", 1)[1].strip().lower().startswith("no bound given")) for v in c.all("null"))
+    R = [
         ("model cards with an equation", sum(1 for c in models if c.all("equation")), len(models), "composing models across stages; testing a model's form against new data"),
         ("assumption cards linked to the statement they underlie", sum(1 for c in assum if c.all("underlies")), len(assum), "seeing what falls when an assumption fails; comparing rival accounts"),
         ("hypotheses graded at least once since they were written", sum(1 for h in hyps if graded_(h)), len(hyps), "knowing which accounts have survived a test"),
@@ -13606,6 +13832,44 @@ def theory_readiness(m):
         ("open contradictions that something works on", sum(1 for v in contra if working_on(m, v.id)), len(contra), "theories and experiments from the clashes the brain holds"),
         ("null results that say how sensitive the test was", sum(1 for c in nulls if sensitivity(c)), len(nulls), "telling no effect from a test too weak to see one"),
     ]
+    if not f2: return R
+    # Format 2 (2.0.0): the lines theories need. Interfaces and standings are owed only on sources `migrate` has
+    # brought to level 1 or more, so those two lines count only there.
+    lv = migration_levels(m.root); mig = lambda c: lv.get(c.id[:4], 0) >= 1
+    mm, ma = [c for c in models if mig(c)], [c for c in assum if mig(c)]
+    stands = lambda c: (assumption_parts(c) or ("", "", ""))[:2]
+    preds = [(p_, pp) for p_ in theories + hyps for pp in predictions(p_)]
+    gclose = [g for g in live("G") if g.status in ("fillable", "confirmed")]
+    R += [
+        ("model cards with an input and an output, in migrated sources", sum(1 for c in mm if c.all("input") and c.all("output")), len(mm), "composing models across stages: what goes in and what comes out"),
+        ("assumption cards with a kind and a standing, in migrated sources", sum(1 for c in ma if stands(c)[0] in ASSUMPTION_KINDS and stands(c)[1] in ASSUMPTION_STANDINGS), len(ma), "seeing which predictions rest on what is untested"),
+        ("predictions recorded on theory and hypothesis cards", len(preds), None, "checking a theory against new data; telling rival accounts apart"),
+        ("predictions with an observation of their variable under their conditions", sum(1 for _p, pp in preds if observed(m, pp)), len(preds), "knowing which predictions have been put to the test"),
+        ("fillable and confirmed gaps that say what would close them", sum(1 for g in gclose if g.get("closes_when")), len(gclose), "knowing when a gap is closed; designing the experiment that closes it"),
+    ]
+    return R
+
+
+def untested_needed(m):
+    """[(assumption card, [the theory and hypothesis cards whose predictions need it])] for the assumption cards marked
+    untested (2.0.0). A prediction needs an assumption it names after 'needs', and those its commitment rests on."""
+    need = defaultdict(set)
+    for p_ in [x for x in m.pages("TH") if not x.get("retired")]:
+        rests = {n_: a_ for n_, _t, a_ in commitments(p_)}
+        for pp in predictions(p_):
+            for t in pp["needs"] + rests.get(pp["commitment"], []): need[m.resolve(t) or t].add(p_.id)
+    return [(a_, sorted(ps_)) for a_, ps_ in sorted(need.items()) if a_ in m.cards and m.cards[a_].fam == "evidence" and not m.cards[a_].get("retired")
+            and (assumption_parts(m.cards[a_]) or ("", ""))[1] == "untested"]
+
+
+def observed(m, pp):
+    """Whether an observation card in the brain bears on a prediction (2.0.0): it carries a value of the predicted
+    variable, and a condition on each variable the prediction names in its 'when'. Whether the value agrees is not
+    judged here: this says only that the prediction can be checked."""
+    var = m.resolve(pp["variable"]) if pp["variable"] else None
+    if not var: return False
+    want = {m.resolve(w) or w for w, _v in pp["when"]}
+    return any(m.pair(v)[0] == var and want <= {w for w, _x, _t in m.whens(c)} for c in m.evidence() if c.type == "observation" for v in c.all("value"))
 
 
 def changes_lines(ch, n=10):
@@ -16106,7 +16370,7 @@ MARKERS = {
     "equation": dict(on=["evidence"], many=True, form="<LaTeX> (eq. <n>)", means="An equation the source prints or defines in words, in LaTeX.", reads=["check", "latex", "scan"], writes=_ADD),
     "computed": dict(on=["evidence"], form="<op> of <column> [where <column> = <value>] [in <sheet or file>]", means="How the authors computed the value from a data file the card anchors, so that check can recompute it.", reads=["check"], writes=_ADD),
     "via": dict(on=["evidence"], form="table | figure | si | inferred", values=VIA, means="Where the statement came from when not from the running text.", reads=["check"], writes=_ADD),
-    "null": dict(on=["evidence"], form="true", means="The card reports a null or negative result.", reads=["build", "contradictions", "facts", "table"], writes=_ADD),
+    "null": dict(on=["evidence"], form="true [— bound <effect size with unit> | — no bound given | — <how sensitive the test was>]", means="The card reports a null or negative result, and where the source gives it, the smallest effect the test could have seen.", reads=["build", "contradictions", "facts", "table", "routes"], writes=_ADD),
     "flag": dict(on=["evidence"], many=True, form="<a doubt about the extraction>", means="A doubt about how the card was extracted, for a person to settle.", reads=["check", "health", "progress", "report"], writes=_ADD),
     "ref": dict(on=["evidence"], types=["cited"], form="<the reference as the source gives it>", means="On a cited card, the work the background statement is taken from.", reads=["check", "genealogy"], writes=_ADD),
     "also_cited_by": dict(on=["evidence"], types=["cited"], many=True, form="[[P###]] — <why>", means="Another source that cites the same background claim, so it is carded once.", reads=_LINK, writes=["brain-mesh-add-paper"]),
@@ -16235,6 +16499,16 @@ MARKERS = {
     "repo": dict(on=["code"], form="<repository URL>", means="Where the code's repository is.", reads=["check", "mentions"], writes=["brain-mesh-add-paper"]),
     "language": dict(on=["code"], form="<programming language>", means="The language the code is written in.", reads=[], writes=["brain-mesh-add-paper"]),
     "last_push": dict(on=["code"], form="<date>", means="When the code's repository last changed.", reads=[], writes=["brain-mesh-add-paper"]),
+    # format 2 (2.0.0): what theories need, checked only in a vault at format 2 and owed only on migrated sources
+    "input": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable that goes into the model, so models can be composed across stages.", reads=["check", "routes"], writes=["split"] + _ADD),
+    "output": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable the model gives.", reads=["check", "routes"], writes=["split"] + _ADD),
+    "parameter": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — fitted | fixed = <value> | free [; <note>]", values=PARAMETER_STATES, means="A parameter of the model, and whether it was fitted to data, fixed at a stated value or left free.", reads=["check"], writes=["split"] + _ADD),
+    "fitted_on": dict(on=["evidence"], types=["model", "observation"], many=True, form="[[D###]] — <which part of it>", means="The data set, or the part of it, that the model or result was fitted on.", reads=["check"], writes=["split"] + _ADD),
+    "tested_on": dict(on=["evidence"], types=["model", "observation"], many=True, form="[[D###]] — held out | cross-validated | the fitting data [; <note>]", values=TEST_DATA_KINDS, means="The data the model or result was tested on, and how it stands to the fitting data; a test on the fitting data is no independent test.", reads=["check"], writes=["split"] + _ADD),
+    "commits": dict(on=["theory"], many=True, form="C<n> — <one proposition> [; rests on [[<assumption card>]], …]", means="One numbered commitment of the theory: a proposition an observation could contradict, and the assumptions it rests on.", reads=["check", "health"], writes=["brain-mesh-discover"]),
+    "predicts": dict(on=["theory", "hypothesis"], many=True, form="[C<n> → ][[<variable>]] rises | falls | unchanged | = <value with unit> [— when [[<variable>]] = <value>, …] [; needs [[<assumption card>]]]; deduced | computed | plausible | speculative", values={"direction": PREDICTION_DIRECTIONS, "basis": PREDICTION_BASES}, means="A prediction: on a theory card from a numbered commitment, what a variable does under stated conditions, what it needs and how it was reached.", reads=["check", "routes", "health"], writes=["brain-mesh-discover", "brain-mesh-experiment"]),
+    "assumption": dict(on=["evidence"], types=["assumption"], form="<kind>; <standing> [— <note>]", values={"kind": ASSUMPTION_KINDS, "standing": ASSUMPTION_STANDINGS}, means="What sort of thing the assumption is and how far the evidence bears it out.", reads=["check", "routes", "health"], writes=["split"] + _ADD),
+    "closes_when": dict(on=["gap"], form="<the evidence that would close it, in at least three words>", means="What evidence would close the gap.", reads=["check", "routes"], writes=["brain-mesh-gaps"]),
 }
 # Lines that the source writes or FORMATS.md shows in the `key::` form and that are not card lines: they sit in files
 # that are not cards, or they are placeholders. `structures --verify` does not ask them for an entry above.
@@ -16260,6 +16534,54 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
+    dict(name="a model's interface", weekly="reports the model cards in migrated sources with no input or output, from `check`", since="2.0.0", lines=["input", "output", "parameter"],
+         stored="`- input::`, `- output::` and `- parameter::` lines in the Codes of an evidence card of type model, each linking a variable concept",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check, in a format-2 vault only: each line sits on a model card and links a concept card, warned where the concept is not a variable; a parameter says fitted, fixed = <value> or free",
+         reminded_by="check warns of a model card with an equation and no input or output line on a source migrate has brought to level 1 or more", marks=["owed: a model with an equation"],
+         documented_in=["brain-mesh-add-paper"], keyword="input::",
+         survives="a concept merge points the links at the concept kept, as it does every link; a retired card is not checked; upgrade leaves cards alone, and a format-1 vault ignores the lines",
+         tested_by="a model's input, output and parameter lines are read and must link concepts"),
+    dict(name="what a result was fitted and tested on", weekly="reports the results tested on their fitting data, from `check`", since="2.0.0", lines=["fitted_on", "tested_on"],
+         stored="`- fitted_on::` and `- tested_on::` lines in the Codes of an evidence card of type model or observation, each linking a data-set card",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check, in a format-2 vault only: each line sits on a model or observation and links a data-set card; a test says held out, cross-validated or the fitting data",
+         reminded_by="check warns of a result tested on the data it was fitted on: not an independent test of the model", marks=["not an independent test of the model"],
+         documented_in=["brain-mesh-add-paper"], keyword="tested_on::",
+         survives="a data-set merge points the links at the card kept, as it does every link; upgrade leaves cards alone, and a format-1 vault ignores the lines",
+         tested_by="a result tested on its fitting data is marked as not an independent test"),
+    dict(name="commitments and predictions", weekly="reports the predictions recorded and how many have no checked observation, from `routes --readiness`", since="2.0.0", lines=["commits", "predicts"],
+         stored="`- commits::` lines on a theory card, numbered C1, C2 …; `- predicts::` lines on a theory card (each from a commitment) or a hypothesis card",
+         written_by="build (it keeps them in Codes and moves one written below Linked from back up); otherwise by hand on the vault owner's word as brain-mesh-discover and brain-mesh-experiment say",
+         checked_by="check, in a format-2 vault only: a commitment number is used once and the line reads C<n> — <proposition>; a prediction on a theory names a commitment it has; every prediction names a variable; prediction_parts says what else is wrong",
+         reminded_by="routes --readiness counts the predictions recorded and those with an observation of their variable under their conditions", marks=["predictions with an observation of their variable under their conditions"],
+         documented_in=["brain-mesh-discover", "brain-mesh-experiment"], keyword="predicts::",
+         survives="numbers are never reused on a card; a retired theory or hypothesis is not checked; upgrade leaves cards alone, and a format-1 vault ignores the lines",
+         tested_by="commitment numbers are unique and a prediction must name one that exists"),
+    dict(name="an assumption's kind and standing", weekly="reports the assumptions marked untested that a prediction needs", since="2.0.0", lines=["assumption"],
+         stored="one `- assumption:: <kind>; <standing>` line in the Codes of an evidence card of type assumption",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check, in a format-2 vault only: the kind and the standing come from ASSUMPTION_KINDS and ASSUMPTION_STANDINGS, and the line sits on an assumption card",
+         reminded_by="health, in a format-2 vault, lists the assumptions marked untested that a prediction needs; check warns of an assumption card with none on a migrated source", marks=["Assumptions marked untested that a prediction needs"],
+         documented_in=["brain-mesh-add-paper"], keyword="assumption::",
+         survives="the standing is changed by hand as evidence arrives; a retired card is not checked; upgrade leaves cards alone, and a format-1 vault ignores the line",
+         tested_by="an assumption's kind and standing come from the lists"),
+    dict(name="what would close a gap", weekly="reports the fillable and confirmed gaps with no closure line, from `check`", since="2.0.0", lines=["closes_when"],
+         stored="one `- closes_when::` line in the Codes of a gap card: the evidence that would close it",
+         written_by="build (it keeps it in Codes); otherwise by hand as brain-mesh-gaps says",
+         checked_by="check, in a format-2 vault only: it sits on a gap card and says something in three words or more",
+         reminded_by="check warns of a fillable or confirmed gap with no closure line", marks=["gap with no closure line"],
+         documented_in=["brain-mesh-gaps"], keyword="closes_when::",
+         survives="a closed gap keeps it as the record of what closed it; upgrade leaves cards alone, and a format-1 vault ignores the line",
+         tested_by="a gap that is fillable or confirmed with no closure line is warned about"),
+    dict(name="the migration record, as the format-2 lines read it", weekly="none needed: the format-2 lines only read it, to know which sources owe them", since="2.0.0", files=["ledger/migration.md"],
+         stored="ledger/migration.md, one line a step: `<date> | <P###> | <level> | <commit or -> | <what was done> | audit <…>`; the newest line for a source gives its level",
+         written_by="check reads it and never writes it; the format-2 migrate command writes it",
+         checked_by="none needed here: a line that cannot be read is skipped, and a source with no line is at level 0",
+         reminded_by="none needed: a source's level only decides whether its interfaces and standings are owed", marks=["def migration_levels"],
+         documented_in=["brain-mesh-add-paper"], keyword="ledger/migration.md",
+         survives="upgrade leaves the ledger alone; a vault at format 1 never reads it",
+         tested_by="a model card with an equation and no interface is owed only once its source is migrated"),
     dict(name="the units a vault declares as convertible", weekly="reports the units found on values that are not declared and so are never compared", since="1.52.0", settings=["units"],
          stored="MESH.json \"units\": each unit with its base unit and the factor that converts it (1 µM = 1e-06 M)",
          written_by="units set", checked_by="units set refuses a factor that is not a positive number; units reads an entry it cannot use as no conversion and says so",

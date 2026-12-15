@@ -74,7 +74,7 @@ Make four passes. Each pass is exhaustive for its types, with no judgement about
 
 Writing each card:
 
-- Every number that states a result is coded: one `value::` line per quantity (a card may have several), and `stat::` for test statistics such as `t = 5.4, d.f. = 987, P < 0.0001`.
+- Every number that states a result is coded: one `value::` line per quantity (a card may have several), and `stat::` for test statistics such as `t = 5.4, d.f. = 987, P < 0.0001`. Write the unit, the uncertainty with its kind, and n, as `= 3.2 ± 0.4 µM (mean ± SD, n = 6)`: a format-2 vault reads these parts and compares values only in units it can convert (`mesh.py units`).
 - Link each observation to the method card that produced it (`obtained_by`) and each claim to the evidence it rests on (`based_on`). When the source does not say, record that instead: `- missing:: method — the paper does not say how the 500,000 molecules were chosen`, or `missing:: basis`, `data`, `statistics`, `sample-size`, `definition`. Check the supplementary material first. These lines are evidence about the evidence, and `brain-mesh-gaps` uses them.
 - One statement per card, readable alone. Name the system, the conditions and the direction of the effect. Put conditions on every card even when the paper gives them once.
 - One card per finding-bearing statement or comparison, not one per table cell. Expect roughly 40 to 150 cards for a paper.
@@ -145,7 +145,7 @@ A brain can hold thousands of evidence cards and still give a theory nothing to 
 6. **Null results with their sensitivity**: `null::`, with the detection limit or the power after ` — ` where the paper gives it. `- null:: true — a change above 0.3 mg/g would have been detected (power 0.8, n = 4)`
 7. **Predictions the authors state**: a `claim` card worded as a prediction, with the status that fits: `speculated` for a hedge, `derived` for one computed from a model. `# Films thinner than 200 nm are predicted to keep their binding capacity at 45 °C in water`, with `status: speculated` and `- based_on:: [[P012-015-capacity-falls-linearly-with-temperature]]`.
 8. **Where a model or a claim holds**: `when::` lines on the card, and a `limitation` card for each stated limit, which `qualifies::` the statements it limits. `- when:: [[temperature]] = 25 to 45 degC`; on the limitation, `- qualifies:: [[P012-015-capacity-falls-linearly-with-temperature]]`.
-9. **What each measured variable means**: a `definition` card for every variable the paper measures, saying how this source defines or operationalises it. `# Binding capacity is the analyte bound per gram of dry film after 60 minutes of rebinding`, with `- concepts:: [[binding-capacity]]`.
+9. **What each measured variable means**: a `definition` card where the source defines or operationalises a variable differently from the concept card, and for any variable the brain holds two or more values of with no definition card yet (`routes --readiness` counts those), saying how this source measures it. `# Binding capacity is the analyte bound per gram of dry film after 60 minutes of rebinding`, with `- concepts:: [[binding-capacity]]`.
 
 Read each source to the end, supplementary material included, and record coverage as it is (`coverage::` lines). Where the paper does not give something on this list, say so with `missing::` (`- missing:: statistics — the paper gives no uncertainty for the fitted slope`) and do not infer it.
 
@@ -180,7 +180,7 @@ The test every new card must pass: it adds a new statement, a new source for a s
 3. **Concepts: match before create** (step 4). A synonym becomes an alias.
 4. **Findings, tensions and gaps: search first.** New support for an existing finding is added to that finding. A new card is justified only when the scope differs, and its title must say how.
 5. **Background claims repeated across papers.** One `cited` card per reference and claim. When another source cites the same thing, add `- also_cited_by:: [[P013]]` to the existing card. If the cited paper is itself in the brain, link its own card instead of carding the hearsay.
-6. **Definitions.** Card a definition for every variable the source measures (step 3, **What a theory will need**); any other term only when the source defines or operationalises it differently from the concept card.
+6. **Definitions.** Card a definition only when the source defines or operationalises the term differently from the concept card, or when the brain holds two or more values of a variable and no definition card for it yet (step 3, **What a theory will need**).
 7. **Later discoveries.** Merge with `brain-mesh-housekeeping`: the older id survives and the other is retired with a pointer.
 
 The tooling enforces these at three points: `split` refuses a same-source duplicate; `python3 tools/mesh.py neighbours P012` lists, for each new card, the most similar existing cards and what each calls for; `build` reports same-source near-duplicates, unlinked parallel results from different sources, repeated background claims, near-identical concept names and overlapping findings. Clear every one, or state why it stands.

@@ -2,6 +2,15 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 1.50.1 (2026-12-15)
+
+Two weekly lines the tooling could not answer. The first scheduled run against the register (1.49.0) followed `structures --weekly` line by line, and two lines sent it to output that was not there.
+
+- **The contradictions register is reported in every vault.** Its weekly line read "the disagreements on high-priority concepts, from `health`", and `health` printed that section only where some concept was set high. On the working vault none is, so the run found nothing to report, while `check` counted 328 possible contradictions not on the register and 91 open contradictions that nothing works on. `health` now always prints the high-priority disagreements (saying when no concept is high, so none is looked for), the possible contradictions not on the register with a count by kind, and the open contradictions no hypothesis, theory, seed, experiment, tension or gap links. The weekly line names all three.
+- **The reading queue says which ways of rising in it nothing feeds.** Its weekly line asked for "any way of rising in it that has gone empty", and nothing printed that. The queue leaves out the tier **Marked high by you** when it is empty, and no command reports that no reference card carries `foundational::` or a `cited_count::`, which is when recency decay judges every old work by the brain's own citations alone. On the working vault all four ways were empty: every high on a cited work predates the record of who set it. A line under the queue's staleness line, and in `health`, now counts each way and names those nothing feeds, with what that means.
+- Skills: housekeeping (item 15), citation-index (4a: copy a citation count the record gives).
+- Tests: 8 checks in a 1.50.1 section.
+
 ## 1.50.0 (2026-12-15)
 
 A reading that finds no relation is now recorded, so the relations worklist shrinks as it is worked.

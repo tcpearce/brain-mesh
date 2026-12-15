@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "1.50.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "1.50.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -4568,9 +4568,18 @@ def cmd_health(m):
     if jx: print(f"  Not recorded as yours: {sum(jx.values())} set high (" + "; ".join(x for x in (f"{jx['indexer']} by the citation indexer" if jx["indexer"] else "", f"{jx['unrecorded']} before 1.39.0 recorded who sets a priority" if jx["unrecorded"] else "") if x) + "); the reading queue lists them with their reasons")
     sec("Priority hygiene: high for over 90 days with no change (confirm, or set back to normal)", [f"{row(c)} [{c.all('prioritised')[-1] if c.all('prioritised') else ''}]" for c in m.cards.values() if c.priority == "high" and c.all("prioritised") and days(re.match(r"\s*(\S+)", c.all("prioritised")[-1]).group(1)) > 90 and days(c.fm.get("updated")) > 90])
     hotc = {c.id for c in con if c.priority == "high"}
+    # 1.50.1: the contradictions register's queues print in every vault. The disagreements section used to print only
+    # where a concept was set high, so a vault with none heard nothing of its register in health or a weekly run.
+    meas = [e for e in m.evidence() if e.get("value") and (m.terms(e) & hotc)] if hotc else []
+    sec("Disagreements on high-priority concepts: same quantity, same conditions, beyond error (tension candidates)", [f"{a.id} ({va:g}) vs {b.id} ({vb:g})" + (" [same finding or tension already?]" if m.linked(a, b) else "") for a, b, va, vb in m.disagreements(meas)])
+    if not hotc: print("  No concept is set high, so none is looked for here; the possible contradictions below cover every concept.")
+    oc_ = open_candidates(m)
+    sec("Possible contradictions not on the register (`mesh.py contradictions add <key>`, or `contradictions dismiss <key> \"<why>\"`)",
+        [f"`{k_}` · {one(plain(t_), 120)}" for k_, _kd, A_, B_, t_, _cs in sorted(oc_, key=lambda r: (min([PRANK[m.level(x)] for x in r[2] + r[3]] or [2]), r[0]))], 10)
+    if oc_: print("  By kind: " + ", ".join(f"{k_} {n_}" for k_, n_ in Counter(r[1] for r in oc_).most_common()) + ". Every one: ledger/contradictions.md, under Not yet logged.")
+    nov_ = [c for c in m.pages("V") if c.status == "open" and not c.get("retired") and not working_on(m, c.id)]
+    sec("Open contradictions nothing works on: no hypothesis, theory, seed, experiment, tension or gap links them (`brain-mesh-discover`, contradiction pass)", [row(c) for c in sorted(nov_, key=lambda c: (PRANK[m.level(c.id)], c.id))], 10)
     if hotc:
-        meas = [e for e in m.evidence() if e.get("value") and (m.terms(e) & hotc)]
-        sec("Disagreements on high-priority concepts: same quantity, same conditions, beyond error (tension candidates)", [f"{a.id} ({va:g}) vs {b.id} ({vb:g})" + (" [same finding or tension already?]" if m.linked(a, b) else "") for a, b, va, vb in m.disagreements(meas)])
         sec("Lens passes to consider: sources with cards on a high-priority concept and units only skimmed", [f"{src.id}: {', '.join(sorted({t for e in m.evidence(src.id) for t in m.terms(e)} & hotc))} · skimmed: {', '.join(v.split('|')[0].strip() for v in src.all('coverage') if [x.strip() for x in v.split('|')][1:2] == ['skim'])}" for src in m.cards.values() if src.fam == "source" and {t for e in m.evidence(src.id) for t in m.terms(e)} & hotc and any([x.strip() for x in v.split('|')][1:2] == ['skim'] for v in src.all('coverage'))])
     sec("Concept hubs older than the newest card that uses them (refresh 'What is known' and 'Relationships')", [f"{c.id} (hub {c.fm.get('updated', '?')}, newest card {max(str(u.fm.get('updated', '')) for u in use[c.id])})" for c in con if use[c.id] and str(c.fm.get("updated", "")) < max(str(u.fm.get("updated", "")) for u in use[c.id])])
     sec("Concept hubs that have grown long (split into narrower concepts)", [f"{c.id} ({len(c.prose().splitlines())} lines, {len(use[c.id])} cards)" for c in con if len(c.prose().splitlines()) > 120 or len(use[c.id]) > 300])
@@ -4595,6 +4604,7 @@ def cmd_health(m):
     rq = [r for r in m.cards.values() if r.fam == "reference" and r.status in ("not-held", "suggested", "queued")]
     sec("Cited works to consider reading (see ledger/reading-queue.md)", [f"{r.id} {one(r.title, 90)} [{r.status}; cited by {len(r.all('cited_by'))} sources]" for r in sorted(rq, key=lambda r: (-len(r.all("cited_by")), r.id)) if len(r.all("cited_by")) > 1], 15)
     print("\n" + queue_stale_line(m))  # issue #56: the queue cannot go stale unnoticed
+    print(queue_paths_line(m))  # 1.50.1: nor can a way of rising in it that nothing feeds
     print(agenda_line(m))  # issue #90: nor can an open question go unsearched
     _d, _l = resolve_connections(m, dry=True); print(coverage_line(m) + " " + resolve_line(_d, _l, dry=True))  # 1.34.0: what is left to mesh
     sec("Sources not yet integrated", [f"{row(c)} [{c.status}]" for c in m.cards.values() if c.fam == "source" and c.status != "integrated"])
@@ -10164,7 +10174,7 @@ def reading_queue(m):
         if n_src > 1 and not classic: tiers["multi"].append((key, line_("", "")))
     held = sum(1 for r in refs if r.status == "held")
     L = [f"_Generated by `build` from {len(refs)} reference cards and the forward searches: never edit it. A skill puts a work on the queue with `mesh.py queue add <doi | R id | \"author year title\"> --why \"...\" --from <skill>`; the user decides with `mesh.py queue mark <ref> queued|skip`. A work is marked held by itself once a source in the brain has its DOI, or its first author, year and title. `[~]` means queued (being fetched)._", "",
-         queue_stale_line(m), ""]
+         queue_stale_line(m), "", queue_paths_line(m), ""]
     L += [f"## Suggested by the skills ({len(shown)})", ""]
     for r in shown:
         yr = year_of(r); s_ = suggestions(r)
@@ -10644,6 +10654,29 @@ def queue_stale_line(m):
     if waiting: parts.append(f"{len(waiting)} queued for over {QUEUE_STALE_DAYS} days with no PDF")
     if unidx: parts.append(f"{pl(len(unidx), 'cited work')} not yet indexed from {'its abstract' if len(unidx) == 1 else 'their abstracts'} (`mesh.py literature --unindexed`)")
     return "Reading queue: " + ("; ".join(parts) if parts else "up to date") + f". Last forward search: {last or 'never'}."
+
+
+def queue_paths_line(m):
+    """1.50.1: the ways a cited work rises in the reading queue that are named on its card, and which of them nothing
+    feeds. The queue prints the tiers it fills and leaves out an empty one, so a vault with no work marked high by the
+    user, none carrying `foundational::` and no `cited_count::` showed nothing wrong, while recency decay judged every
+    old work by the brain's own citations alone. Counted over the cited works not yet held or skipped."""
+    refs = [r for r in m.cards.values() if r.fam == "reference" and not r.get("retired") and r.status not in ("held", "skip")]
+    fcites = int(m.cfg.get("queue_foundational_citations", QUEUE_FOUNDATIONAL_CITES))
+    hi = Counter(prio_setter(r) for r in refs if r.priority == "high")
+    count_of = lambda r: int((re.match(r"\s*(\d+)", r.get("cited_count") or "") or [0, "0"])[1])
+    counted = [r for r in refs if r.get("cited_count")]
+    paths = [("marked high by you", hi["you"]), ("marked high by the indexer", hi["indexer"]),
+             ("carrying `foundational::`", sum(1 for r in refs if r.get("foundational"))),
+             (f"with a `cited_count::` of {fcites} or more", sum(1 for r in counted if count_of(r) >= fcites))]
+    empty = [p for p, n in paths if not n]
+    said = "; ".join(f"{p} {n}" for p, n in paths) + (f"; set high before 1.39.0, setter not recorded, {hi['unrecorded']}" if hi["unrecorded"] else "")
+    if not refs: return "Reading queue, ways to rise: no cited work waits to be read."
+    if not empty: return f"Reading queue, ways to rise: {said}. Each is fed."
+    tail = []
+    if any(p.startswith("marked high by you") for p in empty): tail.append("the top tier, Marked high by you, is empty" + (" (any of the works set before 1.39.0 may be yours: `mesh.py priority <R id> high \"<why>\"` records it)" if hi["unrecorded"] else ""))
+    if paths[2][0] in empty and paths[3][0] in empty: tail.append("an old work escapes recency decay only by the brain's own citations (two sources, or the core of one)" + (f", and {len(counted)} work{'s' * (len(counted) != 1)} carr{'y' if len(counted) != 1 else 'ies'} a `cited_count::` below the threshold" if counted else ""))
+    return f"Reading queue, ways to rise: {said}. Nothing feeds: {', '.join(empty)}" + (f"; so {'; and '.join(tail)}" if tail else "") + "."
 
 
 def queue_table_rows(text):
@@ -15605,19 +15638,19 @@ STRUCTURES = [
          survives="kept as a record; nothing reads it again",
          tested_by="pilot score refuses until the pass mark is sealed"),
     # What the tooling kept before the register, each given its plan in 1.49.0.
-    dict(name="the reading queue and the citation index", weekly="regenerates and commits the queue, reports the works to read next and any way of rising in it that has gone empty", since="before 1.39",
+    dict(name="the reading queue and the citation index", weekly="regenerates and commits the queue, reports the works to read next and the ways of rising in it that nothing feeds, from the queue's 'ways to rise' line (also in `health`)", since="before 1.39",
          files=["ledger/reading-queue.md"], settings=["queue_half_life", "queue_foundational_citations"], lines=["queued", "suggested_by", "relevance", "held", "indexed", "cited_by", "cited_at", "cites"],
          stored="reference cards and their citation lines; ledger/reading-queue.md, whose generated half is rewritten at every build",
          written_by="build, queue, cite, relevance, prior-art, outside", checked_by="build marks a queued work held when it becomes a source; check warns of a link to a reference card that a merge retired",
-         reminded_by="sync says when the queue is stale; health lists the cited works to consider reading and the index entries whose work has since been read", marks=["def queue_stale_line", "Cited works to consider reading"],
+         reminded_by="sync says when the queue is stale; health lists the cited works to consider reading and the index entries whose work has since been read; the queue and health say which ways of rising in it nothing feeds", marks=["def queue_stale_line", "Cited works to consider reading", "def queue_paths_line"],
          documented_in=["brain-mesh-citation-index", "brain-mesh-gaps"], keyword="reading-queue",
          survives="merging two reference cards carries the citations and suggestions to the one kept",
          tested_by="works in the brain are left out of the queue"),
-    dict(name="the contradictions register", weekly="reports the disagreements on high-priority concepts, from `health`", since="before 1.39",
+    dict(name="the contradictions register", weekly="reports the possible contradictions not on the register, the open contradictions nothing works on and the disagreements on high-priority concepts, each with its count, from `health`", since="before 1.39",
          files=["ledger/contradictions.md"], lines=["sides", "dissolved"],
          stored="contradictions/ cards and ledger/contradictions.md, with the pairs dismissed as not one quantity",
          written_by="contradictions, dismiss", checked_by="check lists the possible contradictions not yet logged",
-         reminded_by="health lists the disagreements on high-priority concepts", marks=["Disagreements on high-priority concepts"],
+         reminded_by="health lists the possible contradictions not on the register, the open contradictions nothing works on and the disagreements on high-priority concepts, in every vault", marks=["Disagreements on high-priority concepts", "Possible contradictions not on the register", "Open contradictions nothing works on"],
          documented_in=["brain-mesh-housekeeping"], keyword="contradictions",
          survives="a dismissal is kept by its pair of card ids, so it outlives a rebuild; a retired card's entry stays as history",
          tested_by="the register lists possible contradictions not yet logged"),

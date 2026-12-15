@@ -108,6 +108,8 @@ would falsify the citation record, and `cite` would make it again on the next ru
 
 Be sparing with high: it is a reading list, not a bibliography. A handful per hundred works is right. Say which of the three reasons applies, in a few words, so the user can judge the call.
 
+The reading queue says under its staleness line which ways of rising in it nothing feeds (1.49.3; `health` prints the same line): no work marked high by the user, none by you, none carrying `foundational::`, none with a `cited_count::` at the threshold. Where the last two are empty, an old work escapes recency decay only by the brain's own citations. When the record you index a work from gives its citation count (Crossref's `is-referenced-by-count`, OpenAlex's `cited_by_count`), copy it onto the card as `- cited_count:: <n> (<service>, <date>)` (`brain-mesh` FORMATS.md, **Reference cards**): it is a number from the record, not a judgement.
+
 ## 4b. Watch for concepts the brain is missing
 
 The abstracts are where a missing concept shows itself. As you read them, note any term that keeps recurring across works and that `concept <name>` does not find. Report those in your summary with the ids that use them, and propose the clearest few (`propose <slug> "<definition>" --from <a citing source>`). After a run, `mesh.py beyond` raises the same candidates from the abstracts automatically, and the user decides.

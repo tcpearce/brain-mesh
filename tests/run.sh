@@ -4983,4 +4983,52 @@ python3 tools/mesh.py health | grep -q "^  swelling is typed medium -> material"
 python3 tools/mesh.py spaces set swelling medium to response > /dev/null; grep -q "^- space_kept::" concepts/swelling.md && fail "the answer outlived a new placement" || pass "placing the concept anew takes the answer off"
 cd "$ROOT"
 
+# 1.49.3: what a weekly run reports on the contradictions register and on the reading queue's ways of rising is printed
+# in every vault, so that the register's weekly lines always have an answer
+rm -rf "$T/wk"; cp -r "$ROOT/demo-vault" "$T/wk"; cd "$T/wk"; cp "$MESH" tools/mesh.py
+S3=$(ls -d sources/P003*)
+sed -i 's/^- when:: \[\[temperature\]\] = 25 degC$/- when:: [[temperature]] = 45 degC/' $S3/P003-001-*.md
+python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py health > wk1.txt 2>&1
+grep -q "^## Disagreements on high-priority concepts: .* (0)$" wk1.txt && grep -q "^  No concept is set high, so none is looked for here" wk1.txt && pass "health prints the high-priority disagreements in a vault with no high concept, and says why there are none" || { grep -A2 "Disagreements" wk1.txt; fail "weekly: high-priority disagreements"; }
+grep -q "^## Possible contradictions not on the register .* (1)$" wk1.txt && grep -q "^  \`values:P001-004~P003-001\` · " wk1.txt && grep -q "^  By kind: values 1\." wk1.txt && pass "health lists the possible contradictions not on the register, by kind" || { grep -A4 "Possible contradictions" wk1.txt; fail "weekly: candidates in health"; }
+grep -q "^## Open contradictions nothing works on: .* (0)$" wk1.txt && pass "and the open contradictions nothing works on, none yet" || { grep -A2 "Open contradictions" wk1.txt; fail "weekly: none open"; }
+python3 tools/mesh.py contradictions add values:P001-004~P003-001 --by "weekly test" > /dev/null; python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py health > wk2.txt 2>&1
+grep -q "^## Possible contradictions not on the register .* (0)$" wk2.txt && grep -q "^## Open contradictions nothing works on: .* (1)$" wk2.txt && grep -q "^  V001 " wk2.txt && pass "a logged contradiction leaves the candidates and is listed as open with nothing working on it" || { grep -A3 "contradictions" wk2.txt; fail "weekly: logged"; }
+mkdir -p references
+mkwk() {  # id slug title [one more Codes line]
+cat > "references/$1-$2.md" <<REF
+---
+type: reference
+status: not-held
+updated: 2026-12-15
+---
+# Doe & Roe (1990) $3
+
+## Codes
+- id:: $1
+- authors:: Doe, J.; Roe, R.
+- year:: 1990
+- title:: $3
+- journal:: J. Test
+- kind:: article
+- concepts:: [[binding-capacity]]
+- cited_by:: [[P001-smith-2021-temperature-binding-water]] ref 1 — b0001
+${4:-}
+REF
+}
+mkwk R0901 doe-1990-a-first-isotherm "A first isotherm"
+mkwk R0902 doe-1990-a-second-isotherm "A second isotherm"
+mkwk R0903 doe-1990-a-third-isotherm "A third isotherm"
+mkwk R0904 doe-1990-a-fourth-isotherm "A fourth isotherm" "- cited_count:: 120 (OpenAlex, 2026-12-15)"
+python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py health > wk3.txt 2>&1
+grep -q "^Reading queue, ways to rise: marked high by you 0; marked high by the indexer 0; carrying \`foundational::\` 0; with a \`cited_count::\` of 500 or more 0\. Nothing feeds: marked high by you, marked high by the indexer, carrying \`foundational::\`, with a \`cited_count::\` of 500 or more; so the top tier, Marked high by you, is empty; and an old work escapes recency decay only by the brain's own citations (two sources, or the core of one), and 1 work carries a \`cited_count::\` below the threshold\.$" wk3.txt && pass "health names the ways of rising in the reading queue that nothing feeds" || { grep "ways to rise" wk3.txt; fail "weekly: queue paths in health"; }
+grep -q "^Reading queue, ways to rise: .* Nothing feeds: marked high by you," ledger/reading-queue.md && pass "and the queue says it under its own staleness line" || { head -12 ledger/reading-queue.md; fail "weekly: queue paths in the queue"; }
+python3 tools/mesh.py priority R0901 high "the user wants this read first" > /dev/null; python3 tools/mesh.py priority R0902 high "would test K001" --indexer > /dev/null
+sed -i 's/^- id:: R0903$/- id:: R0903\n- foundational:: the isotherm every later study fits/' references/R0903-*.md
+sed -i 's/^- cited_count:: 120 (OpenAlex, 2026-12-15)$/- cited_count:: 800 (OpenAlex, 2026-12-15)/' references/R0904-*.md
+python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py health > wk4.txt 2>&1
+grep -q "^Reading queue, ways to rise: marked high by you 1; marked high by the indexer 1; carrying \`foundational::\` 1; with a \`cited_count::\` of 500 or more 1\. Each is fed\.$" wk4.txt && pass "once each way is fed, the line says so" || { grep "ways to rise" wk4.txt; fail "weekly: queue paths fed"; }
+python3 tools/mesh.py structures --weekly > wk5.txt 2>&1; grep -q "the contradictions register\*\*: reports the possible contradictions not on the register, the open contradictions nothing works on" wk5.txt && grep -q "the ways of rising in it that nothing feeds" wk5.txt && pass "the weekly list sends the run to what health now prints" || { cat wk5.txt; fail "weekly: the register's lines"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

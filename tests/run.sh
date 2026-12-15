@@ -5200,6 +5200,77 @@ grep -q "P001-091 and P002-091 measure film-thickness under the same conditions 
   && grep -q "\[\[film-thickness\]\] (observation) · solvent = water; temperature = 60 degC · 2 cards from 2 sources · 1 pair not judged, 1 with the same value" p2.txt \
   && grep -q "in m: solvent = water, temperature = 70 degC: 1.5e-07 ± 1e-08 P001-091; 5e-07 ± 2e-08 P002-091  ← disagree beyond their errors" d2.txt \
   && pass "in a format-2 vault two values in declared units are compared after conversion" || { cat c2.txt p2.txt d2.txt; fail "in a format-2 vault two values in declared units are compared after conversion"; }
+# 1.51.0: the registry of card lines (schema --markers, MARKERS) and usage lines for commands given no argument
+python3 - "$MESH" <<'PY' && pass "schema --markers lists every card line the tooling writes or documents" || fail "schema --markers lists every card line the tooling writes or documents"
+import sys, json, subprocess, importlib.util
+r = subprocess.run([sys.executable, sys.argv[1], "schema", "--markers"], capture_output=True, text=True); assert r.returncode == 0, r.stderr
+d = json.loads(r.stdout); assert r.stdout == json.dumps(d, indent=1, sort_keys=True, ensure_ascii=False) + "\n", "not stable, sorted JSON"
+spec = importlib.util.spec_from_file_location("mesh", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+src = open(sys.argv[1], encoding="utf-8").read(); body = src[:src.index("CARD_KINDS = [")] + src[src.index("STRUCTURES = ["):]
+fm = open(sys.argv[1].replace("tools/mesh.py", "skills/brain-mesh/FORMATS.md"), encoding="utf-8").read()
+want = (m.structures_scan(body)["lines"] | set(m.LINK_KEYS) | set(m.REF_FIELDS) | set(m.RECORD_KEYS) | m.formats_lines(fm)) - set(m.NOT_CARD_LINES)
+assert not want - set(d), sorted(want - set(d))
+assert len(d) >= 100 and {"value", "when", "anchor", "loc", "cites", "suggested_by", "space_role", "main_claim", "graded", "used_by"} <= set(d)
+for k, e in d.items(): assert e["on"] and e["form"] and e["means"] and isinstance(e["reads"], list) and isinstance(e["writes"], list) and isinstance(e["many"], bool), k
+assert d["value"]["on"] == ["evidence"] and d["value"]["many"] and d["obtained_by"]["types"] == ["observation"] and d["missing"]["values"] == m.MISSING
+assert {"decided", "relation", "proposition"} <= m.formats_lines(fm) and not {"decided", "relation", "proposition", "status"} & set(d)  # not card lines: named in NOT_CARD_LINES
+assert m.formats_lines("A `obtained_by` link, `status:` in front matter, `- when:: x` and `cites::` in prose\n```markdown\n- id:: P001-004\nstatus: measured\n  - loc:: indented\n```\n") == {"when", "cites", "id"}
+PY
+python3 - "$T" <<'PY' && pass "a card line with no entry in the registry is refused" || fail "a card line with no entry in the registry is refused"
+import sys, subprocess, os, shutil
+T = sys.argv[1]; d = os.path.join(T, "mk"); shutil.rmtree(d, ignore_errors=True); os.makedirs(os.path.join(d, "tools")); shutil.copytree("skills", os.path.join(d, "skills")); shutil.copytree("tests", os.path.join(d, "tests"))
+src = open("tools/mesh.py", encoding="utf-8").read(); mp = os.path.join(d, "tools", "mesh.py")
+run = lambda: subprocess.run([sys.executable, mp, "structures", "--verify"], capture_output=True, text=True)
+a = "\ndef stamp_line(r):"; assert src.count(a) == 1
+open(mp, "w", encoding="utf-8").write(src.replace(a, '\ndef swelling_note(c): return "- swelling_ratio:: " + c\n' + a))  # the code writes a new line and the registry has no entry
+r = run(); assert r.returncode != 0 and "the card line 'swelling_ratio', which the code writes, has no entry in MARKERS" in r.stderr, r.stdout + r.stderr
+open(mp, "w", encoding="utf-8").write(src); fp = os.path.join(d, "skills", "brain-mesh", "FORMATS.md")
+s = open(fp, encoding="utf-8").read(); open(fp, "w", encoding="utf-8").write(s + "\n- `- film_batch:: <the batch the film was cast in>` on evidence cards.\n")  # the document shows a new line
+r = run(); assert r.returncode != 0 and "the card line 'film_batch', which skills/brain-mesh/FORMATS.md documents, has no entry in MARKERS" in r.stderr, r.stdout + r.stderr
+open(fp, "w", encoding="utf-8").write(s)
+a = '    "loc": dict('; assert src.count(a) == 1
+open(mp, "w", encoding="utf-8").write(src.replace(a, '    "loc_was": dict('))  # an entry dropped: loc is written and documented and now has none
+r = run(); assert r.returncode != 0 and "the card line 'loc', which the code writes and skills/brain-mesh/FORMATS.md documents, has no entry in MARKERS" in r.stderr, r.stdout + r.stderr
+open(mp, "w", encoding="utf-8").write(src); r = run(); assert r.returncode == 0, r.stdout + r.stderr
+PY
+python3 - "$T" <<'PY' && pass "a registry entry naming a command that does not exist is refused" || fail "a registry entry naming a command that does not exist is refused"
+import sys, subprocess, os, shutil
+T = sys.argv[1]; d = os.path.join(T, "mk2"); shutil.rmtree(d, ignore_errors=True); os.makedirs(os.path.join(d, "tools")); shutil.copytree("skills", os.path.join(d, "skills")); shutil.copytree("tests", os.path.join(d, "tests"))
+src = open("tools/mesh.py", encoding="utf-8").read(); mp = os.path.join(d, "tools", "mesh.py")
+run = lambda: subprocess.run([sys.executable, mp, "structures", "--verify"], capture_output=True, text=True)
+a = "\n# Lines that the source writes or FORMATS.md shows"; assert src.count(a) == 1
+for extra, said in (('MARKERS["equation"]["reads"] = ["check", "swellcheck"]', "MARKERS 'equation': its 'reads' names 'swellcheck', which is not a command, a miner or a skill"),
+                    ('MARKERS["loc"]["writes"] = ["brain-mesh-film-skill"]', "MARKERS 'loc': its 'writes' names 'brain-mesh-film-skill', which is not a command, a miner or a skill"),
+                    ('MARKERS["loc"]["on"] = []', "MARKERS 'loc': no 'on'"), ('MARKERS["stat"]["means"] = ""', "MARKERS 'stat': no 'means'"),
+                    ('MARKERS["value"]["on"] = ["film"]', "MARKERS 'value': 'film' is not a kind of card")):
+    open(mp, "w", encoding="utf-8").write(src.replace(a, "\n" + extra + a))
+    r = run(); assert r.returncode != 0 and said in r.stderr, (extra, r.stdout + r.stderr)
+PY
+rm -rf "$T/mu"; cp -r "$ROOT/demo-vault" "$T/mu"; cd "$T/mu"; cp "$MESH" tools/mesh.py
+python3 tools/mesh.py schema --markers --usage > mu.json 2> mu.err; python3 tools/mesh.py schema --markers > mp.json
+python3 - <<'PY' && pass "schema --markers --usage counts the cards that carry a line and those that could" || { cat mu.err; fail "schema --markers --usage counts the cards that carry a line and those that could"; }
+import json, glob, re
+d = json.load(open("mu.json")); ev = [f for f in glob.glob("sources/*/P[0-9][0-9][0-9]-[0-9][0-9][0-9]*.md")]
+carry = lambda k, fs: sum(1 for f in fs if re.search(r"^- " + k + r"::", open(f).read().split("\n## Linked from")[0], re.M))
+assert d["anchor"]["permitted"] == len(ev) and d["anchor"]["carried"] == carry("anchor", ev), (d["anchor"], len(ev))
+obs = [f for f in ev if re.search(r"^type: observation$", open(f).read(), re.M)]
+assert d["obtained_by"]["permitted"] == len(obs) and d["obtained_by"]["carried"] == carry("obtained_by", ev) > 0, d["obtained_by"]
+assert d["graded"]["carried"] > 0 and d["suggested_by"]["carried"] == 0 and all(e["permitted"] >= 0 and e["carried"] >= 0 for e in d.values())
+assert "carried" not in json.load(open("mp.json"))["value"]
+PY
+python3 tools/mesh.py schema > sc.txt; python3 tools/mesh.py schema --usage > sc2.txt
+python3 - <<'PY' && pass "plain schema output is unchanged" || fail "plain schema output is unchanged"
+import json
+t = open("sc.txt").read(); d = json.loads(t); assert t == open("sc2.txt").read()
+assert list(d) == ["schema", "study_designs (what each can establish)", "relation_basis", "evidence_types", "evidence_status", "origin (default authors)", "via (default text)", "evidence_relations", "pages (folder, type, status, link keys)", "gap_kinds", "concept_kinds", "concept_relations", "inverse_labels_in_linked_from", "source_status", "coverage_depths", "source_kinds", "reference_status", "reference_fields", "priority", "data_and_code_status", "claims_status", "record_lines (written by the tooling, never by hand)"], list(d)
+assert "markers" not in t.lower() and t.startswith('{\n "schema": 1,')
+PY
+python3 tools/mesh.py equations > eq.txt 2>&1 && fail "equations with no source prints its usage" || { grep -q "^equations: name the source whose equations to list, as in \`python3 tools/mesh.py equations <P###> \[--si\]\`\.$" eq.txt && ! grep -q "Traceback" eq.txt && pass "equations with no source prints its usage" || { cat eq.txt; fail "equations with no source prints its usage"; }; }
+bad=""; for c in init upgrade repoinfo anchor progress place refs claims mentions remove cite equations latex id split related neighbours impact merge dismiss sample unread; do
+  python3 tools/mesh.py $c > na.txt 2>&1 && bad="$bad $c(ran)"; grep -q "Traceback" na.txt && bad="$bad $c"; [ "$(wc -l < na.txt)" -eq 1 ] && grep -q "^$c: .*, as in \`python3 tools/mesh.py $c" na.txt || bad="$bad $c(message)"
+done
+python3 tools/mesh.py merge P001-003 > na.txt 2>&1 || true; grep -q "^merge: name the card to keep and the card to fold into it" na.txt || bad="$bad merge-one"
+[ -z "$bad" ] && pass "a command given no argument prints its usage, not a traceback" || fail "a command given no argument prints its usage, not a traceback:$bad"
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

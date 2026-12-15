@@ -78,6 +78,14 @@ The findings, tensions and evidence that suggest it, with links.
 
 A hypothesis with no rival cannot be tested informatively, so write the rivals even when they seem unlikely. A rival worth its own card gets one and is linked with `rivals::`. Status: `open`, `supported`, `refuted`, `retired`.
 
+**Predictions in Codes, in a format-2 vault** (2.0.0). Each prediction under **Predictions** that names a variable also goes into Codes as a `predicts::` line, so it can be checked against observations as they arrive: the variable as a link, then `rises`, `falls`, `unchanged` or `= <value with unit>`, the conditions after ` — when `, the assumption cards it needs after `; needs` if any, and last how it was reached (`deduced`, `computed`, `plausible` or `speculative`). A hypothesis has no numbered commitments, so its lines carry no `C<n> → ` (a theory's do: `brain-mesh-discover`).
+
+```markdown
+- predicts:: [[binding-capacity]] = 4.0 ± 0.3 mg g-1 — when [[temperature]] = 25 degC, [[solvent]] = [[water]]; computed
+```
+
+`check` says in plain words what is wrong with a line it cannot read. The registered predictions of an experiment stay in its **Registered predictions** section, which is sealed; the `predicts::` line records the hypothesis's own claim. The forms are in `skills/brain-mesh/FORMATS.md`, Format 2.
+
 ### 2.1 Deepen it against the whole brain before it is tested
 
 A hypothesis written from the cards that prompted it is connected to a handful of them, and will be refuted by something

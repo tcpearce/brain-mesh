@@ -2,6 +2,19 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.0.2 (2026-12-16)
+
+What the first trial of format 2 on a working vault showed wrong, put right, and the ten science scenarios as tests.
+
+- **The ten science scenarios** (`tests/SCENARIOS.md`, run by `tests/run.sh`): small brains in which the right answer is known beforehand. Three are given in full (measurements that differ in conditions are not a contradiction; a model tested on its fitting data is not tested; a computational experiment runs to a sealed result), five as far as the release goes, and two wait on a later build. A wrong answer fails the suite.
+- **A prediction is testable only by a measurement under its own conditions.** `routes --readiness` counted a prediction as having an observation when any measurement of its variable named the same condition variables, whatever their values: a prediction about one solvent was reported as tested by a measurement in another. The condition values are now compared, by the rule a finding's scope already uses. Scenario 1 found this.
+- **`migrate start` checks the cards before it declares format 2.** A card that already used one of the nine line names otherwise (a free-text `assumption::` on a method card) became an error the moment the format was declared, so the first step of a migration left `check` failing. Such lines are now listed and nothing is changed until they are moved.
+- **`migrate propose` no longer offers conditions as model variables.** A condition whose value is a category (`when:: [[species]] = [[mouse]]`) was offered as an input of every model card that carried it: about a quarter of all candidates in the trial. A `fitted_on::` line is offered for a model and for a result that reports how a model did, not for a plain measurement that uses a data set.
+- **`migrate accept` with some numbers leaves the level where it was.** Accepting three of eleven candidates recorded the source at level 1. A source now reaches level 1 when every candidate is decided: accepted, or left out by name with `all --except`; the ledger line names what was left out.
+- **Read in full is counted rightly.** `weekly` and `routes --readiness` took a unit the paper does not have (`none`) and a file the vault was never given (`missing`) for unread text, so a vault with every held page read reported about a quarter of its sources read in full. A source is read in full when no held unit was skimmed; `weekly` adds `sources_extracted` and `sources_with_material_not_held`.
+- **`outside add --found "a,b"`** reads DOIs separated by commas with no space as several works; they were read as one DOI and one wrong reference card was made.
+- **`pilot tally <sheet>`**: the owner's own score as a measure. A sheet lists what the brain put out on a question, each item a line `- [ ]`; the owner writes new, known or wrong; the command counts them as measure lines for `pilot score`, and refuses a sheet not fully scored (`brain-mesh-housekeeping`, **Sealing a pilot**).
+
 ## 2.0.1 (2026-12-15)
 
 A brain of 400 sources stays usable. Nothing a command prints changes.

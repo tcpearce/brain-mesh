@@ -5382,7 +5382,7 @@ open("ledger/migration.md", "w").write("# Migration\n\n- 2026-12-01 | P001 | rea
 PY
 python3 tools/mesh.py weekly > w2.txt 2>&1 || { cat w2.txt; fail "weekly failed in format 2"; }
 cp "$ROOT/demo-vault/MESH.json" MESH.json; rm -f ledger/migration.md
-[ "$(wc -l < w1.txt | tr -d ' ')" = 1 ] && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; format=1$" w1.txt \
+[ "$(wc -l < w1.txt | tr -d ' ')" = 1 ] && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; format=1$" w1.txt \
   && grep -q "; format=2; migration_coded=1; migration_read=1$" w2.txt \
   && pass "weekly prints one line of counts with the date and the version" || { cat w1.txt w2.txt; fail "weekly prints one line of counts with the date and the version"; }
 python3 tools/mesh.py weekly --write > w3.txt 2>&1 || { cat w3.txt; fail "weekly --write failed"; }
@@ -5676,10 +5676,11 @@ grep -q '"schema": 2' MESH.json && [ "$(grep -c '| 0 | [0-9a-f]* | format 2 decl
 rm led1.md; git add -A; git commit -qm "migrate: format 2 declared"
 python3 tools/mesh.py migrate propose P001 > out.txt 2>&1; python3 tools/mesh.py migrate propose P002 >> out.txt 2>&1
 R1=$(ls sources/P001-*/P001_migration.md); R2=$(ls sources/P002-*/P002_migration.md); ok=1
-for want in "    - output:: \[\[binding-capacity\]\] — <what is it here?>" "    - input:: \[\[temperature\]\] — <input, output or parameter?>" "    - input:: \[\[solvent\]\] — <input, output or parameter?>" \
+for want in "    - output:: \[\[binding-capacity\]\] — <what is it here?>" "    - input:: \[\[temperature\]\] — <input, output or parameter?>" \
             "    - fitted_on:: \[\[D001\]\] — <which part?>" "    - assumption:: <kind?>; <standing?> — <note?>" "Rests on: \`- value:: \[\[binding-capacity\]\] = 0.145"; do grep -q -- "$want" "$R1" || { echo "missing in P001: $want"; ok=0; }; done
 grep -q -- "    - null:: <true — bound" "$R2" && grep -q -- "Replaces the line: \`- null:: true\`" "$R2" && grep -q "## Possible predictions the authors state (1)" "$R2" && grep -q "P002-006" "$R2" || ok=0
 ! grep -q "    - .*P002-006" "$R2" && grep -q "## How to accept" "$R1" || ok=0
+grep -q "\[\[solvent\]\] —" "$R1" && { echo "a condition (when:: solvent = water) was offered as a model variable"; ok=0; }  # 2.0.2
 [ $ok = 1 ] && pass "migrate propose drafts a model's variables, its fitting data, an assumption's kind and a null's bound, and lists the speculative claims" || { cat out.txt "$R1" "$R2"; fail "migrate propose drafts a model's variables, its fitting data, an assumption's kind and a null's bound, and lists the speculative claims"; }
 rm -rf "$T/mig_before"; cp -r sources "$T/mig_before"; cp ledger/migration.md "$T/mig_led.md"
 python3 tools/mesh.py migrate accept P001 all > out.txt 2>&1 && { cat out.txt; fail "migrate accept refuses a candidate the reader has not completed"; }
@@ -5690,13 +5691,18 @@ import sys
 p1, p2 = sys.argv[1], sys.argv[2]
 t = open(p1).read()
 for a, b in [("<kind?>; <standing?> — <note?>", "experimental; untested — no kinetic data are shown"), ("[[binding-capacity]] — <what is it here?>", "[[binding-capacity]] — the capacity the line gives at each temperature"),
-             ("- input:: [[solvent]] — <input, output or parameter?>", "- parameter:: [[solvent]] — fixed = water; fitted in water only"),
              ("[[temperature]] — <input, output or parameter?>", "[[temperature]] — the film's temperature, 25 to 45 degC"), ("[[D001]] — <which part?>", "[[D001]] — the runs in water")]:
     assert a in t, a; t = t.replace(a, b)
 open(p1, "w").write(t)
 t = open(p2).read(); i = t.index("    - null:: <"); j = t.index("\n", i); open(p2, "w").write(t[:i] + "    - null:: true — no bound given" + t[j:])
 PY
-python3 tools/mesh.py migrate accept P001 all --except 5 > out.txt 2>&1; python3 tools/mesh.py migrate accept P002 all >> out.txt 2>&1
+# 2.0.2: accepting some of a source's candidates writes their lines and leaves its level where it was
+rm -rf "$T/mig_part"; cp -r . "$T/mig_part"
+(cd "$T/mig_part" && python3 tools/mesh.py migrate accept P001 1-2 > part.txt 2>&1; python3 tools/mesh.py migrate status > st.txt 2>&1
+ grep -q "3 candidates still to decide (no. 3, 4, 5), so P001 stays at level 0" part.txt && tail -1 ledger/migration.md | grep -q "| P001 | 0 | [0-9a-f]* | accepted 2 of 5 proposed candidate lines (2 written, 0 already on their cards); 3 still to decide | audit pending$" \
+   && grep -q "level 0: .*P001" st.txt && grep -q -- "- assumption:: experimental; untested" sources/P001-*/P001-009-*.md) \
+  && pass "accepting part of a source's candidates writes their lines and does not call the source migrated" || { cat "$T/mig_part/part.txt" "$T/mig_part/st.txt"; tail -2 "$T/mig_part/ledger/migration.md"; fail "accepting part of a source's candidates writes their lines and does not call the source migrated"; }
+python3 tools/mesh.py migrate accept P001 all --except 4 > out.txt 2>&1; python3 tools/mesh.py migrate accept P002 all >> out.txt 2>&1
 python3 - "$T/mig_before" sources > cmp.txt 2>&1 <<'PY'
 import sys, os
 old, new = sys.argv[1], sys.argv[2]; added, replaced, bad = 0, 0, []
@@ -5718,15 +5724,15 @@ for dp, _d, fs in os.walk(new):
 print(f"added {added} replaced {replaced}"); print("\n".join(bad))
 PY
 C12=$(ls sources/P001-*/P001-012-*.md)
-grep -q "added 5 replaced 1" cmp.txt && [ "$(wc -l < cmp.txt)" -le 2 ] && ! grep -q . <(sed 1d cmp.txt) && grep -q -- "- parameter:: \[\[solvent\]\] — fixed = water; fitted in water only" "$C12" && ! grep -q "film-thickness\]\] —" "$C12" \
-  && grep -q "| P001 | 1 | [0-9a-f]* | accepted 5 of 6 proposed candidate lines (5 written, 0 already on their cards) | audit pending$" ledger/migration.md && grep -q "| P002 | 1 |.*| audit pending$" ledger/migration.md \
-  && [ "$(grep -c '^Accepted on ' "$R1")" = 5 ] && python3 tools/mesh.py build 2>&1 | grep -q "check: 0 errors" \
+grep -q "added 4 replaced 1" cmp.txt && [ "$(wc -l < cmp.txt)" -le 2 ] && ! grep -q . <(sed 1d cmp.txt) && grep -q -- "- input:: \[\[temperature\]\] — the film's temperature, 25 to 45 degC" "$C12" && ! grep -q "film-thickness\]\] —" "$C12" \
+  && grep -q "| P001 | 1 | [0-9a-f]* | accepted 4 of 5 proposed candidate lines (4 written, 0 already on their cards); left out by name: 4 | audit pending$" ledger/migration.md && grep -q "| P002 | 1 |.*| audit pending$" ledger/migration.md \
+  && [ "$(grep -c '^Accepted on ' "$R1")" = 4 ] && python3 tools/mesh.py build 2>&1 | grep -q "check: 0 errors" \
   && pass "migrate accept writes the completed lines onto their cards, changes nothing else on them, and records level 1" || { cat out.txt cmp.txt; tail -3 ledger/migration.md; fail "migrate accept writes the completed lines onto their cards, changes nothing else on them, and records level 1"; }
 git add -A; git commit -qm "migrate P001 P002 level 1"; rm -rf "$T/mig_before"; cp -r sources "$T/mig_before"; cp ledger/migration.md "$T/mig_led.md"
-python3 tools/mesh.py migrate accept P001 all --except 5 > out.txt 2>&1; python3 tools/mesh.py migrate accept P001 1-4 >> out.txt 2>&1
+python3 tools/mesh.py migrate accept P001 all --except 4 > out.txt 2>&1; python3 tools/mesh.py migrate accept P001 1-3 >> out.txt 2>&1
 grep -q "already accepted" out.txt && diff -r -q "$T/mig_before" sources > /dev/null && cmp -s "$T/mig_led.md" ledger/migration.md || { cat out.txt; fail "accepting twice adds nothing"; }
-sed -i '/^Accepted on /d' "$R1"; python3 tools/mesh.py migrate accept P001 all --except 5 > out.txt 2>&1   # the marks gone, and build has since written the data set's full name
-grep -q "0 lines written onto 0 cards of P001, 5 already there" out.txt && diff -r -q -x '*_migration.md' "$T/mig_before" sources > /dev/null && tail -1 ledger/migration.md | grep -q "(0 written, 5 already on their cards) | audit none$" \
+sed -i '/^Accepted on /d' "$R1"; python3 tools/mesh.py migrate accept P001 all --except 4 > out.txt 2>&1   # the marks gone, and build has since written the data set's full name
+grep -q "0 lines written onto 0 cards of P001, 4 already there" out.txt && diff -r -q -x '*_migration.md' "$T/mig_before" sources > /dev/null && tail -1 ledger/migration.md | grep -q "(0 written, 4 already on their cards); left out by name: 4 | audit none$" \
   && pass "accepting twice adds nothing" || { cat out.txt; diff -r "$T/mig_before" sources | head; fail "accepting twice adds nothing"; }
 ok=1
 python3 tools/mesh.py migrate done P001 2 --lens L001 > out.txt 2>&1 && ok=0; grep -q "ledger/lenses.md has no lens pass L001" out.txt || ok=0
@@ -5743,7 +5749,7 @@ grep -q "| P001 | 2 | [0-9a-f]* | lens pass L001: 1 card carries it | audit pend
 python3 tools/mesh.py build > /dev/null 2>&1; git add -A; git commit -qm "migrate P001 level 2"
 python3 tools/mesh.py migrate audit --sample --min 3 > s1.txt 2>&1; python3 tools/mesh.py migrate audit --sample --min 3 > s2.txt 2>&1
 python3 tools/mesh.py migrate audit --sample > s3.txt 2>&1
-cmp -s s1.txt s2.txt && grep -q "^3 of the 7 lines added by the 3 batches awaiting audit" <(sed 's/^migrate audit: //' s1.txt) && grep -q "^3\. " s1.txt && ! grep -q "^4\. " s1.txt && grep -q "^7\. " s3.txt && grep -q "loc: " s1.txt \
+cmp -s s1.txt s2.txt && grep -q "^3 of the 6 lines added by the 3 batches awaiting audit" <(sed 's/^migrate audit: //' s1.txt) && grep -q "^3\. " s1.txt && ! grep -q "^4\. " s1.txt && grep -q "^6\. " s3.txt && grep -q "loc: " s1.txt \
   && rm s1.txt s2.txt s3.txt && [ -z "$(git status --porcelain)" ] && pass "migrate audit --sample is repeatable and writes nothing" || { cat s1.txt s3.txt; git status --porcelain; fail "migrate audit --sample is repeatable and writes nothing"; }
 rm -rf "$T/mig2"; cp -r "$T/mig" "$T/mig2"; ok=1
 cd "$T/mig2"; python3 tools/mesh.py migrate audit record --checked 20 --correct 18 > out.txt 2>&1 || ok=0
@@ -5778,6 +5784,178 @@ grep -q "^check: 0 errors" sc1.txt && pass "the scale generator makes a vault th
 python3 tools/mesh.py discover > sc2.txt 2>&1 && grep -q "^## bridges: .*([0-9]*)$" sc2.txt && grep -q "^[0-9]* signals" sc2.txt && pass "discover runs on a generated vault" || { tail -20 sc2.txt; fail "discover runs on a generated vault"; }
 n=$(grep "^## bridges: " sc2.txt | sed 's/.*(\([0-9]*\))$/\1/'); python3 tools/mesh.py discover bridges --top 100000 > sc3.txt 2>&1
 [ "$n" -gt 3 ] && [ "$(grep -c '^  [0-9]*\. \[' sc3.txt)" = "$n" ] && grep -q "^  … $((n - 3)) more" sc2.txt && pass "a miner's count is the number of signals it lists in full, and the overview's 'more' line is that count less those shown" || { echo "count $n"; grep -c '^  [0-9]*\. \[' sc3.txt; fail "discover counts"; }
+cd "$ROOT"
+# 2.0.2: what the first trial on a working vault showed wrong: a card that format 2 would reject is found before the
+# format is declared; several DOIs given with commas are several works; a source is read in full when no held page
+# was skimmed, whatever files it was never given
+cd "$ROOT"
+python3 - "$MESH" <<'PY' && pass "several DOIs given to --found with commas and no space are read as several works" || fail "several DOIs given to --found with commas and no space are read as several works"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(spec); spec.loader.exec_module(M)
+assert M.found_items("10.5555/a.1,10.5555/b.2;R0003 doi: 10.5555/c.3, https://doi.org/10.5555/d.4") == ["10.5555/a.1", "10.5555/b.2", "10.5555/c.3", "10.5555/d.4", "R0003"], M.found_items("10.5555/a.1,10.5555/b.2;R0003 doi: 10.5555/c.3, https://doi.org/10.5555/d.4")
+assert M.found_items("10.5555/fwd.2025, doi:10.5555/new.2025") == ["10.5555/fwd.2025", "10.5555/new.2025"]
+PY
+f2vault rc ""
+wk() { python3 tools/mesh.py weekly | tr ';' '\n' | grep "sources_$1=" | cut -d= -f2; }
+[ "$(wk read_in_full)" = 3 ] && [ "$(wk with_material_not_held)" = 0 ] || { python3 tools/mesh.py weekly; fail "the fixture's three sources are read in full"; }
+f2edit "sources/P001-*/P001-smith-*.md" "- coverage:: Supplementary material | none |" "- coverage:: Supplementary tables | missing | named in the paper, never supplied
+- coverage:: Supplementary material | none |"
+[ "$(wk read_in_full)" = 3 ] && [ "$(wk with_material_not_held)" = 1 ] || { python3 tools/mesh.py weekly; fail "a file never supplied is not unread text, and is counted on its own"; }
+f2edit "sources/P002-*/P002-garcia-*.md" "- coverage:: Discussion | full |" "- coverage:: Discussion | skim |"
+[ "$(wk read_in_full)" = 2 ] && python3 tools/mesh.py routes --readiness | grep -q "^- sources read in full: 2 of 3 " \
+  && pass "a source is read in full when no held page was skimmed; a supplement it lacks or was never given does not count against it" || { python3 tools/mesh.py weekly; fail "a source is read in full when no held page was skimmed"; }
+f2vault pf ""
+f2edit "sources/P001-*/P001-002-*.md" "## Codes
+" "## Codes
+- assumption:: the film is at equilibrium when read
+"
+git init -q; echo "/*.txt" >> .git/info/exclude; git config user.email t@example.org; git config user.name test; git add -A; git commit -qm "format 1"; git tag format-1-final
+python3 tools/mesh.py migrate start > out.txt 2>&1 && { cat out.txt; fail "migrate start declared format 2 over a card it would reject"; }
+grep -q "nothing was changed" out.txt && grep -q "P001-002: 'assumption::' belongs on" out.txt && grep -q '"schema": 1' MESH.json && [ ! -f ledger/migration.md ] && [ -z "$(git status --porcelain)" ] || { cat out.txt; fail "migrate start names the cards format 2 would reject and changes nothing"; }
+f2edit "sources/P001-*/P001-002-*.md" "- assumption:: the film is at equilibrium when read
+" ""
+git add -A; git commit -qm "the line moved"; python3 tools/mesh.py migrate start > out.txt 2>&1
+grep -q '"schema": 2' MESH.json && pass "migrate start names the cards format 2 would reject, changes nothing, and goes through once they are put right" || { cat out.txt; fail "migrate start after the cards are put right"; }
+printf -- '# What the brain put out\n\n- [new] the first\n- [known] the second\n- [ ] the third\n' > sheet.md
+python3 tools/mesh.py pilot tally sheet.md > out.txt 2>&1 && { cat out.txt; fail "a sheet with an unscored item was counted"; }
+grep -q "1 of the 3 items are not scored yet" out.txt || { cat out.txt; fail "pilot tally says what is not scored"; }
+printf -- '# What the brain put out\n\n- [new] the first\n- [known] the second\n- [wrong] the third\n- [Known] the fourth\n' > sheet.md
+python3 tools/mesh.py pilot tally sheet.md > out.txt 2>&1
+grep -q "^owner-new = 1$" out.txt && grep -q "^owner-known = 2$" out.txt && grep -q "^owner-wrong-share = 0.250$" out.txt && pass "pilot tally counts the owner's scores and refuses a sheet not fully scored" || { cat out.txt; fail "pilot tally counts the owner's scores"; }
+# 2.0.2: the ten science scenarios. Each is a small brain in which the right answer is known beforehand; the tool must
+# give it. What a later build must add is said for each in tests/SCENARIOS.md and is not asserted here. A scenario that
+# gives a wrong answer fails the suite; `$T/scenarios.txt` lists how each came out.
+cd "$ROOT"
+: > "$T/scenarios.txt"
+scn() { echo "scenario $1: $2" >> "$T/scenarios.txt"; pass "scenario $1: $2"; }
+newobs() { python3 - "$@" <<'PY'
+import sys, glob, os
+pid, n, slug, title, value, temp, solvent = sys.argv[1:8]
+d = glob.glob(f"sources/{pid}-*/")[0]
+open(os.path.join(d, f"{pid}-{n}-{slug}.md"), "w", encoding="utf-8").write(
+    f"---\ntype: observation\nstatus: measured\nupdated: 2026-12-01\n---\n# {title}\n\n{title}.\n\n**Source:** p. 1\n\n## Codes\n- id:: {pid}-{n}\n"
+    f"- value:: [[binding-capacity]] = {value}\n- when:: [[temperature]] = {temp}\n- when:: [[solvent]] = [[{solvent}]]\n- concepts:: [[imprinted-polymer-film]]\n")
+PY
+}
+rivalT() { cat > theories/T002-capacity-loss-is-thermal-damage.md <<'CARD'
+---
+type: theory
+status: active
+updated: 2026-12-01
+---
+# Capacity loss on heating is thermal damage to the cavities
+
+**Core claim.** Heat itself degrades the imprinted cavities, whatever the solvent.
+
+## Codes
+- id:: T002
+- explains:: [[K001]] — capacity falls on heating
+- rivals:: [[T001]]
+- concepts:: [[binding-capacity]], [[temperature]]
+- graded:: 2026-12-01 active — the rival account
+- commits:: C1 — heating lowers capacity in any solvent
+- predicts:: C1 → [[binding-capacity]] falls — when [[solvent]] = [[acetonitrile]]; deduced
+CARD
+}
+npred() { python3 tools/mesh.py routes --readiness 2>/dev/null | grep "predictions with an observation" | grep -o "[0-9][0-9]* of [0-9][0-9]*" | head -1; }
+
+# 1. New data arrives that bears on an old theory. The theory predicts a capacity at 60 degC in acetonitrile; nothing
+# has been measured there, so the prediction is untested; when the measurement arrives it becomes testable.
+f2vault sc1 schema2
+f2edit "theories/T001-*.md" "- predicts:: C2 → " "- predicts:: C2 → [[binding-capacity]] = 3.9 ± 0.3 mg g-1 — when [[temperature]] = 60 degC, [[solvent]] = [[acetonitrile]]; deduced
+- predicts:: C2 → "
+[ "$(npred)" = "3 of 4" ] || { npred; fail "scenario 1: a prediction at 60 degC in acetonitrile was counted as tested by measurements at other temperatures"; }
+newobs P002 009 capacity-1-1-at-60c-acetonitrile "Capacity is 1.1 at 60 °C in acetonitrile" "1.1 ± 0.2 (± unspecified, n = 4)" "60 degC" acetonitrile
+[ "$(npred)" = "4 of 4" ] && scn 1 "PART. Known answer given: a prediction is untested until a measurement under its own conditions arrives, then testable. Waiting: saying that 1.1 contradicts the predicted 3.9" || { npred; fail "scenario 1: the new measurement under the prediction's conditions was not matched to it"; }
+
+# 2. A new theory contradicts data the brain already holds. The rival says heat damages the film in any solvent; the
+# brain holds a null result in acetonitrile. Recorded as a conflict, the matrix must show it and stop calling the pair unseparated.
+f2vault sc2 schema2; rivalT
+python3 tools/mesh.py discover theories > d1.txt 2>&1 || true
+grep -q "theories:unseparated:T001~T002" d1.txt || { cat d1.txt; fail "scenario 2: two theories with no finding between them were not reported as unseparated"; }
+f2edit "theories/T002-*.md" "- rivals:: [[T001]]" "- rivals:: [[T001]]
+- conflicts_with:: [[P002-004]] — no change on heating in acetonitrile"
+f2edit "theories/T001-*.md" "- explains:: [[K001]] — water uptake rises with temperature" "- explains:: [[K001]] — water uptake rises with temperature, [[P002-004]] — no solvent uptake in acetonitrile, so no loss"
+python3 tools/mesh.py theories > m.txt 2>&1; python3 tools/mesh.py discover theories > d2.txt 2>&1 || true
+grep -q "^P002-004 *E *C " m.txt && ! grep -q "theories:unseparated:T001~T002" d2.txt && scn 2 "PART. Known answer given: once the conflict is recorded, the null result separates the two theories. Waiting: finding the conflict from the rival's own prediction" || { cat m.txt; fail "scenario 2: a recorded conflict did not separate the theories"; }
+
+# 3. Two measurements that look contradictory and differ in conditions. 1.3 in water and 3.7 in acetonitrile, both at
+# 45 degC, are not a contradiction; the same two numbers in one solvent are.
+f2vault sc3 schema2
+python3 tools/mesh.py contradictions > c1.txt 2>&1
+grep -q "Possible contradictions not yet logged: 0" c1.txt || { cat c1.txt; fail "scenario 3: measurements in different solvents were raised as a contradiction"; }
+f2edit "sources/P002-*/P002-003-*.md" "- when:: [[solvent]] = [[acetonitrile]]" "- when:: [[solvent]] = [[water]]"
+python3 tools/mesh.py contradictions > c2.txt 2>&1
+grep -q "values:P001-004~P002-003" c2.txt && scn 3 "PASS. Different conditions: no contradiction. The same conditions: raised" || { cat c2.txt; fail "scenario 3: the same quantity under the same conditions, differing beyond error, was not raised"; }
+
+# 4. Two competing models of the same data. One was tested on held-out films, the other only on the films it was fitted
+# to: only the first has been tested at all.
+f2vault sc4 schema2
+python3 - <<'PY'
+import glob
+f = glob.glob("sources/P001-*/P001-012-*.md")[0]; t = open(f, encoding="utf-8").read()
+g = f.replace("P001-012-capacity-falls-linearly-with-temperature", "P001-013-capacity-falls-exponentially-with-temperature")
+t = t.replace("P001-012", "P001-013").replace("falls linearly", "falls exponentially").replace("Q(T) = Q_0 - k (T - T_0)", "Q(T) = Q_0 exp(-k (T - T_0))").replace("- tested_on:: [[D002]] — held out; six films from a second batch", "- tested_on:: [[D001]] — the fitting data")
+open(g, "w", encoding="utf-8").write(t)
+PY
+(python3 tools/mesh.py check || true) > k.txt 2>&1
+grep -q "P001-013: tested on the data it was fitted on" k.txt && ! grep -q "P001-012: tested on the data it was fitted on" k.txt && scn 4 "PART. Known answer given: of two models fitted to the same data, the one never tested on other data is named. Waiting: comparing their fit on the shared held-out data" || { grep "P001-01[23]" k.txt; fail "scenario 4: the model tested only on its fitting data was not told from the one tested on held-out data"; }
+
+# 5. A model that could drop an assumption. Nothing released does this.
+echo "scenario 5: WAITING. Removing an assumption and showing what the model loses needs the later build" >> "$T/scenarios.txt"
+# 6. A chain of mappings across spaces that fails at one link. Nothing released composes mappings.
+echo "scenario 6: WAITING. Composing mappings across spaces and naming the failing link needs the later build" >> "$T/scenarios.txt"
+
+# 7. Overlooked literature. A gap may not be called a research gap before the literature was searched.
+f2vault sc7 schema2
+python3 - <<'PY'
+import glob, re
+f = glob.glob("gaps/G002-*.md")[0]; t = open(f, encoding="utf-8").read()
+t = re.sub(r"^status: .*$", "status: confirmed", t, count=1, flags=re.M); t = re.sub(r"^- searched::.*\n", "", t, flags=re.M)
+open(f, "w", encoding="utf-8").write(t)
+PY
+(python3 tools/mesh.py check || true) > k.txt 2>&1
+grep -q "G002: status confirmed needs '- searched:: <date>'" k.txt && scn 7 "PART. Known answer given: a gap called confirmed with no literature search on record is flagged. Waiting: ranking what to read by what each work would test" || { grep G002 k.txt; fail "scenario 7: a gap was accepted as a research gap with no search on record"; }
+
+# 8. Circular validation. A model tested on its fitting data, and a replication that rests on the same data set, are
+# not independent support.
+f2vault sc8 schema2
+f2edit "sources/P001-*/P001-012-*.md" "- tested_on:: [[D002]] — held out; six films from a second batch" "- tested_on:: [[D001]] — the fitting data"
+(python3 tools/mesh.py check || true) > k.txt 2>&1
+grep -q "P001-012: tested on the data it was fitted on (D001): not an independent test" k.txt && scn 8 "PASS. A model tested on the data it was fitted on is named as untested" || { grep "P001-012" k.txt; fail "scenario 8: circular validation was not flagged"; }
+
+# 9. A computational experiment runs to a result: the plan is sealed before the run, and the run becomes a source.
+f2vault sc9 schema2
+python3 tools/mesh.py experiment new H001 > out.txt 2>&1; EID=$(grep -o "E0[0-9][0-9]" out.txt | head -1); E=$(ls experiments/$EID-*.md)
+python3 tools/mesh.py experiment register $EID > r0.txt 2>&1 && fail "scenario 9: an experiment with no plan was sealed"
+python3 - "$E" <<'PY'
+import re, sys
+p = sys.argv[1]; t = open(p, encoding="utf-8").read()
+def setsec(name, body):
+    global t
+    t = re.sub(r"(^## " + re.escape(name) + r"\s*\n)(.*?)(?=^## )", lambda m: m.group(1) + "\n" + body + "\n\n", t, count=1, flags=re.S | re.M)
+setsec("Analysis plan", "**Primary statistic.** Capacity after cooling.\n**Secondary.** Nothing.\n**Threshold.** At least 3.5.")
+setsec("Registered predictions", "- Under [[H001]]: at least 3.5 after cooling.\n- Under the rival: below 2.")
+setsec("Decision rule", "Supports at 3.5 or more, refutes below 2, otherwise inconclusive.")
+open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py experiment register $EID > r1.txt 2>&1 || { cat r1.txt; fail "scenario 9: register"; }
+mkdir -p "$T/sc9run"; printf 'print("capacity after cooling: 3.8 mg/g")\n' > "$T/sc9run/run.py"; (cd "$T/sc9run" && python3 run.py > output.txt && printf -- '- outcome:: supported\n\n3.8 after cooling.\n\n## Amendments\n\nNone.\n' > result.md && printf 'From the cards of P001.\n' > DATA.md && printf 'python 3\n' > environment.txt)
+python3 tools/mesh.py experiment run $EID --from "$T/sc9run" > out.txt 2>&1 || { cat out.txt; fail "scenario 9: run"; }
+P=$(grep -o "^P0[0-9][0-9]" out.txt | head -1)
+[ -n "$P" ] && grep -q "capacity after cooling: 3.8 mg/g \^b" sources/$P-*/${P}_text.md && grep -q "^$EID [0-9a-f]\{64\} " ledger/registrations.txt && scn 9 "PASS. The plan is sealed before the run, an unplanned experiment is refused, and the run becomes a source whose output is anchored line by line" || { cat out.txt; fail "scenario 9: the run was not sealed as a source"; }
+
+# 10. A theory is revised. The old theory's card and its grading history stay; a status changed with no reason is flagged.
+f2vault sc10 schema2; rivalT
+sed -i.bak 's/^status: active/status: abandoned/' theories/T001-*.md; rm -f theories/*.bak
+(python3 tools/mesh.py check || true) > k.txt 2>&1
+grep -q "T001: status is abandoned but its last 'graded::' line says active" k.txt || { grep T001 k.txt; fail "scenario 10: a theory's status was changed with no grading line and nothing said so"; }
+f2edit "theories/T001-*.md" "- graded:: 2026-12-01 active — written from the claims of P001 and P002" "- graded:: 2026-12-01 active — written from the claims of P001 and P002
+- graded:: 2026-12-02 abandoned — the film lost capacity at 60 degC in acetonitrile, where it takes up no solvent"
+(python3 tools/mesh.py check || true) > k.txt 2>&1; python3 tools/mesh.py theories > m.txt 2>&1
+! grep -q "T001: status is abandoned" k.txt && grep -q "^T001 \[abandoned\]" m.txt && grep -q "graded:: 2026-12-01 active" theories/T001-*.md && scn 10 "PART. Known answer given: an abandoned theory keeps its card, its verdicts and its grading history, and a status changed with no reason is flagged. Waiting: naming the theory that replaced it and carrying its verdicts over" || { cat m.txt; fail "scenario 10: the abandoned theory's record was not kept"; }
+n_pass=$(grep -c "PASS\|PART" "$T/scenarios.txt"); n_wait=$(grep -c "WAITING" "$T/scenarios.txt")
+[ "$n_pass" = 8 ] && [ "$n_wait" = 2 ] && pass "the ten science scenarios: 8 give their known answer as far as the release goes, 2 wait on the later build, none gives a wrong answer" || { cat "$T/scenarios.txt"; fail "the ten science scenarios"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

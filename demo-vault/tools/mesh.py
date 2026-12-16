@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.0.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.0.2"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -4971,7 +4971,7 @@ def weekly_counts(m):
     try: par = sum(len(g["pairs"]) for g in parallel_groups(m)[0])
     except Exception: par = "-"
     out = [("date", TODAY), ("version", VERSION), ("sources", len(srcs)),
-           ("sources_read_in_full", sum(1 for c in srcs if not [u for u in unread_units(c) if not u.lower().startswith("reference")])),
+           ("sources_read_in_full", read_counts(m, srcs)[1]), ("sources_extracted", read_counts(m, srcs)[0]), ("sources_with_material_not_held", read_counts(m, srcs)[2]),
            ("evidence_cards", len(m.evidence())), ("concepts", len(live)), ("concepts_in_no_space", "-" if loose is None else len(loose)),
            ("check_errors", "-" if ct is None else sum(1 for l in ct if l.startswith("ERROR "))), ("check_warnings", "-" if ct is None else sum(1 for l in ct if l.startswith("warn "))),
            ("open_contradictions", sum(1 for c in m.pages("V") if c.status == "open" and not c.get("retired"))),
@@ -6046,7 +6046,7 @@ def pilot_score(m, links, items, parsed):
 # on a sample, with pass marks the vault's owner fixes and seals before anything is scored, so a mark cannot be moved
 # once the result is seen. The proposition pilot above keeps its own commands; these serve every other pilot.
 PILOTS_LEDGER = "pilots.md"  # ledger/: one line when a pilot is sealed and one when it is scored (2.0.0)
-PILOT_WORDS = ("prepare", "seal", "score", "status", "list", "show")  # the subcommands, refused as pilot names
+PILOT_WORDS = ("prepare", "seal", "score", "status", "list", "show", "tally")  # the subcommands, refused as pilot names
 PILOT_OPS = (">=", "<=", ">", "<")
 PILOTS_HEADER = """# Sealed pilots
 
@@ -6124,6 +6124,20 @@ def cmd_pilots(m, args):
         for name, e in ps.items():
             s_ = e["sealed"] or {}; marks = "; ".join(" ".join(x) for x in s_.get("marks", []))
             print(f"  {name}: {pilot_state(e)}" + (f" on {e['scored']['date']}" if e["scored"] else f", sealed {s_.get('date', '?')}") + f" (marks: {marks or 'none read'})")
+        return
+    if sub == "tally":
+        # 2.0.2: the owner's own judgement as a measure. A sheet lists what the brain put out on a question, one item
+        # a line beginning `- [ ]`; the owner writes new, known or wrong in the brackets; this counts them.
+        if len(args) < 2 or not os.path.exists(args[1] if os.path.isabs(args[1]) else J(root, args[1])):
+            sys.exit("pilot tally: name the scored sheet, as in `mesh.py pilot tally reports/<sheet>.md`. Each item is a line beginning `- [ ]`; the vault's owner writes new, known or wrong between the brackets.")
+        text = rd(args[1] if os.path.isabs(args[1]) else J(root, args[1]))
+        marks = [mo.group(1).strip().lower() for mo in re.finditer(r"(?m)^\s*- \[([^\]]*)\]", text)]
+        if not marks: sys.exit("pilot tally: the sheet has no item: an item is a line beginning `- [ ]`")
+        odd = sorted({x for x in marks if x not in ("", "new", "known", "wrong")}); blank = marks.count("")
+        if odd: sys.exit(f"pilot tally: nothing was counted. An item is scored new, known or wrong; the sheet also holds: {', '.join(odd)}")
+        if blank: sys.exit(f"pilot tally: nothing was counted. {blank} of the {len(marks)} items are not scored yet: write new, known or wrong between the brackets of each. The scores are the owner's, never the session's.")
+        n_, k_, w_ = marks.count("new"), marks.count("known"), marks.count("wrong")
+        print(f"owner-items = {len(marks)}\nowner-new = {n_}\nowner-known = {k_}\nowner-wrong = {w_}\nowner-wrong-share = {w_ / len(marks):.3f}")
         return
     if len(args) < 2: sys.exit(f"pilot {sub}: name the pilot, as in `mesh.py pilot {sub} <name>`" + (" (`mesh.py pilot list` lists them)" if sub != "seal" else ""))
     name = args[1]
@@ -6208,7 +6222,7 @@ def cmd_pilot(m, args):
     as the pilot's name; `pilot seal` or `pilot score` with no name and `--mark`, `--sample` or `--from` is refused as
     a named form missing its name; everything else (`pilot`, `prepare`, `status`, `seal --pass`, `score` alone) is the
     proposition pilot's, exactly as before."""
-    if args and (args[0] in ("list", "show") or (args[0] in ("seal", "score") and len(args) > 1 and not args[1].startswith("--"))): return cmd_pilots(m, args)
+    if args and (args[0] in ("list", "show", "tally") or (args[0] in ("seal", "score") and len(args) > 1 and not args[1].startswith("--"))): return cmd_pilots(m, args)
     if args and args[0] in ("seal", "score") and any(x in args for x in ("--mark", "--sample", "--from")): sys.exit(f"pilot {args[0]}: name the pilot first, as in `mesh.py pilot {args[0]} <name> " + ('--mark "<measure> >= <value>" --sample <file>`' if args[0] == "seal" else "--from <results file>`"))
     d, wl, ln, sealp, resp = pilot_paths(m)
     sub = args[0] if args else "status"
@@ -9815,6 +9829,27 @@ def unread_units(s_):
     return [r[0] for r in rows if len(r) > 1 and r[1] != "full" and not (r[1] == "none" and re.search(r"supplement|\bSI\b", r[0], re.I))]
 
 
+def skimmed_units(s_):
+    """Units of a source that were read only in part: neither read in full, nor absent from the paper (none), nor a file
+    the vault was never given (missing). The reference list is not counted (2.0.2)."""
+    rows = [[x.strip() for x in v.split("|")] for v in s_.all("coverage")]
+    return [r[0] for r in rows if len(r) > 1 and r[1].split(" ")[0] not in ("full", "none", "missing") and not r[0].lower().startswith("reference")]
+
+
+def unheld_units(s_):
+    """Units a source names that the vault does not hold (coverage `missing`): supplementary files never supplied (2.0.2)."""
+    rows = [[x.strip() for x in v.split("|")] for v in s_.all("coverage")]
+    return [r[0] for r in rows if len(r) > 1 and r[1].split(" ")[0] == "missing"]
+
+
+def read_counts(m, srcs):
+    """(sources with evidence cards, those of them with every held unit read to the end, those with material not held).
+    A source is read in full when it has coverage lines and none says skim or part; a unit the paper does not have and
+    a file the vault was never given are not unread text (2.0.2: the old count took both for unread)."""
+    ext = [c for c in srcs if m.evidence(c.id)]
+    return len(ext), sum(1 for c in ext if c.all("coverage") and not skimmed_units(c)), sum(1 for c in ext if unheld_units(c))
+
+
 def working_on(m, cid):
     """Hypotheses, theories, seeds, experiments, analogies, tensions and gaps that link a card."""
     return sorted(p.id for p in m.pages("HTSEAXG") if p.id != cid and not p.get("retired") and any(cid in m.ids(v)[0] for k in PAGES[p.id[0]][3] + UNIVERSAL for v in p.all(k)))
@@ -11450,10 +11485,18 @@ def cmd_queue(m, args):
     sys.exit("queue: use `queue`, `queue add ...` or `queue mark ...` (`mesh.py help`)")
 
 
+def found_items(found):
+    """The DOIs and reference card ids an outside check's --found names, in order, each once. Several given with
+    commas or semicolons and no space are several works (2.0.2: they were read as one DOI, and one wrong reference
+    card was made for all of them)."""
+    found = re.sub(r"(doi:)\s+", r"\1", " ".join(re.split(r"[,;\s]+", found or "")))
+    items = [clean_doi(x) for x in re.findall(r"(?:https?://(?:dx\.)?doi\.org/|doi:)?10\.\d{4,9}/\S+", found)] + re.findall(r"\bR\d{4}\b", found)
+    return list(dict.fromkeys(x for x in items if x))
+
+
 def queue_found(m, found, by, why):
     """Every DOI and reference card id named in an outside check's --found goes on the queue. Returns the lines to print."""
-    items = [clean_doi(x) for x in re.findall(r"(?:https?://(?:dx\.)?doi\.org/|doi:\s*)?10\.\d{4,9}/\S+", found or "")] + re.findall(r"\bR\d{4}\b", found or "")
-    return [queue_add(m, x, by, why) for x in dict.fromkeys(x for x in items if x)]
+    return [queue_add(m, x, by, why) for x in found_items(found)]
 
 
 def cmd_forward(m, args):
@@ -13848,7 +13891,7 @@ def readiness(m):
         ("observations with conditions", sum(1 for c in obs if c.all("when")), len(obs), "resolve-contradiction, extension, pooling"),
         ("sources with a species or preparation on their cards", len({c.id[:4] for c in ev if L.systems[c.id]}), len(srcs), "extension, joining-literatures, reach verdicts"),
         ("sources with a design and a sample", sum(1 for c in srcs if c.get("design") and c.get("sample")), len(srcs), "replication, pooling (what a result can establish)"),
-        ("sources read in full", sum(1 for c in srcs if not [u for u in unread_units(c) if not u.lower().startswith("reference")]), len(srcs), "every route: not in the brain is not not in the paper"),
+        ("sources read in full", read_counts(m, srcs)[1], read_counts(m, srcs)[0], "every route: not in the brain is not not in the paper"),
         ("sources whose reference list is carded", sum(1 for c in srcs if L.cites.get(c.id)), len(srcs), "joining-literatures (do the two sides cite each other?)"),
         ("results that name the data set they use", sum(1 for c in obs if L.data[c.id]), len(obs), "the reanalysis path of every reach verdict; scale"),
         ("data sets whose access is known", sum(1 for d in dsets if d.status != "unknown"), len(dsets), "scale, new-resource, reanalysis"),
@@ -13928,12 +13971,28 @@ def untested_needed(m):
 
 def observed(m, pp):
     """Whether an observation card in the brain bears on a prediction (2.0.0): it carries a value of the predicted
-    variable, and a condition on each variable the prediction names in its 'when'. Whether the value agrees is not
-    judged here: this says only that the prediction can be checked."""
+    variable, and for each condition the prediction names, a condition on that variable whose value agrees with it
+    (2.0.2: the same category, or a number inside the other's range; before, any condition on the variable counted,
+    so a prediction about one solvent was taken as tested by a measurement in another). Whether the measured value
+    agrees with the prediction is not judged here: this says only that the prediction can be checked."""
+    return bool(observations_of(m, pp))
+
+
+def observations_of(m, pp):
+    """The observation cards that bear on a prediction, as `observed` defines it (2.0.2)."""
     var = m.resolve(pp["variable"]) if pp["variable"] else None
-    if not var: return False
-    want = {m.resolve(w) or w for w, _v in pp["when"]}
-    return any(m.pair(v)[0] == var and want <= {w for w, _x, _t in m.whens(c)} for c in m.evidence() if c.type == "observation" for v in c.all("value"))
+    if not var: return []
+    def cond(v):
+        g = m.ids(v)[0]; return (g[0] if g else plain(v), bool(g))
+    want = [(m.resolve(w) or w, cond(v)) for w, v in pp["when"]]
+    out = []
+    for c in m.evidence():
+        if c.type != "observation" or not any(m.pair(v)[0] == var for v in c.all("value")): continue
+        ws = defaultdict(list)
+        for w, v, cat in m.whens(c):
+            if w: ws[w].append((v, cat))
+        if all(w in ws and any(m.in_scope([pc], oc) is True or m.in_scope([oc], pc) is True for oc in ws[w]) for w, pc in want): out.append(c)
+    return out
 
 
 def changes_lines(ch, n=10):
@@ -16441,7 +16500,11 @@ def migration_drafts(m, pid):
             seen = []
             for k, v in c.codes:
                 if k in ("id", "anchor", "loc", "cites") + MIGRATION_KEYS: continue
+                # 2.0.2: a condition whose value is a category (`when:: [[species]] = [[mouse]]`) says where the model
+                # holds; it is never the model's input, output or parameter, so it is not offered as one
+                cond = m.resolve(re.match(r"\s*\[\[([^\]|#\\]+)", v).group(1)) if k == "when" and re.match(r"\s*\[\[[^\]]+\]\]\s*=\s*\[\[", v) else None
                 for t in links(v):
+                    if cond and t == cond: continue
                     if not con(t) or con(t).get("kind") != "variable" or t in seen: continue
                     seen.append(t)
                     if t in linked_vars: continue  # the card already says what this variable is
@@ -16456,8 +16519,11 @@ def migration_drafts(m, pid):
                     if mc and mc.fam == "evidence" and mc.type == "method":
                         for w in mc.all("uses_data"): dsets += [(d, f"- uses_data:: {w} (on its method card {mc.id})", mc.id) for d in links(w) if d[:1] == "D"]
             done = {x for v in have["fitted_on"] + have["tested_on"] for x in links(v)}
+            # 2.0.2: a plain measurement that uses a data set was neither fitted nor tested on it; the line is offered for
+            # a model, and for a result that reports how a model of this source did
+            fit = c.type == "model" or any(m.cards.get(t) is not None and m.cards[t].fam == "evidence" and m.cards[t].type == "model" for k, v in c.codes if k not in ("id", "anchor", "loc") for t in links(v))
             for d, why, _frm in dsets:
-                if d in done: continue
+                if d in done or not fit: continue
                 done.add(d); out.append((c, f"{c.type} card: a data set it rests on", mline("fitted_on", f"[[{d}]] — <which part?>"), why, ""))
         if c.type == "assumption" and not have["assumption"]:
             out.append((c, "assumption card: its kind and standing", mline("assumption", "<kind?>; <standing?> — <note?>"), f"# {c.title}", ""))
@@ -16581,6 +16647,13 @@ def cmd_migrate(m, args):
                      f"on their word, commit everything and tag it: `git tag {MIGRATION_TAG}` (and `git push origin {MIGRATION_TAG}`), then run `migrate start` again.")
         if git(root, "status", "--porcelain", check=False).stdout.strip():
             sys.exit("migrate start: the working tree has uncommitted changes. Commit them first (`mesh.py sync`), so that the move to format 2 starts from a committed state.")
+        # 2.0.2: format 2 gives nine line names a fixed meaning. A card that already uses one of them otherwise would
+        # be an error the moment the vault declares format 2, so the cards are checked first and nothing is declared
+        # while any would fail.
+        E_, W_ = [], []; m.check_f2(E_, W_)
+        if E_:
+            sys.exit(f"migrate start: nothing was changed. {len(E_)} card line{'s' * (len(E_) != 1)} already in the vault would be an error under format 2, which gives these line names a fixed meaning. "
+                     "Move each into the card's prose, or onto a card of the right type, commit, and run `migrate start` again:\n- " + "\n- ".join(E_[:40]) + (f"\n- … and {len(E_) - 40} more" if len(E_) > 40 else ""))
         cfg = json.loads(rd(J(root, "MESH.json"))); cfg["schema"] = 2; wr(J(root, "MESH.json"), json.dumps(cfg, indent=1, ensure_ascii=False) + "\n")
         p, head, srcs = migration_ledger_path(root), migrate_head(root), migration_sources(m)
         if not os.path.exists(p): wr(p, MIGRATION_HEADER)
@@ -16660,7 +16733,15 @@ def cmd_migrate(m, args):
             while k > b["start"] and not L[k - 1].strip(): k -= 1
             L.insert(k, f"Accepted on {TODAY}.")
         wr(p, "\n".join(L))
-        migrate_append(root, [f"- {TODAY} | {pid} | 1 | {migrate_head(root)} | accepted {len(todo)} of {len(blocks)} proposed candidate lines ({written} written, {already} already on their cards) | audit {'pending' if written else 'none'}\n"])
+        # 2.0.2: a source reaches level 1 when every candidate is decided: accepted, or left out by name with `all
+        # --except`. Accepting some numbers writes their lines and leaves the level where it was.
+        left = [b["n"] for b in blocks if not b["accepted"] and b not in todo]
+        if left and take != ["all"]:
+            migrate_append(root, [f"- {TODAY} | {pid} | {migration_levels(root).get(pid, 0)} | {migrate_head(root)} | accepted {len(todo)} of {len(blocks)} proposed candidate lines ({written} written, {already} already on their cards); {len(left)} still to decide | audit {'pending' if written else 'none'}\n"])
+            print(f"migrate accept: {written} line{'s' * (written != 1)} written onto {len(edits)} card{'s' * (len(edits) != 1)} of {pid}" + (f", {already} already there" if already else "")
+                  + f". {len(left)} candidate{'s' * (len(left) != 1)} still to decide (no. {', '.join(map(str, left[:20]))}{' …' if len(left) > 20 else ''}), so {pid} stays at level {migration_levels(root).get(pid, 0)}: accept them, or leave them out by name with `mesh.py migrate accept {pid} all --except <numbers>`.")
+            return
+        migrate_append(root, [f"- {TODAY} | {pid} | 1 | {migrate_head(root)} | accepted {len(todo)} of {len(blocks)} proposed candidate lines ({written} written, {already} already on their cards)" + (f"; left out by name: {', '.join(map(str, sorted(exc)))}" if exc else "") + f" | audit {'pending' if written else 'none'}\n"])
         print(f"migrate accept: {written} line{'s' * (written != 1)} written onto {len(edits)} card{'s' * (len(edits) != 1)} of {pid}" + (f", {already} already there" if already else "") + f"; {pid} is at level 1"
               + (", its batch awaiting audit" if written else "") + f". Run `mesh.py sync \"migrate {pid} level 1\"` to send it to GitHub as a commit of its own, so that a failed audit can be undone with `git revert`.")
         return
@@ -16796,6 +16877,7 @@ adopt <name|n> --broader <concept> | --part-of <concept> | --top "<why>" [--low 
 adopt <name|n> into <concept> [--synonym]   the same thing under another name: its names become aliases and every link is rewritten; refused where values hang on it and the target is not a variable of that unit, or the two are different kinds of thing
 pilot prepare | seal --pass <n> [--max-joins <k>] | score | status   the proposition pilot: can a line saying what each card asks or asserts, written for the card on its own, recover the answers the brain already knows? Sealed with the user's pass mark before any line is written (ledger/pilot-propositions/)
 pilot seal <name> --mark "<measure> >= <value>" [--mark ...] --sample <file> [--note "<what is tried>"] | pilot score <name> --from <results file> | pilot list | pilot show <name>
+pilot tally <sheet>            count the owner's scores on a sheet of the brain's outputs (each item a line `- [ ]`, scored new, known or wrong), as measure lines for `pilot score`
                               a sealed pilot for any change that would re-read or re-code cards: the owner's marks (op >=, <=, > or <) and the
                               sample's checksum sealed before anything is scored, the result recorded whichever way it falls (ledger/pilots.md).
                               A name after `seal` or `score` makes the form a named pilot's; `seal --pass`, `score` alone, `prepare` and

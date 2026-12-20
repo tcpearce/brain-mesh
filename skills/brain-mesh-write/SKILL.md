@@ -69,5 +69,5 @@ Part A writes text from the brain. Part B checks text the user wrote against it.
    |---|---|---|---|---|
 
 6. **The corrected draft.** Keep the user's voice and structure; change only what a verdict requires, and show what changed. Mark what could not be settled `[UNVERIFIED: <why>]`. Do not delete an unverifiable claim: the user decides.
-7. **What the audit shows about the brain.** A draft claim that exposes two cards in conflict is a contradiction to log; one that points at something nobody has measured is a gap candidate. Tell the user. The draft itself changes no card (rule 6).
+7. **What the audit shows about the brain.** A draft claim that exposes two cards in conflict is a contradiction to propose, graded by the definition (`brain-mesh` SKILL.md, **What counts as a contradiction**); one that points at something nobody has measured is a gap candidate. Tell the user. The draft itself changes no card (rule 6).
 8. **Report** in a few lines: the count for each verdict, the three corrections that matter most, and what to read to settle the unverified claims. If the vault changed (queued references, saved tables), `python3 tools/mesh.py sync "audit of <draft>"`.

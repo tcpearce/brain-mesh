@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.0.2"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.1.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1259,6 +1259,7 @@ class Card:
         t = re.search(r"^# (.+)$", s.human, re.M)
         s.title = t.group(1).strip() if t else ""
         s.type, s.status = str(s.fm.get("type", "")), str(s.fm.get("status", ""))
+        s.vstate = ""; s.stored_status = s.status  # 2.1.0: a contradiction card's status as written; the tooling reads a derived one (derive_states)
         s.priority = str(s.fm.get("priority") or "normal")
     def get(s, k, d=""): return next((v for kk, v in s.codes if kk == k), d)
     def all(s, k): return [v for kk, v in s.codes if kk == k]
@@ -1310,6 +1311,7 @@ class Mesh:
             elif b != "README": s.err.append(f"references/{b}.md: name must be RNNNN-<slug>.md")
         lp = J(root, "ledger", "lenses.md")
         s.lenses = set(re.findall(r"^## (L\d{3})", rd(lp), re.M)) if os.path.exists(lp) else set()
+        derive_states(s)  # 2.1.0: only a confirmed conflict counts as an open contradiction
 
     def resolve(s, t):
         t = t.strip()
@@ -1815,7 +1817,7 @@ class Mesh:
             else:
                 _f, typ, statuses, keys = PAGES[i[0]]
                 if c.type != typ: E.append(f"{i}: type must be '{typ}'")
-                if c.status not in statuses: E.append(f"{i}: status '{c.status}' not in {statuses}")
+                if c.stored_status not in statuses: E.append(f"{i}: status '{c.stored_status}' not in {statuses}")
                 if not c.fm.get("updated"): W.append(f"{i}: no 'updated' date")
                 for k, _v in c.codes:
                     if k in LINK_KEYS and k not in keys + UNIVERSAL: E.append(f"{i}: '{k}::' is not a link key for a {typ} {keys}")
@@ -1840,15 +1842,24 @@ class Mesh:
                 if i[0] in GRADED:
                     gl = c.all("graded"); last = re.match(r"\s*(\d{4}-\d\d-\d\d)\s+([a-z-]+)", gl[-1]) if gl else None
                     if gl and not last: W.append(f"{i}: 'graded::' lines read '<date> <status> — <why>'")
-                    elif last and last.group(2) != c.status: W.append(f"{i}: status is {c.status} but its last 'graded::' line says {last.group(2)}. Add '- graded:: {TODAY} {c.status} — <why>' below the others")
+                    elif last and last.group(2) != c.stored_status: W.append(f"{i}: status is {c.stored_status} but its last 'graded::' line says {last.group(2)}. Add '- graded:: {TODAY} {c.stored_status} — <why>' below the others")
                     elif last and len(reason(gl[-1]).split()) < 2: W.append(f"{i}: the last 'graded::' line needs ' — ' and the reason for the status")
                 if i[0] == "X" and n("sides") < 2: W.append(f"{i}: tension needs at least two sides")
                 if i[0] == "V":
                     if n("sides") < 2: W.append(f"{i}: a contradiction needs at least two sides")
-                    if c.get("kind") not in CONTRA_KINDS: W.append(f"{i}: '- kind::' should be one of {CONTRA_KINDS}")
-                    if c.status == "explained" and not n("explained_by") and not any(i in s.ids(v)[0] for h in s.pages("HT") for v in h.all("explains")): W.append(f"{i}: explained, but no '- explained_by::' and no hypothesis or theory explains:: it")
-                    if c.status == "resolved" and not n("resolved_by"): W.append(f"{i}: resolved, but no '- resolved_by::' names the evidence that settled it")
-                    if c.status == "dissolved" and not c.get("dissolved"): W.append(f"{i}: dissolved, but no '- dissolved:: <why it was not a contradiction after all>'")
+                    if c.get("kind") and c.get("kind") not in CONTRA_KINDS: W.append(f"{i}: '- kind::' should be one of {CONTRA_KINDS}")
+                    if c.get("grade") and c.get("grade") not in CONTRA_GRADES: W.append(f"{i}: '- grade::' is conflict, scope or none")
+                    if c.get("proposed") and not c.get("grade"): W.append(f"{i}: a proposed contradiction needs '- grade:: conflict|scope|none' (the definition is in the register's head)")
+                    for v in c.all("proposed") + c.all("confirmed"):
+                        if not READING.match(v): W.append(f"{i}: 'proposed::' and 'confirmed::' lines read '<date> conflict|scope|none — <who> [— <what decides it>]'")
+                    if not c.get("retired") and (c.get("grade") == "scope" or getattr(c, "vstate", "") == "scope"):
+                        co = condition_of(s, c)
+                        if not co or not co[2]: W.append(f"{i}: a scope difference names the condition that differs: '- condition:: [[<concept>]] — <what differs between the sides>'")
+                        elif not co[1].startswith("[["): notes["scope differences whose condition is in plain words: a concept worth proposing (`mesh.py propose`)"] += 1
+                    c_st = c.stored_status
+                    if c_st == "explained" and not n("explained_by") and not any(i in s.ids(v)[0] for h in s.pages("HT") for v in h.all("explains")): W.append(f"{i}: explained, but no '- explained_by::' and no hypothesis or theory explains:: it")
+                    if c_st == "resolved" and not n("resolved_by"): W.append(f"{i}: resolved, but no '- resolved_by::' names the evidence that settled it")
+                    if c_st == "dissolved" and not c.get("dissolved"): W.append(f"{i}: dissolved, but no '- dissolved:: <why it was not a contradiction after all>'")
                     if "(to write" in c.prose(): W.append(f"{i}: write why both sides cannot hold and the ways out (the '(to write' lines)")
                 if i[0] == "X" and c.status == "resolved" and not n("resolved_by"): W.append(f"{i}: resolved, but no '- resolved_by::' names the evidence that settled it")
                 if i[0] == "X" and c.status == "explained" and not n("explained_by") and not any(i in s.ids(v)[0] for h in s.pages("H") for v in h.all("explains")):
@@ -1968,7 +1979,7 @@ class Mesh:
                         pr = tuple(sorted((c.id[:4], t[:4]))); ws = [r for r in dep_.get(pr, []) if r.startswith("both use")]
                         if pr[0] != pr[1] and ws and not re.search(r"independen", reason(v), re.I): W.append(f"{c.id}: 'replicates:: {t}', but {pr[0]} and {pr[1]} {ws[0]}: a result from the same data is not an independent replication. Use 'extends::' or 'supports::', or say in the reason what is independent")
             oc = open_candidates(s)
-            if oc: W.append(f"{len(oc)} possible contradiction{'s are' if len(oc) > 1 else ' is'} not on the register: " + ", ".join(r[0] for r in oc[:4]) + (" …" if len(oc) > 4 else "") + " — `mesh.py contradictions` lists them: log each (`contradictions add <key>`) or dismiss it with the reason")
+            if oc: W.append(f"{len(oc)} possible clash{'es are' if len(oc) > 1 else ' is'} worth a reader's look (not counted as contradictions): " + ", ".join(r[0] for r in oc[:4]) + (" …" if len(oc) > 4 else "") + " — `mesh.py contradictions` lists them: read the cards, then propose a contradiction with a grade (`contradictions propose`) or dismiss the prompt with the reason")
             lk_ = {c.id: set(s.ids(c.raw)[0]) - {c.id} for c in s.cards.values()}
             oneway = sorted((a, b) for a, ts in lk_.items() if not s.cards[a].get("retired") for b in ts if a not in lk_[b])
             if oneway: W.append(f"{len(oneway)} link{'s have' if len(oneway) > 1 else ' has'} no link back, e.g. " + ", ".join(f"{a} → {b}" for a, b in oneway[:5]) + ": `mesh.py build` writes the missing back-links")
@@ -3733,7 +3744,7 @@ def seed_grades(m):
     for c in m.pages(GRADED):
         if c.all("graded") or "\n## Codes" not in c.raw: continue
         date = str(c.fm.get("updated") or TODAY)[:10]
-        wr(c.path, c.raw.replace("\n## Codes\n", f"\n## Codes\n- graded:: {date} {c.status} — status when the grading history began\n", 1)); k += 1
+        wr(c.path, c.raw.replace("\n## Codes\n", f"\n## Codes\n- graded:: {date} {c.stored_status} — status when the grading history began\n", 1)); k += 1
     if k: print(f"grading history started on {k} cards")
 
 
@@ -4885,10 +4896,17 @@ def cmd_health(m):
     meas = [e for e in m.evidence() if e.get("value") and (m.terms(e) & hotc)] if hotc else []
     sec("Disagreements on high-priority concepts: same quantity, same conditions, beyond error (tension candidates)", [f"{a.id} ({va:g}) vs {b.id} ({vb:g})" + (" [same finding or tension already?]" if m.linked(a, b) else "") for a, b, va, vb in m.disagreements(meas)])
     if not hotc: print("  No concept is set high, so none is looked for here; the possible contradictions below cover every concept.")
+    aw_, dp_ = awaiting_second(m); lp_ = link_proposals(m)
+    sec("Contradictions awaiting a second reader (`mesh.py contradictions review`; they count only once confirmed)",
+        [f"{p_.id} proposed {contra_readings(p_)[0][0]} by {contra_readings(p_)[0][2]}: {one(p_.title, 100)}" for p_ in aw_] + [f"`{k_}`: a contradicts:: link with no card yet" for k_, *_r in lp_], 10)
+    if dp_: sec("Contradictions disputed, awaiting a third reader (`mesh.py contradictions review`)", [f"{p_.id} {one(p_.title, 100)}" for p_ in dp_], 10)
+    rows_, never_ = coverage_rows(m); ls_ = latest_pass_share(m)
+    print(f"\n## Coverage by passes for conflicts (`mesh.py contradictions coverage`)\n  Sources read in no pass: {len(never_)}; in one: {sum(1 for r in rows_.values() if len(r['passes']) == 1)}; in two or more: {sum(1 for r in rows_.values() if len(r['passes']) >= 2)}."
+          + (f" The latest pass with finds, {ls_[0]}: {ls_[1]} of its {ls_[2]} finds were new ({round(100 * ls_[1] / ls_[2])}%)." if ls_ else " No pass has found anything yet."))
     oc_ = open_candidates(m)
-    sec("Possible contradictions not on the register (`mesh.py contradictions add <key>`, or `contradictions dismiss <key> \"<why>\"`)",
+    sec("Worth a reader's look, not counted as contradictions (`mesh.py contradictions`; propose one with a grade, or `contradictions dismiss <key> \"<why>\"`)",
         [f"`{k_}` · {one(plain(t_), 120)}" for k_, _kd, A_, B_, t_, _cs in sorted(oc_, key=lambda r: (min([PRANK[m.level(x)] for x in r[2] + r[3]] or [2]), r[0]))], 10)
-    if oc_: print("  By kind: " + ", ".join(f"{k_} {n_}" for k_, n_ in Counter(r[1] for r in oc_).most_common()) + ". Every one: ledger/contradictions.md, under Not yet logged.")
+    if oc_: print("  By kind: " + ", ".join(f"{k_} {n_}" for k_, n_ in Counter(r[1] for r in oc_).most_common()) + ". Every one: ledger/contradictions.md, under Worth a reader's look.")
     nov_ = [c for c in m.pages("V") if c.status == "open" and not c.get("retired") and not working_on(m, c.id)]
     sec("Open contradictions nothing works on: no hypothesis, theory, seed, experiment, tension or gap links them (`brain-mesh-discover`, contradiction pass)", [row(c) for c in sorted(nov_, key=lambda c: (PRANK[m.level(c.id)], c.id))], 10)
     if hotc:
@@ -4975,6 +4993,7 @@ def weekly_counts(m):
            ("evidence_cards", len(m.evidence())), ("concepts", len(live)), ("concepts_in_no_space", "-" if loose is None else len(loose)),
            ("check_errors", "-" if ct is None else sum(1 for l in ct if l.startswith("ERROR "))), ("check_warnings", "-" if ct is None else sum(1 for l in ct if l.startswith("warn "))),
            ("open_contradictions", sum(1 for c in m.pages("V") if c.status == "open" and not c.get("retired"))),
+           ("contradictions_awaiting_second_reader", sum(len(x) for x in awaiting_second(m)) + len(link_proposals(m))), ("sources_in_no_conflict_pass", len(coverage_rows(m)[1])),
            ("contradictions_not_logged", len(open_candidates(m))), ("parallels_not_judged", par), ("proposals_waiting", len(m.staged())),
            ("after_paper_undecided", len(review_due(m))), ("reading_queue", len(queue_rows_suggested(m))), ("format", 2 if format2(m) else 1)]
     mp = J(m.root, "ledger", MIGRATION_LEDGER)
@@ -8408,17 +8427,93 @@ def fixconcepts(root):
         made.append(slug); print(f"concepts/{b}.md made by hand: now concept {slug} (kind {kind_}); scan the sources for it with `mesh.py scan {slug}`")
     return made
 
-# ---- 1.13.0: the contradictions register ----
+# ---- 1.13.0: the contradictions register; 2.1.0: graded, proposed, confirmed by a second reader, counted by passes ----
 CONTRA_KINDS = ["values", "direction", "null", "against", "link", "mechanism", "definition", "scope", "attribution", "other"]
+CONTRA_GRADES = ["conflict", "scope", "none"]
+CONTRA_DEFINITION = [  # 2.1.0: the one definition every reader grades by; skills/brain-mesh/SKILL.md says it in the same words
+    "**Conflict:** as stated, the cards cannot both hold: opposite findings, incompatible values of one quantity under compatible conditions, a null result against an effect, one mechanism excluding the other, or one source misreporting what another found.",
+    "**Scope difference:** the statements differ only because a condition differs (the system, the preparation, the dose, a definition, a criterion, a version of the data), and both can hold. The condition is named. It is a lead on what moderates the result, not a contradiction.",
+    "**None:** different quantities or subjects, one elaborating the other, or a misreading.",
+]
+VSTATE_STATUS = {"scope": "scope", "awaiting": "awaiting", "disputed": "disputed", "none": "not-a-conflict", "self": "one-source"}  # how a V card reads while it is not a confirmed conflict
+READING = re.compile(r"\s*(\d{4}-\d\d-\d\d)\s+(conflict|scope|none)\b\s*(?:—\s*(.*))?$")
+PASS_LEDGER = "conflict-passes.md"
+PASS_LINE = re.compile(r"^- (C\d{3}) \| opened (\d{4}-\d\d-\d\d) \| by: (.*?) \| how: (.*?) \| sources: ([P\d ]+?) \| (open|closed (\d{4}-\d\d-\d\d)(?: \| pairs read: (\d+))?)\s*$")
+VALUES_CAVEAT = ("On a working vault this comparison raised several hundred pairs of which about one was a real conflict, because catch-all quantities do not name one thing: "
+                 "it is a check on how numbers are filed, not a way to find conflicts.")
+
+
+def vsides(m, p):
+    """The card ids on the sides of a contradiction or tension."""
+    return [t for v in p.all("sides") for t in m.ids(v)[0]]
+
+
+def one_source(m, ids):
+    """The source, when every side is a card of one source (no concept or page among them); else None."""
+    if len(ids) < 2 or any(t not in m.cards or m.cards[t].fam not in ("evidence", "claims", "source") for t in ids): return None
+    ss = {t[:4] for t in ids}
+    return ss.pop() if len(ss) == 1 else None
+
+
+def reader_name(who):
+    """A reader's name as given, without the pass it was read in, for comparing two readings' readers."""
+    return " ".join(re.sub(r";?\s*pass C\d{3}\b.*$", "", who or "").lower().split())
+
+
+def contra_readings(c):
+    """[(date, grade, who, why)] of a contradiction card: the proposal first, then each later reading. A card logged
+    before 2.1.0 has no `proposed::` line: its proposal is read from `logged_by::`, as a conflict."""
+    pr = READING.match(c.get("proposed") or "")
+    if pr: out = [(pr.group(1), pr.group(2), (pr.group(3) or "").strip(), "")]
+    else: out = [(str(c.fm.get("updated") or "")[:10], c.get("grade") if c.get("grade") in ("conflict", "scope") else "conflict", c.get("logged_by") or "unnamed", "")]
+    for v in c.all("confirmed"):
+        mo = READING.match(v)
+        if not mo: continue
+        who, _s, why = (mo.group(3) or "").partition(" — ")
+        out.append((mo.group(1), mo.group(2), who.strip(), why.strip()))
+    return out
+
+
+def contra_state(m, c):
+    """What a contradiction card is now, derived from its readings and never stored: retired; self (its sides are all
+    one source's); awaiting (proposed, no second reading); disputed (the readings differ and no grade has a majority);
+    or the grade the readings agree on (conflict, scope, none)."""
+    if c.get("retired"): return "retired"
+    if one_source(m, vsides(m, c)): return "self"
+    gs = [r[1] for r in contra_readings(c)]
+    if len(gs) < 2: return "conflict" if c.stored_status in ("resolved", "dissolved") else "awaiting"  # one settled by evidence needs no second reader
+    top, n = Counter(gs).most_common(1)[0]
+    return top if n * 2 > len(gs) else "disputed"
+
+
+def derive_states(m):
+    """Give every contradiction card its derived state, and the status the rest of the tooling reads: only a confirmed
+    conflict keeps its own status, so only confirmed conflicts count as open contradictions anywhere (2.1.0)."""
+    for c in m.cards.values():
+        if c.fam != "page" or c.id[0] != "V": continue
+        c.vstate = contra_state(m, c)
+        if c.status in ("open", "explained") and c.vstate in VSTATE_STATUS: c.status = VSTATE_STATUS[c.vstate]
+
+
+def condition_of(m, c):
+    """(key, label, what differs) of a scope difference's `condition::` line: the concept it links, or its plain words."""
+    v = c.get("condition")
+    if not v: return None
+    head, _s, what = v.partition(" — ")
+    ids = [t for t in m.ids(head)[0] if t in m.cards and m.cards[t].fam == "concept"]
+    if ids: return ids[0], f"[[{ids[0]}]]", what.strip()
+    words = " ".join(plain(head).lower().split()).strip(" .")
+    return words, words, what.strip()
 
 
 def logged_pairs(m):
     """Cards held on opposite sides of a logged contradiction (V) or a tension (X): ({card: cards it is logged
-    against}, {card: ids of the live contradictions and tensions it is a side of})."""
+    against}, {card: ids of the live contradictions and tensions it is a side of}). Only a confirmed conflict or a
+    tension frees a side (2.1.0); a proposal awaiting its second reader still holds its pair, so it is not raised again."""
     against, free = defaultdict(set), defaultdict(set)
     for p in m.pages("VX"):
         if p.get("retired"): continue
-        sides = [t for v in p.all("sides") for t in m.ids(v)[0]]
+        sides = vsides(m, p)
         for a in sides:
             if p.status in ("open", "explained"): free[a].add(p.id)
             against[a] |= {b for b in sides if b != a}
@@ -8432,11 +8527,26 @@ def dismissed_contradictions(root):
     return {mo.group(1): mo.group(2).strip() for mo in re.finditer(r"^- ([a-z]+:\S+) — (.*)$", t, re.M)}
 
 
+def dismissed_pair(m, A, B):
+    """The reason a pair across these sides was judged not a contradiction (a second reader's 'none', or a dismissed
+    contradicts:: link), or None."""
+    dis = dismissed_contradictions(m.root)
+    for a in A:
+        for b in B:
+            x, y = sorted((a, b))
+            for k in (f"pair:{x}~{y}", f"link:{x}~{y}"):
+                if k in dis: return k, dis[k]
+    return None
+
+
 def contradiction_candidates(m):
     """Possible contradictions visible in the Codes: [(key, kind, side A, side B, text, concepts)]. Kinds: a
     contradicts:: link; values of one quantity that disagree beyond error under the same conditions; a concept's
     recorded effect against the data, or opposite directions in different sources; a null result against an effect
-    another source shows; evidence counted against a finding."""
+    another source shows; evidence counted against a finding. Since 2.1.0 none of these is counted as a contradiction:
+    a link is a proposal for a second reader, the values comparison is a check on filing (`contradictions values`), and
+    the rest are prompts for a reader."""
+    if getattr(m, "_ccands", None) is not None: return m._ccands  # several views ask in one command; the brain does not change within it
     out, ev, seen = [], m.evidence(), set()
     def add(key, kind, A, B, text, cs):
         k = f"{kind}:{key}"
@@ -8472,6 +8582,7 @@ def contradiction_candidates(m):
             if not e or e.get("data_sign") not in ("+", "-"): continue
             B = [b for b in e["data_basis"] if b[:4] != c.id[:4] and all(cw.get(w_) == v_ for w_, v_, _t in m.whens(m.cards[b]) if w_ and w_ != x and w_ in cw)]
             if B: add(f"{c.id}~{x}>{y}", "null", [c.id], B, f"{c.id} finds no effect of [[{x}]] on [[{y}]], but {', '.join(B[:3])} show one ({e['data_sign']}) under the same other recorded conditions", m.terms(c))
+    m._ccands = out
     return out
 
 
@@ -8481,10 +8592,23 @@ def not_comparable_line(n):
             "`mesh.py units` lists those units; `mesh.py units set <unit> <base> <factor>` declares a conversion, on the vault owner's word.")
 
 
-def open_candidates(m):
-    """Possible contradictions not yet logged (no contradiction or tension holds the two sides) and not dismissed."""
+def unlogged(m, kinds):
+    """Candidates of these kinds that no contradiction or tension holds and nobody dismissed."""
     against, _f = logged_pairs(m); dis = dismissed_contradictions(m.root)
-    return [r for r in contradiction_candidates(m) if r[0] not in dis and not any(b in against[a] for a in r[2] for b in r[3])]
+    return [r for r in contradiction_candidates(m) if r[1] in kinds and r[0] not in dis and not any(b in against[a] for a in r[2] for b in r[3])]
+
+
+def open_candidates(m):
+    """Prompts worth a reader's look (2.1.0): a recorded effect against the data, a null result against an effect, and
+    evidence counted against a finding, not yet logged nor dismissed. Never counted as contradictions. The values
+    comparison is no longer among them (`contradictions values`), and a contradicts:: link is a proposal awaiting a
+    second reader (`contradictions review`)."""
+    return unlogged(m, ("direction", "null", "against"))
+
+
+def link_proposals(m):
+    """contradicts:: links between evidence cards that no contradiction card holds yet: proposals awaiting a second reader."""
+    return unlogged(m, ("link",))
 
 
 def seeded_by(m, vid):
@@ -8492,41 +8616,101 @@ def seeded_by(m, vid):
     return sorted(p.id for p in m.pages("HTSEAX") if not p.get("retired") and any(vid in m.ids(v)[0] for k in PAGES[p.id[0]][3] + UNIVERSAL for v in p.all(k)))
 
 
+def awaiting_second(m):
+    """Contradiction cards waiting for a reader: (awaiting a second reading, disputed and waiting for a third), oldest first."""
+    vs = [p for p in m.pages("V") if getattr(p, "vstate", "") in ("awaiting", "disputed")]
+    key = lambda p: (contra_readings(p)[0][0], p.id)
+    return sorted((p for p in vs if p.vstate == "awaiting"), key=key), sorted((p for p in vs if p.vstate == "disputed"), key=key)
+
+
+def scope_groups(m, confirmed=True):
+    """{condition key: (label, [(V card, what differs)])} of the scope differences, confirmed ones only unless told otherwise."""
+    g = {}
+    for p in sorted(m.pages("V"), key=lambda p: p.id):
+        if p.get("retired") or getattr(p, "vstate", "") != "scope" and (confirmed or getattr(p, "vstate", "") != "awaiting" or contra_readings(p)[0][1] != "scope"): continue
+        co = condition_of(m, p) or ("(no condition named)", "(no condition named)", "")
+        g.setdefault(co[0], (co[1], []))[1].append((p, co[2]))
+    return g
+
+
+def moderator_needs(m):
+    """Conditions named by two or more confirmed scope differences from at least two sources: [(condition key, label,
+    [V ids], sources, evidence cards)], each a need for a hypothesis about what the condition moderates."""
+    out = []
+    for k, (label, rows) in sorted(scope_groups(m).items()):
+        if len(rows) < 2: continue
+        ev = [t for p, _w in rows for t in vsides(m, p) if m.cards[t].fam == "evidence"]
+        ss = sorted({t[:4] for t in ev})
+        if len(ss) >= 2: out.append((k, label, [p.id for p, _w in rows], ss, list(dict.fromkeys(ev))))
+    return out
+
+
+def side_line(m, t, n=110):
+    """One side of a contradiction for a reader: the card, its source, its value and conditions, nothing else."""
+    c = m.cards[t]
+    who = f" ({short_cite(m.cards[t[:4]])})" if c.fam == "evidence" and t[:4] in m.cards else ""
+    out = [f"  {t}{who}: {one(plain(c.title), n)}"]
+    if c.fam == "evidence":
+        if c.get("value"): out.append(f"      value: {plain(c.get('value'))}" + (" (no effect found)" if c.get("null") else ""))
+        ws = [plain(v) for v in c.all("when")]
+        if ws: out.append("      when: " + "; ".join(ws))
+    return out
+
+
 def contradiction_register(m):
-    """The generated part of ledger/contradictions.md."""
+    """The generated part of ledger/contradictions.md (2.1.0): the definition, then confirmed conflicts, scope
+    differences by condition, what awaits a second reader, what is disputed, sources against themselves, tensions and
+    the prompts worth a reader's look."""
     vs = sorted((p for p in m.pages("V") if not p.get("retired")), key=lambda p: p.id)
-    sides = lambda p: " vs ".join(f"[[{m.cards[t].name}|{t}]]" for v in p.all("sides") for t in m.ids(v)[0])
-    L = []
+    sides = lambda p: " vs ".join(f"[[{m.cards[t].name}|{t}]]" for t in vsides(m, p))
+    L = ["**What counts.** Every reader grades by one definition:", ""] + [f"- {d}" for d in CONTRA_DEFINITION] + [
+         "", "A contradiction is proposed by the reader who finds it and counts only once a second reader, who has not seen the first reader's grade or reasoning, confirms it (`mesh.py contradictions review`, then `contradictions confirm`).", ""]
+    conf = [p for p in vs if p.vstate == "conflict"]
+    L += [f"## Confirmed conflicts ({len(conf)})", ""]
     for st, head in (("open", "Open"), ("explained", "Explained"), ("resolved", "Resolved"), ("dissolved", "Dissolved")):
-        rows = [p for p in vs if p.status == st]
+        rows = [p for p in conf if p.status == st]
         if not rows: continue
         L += [f"**{head} ({len(rows)})**"]
         for p in rows:
             sd = seeded_by(m, p.id)
-            L.append(f"- {lk(p)} · {p.get('kind') or 'other'} · {sides(p)} · found by {p.get('logged_by') or '?'}" + (f" · working on it: {' '.join(f'[[{m.cards[x].name}|{x}]]' for x in sd)}" if sd else (" · **nothing works on it yet: a source of theories, hypotheses and experiments**" if st == "open" else "")))
+            L.append(f"- {lk(p)} · {sides(p)} · found by {p.get('logged_by') or contra_readings(p)[0][2]}" + (f" · working on it: {' '.join(f'[[{m.cards[x].name}|{x}]]' for x in sd)}" if sd else (" · **nothing works on it yet: a source of theories, hypotheses and experiments**" if st == "open" else "")))
         L.append("")
+    if not conf: L += ["None confirmed yet.", ""]
+    sg = scope_groups(m)
+    L += [f"## Scope differences ({sum(len(r) for _l, r in sg.values())})", "", "Both statements can hold; a named condition differs. Each is a lead on what moderates the result (`mesh.py contradictions scope`).", ""]
+    for _k, (label, rows) in sorted(sg.items(), key=lambda kv: (-len(kv[1][1]), kv[0])):
+        L += [f"**{label} ({len(rows)})**"] + [f"- {lk(p)} · {sides(p)}" + (f" · {what}" if what else "") for p, what in rows] + [""]
+    aw, dp = awaiting_second(m); lp = link_proposals(m)
+    L += [f"## Awaiting a second reader ({len(aw) + len(lp)})", ""]
+    L += [f"- {lk(p)} · {sides(p)} · proposed {contra_readings(p)[0][0]} by {contra_readings(p)[0][2]}" for p in aw]
+    L += [f"- `{k}` · a contradicts:: link with no card yet · " + " vs ".join(f"[[{m.cards[t].name}|{t}]]" for t in A + B) for k, _kind, A, B, _t, _cs in lp]
+    L += ([] if aw or lp else ["None."]) + [""]
+    if dp: L += [f"## Disputed ({len(dp)})", "", "The readers differ between conflict and scope; a third reading settles it by majority.", ""] + [f"- {lk(p)} · {sides(p)}" for p in dp] + [""]
+    own = [p for p in vs if p.vstate == "self"]
+    if own: L += [f"## A source against itself ({len(own)})", "", "Every side is in one source: a slip in that paper (text against its own table). It says something about that source's reliability and nothing about the field.", ""] + [f"- {lk(p)} · {sides(p)}" for p in own] + [""]
     xs = [p for p in m.pages("X") if not p.get("retired")]
     if xs: L += [f"**Tensions ({len(xs)})**, disagreements worked up into a question: " + " · ".join(f"[[{p.name}|{p.id}]] {p.status}" for p in sorted(xs, key=lambda p: p.id)), ""]
     oc = open_candidates(m)
     if oc:
-        L += [f"**Not yet logged ({len(oc)})**: possible contradictions the tooling sees in the Codes. Log each (`mesh.py contradictions add <key>`) or dismiss it with the reason (`mesh.py contradictions dismiss <key> \"<why>\"`)."]
+        L += [f"## Worth a reader's look ({len(oc)})", "", "What the Codes suggest might clash. Not counted as contradictions: read the cards, then propose one with a grade (`mesh.py contradictions propose`) or dismiss the prompt with the reason (`mesh.py contradictions dismiss <key> \"<why>\"`).", ""]
         L += [f"- `{k}` · {plain(text)} · " + " vs ".join(", ".join(f"[[{m.cards[t].name}|{t}]]" for t in side[:3]) for side in (A, B)) for k, _kind, A, B, text, _cs in oc]
         L.append("")
-    if not L: L = ["No contradictions logged yet.", ""]
     return L
 
 
 REGISTER_HEAD = """# Contradictions register
 
-Every contradiction in the brain: two or more cards that cannot both hold as stated. Each one logged is a card in
-`contradictions/` (V###), written by the paper import, the concept scan, the discovery miners or by hand
-(`mesh.py contradictions add`). Open contradictions are a first source of theories, hypotheses and experiments, and
-the only place where a discovery proposal may go against the evidence.
+Every contradiction in the brain: two or more cards that cannot both hold as stated. Each one proposed is a card in
+`contradictions/` (V###), written by the reader who found it (`mesh.py contradictions propose`) and confirmed by a
+second reader who has not seen the first reading (`mesh.py contradictions confirm`). Confirmed conflicts are a first
+source of theories, hypotheses and experiments, and the only place where a discovery proposal may go against the
+evidence. Scope differences, where a named condition differs and both statements hold, are leads on what moderates a
+result. The definition every reader grades by heads the register below.
 
 ## Not contradictions
 
-Possible contradictions judged not to be ones, with the reason (`mesh.py contradictions dismiss <key> "<why>"`), so
-they are not raised again.
+Possible contradictions judged not to be ones, with the reason (`mesh.py contradictions dismiss <key> "<why>"`, or a
+second reader's `none`), so they are not raised again.
 
 ## The register
 
@@ -8534,24 +8718,168 @@ they are not raised again.
 <!--AUTO:END-->
 """
 
+PASS_HEAD = """# Passes for conflicts
+
+A pass is one reader going through one or more sources looking for conflicts by a stated way of reading (the claims
+and what they say of other works, the full text, ...). Each line below is one pass: `mesh.py contradictions pass start`
+writes it and `contradictions pass close` closes it. A proposal made in a pass names it, and a pair a later pass finds
+again is marked on its card (`found_again::`), so the overlap between passes can be counted. Two independent passes
+that find mostly different conflicts mean many are still unfound: `mesh.py contradictions coverage` estimates how many.
+Do not edit the lines by hand.
+
+## Passes
+
+## Summary
+
+<!--AUTO:START-->
+<!--AUTO:END-->
+"""
+
+
+def read_passes(root):
+    """[{id, opened, by, how, sources, closed, read}] from ledger/conflict-passes.md, in id order."""
+    p = J(root, "ledger", PASS_LEDGER)
+    out = []
+    for l in (rd(p).split("<!--AUTO:START")[0].splitlines() if os.path.exists(p) else []):
+        mo = PASS_LINE.match(l.strip())
+        if mo: out.append(dict(id=mo.group(1), opened=mo.group(2), by=mo.group(3), how=mo.group(4), sources=mo.group(5).split(), closed=mo.group(7), read=int(mo.group(8)) if mo.group(8) else None))
+    return sorted(out, key=lambda r: r["id"])
+
+
+def pass_line(r):
+    return f"- {r['id']} | opened {r['opened']} | by: {r['by']} | how: {r['how']} | sources: {' '.join(r['sources'])} | " + (f"closed {r['closed']}" + (f" | pairs read: {r['read']}" if r["read"] is not None else "") if r["closed"] else "open")
+
+
+def pass_finds(m):
+    """{pass id: ({V ids it proposed}, {V ids it found again})}, from the cards' proposed:: and found_again:: lines."""
+    out = defaultdict(lambda: (set(), set()))
+    for p in m.pages("V"):
+        mo = re.search(r"\bpass (C\d{3})\b", contra_readings(p)[0][2])
+        if mo: out[mo.group(1)][0].add(p.id)
+        for v in p.all("found_again"):
+            mo = re.match(r"\s*(C\d{3})\b", v)
+            if mo: out[mo.group(1)][1].add(p.id)
+    return out
+
+
+def chapman(n1, n2, m_):
+    """Chapman's form of the two-sample capture-recapture estimate of the whole: (n1+1)(n2+1)/(m+1) - 1."""
+    return (n1 + 1) * (n2 + 1) / (m_ + 1) - 1
+
+
+def coverage_rows(m, only=None):
+    """Per source, what the passes found: {source: dict(passes, conflicts, scopes, last, new, before, estimate)}, and
+    the sources no pass has read."""
+    ps, finds = read_passes(m.root), pass_finds(m)
+    srcs = sorted(c.id for c in m.cards.values() if c.fam == "source" and not c.get("retired"))
+    touch = lambda vid, s: any(t[:4] == s for t in vsides(m, m.cards[vid]))
+    conf = {p.id for p in m.pages("V") if getattr(p, "vstate", "") == "conflict"}
+    scope = {p.id for p in m.pages("V") if getattr(p, "vstate", "") == "scope"}
+    rows, never = {}, []
+    for s in srcs:
+        if only and s != only: continue
+        mine = [r for r in ps if s in r["sources"]]
+        if not mine: never.append(s); continue
+        got = lambda r: {v for v in finds[r["id"]][0] | finds[r["id"]][1] if v in m.cards and touch(v, s)}
+        last = mine[-1]; new_ = {v for v in finds[last["id"]][0] if v in m.cards and touch(v, s)}; bef = {v for v in finds[last["id"]][1] if v in m.cards and touch(v, s)}
+        allc = set().union(*[got(r) for r in mine])
+        row = dict(passes=mine, conflicts=sorted(allc & conf), scopes=sorted(allc & scope), last=last, new=len(new_), before=len(bef), estimate=None)
+        closed = [r for r in mine if r["closed"]]
+        if len(closed) >= 2:
+            a, b = got(closed[-2]) & conf, got(closed[-1]) & conf
+            n1, n2, k = len(a), len(b), len(a & b)
+            row["estimate"] = (closed[-2]["id"], closed[-1]["id"], n1, n2, k, chapman(n1, n2, k))
+        rows[s] = row
+    return rows, never
+
+
+def latest_pass_share(m):
+    """(pass id, new finds, finds in all) of the latest pass with any find, or None."""
+    finds = pass_finds(m)
+    for r in reversed(read_passes(m.root)):
+        n, b = len(finds[r["id"]][0]), len(finds[r["id"]][1])
+        if n + b: return r["id"], n, n + b
+    return None
+
+
+def pass_summary(m):
+    """The generated part of ledger/conflict-passes.md."""
+    rows, never = coverage_rows(m)
+    n1 = sum(1 for r in rows.values() if len(r["passes"]) == 1); n2 = sum(1 for r in rows.values() if len(r["passes"]) >= 2)
+    L = [f"Sources read in no pass: {len(never)}; in one: {n1}; in two or more: {n2}."]
+    ls = latest_pass_share(m)
+    if ls: L.append(f"The latest pass with finds, {ls[0]}: {ls[1]} of its {ls[2]} finds were new.")
+    for s, r in sorted(rows.items()):
+        e = r["estimate"]
+        L.append(f"- {s}: {len(r['passes'])} pass{'es' * (len(r['passes']) != 1)} ({', '.join(x['id'] for x in r['passes'])}); confirmed conflicts {len(r['conflicts'])}, scope differences {len(r['scopes'])}"
+                 + (f"; about {max(e[5] - (e[2] + e[3] - e[4]), 0):.1f} confirmed conflicts still unfound (Chapman, {e[0]} and {e[1]})" if e else "")
+                 + ("; no new conflict in the last pass" if r["last"]["closed"] and not r["new"] else ""))
+    return L
+
 
 def write_register(m):
     p = J(m.root, "ledger", "contradictions.md")
-    if not os.path.exists(p) and not m.pages("V") and not open_candidates(m): return
-    t = rd(p) if os.path.exists(p) else REGISTER_HEAD
-    if "<!--AUTO:START" not in t: t = t.rstrip("\n") + "\n\n## The register\n\n<!--AUTO:START-->\n<!--AUTO:END-->\n"
-    a, b = t.find("<!--AUTO:START"), t.find("<!--AUTO:END-->")
-    new = t[:t.find("\n", a) + 1] + "\n".join(contradiction_register(m)) + "\n" + t[b:]
-    if new != t: wr(p, new)
+    if os.path.exists(p) or m.pages("V") or open_candidates(m) or link_proposals(m):
+        t = rd(p) if os.path.exists(p) else REGISTER_HEAD
+        if "<!--AUTO:START" not in t: t = t.rstrip("\n") + "\n\n## The register\n\n<!--AUTO:START-->\n<!--AUTO:END-->\n"
+        a, b = t.find("<!--AUTO:START"), t.find("<!--AUTO:END-->")
+        new = t[:t.find("\n", a) + 1] + "\n".join(contradiction_register(m)) + "\n" + t[b:]
+        if new != t: wr(p, new)
+    q = J(m.root, "ledger", PASS_LEDGER)
+    if os.path.exists(q):
+        t = rd(q)
+        if "<!--AUTO:START" not in t: t = t.rstrip("\n") + "\n\n## Summary\n\n<!--AUTO:START-->\n<!--AUTO:END-->\n"
+        a, b = t.find("<!--AUTO:START"), t.find("<!--AUTO:END-->")
+        new = t[:t.find("\n", a) + 1] + "\n".join(pass_summary(m)) + "\n" + t[b:]
+        if new != t: wr(q, new)
+
+
+def register_dismissal(m, lines):
+    """Write lines into the 'Not contradictions' part of ledger/contradictions.md."""
+    p = J(m.root, "ledger", "contradictions.md"); t = rd(p) if os.path.exists(p) else REGISTER_HEAD
+    add = "".join(lines)
+    t = t.replace("\n## The register", "\n" + add + "\n## The register", 1) if "\n## The register" in t else t.rstrip("\n") + "\n" + add
+    wr(p, re.sub(r"\n{3,}", "\n\n", t))
+
+
+def opts(args, names, flags=()):
+    """(options given, the other arguments): --name value pairs for the names, bare flags for flags."""
+    o, rest, k = {}, [], 0
+    while k < len(args):
+        if args[k] in names and k + 1 < len(args): o[args[k][2:]] = args[k + 1]; k += 2
+        elif args[k] in flags: o[args[k][2:]] = True; k += 1
+        elif args[k].startswith("--") and args[k] not in names: sys.exit(f"contradictions: unknown option '{args[k]}'")
+        else: rest.append(args[k]); k += 1
+    return o, rest
+
+
+def scope_arg(m, scope, cmd):
+    """A source (P###) or a concept to keep to: (source, concept id)."""
+    if not scope: return None, None
+    if re.fullmatch(r"P\d{3}", scope): return scope, None
+    cid = m.resolve(scope) or m.alias.get(" ".join(scope.lower().replace("-", " ").split()))
+    if not cid or m.cards[cid].fam != "concept": sys.exit(f"contradictions{' ' + cmd if cmd else ''}: '{scope}' is neither a source (P###) nor a concept")
+    return None, cid
 
 
 def cmd_contradictions(m, args):
-    """The contradictions register. `contradictions [P###|<concept>]` lists the logged contradictions and the possible
-    ones not yet logged (all, or those touching a source or concept); `contradictions add <key>` or `contradictions add
-    <card> <card> [...] "<the clash>" [--by <who found it>] [--kind k]` logs one as a V card; `contradictions dismiss
-    <key> "<why>"` records that a possible one is not a contradiction."""
-    if args and args[0] == "add": return contradiction_add(m, args[1:])
-    if args and args[0] == "dismiss":
+    """The contradictions register (2.1.0). `contradictions [P###|<concept>]` lists the contradictions by standing;
+    `propose <card> <card> [...] --grade conflict|scope [--condition "<concept or words> — <what differs>"] "<the clash>"
+    [--by <who>] [--pass C###]` records a reader's proposal (`add` does the same, as a conflict unless told otherwise);
+    `review [P###|<concept>] [--top n]` is the second reader's worklist; `confirm <V###|link:key> conflict|scope|none
+    "<what decides it>" [--condition "..."] [--by <who>]` records a second reading; `scope [<concept>]` lists the scope
+    differences by condition; `pass start|close` and `coverage [P###]` count what passes over the sources found;
+    `values [<concept>]` compares coded numbers; `dismiss <key> "<why>"` records that a prompt is not a contradiction."""
+    sub = args[0] if args else ""
+    if sub == "add": return contradiction_add(m, args[1:])
+    if sub == "propose": return contradiction_add(m, args[1:], need_grade=True)
+    if sub == "review": return contradiction_review(m, args[1:])
+    if sub == "confirm": return contradiction_confirm(m, args[1:])
+    if sub == "scope": return contradiction_scope(m, args[1:])
+    if sub == "pass": return contradiction_pass(m, args[1:])
+    if sub == "coverage": return contradiction_coverage(m, args[1:])
+    if sub == "values": return contradiction_values(m, args[1:])
+    if sub == "dismiss":
         if len(args) < 3: sys.exit('contradictions dismiss: give <key> "<why it is not a contradiction>"')
         key, why = args[1], " ".join(args[2:])
         if key not in {r[0] for r in contradiction_candidates(m)}:
@@ -8560,56 +8888,84 @@ def cmd_contradictions(m, args):
             if not (a and b and a.fam == b.fam == "evidence" and a.id != b.id and m.sig(a) and m.sig(a) == m.sig(b)):
                 sys.exit(f"contradictions dismiss: no possible contradiction '{key}' (see `mesh.py contradictions`), and not a pair of results on the same variable and conditions (parallel results of two sources, or a pair `check` calls duplicates)")
             key = "values:" + "~".join(sorted((a.id, b.id)))
-        p = J(m.root, "ledger", "contradictions.md"); t = rd(p) if os.path.exists(p) else REGISTER_HEAD
-        line = f"- {key} — {TODAY}: {why}\n"
-        t = t.replace("\n## The register", "\n" + line + "\n## The register", 1) if "\n## The register" in t else t.rstrip("\n") + "\n" + line
-        wr(p, re.sub(r"\n{3,}", "\n\n", t)); same_ = key.startswith("values:") and len({x.split("-")[0] for x in key[7:].split("~")}) == 1
+        register_dismissal(m, [f"- {key} — {TODAY}: {why}\n"]); same_ = key.startswith("values:") and len({x.split("-")[0] for x in key[7:].split("~")}) == 1
         print(f"dismissed {key}: {why}" + ((" (this also settles `check`'s duplicate error for the pair)" if same_ else " (this also settles `check`'s parallel-results warning for the pair)") if key.startswith("values:") else "")); return
+    src, cid = scope_arg(m, args[0] if args else None, "")
     scope = args[0] if args else None
-    cid = None
-    if scope and not re.fullmatch(r"P\d{3}", scope):
-        cid = m.resolve(scope) or m.alias.get(" ".join(scope.lower().replace("-", " ").split()))
-        if not cid or m.cards[cid].fam != "concept": sys.exit(f"contradictions: '{scope}' is neither a source (P###) nor a concept")
     inscope = lambda ids, cs: not scope or (cid in cs if cid else any(i.startswith(scope) for i in ids))
-    vs = [p for p in m.pages("VX") if not p.get("retired") and inscope([t for v in p.all("sides") for t in m.ids(v)[0]], m.terms(p))]
-    print(f"Logged contradictions and tensions{' touching ' + scope if scope else ''}: {len(vs)}")
-    for p in sorted(vs, key=lambda p: p.id):
-        print(f"  {p.id} [{p.status}] {one(p.title, 90)}\n      sides: {', '.join(t for v in p.all('sides') for t in m.ids(v)[0])}" + (f" · working on it: {' '.join(seeded_by(m, p.id))}" if p.id[0] == "V" and seeded_by(m, p.id) else ""))
+    vs = [p for p in m.pages("VX") if not p.get("retired") and inscope(vsides(m, p), m.terms(p))]
+    tag = f" touching {scope}" if scope else ""
+    groups = [("Confirmed conflicts", [p for p in vs if p.id[0] == "V" and p.vstate == "conflict"]), ("Scope differences", [p for p in vs if p.id[0] == "V" and p.vstate == "scope"]),
+              ("Awaiting a second reader", [p for p in vs if p.id[0] == "V" and p.vstate == "awaiting"]), ("Disputed, awaiting a third reader", [p for p in vs if p.id[0] == "V" and p.vstate == "disputed"]),
+              ("A source against itself", [p for p in vs if p.id[0] == "V" and p.vstate == "self"]), ("Tensions", [p for p in vs if p.id[0] == "X"])]
+    print(f"Logged contradictions and tensions{tag}: {len(vs)}")
+    for head, ps in groups:
+        if not ps: continue
+        print(f"\n{head} ({len(ps)})")
+        for p in sorted(ps, key=lambda p: p.id):
+            co = condition_of(m, p) if p.vstate == "scope" else None
+            print(f"  {p.id} [{p.status}] {one(p.title, 90)}\n      sides: {', '.join(vsides(m, p))}" + (f" · condition: {co[1]}" if co else "") + (f" · working on it: {' '.join(seeded_by(m, p.id))}" if p.id[0] == "V" and seeded_by(m, p.id) else ""))
+    lp = [r for r in link_proposals(m) if inscope(r[2] + r[3], r[5])]
+    if lp: print(f"\ncontradicts:: links awaiting a second reader{tag}: {len(lp)} (`mesh.py contradictions review`)\n" + "\n".join(f"  {k}" for k, *_r in lp))
     oc = [r for r in open_candidates(m) if inscope(r[2] + r[3], r[5])]
-    print(f"\nPossible contradictions not yet logged{' touching ' + scope if scope else ''}: {len(oc)}")
-    if format2(m) and getattr(m, "_values_not_comparable", 0): print("  " + not_comparable_line(m._values_not_comparable))
+    print(f"\nWorth a reader's look{tag}, not counted as contradictions: {len(oc)}")
     for k, kind, A, B, text, _cs in oc:
         print(f"  {k}\n      {plain(text)}")
         for x in A[:2] + B[:2]: print(f"      {x}: {one(m.cards[x].title, 90)}")
-    print("\nThe tooling sees only what the Codes hold. Also read the new cards against what the brain says: statements that cannot both be true are contradictions too, whatever their form." if not scope or re.fullmatch(r"P\d{3}", scope or "") else "")
-    if oc: print("Log a real one with `mesh.py contradictions add <key>` (then write why both cannot hold and the ways out); dismiss one that is not, with `mesh.py contradictions dismiss <key> \"<why>\"`. Fix a missing condition or unit at its card instead.")
+    print("\nConflicts are found by reading, not by the Codes: read the source's claims, every card where it reports, criticises, corrects or relies on a work the brain holds (against that work's own cards), the passages where its authors argue with others, and its headline numbers, null results and mechanisms against `facts <concept>`. Shared words or a shared quantity are not evidence of a conflict."
+          " Propose each with a grade (`mesh.py contradictions propose`); a second reader confirms it (`contradictions review`).")
 
 
-def contradiction_add(m, args):
-    by, kind, rest, k = "manual", None, [], 0
-    while k < len(args):
-        if args[k] in ("--by", "--kind") and k + 1 < len(args):
-            if args[k] == "--by": by = args[k + 1]
-            else: kind = args[k + 1]
-            k += 2
-        else: rest.append(args[k]); k += 1
+def conflicts_line(m):
+    """What sync says of the contradictions (2.1.0): how many await a second or third reader. Empty when none do."""
+    aw, dp = awaiting_second(m); n = len(aw) + len(link_proposals(m))
+    if not n and not dp: return ""
+    return f"Contradictions awaiting a second reader: {n}" + (f"; disputed, awaiting a third: {len(dp)}" if dp else "") + ". They count only once confirmed: `mesh.py contradictions review`."
+
+
+def contradiction_add(m, args, need_grade=False, quiet=False):
+    """Record a reader's proposal as a V card: from a candidate key, or from cards named and the clash in a sentence.
+    Returns the V id. In a pass (--pass), a pair already on a card is not carded again: the card gets found_again::."""
+    o, rest = opts(args, ("--by", "--kind", "--grade", "--condition", "--pass"))
+    by, kind, grade, cond, pas = o.get("by", "manual"), o.get("kind"), o.get("grade"), o.get("condition"), o.get("pass")
+    cmd = "propose" if need_grade else "add"
+    if need_grade and not grade: sys.exit("contradictions propose: give --grade conflict or --grade scope (a pair graded none is not proposed)")
+    grade = grade or "conflict"
+    if grade not in ("conflict", "scope"): sys.exit(f"contradictions {cmd}: --grade is conflict or scope; '{grade}' is not proposed (a pair that does not disagree is simply not logged)")
+    if grade == "scope" and not (cond or "").strip(): sys.exit(f'contradictions {cmd}: a scope difference names the condition that differs: --condition "<concept or words> — <what differs between the sides>"')
+    if cond and " — " not in cond: sys.exit(f'contradictions {cmd}: --condition reads "<concept or words> — <what differs between the sides, in a few words>"')
+    if pas:
+        pr = {r["id"]: r for r in read_passes(m.root)}.get(pas)
+        if not pr: sys.exit(f"contradictions {cmd}: no pass {pas} (`mesh.py contradictions pass start` opens one)")
+        if pr["closed"]: sys.exit(f"contradictions {cmd}: pass {pas} is closed; open a new pass for a new reading")
     cand = {r[0]: r for r in contradiction_candidates(m)}
     if len(rest) == 1 and rest[0] in cand:
         key, kind0, A, B, text, cs = cand[rest[0]]; clash = plain(text); kind = kind or kind0
         if kind0 == "link" and ": " in clash: clash = clash.split(": ", 1)[1]; clash = clash[:1].upper() + clash[1:]  # the reason the contradicts:: link gives
     else:
-        if len(rest) < 3: sys.exit('contradictions add: give a key from `mesh.py contradictions`, or <card> <card> [...] "<the clash in one sentence>"')
+        if len(rest) < 3: sys.exit(f'contradictions {cmd}: give a key from `mesh.py contradictions`, or <card> <card> [...] "<the clash in one sentence>"')
         ids = [m.resolve(x) or x for x in rest[:-1]]
         bad = [x for x in ids if x not in m.cards]
-        if bad: sys.exit(f"contradictions add: no card {', '.join(bad)}")
+        if bad: sys.exit(f"contradictions {cmd}: no card {', '.join(bad)}")
         A, B, clash, key = [ids[0]], ids[1:], rest[-1], None
         cs = set().union(*[m.terms(m.cards[i]) if m.cards[i].fam != "concept" else {i} for i in ids])
-        kind = kind or "other"
-    if kind not in CONTRA_KINDS: sys.exit(f"contradictions add: kind '{kind}' not in {CONTRA_KINDS}")
+    if kind and kind not in CONTRA_KINDS: sys.exit(f"contradictions {cmd}: kind '{kind}' not in {CONTRA_KINDS}")
+    if pas and not any(t[:4] in pr["sources"] for t in A + B): sys.exit(f"contradictions {cmd}: no side is a card of a source pass {pas} reads ({' '.join(pr['sources'])})")
+    dz = dismissed_pair(m, A, B)
+    if dz: sys.exit(f"contradictions {cmd}: {dz[0][dz[0].index(':') + 1:].replace('~', ' and ')} were judged not a contradiction ({dz[1]}); the register's 'Not contradictions' list keeps it")
     against, _f = logged_pairs(m)
-    if any(b in against[a] for a in A for b in B): sys.exit(f"contradictions add: {', '.join(A)} and {', '.join(B)} are already on opposite sides of {', '.join(sorted(set(p.id for p in m.pages('VX') if set(A + B) & {t for v in p.all('sides') for t in m.ids(v)[0]})))}")
+    if any(b in against[a] for a in A for b in B):
+        hold = sorted(p.id for p in m.pages("VX") if not p.get("retired") and any(a in vsides(m, p) for a in A) and any(b in vsides(m, p) for b in B))
+        v0 = next((h for h in hold if h[0] == "V"), None)
+        if pas and v0:
+            c = m.cards[v0]
+            if any(re.match(r"\s*" + pas + r"\b", v) for v in c.all("found_again")) or re.search(r"\bpass " + pas + r"\b", contra_readings(c)[0][2]):
+                print(f"{v0} already records that pass {pas} found it"); return v0
+            wr(c.path, append_code(c.raw, "found_again", f"- found_again:: {pas} {TODAY} {grade}"))
+            print(f"found again: {', '.join(A)} and {', '.join(B)} are already on {v0}; pass {pas} is recorded on it as finding it again (no second card)"); return v0
+        sys.exit(f"contradictions {cmd}: {', '.join(A)} and {', '.join(B)} are already on opposite sides of {', '.join(hold)}" + (f" (in a pass, give --pass C### and the find is recorded on {v0})" if v0 else ""))
     cs = sorted(set(cs) | {i for i in A + B if m.cards[i].fam == "concept"})
-    if not cs: sys.exit("contradictions add: the sides link no concept; give sides that do")
+    if not cs: sys.exit(f"contradictions {cmd}: the sides link no concept; give sides that do")
     used = [int(p.id[1:]) for p in m.pages("V")] + [int(g[1:]) for g in removed_ids(m.root) if re.fullmatch(r"V\d{3}", g)]
     vid = "V%03d" % (max(used + [0]) + 1)
     words = [w for w in re.findall(r"[a-z0-9]+", ascii_fold(re.sub(r"\[\[([^\]|]*\|)?([^\]]*)\]\]", r"\2", clash)).lower()) if w not in STOP][:6]
@@ -8619,6 +8975,19 @@ def contradiction_add(m, args):
     if kind == "values" and key:
         a, b = m.cards[A[0]], m.cards[B[0]]
         why = f"Both measure {m.pair(a.get('value'))[0]} under the same recorded conditions, and {plain(m.pair(a.get('value'))[1]).strip()} against {plain(m.pair(b.get('value'))[1]).strip()} is more than twice their combined uncertainty. (Check first that no condition is missing from either card.)"
+    if grade == "scope":
+        c0, _s, w0 = cond.partition(" — ")
+        tail = f"""**What differs.** {plain(c0).strip()}: {w0.strip()}. Both statements can hold; the difference is a lead on what moderates the result.
+
+**What it suggests.** A hypothesis about what this condition changes, and why, tested by varying it alone."""
+    else: tail = f"""**Why both cannot hold.** {why}
+
+**Ways out.** (to write: different conditions, methods or definitions; an error on one side; a moderator. Each is a candidate hypothesis or experiment.)"""
+    if cond:
+        c0, _s, w0 = cond.partition(" — ")
+        cc = m.resolve(c0.strip().strip("[]")) or m.alias.get(" ".join(c0.strip().strip("[]").lower().replace("-", " ").split()))
+        cond = (f"[[{cc}]]" if cc and m.cards[cc].fam == "concept" else plain(c0).strip()) + " — " + w0.strip()
+    pw = by + (f"; pass {pas}" if pas else "")
     body = f"""---
 type: contradiction
 status: open
@@ -8631,21 +9000,195 @@ updated: {TODAY}
 **Sides.**
 """ + "\n".join(f"- [[{m.cards[i].name}|{i}]]: {one(m.cards[i].title, 140)}{who(i)}" for i in A + B) + f"""
 
-**Why both cannot hold.** {why}
-
-**Ways out.** (to write: different conditions, methods or definitions; an error on one side; a moderator. Each is a candidate hypothesis or experiment.)
+{tail}
 
 ## Codes
 - id:: {vid}
 """ + "\n".join(f"- sides:: [[{m.cards[i].name}]] — {one(m.cards[i].title, 100)}" for i in A + B) + f"""
 - concepts:: {', '.join(f'[[{c}]]' for c in cs)}
-- kind:: {kind}
-- logged_by:: {by}
+""" + (f"- kind:: {kind}\n" if kind else "") + f"""- grade:: {grade}
+""" + (f"- condition:: {cond}\n" if cond else "") + f"""- logged_by:: {by}
+- proposed:: {TODAY} {grade} — {pw}
 - graded:: {TODAY} open — logged from {by}{' (' + key + ')' if key else ''}
 """
     os.makedirs(J(m.root, "contradictions"), exist_ok=True)
     wr(J(m.root, "contradictions", name + ".md"), body)
-    print(f"logged {vid}: contradictions/{name}.md. Write why both cannot hold and the ways out, then `mesh.py build`.")
+    one_ = one_source(m, A + B)
+    if not quiet:
+        print(f"proposed {vid} ({grade}): contradictions/{name}.md. " + ("Write why both cannot hold and the ways out, then `mesh.py build`. " if grade == "conflict" else "")
+              + (f"Every side is in {one_}: it is listed as a source against itself, which says something about that source and nothing about the field." if one_ else
+                 "It counts once a second reader, who has not seen this grade or reasoning, confirms it (`mesh.py contradictions review`)."))
+    return vid
+
+
+def contradiction_review(m, args):
+    """The second reader's worklist: every proposal not yet confirmed, oldest first, with its sides' statements, values
+    and conditions side by side and nothing of the first reader's grade, reasoning or title."""
+    o, rest = opts(args, ("--top",))
+    src, cid = scope_arg(m, rest[0] if rest else None, "review")
+    top = int(o["top"]) if o.get("top", "").isdigit() else None
+    ins = lambda ids, cs: not rest or (cid in cs if cid else any(i.startswith(src) for i in ids))
+    aw, dp = awaiting_second(m)
+    items = [(p.id, vsides(m, p), "a third reader: the readings so far differ" if p.vstate == "disputed" else "a second reader") for p in sorted(aw + dp, key=lambda p: (contra_readings(p)[0][0], p.id)) if ins(vsides(m, p), m.terms(p))]
+    items += [(k, A + B, "a second reader (a contradicts:: link with no card yet)") for k, _kind, A, B, _t, cs in link_proposals(m) if ins(A + B, cs)]
+    print(f"Awaiting a reader{' touching ' + rest[0] if rest else ''}: {len(items)}. Read the sides as they stand and grade by the definition, without opening the proposal's card:\n")
+    for d in CONTRA_DEFINITION: print(f"  {plain(d).replace('**', '')}")
+    for vid, ids, who in items[:top] if top else items:
+        print(f"\n{vid}, for {who}")
+        for t in ids:
+            if t in m.cards: print("\n".join(side_line(m, t)))
+        print(f'  confirm: mesh.py contradictions confirm {vid} conflict|scope|none "<the one thing that decides it>" [--condition "<concept or words> — <what differs>"] --by "<you>"')
+    if top and len(items) > top: print(f"\n… {len(items) - top} more (`--top {len(items)}`)")
+    if not items: print("\nNothing awaits a reader.")
+
+
+def set_code(raw, key, line):
+    """Replace the card's one Codes line with this key, or add it."""
+    if re.search(r"(?m)^- " + key + r"::.*$", raw): return re.sub(r"(?m)^- " + key + r"::.*$", lambda _mo: line, raw, count=1)
+    return append_code(raw, key, line)
+
+
+def contradiction_confirm(m, args):
+    """A second (or third) reading of a proposal: same grade confirms; none retires the card and keeps the pair off the
+    register; conflict against scope marks it disputed, and a third reading settles it by majority."""
+    o, rest = opts(args, ("--by", "--condition"))
+    if len(rest) < 3 or rest[1] not in CONTRA_GRADES: sys.exit('contradictions confirm: give <V###> conflict|scope|none "<the one thing that decides it>" [--condition "..."] [--by "<who>"]')
+    target, grade, why = rest[0], rest[1], " ".join(rest[2:]).strip()
+    by, cond = o.get("by", ""), o.get("condition")
+    if cond and " — " not in cond: sys.exit('contradictions confirm: --condition reads "<concept or words> — <what differs between the sides, in a few words>"')
+    if target.startswith("link:"):
+        lp = {r[0]: r for r in link_proposals(m)}
+        if target not in lp: sys.exit(f"contradictions confirm: no contradicts:: link '{target}' awaits a reader (`mesh.py contradictions review`)")
+        _k, _kind, A, B, _t, _cs = lp[target]
+        hold_ = next((x for x, y in ((A[0], B[0]), (B[0], A[0])) if any(y in m.ids(v)[0] for v in m.cards[x].all("contradicts"))), A[0])
+        first = f"the reader of {hold_[:4]}, a contradicts:: link"
+        if by and reader_name(by) == reader_name(first): sys.exit("contradictions confirm: a reader may not confirm their own proposal; a second reader who has not seen it confirms it")
+        if grade == "none":
+            register_dismissal(m, [f"- {target} — {TODAY}: a second reader found no disagreement — {why}\n"])
+            print(f"{target}: a second reader found no disagreement; recorded under 'Not contradictions' so it is not raised again"); return
+        if grade == "scope" and not cond: sys.exit('contradictions confirm: a scope difference names the condition: --condition "<concept or words> — <what differs>"')
+        vid = contradiction_add(m, [target, "--by", first, "--grade", "conflict"], quiet=True)
+        m = Mesh(m.root); target = vid
+    c = m.cards.get(m.resolve(target) or "")
+    if c is None or c.fam != "page" or c.id[0] != "V": sys.exit(f"contradictions confirm: '{target}' is not a contradiction card (V###) or a contradicts:: link awaiting a reader")
+    if c.get("retired"): sys.exit(f"contradictions confirm: {c.id} is retired ({c.get('retired')})")
+    st = c.vstate
+    if st == "self": sys.exit(f"contradictions confirm: every side of {c.id} is in one source; it is listed as a source against itself and needs no second reader")
+    if st not in ("awaiting", "disputed"): sys.exit(f"contradictions confirm: {c.id} is already settled as {st} by {len(contra_readings(c))} readings")
+    rs = contra_readings(c)
+    if by and any(reader_name(by) == reader_name(r[2]) for r in rs): sys.exit(f"contradictions confirm: {by} already read {c.id} ({'proposed it' if reader_name(by) == reader_name(rs[0][2]) else 'gave a reading'}); a reader may not confirm their own proposal, and each reading must be another reader's")
+    if grade == "scope" and not (cond or c.get("condition")): sys.exit('contradictions confirm: a scope difference names the condition: --condition "<concept or words> — <what differs between the sides>"')
+    nth = len(rs) + 1; by = by or ("a second reader" if nth == 2 else "a third reader" if nth == 3 else f"reader {nth}")
+    raw = append_code(c.raw, "confirmed", f"- confirmed:: {TODAY} {grade} — {by} — {why}")
+    if cond:
+        c0, _s, w0 = cond.partition(" — ")
+        cc = m.resolve(c0.strip().strip("[]")) or m.alias.get(" ".join(c0.strip().strip("[]").lower().replace("-", " ").split()))
+        raw = set_code(raw, "condition", "- condition:: " + (f"[[{cc}]]" if cc and m.cards[cc].fam == "concept" else plain(c0).strip()) + " — " + w0.strip())
+    gs = [r[1] for r in rs] + [grade]; top_, n_ = Counter(gs).most_common(1)[0]
+    if (nth == 2 and grade == "none") or (n_ * 2 > len(gs) and top_ == "none"):
+        raw = append_code(raw, "retired", f"- retired:: {TODAY} a second reader found no disagreement — {why}")
+        wr(c.path, raw)
+        sides = vsides(m, c); A, B = sides[:1], sides[1:]
+        register_dismissal(m, [f"- pair:{'~'.join(sorted((a, b)))} — {TODAY}: a reader found no disagreement ({c.id}) — {why}\n" for a in A for b in B])
+        print(f"{c.id}: graded none, so it is retired (not deleted) and its pair goes on the register's 'Not contradictions' list, so it is not proposed again. Run `mesh.py build`."); return
+    if n_ * 2 > len(gs):
+        raw = set_code(raw, "grade", f"- grade:: {top_}")
+        wr(c.path, raw)
+        how = "the same grade as proposed" if nth == 2 else f"settled by majority, {n_} of {len(gs)} readings"
+        print(f"{c.id} confirmed as {'a conflict' if top_ == 'conflict' else 'a scope difference'} ({how}). " + ("It now counts as an open contradiction." if top_ == "conflict" else "It is listed under its condition (`mesh.py contradictions scope`), a lead on what moderates the result, not a contradiction.") + " Run `mesh.py build`.")
+        return
+    wr(c.path, raw)
+    print(f"{c.id} is disputed: the readings differ ({', '.join(gs)}). It is listed for a third reading: a third reader who has seen neither reading runs `mesh.py contradictions confirm {c.id} ...`, and the majority settles it.")
+
+
+def contradiction_scope(m, args):
+    """The confirmed scope differences, grouped by the condition named: for each, what holds on one side and not the other."""
+    _src, cid = scope_arg(m, args[0] if args else None, "scope")
+    sg = scope_groups(m)
+    if cid: sg = {k: v for k, v in sg.items() if k == cid or any(cid in m.terms(p) for p, _w in v[1])}
+    n = sum(len(r) for _l, r in sg.values())
+    print(f"Scope differences{' on ' + cid if cid else ''}: {n} confirmed, under {len(sg)} condition{'s' * (len(sg) != 1)}. Both sides hold; the condition differs. Each condition is a lead on what moderates the result.")
+    for k, (label, rows) in sorted(sg.items(), key=lambda kv: (-len(kv[1][1]), kv[0])):
+        ss = sorted({t[:4] for p, _w in rows for t in vsides(m, p) if m.cards[t].fam == "evidence"})
+        print(f"\n{plain(label)} ({len(rows)}; sources {' '.join(ss) or 'none'})")
+        for p, what in rows:
+            sd = vsides(m, p)
+            print(f"  {p.id}" + (f": {what}" if what else ""))
+            print(f"      holds on one side: {sd[0]}{' (' + short_cite(m.cards[sd[0][:4]]) + ')' if sd[0][:4] in m.cards and m.cards[sd[0]].fam == 'evidence' else ''} {one(plain(m.cards[sd[0]].title), 90)}")
+            for t in sd[1:]: print(f"      and on the other: {t}{' (' + short_cite(m.cards[t[:4]]) + ')' if t[:4] in m.cards and m.cards[t].fam == 'evidence' else ''} {one(plain(m.cards[t].title), 90)}")
+        if len(rows) >= 2 and len(ss) >= 2: print(f"  what does {plain(label)} change, and why? A moderator hypothesis (brain-mesh-discover; `mesh.py routes`)")
+    aw = [p for p in m.pages("V") if getattr(p, "vstate", "") in ("awaiting", "disputed") and contra_readings(p)[0][1] == "scope"]
+    if aw: print(f"\n{len(aw)} more proposed as scope differences await a second reader (`mesh.py contradictions review`).")
+
+
+def contradiction_pass(m, args):
+    """`pass start --by <who> --how <way of reading> P### [...]` opens a pass and prints its id; `pass close C### [--read n]` closes it."""
+    p = J(m.root, "ledger", PASS_LEDGER)
+    if args[:1] == ["start"]:
+        o, rest = opts(args[1:], ("--by", "--how"))
+        if not o.get("by") or not o.get("how") or not rest: sys.exit('contradictions pass start: give --by "<who>" --how "<the way of reading: claims and citations, full text, ...>" P### [P### ...]')
+        bad = [s for s in rest if not re.fullmatch(r"P\d{3}", s) or s not in m.cards]
+        if bad: sys.exit(f"contradictions pass start: no source {', '.join(bad)}")
+        ps = read_passes(m.root); cid_ = "C%03d" % (max([int(r["id"][1:]) for r in ps] + [0]) + 1)
+        r = dict(id=cid_, opened=TODAY, by=" ".join(o["by"].replace("|", "/").split()), how=" ".join(o["how"].replace("|", "/").split()), sources=sorted(set(rest)), closed=None, read=None)
+        t = rd(p) if os.path.exists(p) else PASS_HEAD
+        if "\n## Summary" in t:
+            h_, _s, tail_ = t.partition("\n## Summary"); h_ = h_.rstrip("\n")
+            t = h_ + ("\n\n" if h_.endswith("## Passes") else "\n") + pass_line(r) + "\n\n## Summary" + tail_
+        else: t = t.rstrip("\n") + "\n" + pass_line(r) + "\n"
+        wr(p, t)
+        print(f"{cid_}: pass opened over {' '.join(r['sources'])} by {r['by']} ({r['how']}). Propose each conflict found with `--pass {cid_}`; close it with `mesh.py contradictions pass close {cid_} --read <pairs read>`.")
+        return cid_
+    if args[:1] == ["close"]:
+        o, rest = opts(args[1:], ("--read",))
+        ps = {r["id"]: r for r in read_passes(m.root)}
+        if not rest or rest[0] not in ps: sys.exit(f"contradictions pass close: no pass {rest[0] if rest else ''} ({', '.join(ps) or 'none opened yet'})")
+        r = ps[rest[0]]
+        if r["closed"]: sys.exit(f"contradictions pass close: {r['id']} closed on {r['closed']}")
+        if o.get("read") and not o["read"].isdigit(): sys.exit("contradictions pass close: --read is a number of pairs read")
+        old = pass_line(r); r.update(closed=TODAY, read=int(o["read"]) if o.get("read") else None)
+        wr(p, rd(p).replace(old, pass_line(r), 1))
+        n, b = (len(x) for x in pass_finds(m)[r["id"]])
+        print(f"{r['id']} closed: {n} new find{'s' * (n != 1)}, {b} found before. `mesh.py contradictions coverage` says what the passes have found per source.")
+        return
+    sys.exit('contradictions pass: start --by "<who>" --how "<way of reading>" P### [...] | close C### [--read <pairs read>]')
+
+
+def contradiction_coverage(m, args):
+    """Per source and overall: the passes that read it, what they found, how much of the latest pass's finds were new,
+    and where two passes are closed, Chapman's estimate of the confirmed conflicts still unfound."""
+    only = args[0] if args else None
+    if only and not (re.fullmatch(r"P\d{3}", only) and only in m.cards): sys.exit(f"contradictions coverage: '{only}' is not a source")
+    rows, never = coverage_rows(m, only)
+    ps = read_passes(m.root)
+    print(f"Coverage by passes{' of ' + only if only else ''}: {len(ps)} pass{'es' * (len(ps) != 1)} recorded ({sum(1 for r in ps if r['closed'])} closed).")
+    for s, r in sorted(rows.items()):
+        print(f"\n{s}: read in {len(r['passes'])} pass{'es' * (len(r['passes']) != 1)}: " + "; ".join(f"{x['id']} by {x['by']} ({x['how']}{', open' if not x['closed'] else ''})" for x in r["passes"]))
+        print(f"  confirmed conflicts found: {len(r['conflicts'])}{' (' + ' '.join(r['conflicts']) + ')' if r['conflicts'] else ''}; scope differences: {len(r['scopes'])}")
+        print(f"  the latest pass, {r['last']['id']}: {r['new']} new, {r['before']} found before" + (" · no new conflict in the last pass" if r["last"]["closed"] and not r["new"] else ""))
+        e = r["estimate"]
+        if e:
+            found = e[2] + e[3] - e[4]
+            print(f"  estimate from {e[0]} and {e[1]} (found {e[2]} and {e[3]}, {e[4]} by both): about {e[5]:.1f} confirmed conflicts in all, {found} found, about {max(e[5] - found, 0):.1f} still unfound")
+    if any(r["estimate"] for r in rows.values()):
+        print("\nThe estimate (Chapman's form of capture-recapture, (n1+1)(n2+1)/(m+1) - 1) assumes every conflict is equally easy to find, so it tends to be too low.")
+    if never: print(f"\nNever read in a pass ({len(never)}): {' '.join(never)}")
+    ls = latest_pass_share(m)
+    if ls and not only: print(f"\nThe latest pass with finds, {ls[0]}: {ls[1]} of its {ls[2]} finds were new.")
+
+
+def contradiction_values(m, args):
+    """The values comparison, kept as a check on how numbers are filed: pairs of values of one quantity under the same
+    recorded conditions that differ beyond their errors."""
+    _src, cid = scope_arg(m, args[0] if args else None, "values")
+    dis = dismissed_contradictions(m.root); against, _f = logged_pairs(m)
+    rows = [r for r in contradiction_candidates(m) if r[1] == "values" and r[0] not in dis and not any(b in against[a] for a in r[2] for b in r[3]) and (not cid or cid in r[5])]
+    print(VALUES_CAVEAT + "\n")
+    print(f"Pairs of values of one quantity that differ beyond their errors under the same recorded conditions{' on ' + cid if cid else ''}: {len(rows)}")
+    if format2(m) and getattr(m, "_values_not_comparable", 0): print("  " + not_comparable_line(m._values_not_comparable))
+    for k, _kind, A, B, text, _cs in rows:
+        print(f"  {k}\n      {plain(text)}")
+    if rows: print("\nFor each: is a condition missing from a card, or is the variable a catch-all that names more than one thing? Fix the card; if the two are not one quantity, `mesh.py contradictions dismiss <key> \"<why>\"`. A real conflict is proposed like any other (`contradictions propose`).")
 
 
 def null_results(m):
@@ -8696,7 +9239,7 @@ def cmd_facts(m, args):
     _a, free = logged_pairs(m)
     vs = [p for p in m.pages("VX") if not p.get("retired") and p.status in ("open", "explained") and m.terms(p) & S]
     for p in vs: print(f"logged contradiction: {p.id} [{p.status}] {one(p.title, 120)}; sides {' '.join(t for v in p.all('sides') for t in m.ids(v)[0])}")
-    print("\nA proposal must agree with all of these. It may go against a card only where that card is a side of an open or explained contradiction listed above, and is then offered as a way out of it. Any other clash is the proposal's error, or a new contradiction to log (`mesh.py contradictions add`).")
+    print("\nA proposal must agree with all of these. It may go against a card only where that card is a side of a confirmed open or explained contradiction listed above, and is then offered as a way out of it. Any other clash is the proposal's error, or a new contradiction to propose (`mesh.py contradictions propose`).")
 
 
 # ---- 1.15.0: study profiles, independence of sources, the basis of relations, tables, draft audit ----
@@ -10355,8 +10898,9 @@ def report_changes(m, since=None):
     todo = []
     stg = m.staged()
     if stg: todo.append(f"- {len(stg)} proposed concept{'s' * (len(stg) != 1)} to adopt, fold or reject: {', '.join(sorted(stg)[:10])} (`mesh.py staged`)")
-    oc = open_candidates(m)
-    if oc: todo.append(f"- {len(oc)} possible contradiction{'s' * (len(oc) != 1)} to log or dismiss (`mesh.py contradictions`)")
+    oc = open_candidates(m); aw = sum(len(x) for x in awaiting_second(m)) + len(link_proposals(m))
+    if aw: todo.append(f"- {aw} contradiction{'s' * (aw != 1)} awaiting a second reader (`mesh.py contradictions review`)")
+    if oc: todo.append(f"- {len(oc)} possible clash{'es' * (len(oc) != 1)} worth a reader's look (`mesh.py contradictions`)")
     due = review_due(m)
     if due: todo.append(f"- {len(due)} decision{'s' * (len(due) != 1)} owed on open gaps, tensions, contradictions or hypotheses: " + ", ".join(sorted({f'{p.id}←{s_.id}' for p, s_, _c, _sc in due})[:10]))
     seeds = [c for c in m.pages("S") if c.status == "new" and not c.get("retired")]
@@ -12015,7 +12559,7 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [migration_line(m), tooling_line()] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [conflicts_line(m), migration_line(m), tooling_line()] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -12140,9 +12684,9 @@ def cmd_log(m, msg):
 SIGN_UP = re.compile(r"\b(raises?|increases?|enhances?|promotes?|strengthens?|higher|up)\b|\(\+\)|↑", re.I)
 SIGN_DOWN = re.compile(r"\b(lowers?|decreases?|reduces?|suppresses?|inhibits?|weakens?|lower|down)\b|\(−\)|\(-\)|↓", re.I)
 MINER_DESC = {
-    "contradictions": "possible contradictions in the Codes not yet on the register, and open contradictions nothing yet works on (a source of theories, hypotheses and experiments)",
+    "contradictions": "prompts in the Codes worth a reader's look (never counted as contradictions), and confirmed conflicts nothing yet works on (a source of theories, hypotheses and experiments)",
     "bridges": "concept pairs that no card holds together, joined through other concepts in different sources (Swanson's ABC)",
-    "moderators": "what differs between the sides of a disagreement: conditions, methods, materials",
+    "moderators": "what a condition named by confirmed scope differences changes, and what differs between the sides of a disagreement: conditions, methods, materials",
     "definitions": "one term defined or measured differently across sources, two names for one thing, and disagreements whose sides differ in definition or measure",
     "transfer": "outcomes, methods and findings established at one value of a categorical variable (species, level, solvent …) and never tried at another",
     "implied": "effects that follow from chaining recorded or measured effects; loops; effects in the data that no concept card records",
@@ -12349,10 +12893,10 @@ def mine(m, want, keep=None):
         if not fr: withheld[miner] += 1; return True, None
         return False, f"against it: {' '.join(bad[:4])} found no effect, but {' '.join(fr)} logs that contradiction: offer this as a way out of it"
     if "contradictions" in want:
-        wk = {"link": 3, "values": 3, "direction": 3, "null": 2.5, "against": 2}
+        wk = {"direction": 3, "null": 2.5, "against": 2}  # 2.1.0: the values comparison raises nothing here (`contradictions values`)
         for key, ckind, A, B, text, cs in open_candidates(m):  # not `kind`: that is the helper the later miners call
-            add("contradictions", wk.get(ckind, 2) + 0.5 * len(srcs_of(m, A + B)), "log:" + key, text + ". Not on the register",
-                [f"{x}: {one(m.cards[x].title, 90)}" for x in (A[:2] + B[:2])] + [f"log it: mesh.py contradictions add {key}"], cs, A + B)
+            add("contradictions", wk.get(ckind, 2) + 0.5 * len(srcs_of(m, A + B)), "log:" + key, text + ". Worth a reader's look, not counted as a contradiction",
+                [f"{x}: {one(m.cards[x].title, 90)}" for x in (A[:2] + B[:2])] + [f"if a reader finds a conflict: mesh.py contradictions propose {' '.join(A[:1] + B[:1])} --grade conflict \"<the clash>\""], cs, A + B)
         if format2(m) and getattr(m, "_values_not_comparable", 0): notes["contradictions"] = not_comparable_line(m._values_not_comparable)  # 1.52.0
         for v in [p for p in pg if p.id[0] == "V" and p.status == "open"]:
             if seeded_by(m, v.id): continue
@@ -12474,9 +13018,10 @@ def mine(m, want, keep=None):
         for k in [p for p in pg if p.id[0] == "K" and p.all("against")]:
             A = {u for v in k.all("support") for t in m.ids(v)[0] for u in expand(t)}; B = {u for v in k.all("against") for t in m.ids(v)[0] for u in expand(t)}
             ctx.append((1.2, k.id, f"Finding {k.id} ({k.status}) has evidence against it: what differs between support and against", A, B, set(m.terms(k))))
-        for a, b, va, vb in m.disagreements(ev):
-            if a.id in inside and b.id in inside: continue
-            ctx.append((2, f"{a.id}~{b.id}", f"{a.id} ({va:g}) and {b.id} ({vb:g}) measure the same quantity under the same conditions and disagree beyond their errors", expand(a.id), expand(b.id), m.terms(a) | m.terms(b)))
+        for k_, label, vids, ss, evs in moderator_needs(m):  # 2.1.0: confirmed scope differences are the first evidence of a moderator
+            ps_ = [m.cards[v] for v in vids]; A = {u for p_ in ps_ for u in expand(vsides(m, p_)[0])}; B = {u for p_ in ps_ for t in vsides(m, p_)[1:] for u in expand(t)}
+            add("moderators", 4 + len(vids), f"scope:{k_}", f"{len(vids)} confirmed scope differences from {len(ss)} sources ({' '.join(ss)}) name {plain(label)}: what does it change, and why?",
+                [f"{p_.id}: {condition_of(m, p_)[2] or one(p_.title, 90)}" for p_ in ps_[:5]] + [f"scope: mesh.py contradictions scope {k_ if k_ in m.cards else ''}".rstrip()], {k_} if k_ in m.cards else m.terms(ps_[0]), evs)
         for wt, key, text, A, B, cs in ctx:
             d = diff(A, B)
             if d: add("moderators", wt * d[0][0], key, text, [r[2] for r in d[:5]], cs, A | B)
@@ -13306,6 +13851,13 @@ def route_items(m, slug, scope=None, cap=None, only=None):
         cs = page_evidence(m, p_); Q = set(t for t in m.terms(p_) if t in of)
         if scope and not (scope & Q): continue
         items.append((OPEN_WEIGHT.get(p_.id[0], 2.0) / 3.0, p_.id, f"[{p_.type}, {p_.status}] {one(plain(p_.title), 130)}", cs, Q, [p_.id] + cs, {i[:4] for i in cs}))
+    if slug == "mechanism":  # 2.1.0: a condition that confirmed scope differences from two or more sources name is a need of its own
+        for k_, label, vids, ss, evs in moderator_needs(m):
+            nid = "moderator:" + "-".join(k_.split())
+            if only is not None and nid not in only: continue
+            Q = ({k_} if k_ in m.cards else set()) | {t for v in vids for t in m.terms(m.cards[v]) if t in of}
+            if scope and not (scope & Q): continue
+            items.append((OPEN_WEIGHT.get("V", 2.0) / 3.0, nid, f"what does {plain(label)} change, and why? {len(vids)} confirmed scope differences from {len(ss)} sources name it ({' '.join(vids)}): the route to a hypothesis about what it moderates", evs, Q, vids + evs, set(ss)))
     for miner, test in feeds:
         rows = [r for r in fresh.get(miner, []) if (test is None or test(r[1])) and (not scope or scope & set(r[4]))]
         rows = [r for r in rows if sum(1 for t in r[4] if t in m.cards and m.level(t) == "low") * 2 < max(len(r[4]), 1)]  # a signal mostly about low-priority concepts is never raised
@@ -14023,7 +14575,7 @@ def cmd_routes(m, args):
         for slug, family, does, checks, desk, proof in ROUTES:
             if family != fam: print(f"## {family}"); fam = family
             letters, feeds = route_feeds(m, slug)
-            src = ([{"V": "open contradictions", "X": "open tensions", "G": "open gaps", "H": "open hypotheses with rivals", "K": "probable and established findings, when the profile names an application"}[x] for x in letters] + sorted({mn for mn, _t in feeds}))
+            src = (["conditions that confirmed scope differences name"] if slug == "mechanism" else []) + ([{"V": "open contradictions", "X": "open tensions", "G": "open gaps", "H": "open hypotheses with rivals", "K": "probable and established findings, when the profile names an application"}[x] for x in letters] + sorted({mn for mn, _t in feeds}))
             print(f"- {slug}: {does}" + (" (needs no new data)" if desk else "") + f"\n    fed by: {', '.join(src)}\n    ingredients: {', '.join(checks)}\n    proof: {proof}")
         print("\nIngredients: " + "; ".join(f"{k}: {v.split(':')[0].split(' (')[0]}" for k, v in sorted(FIX.items())))
         return
@@ -16898,7 +17450,7 @@ migrate [status | start | propose <P###> [--again] | accept <P###> <numbers|all>
 parallels | parallels <n> | parallels dismiss <n> "<why>"   the results of different sources on one variable under the same conditions that nobody has judged, by quantity (ledger/parallels.md); a card says which odorant, receptor or other named thing it is about with `- when:: [[<the class>]] = <its name>`, and two cards that name different ones are not one quantity
 under <name|n> <concept> ["<why>"]   no new concept and no alias: the cards that linked the proposal link the parent, the word stays in their prose, and the name is not proposed again
 reject <name|n> "<why>"         turn a proposed concept down: links become plain words, and the name is not proposed again
-contradictions [P###|<concept>] | add <key>|<card> <card> "<clash>" | dismiss <key> "<why>"  the contradictions register: list, log, dismiss
+contradictions [P###|<concept>] | propose <card> <card> --grade conflict|scope [--condition "<c> — <what differs>"] "<clash>" [--pass C###] | review [P###|<concept>] | confirm <V###> conflict|scope|none "<why>" --by <who> | scope [<concept>] | pass start|close | coverage [P###] | values [<concept>] | add | dismiss <key> "<why>"  the contradictions register: propose, confirm by a second reader, scope differences, passes and coverage
 facts <concept> [<concept> ...]  what a proposal about these concepts must respect: hub facts, effects, null results, findings, evidence, logged contradictions
 scan [P### ...|<concept>]       look for every concept across a source's text: passages no card covers, the works cited there, cards missing cites::; writes P###_scan.md
 scan --abstracts [<concept>] [--apply [--all]]  concepts the indexed abstracts name but do not link; --apply links those in a title or claim (--all: in the abstract too)
@@ -17021,7 +17573,7 @@ MARKERS = {
     "affects": dict(on=["concept"], many=True, form="[[<concept>]] — <basis>: <reason, citing the card it rests on>", values=list(BASES), means="A scientific claim that this concept affects another, with its basis (the values) as the first word of the reason.", reads=_LINK + ["facts", "implied", "spaces", "table"], writes=["handover", "brain-mesh"]),
     "related": dict(on=["concept"], many=True, form="[[<concept>]] — <how>", means="Another concept this one is related to in some other way.", reads=_LINK + ["spaces"], writes=["handover", "brain-mesh"]),
     "adopted": dict(on=["concept"], form="<date>", means="When the user adopted the concept; the sweep owed for it is counted from here (a record, never written by hand).", reads=["check", "sync", "sweep"], writes=["adopt"]),
-    "proposed": dict(on=["concept"], form="<P### | ledger> <date>", means="Where and when the concept was proposed, carried onto its card when it is adopted.", reads=[], writes=["propose"]),
+    "proposed": dict(on=["concept", "contradiction"], form="<P### | ledger> <date> (on a concept) | <date> conflict|scope — <who and how; pass C###> (on a contradiction)", means="On a concept, where and when it was proposed, carried onto its card when it is adopted; on a contradiction, the first reader's grade, who read and how.", reads=["contradictions", "check", "health"], writes=["propose", "contradictions"]),
     "no_parent": dict(on=["concept"], form="<date> — <why>", means="The user's word that the concept has no parent in the brain (never written by hand).", reads=["adopt", "parents", "health"], writes=["adopt", "parents"]),
     "abstract_scan": dict(on=["concept"], form="<none | title | claims | all> — <why>", values=list(ABSTRACT_SCAN), means="Where a mention of the concept in an indexed abstract counts.", reads=["build", "check", "scan"], writes=["brain-mesh-concept-scan"]),
     "scan_names": dict(on=["concept"], form="aliases | title, aliases", means="Which of the concept's names the scan looks for, for a slug that is an everyday word.", reads=["build", "check", "scan"], writes=["brain-mesh-concept-scan"]),
@@ -17062,7 +17614,11 @@ MARKERS = {
     "explained_by": dict(on=["tension", "contradiction"], many=True, form="[[<card>]] — <why>", means="What makes both sides true.", reads=_LINK + ["place", "report"], writes=["brain-mesh", "brain-mesh-add-paper"]),
     "resolved_by": dict(on=["tension", "contradiction"], many=True, form="[[<card>]] — <why>", means="The evidence that settled the disagreement, showing one side wrong.", reads=_LINK + ["place", "report"], writes=["brain-mesh", "brain-mesh-add-paper"]),
     "tension": dict(on=["contradiction"], form="[[X###]] — <why>", means="The tension the contradiction feeds.", reads=_LINK, writes=["brain-mesh"]),
-    "logged_by": dict(on=["contradiction"], form="<who found it: the import of P###, a concept scan, a miner, the user>", means="Who or what found the contradiction.", reads=["build", "contradictions"], writes=["contradictions"]),
+    "logged_by": dict(on=["contradiction"], form="<who found it: the import of P###, a concept scan, a miner, the user>", means="Who or what found the contradiction; on a card with no proposed:: line (logged before 2.1.0) it stands for the proposal, which awaits a second reader.", reads=["build", "contradictions"], writes=["contradictions"]),
+    "grade": dict(on=["contradiction"], form="conflict | scope | none", values=CONTRA_GRADES, means="The grade by the one definition: a conflict (the cards cannot both hold), a scope difference (a named condition differs and both hold) or none. The proposer's grade until readings settle it, then the settled grade.", reads=["build", "check", "contradictions", "routes", "moderators"], writes=["contradictions"]),
+    "condition": dict(on=["contradiction"], form="[[<concept>]] — <what differs between the sides, in a few words> (plain words where no concept fits)", means="The condition that differs between the sides of a scope difference: a lead on what moderates the result.", reads=["build", "check", "contradictions", "routes", "moderators"], writes=["contradictions"]),
+    "confirmed": dict(on=["contradiction"], many=True, form="<date> conflict|scope|none — <who> — <the one thing that decides it>", means="A later reader's grade, given without seeing the proposer's: the same grade confirms the card, none retires it, conflict against scope leaves it disputed until a third reading.", reads=["build", "check", "contradictions", "health", "weekly"], writes=["contradictions"]),
+    "found_again": dict(on=["contradiction"], many=True, form="C### <date> <grade>", means="A later pass for conflicts found the same pair again, so overlap between passes can be counted.", reads=["contradictions", "health", "build"], writes=["contradictions"]),
     "dissolved": dict(on=["contradiction"], form="<why it was not a contradiction after all>", means="Why the logged contradiction turned out not to be one.", reads=["check"], writes=["brain-mesh"]),
     "from": dict(on=["gap", "analogy", "seed"], many=True, form="[[<card>]] — <why>", means="What raised the gap, the analogy or the seed.", reads=_LINK, writes=["brain-mesh-gaps", "brain-mesh-discover"]),
     "closed_by": dict(on=["gap"], many=True, form="[[<card>]] — <why>", means="What closed the gap.", reads=_LINK + ["place"], writes=["brain-mesh-gaps", "brain-mesh-experiment"]),
@@ -17295,14 +17851,22 @@ STRUCTURES = [
          documented_in=["brain-mesh-citation-index", "brain-mesh-gaps"], keyword="reading-queue",
          survives="merging two reference cards carries the citations and suggestions to the one kept",
          tested_by="works in the brain are left out of the queue"),
-    dict(name="the contradictions register", weekly="reports the possible contradictions not on the register, the open contradictions nothing works on and the disagreements on high-priority concepts, each with its count, from `health`", since="before 1.39",
-         files=["ledger/contradictions.md"], lines=["sides", "dissolved"],
-         stored="contradictions/ cards and ledger/contradictions.md, with the pairs dismissed as not one quantity",
-         written_by="contradictions, dismiss", checked_by="check lists the possible contradictions not yet logged",
-         reminded_by="health lists the possible contradictions not on the register, the open contradictions nothing works on and the disagreements on high-priority concepts, in every vault", marks=["Disagreements on high-priority concepts", "Possible contradictions not on the register", "Open contradictions nothing works on"],
-         documented_in=["brain-mesh-housekeeping"], keyword="contradictions",
-         survives="a dismissal is kept by its pair of card ids, so it outlives a rebuild; a retired card's entry stays as history",
-         tested_by="the register lists possible contradictions not yet logged"),
+    dict(name="the contradictions register", weekly="reports the contradictions awaiting a second reader and those disputed, the prompts worth a reader's look, the open contradictions nothing works on and the disagreements on high-priority concepts, each with its count, from `health`", since="before 1.39",
+         files=["ledger/contradictions.md"], lines=["sides", "dissolved", "grade", "condition", "proposed", "confirmed", "logged_by"],
+         stored="contradictions/ cards, with the grade, the condition of a scope difference and each reading (proposed::, confirmed::), and ledger/contradictions.md, with the pairs judged not contradictions; the standing of each card (awaiting, disputed, confirmed, a source against itself) is derived, never stored",
+         written_by="contradictions, parallels, handover", checked_by="check warns of a proposal with no grade, a scope difference with no condition and a reading not in the form; it notes a condition in plain words, a concept worth proposing",
+         reminded_by="health and sync say how many contradictions await a second reader or are disputed; health lists the prompts worth a reader's look, the open contradictions nothing works on and the disagreements on high-priority concepts, in every vault", marks=["Disagreements on high-priority concepts", "Contradictions awaiting a second reader", "Worth a reader's look", "Open contradictions nothing works on"],
+         documented_in=["brain-mesh-housekeeping", "brain-mesh-add-paper", "brain-mesh"], keyword="contradictions",
+         survives="a dismissal and a second reader's none are kept by their pair of card ids, so they outlive a rebuild; a card graded none is retired, not deleted; a card logged before 2.1.0 is read as a proposal awaiting a second reader, and upgrade rewrites nothing",
+         tested_by="a proposal counts only once a second reader confirms it"),
+    dict(name="passes for conflicts", weekly="reports how many sources no pass for conflicts has read, one has, and two or more have, and the share of the latest pass's finds that were new, from `health`", since="2.1.0",
+         files=["ledger/" + PASS_LEDGER], lines=["found_again"],
+         stored="ledger/conflict-passes.md: one line a pass (who, how, which sources, open or closed, pairs read) and a generated summary; found_again:: lines on contradiction cards",
+         written_by="contradictions pass start, contradictions pass close, contradictions propose --pass; build writes the summary", checked_by="pass close refuses an unknown or closed pass; propose refuses a closed pass and a find touching no source the pass reads",
+         reminded_by="health says how many sources no pass has read and how many of the latest pass's finds were new", marks=["Coverage by passes for conflicts"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="conflict-passes",
+         survives="a pass line is never rewritten except to close it; a card a pass found keeps its found_again:: lines through a rebuild; upgrade leaves the file alone",
+         tested_by="a second pass re-proposing a pair adds found_again and no second card"),
     dict(name="concept coverage and the scan worklists", weekly="reports what is left to mesh, from the build's coverage and sweep lines", since="before 1.39",
          files=["ledger/concept-coverage.md"], lines=["swept", "decided", "concept_decided", "not_key", "abstract_scan", "scan_names", "key", "coverage"],
          stored="P###_scan.md in each source's folder, and ledger/concept-coverage.md",

@@ -1073,12 +1073,13 @@ S1=$(ls -d sources/P001*); S3=$(ls -d sources/P003*)
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" build.txt && [ ! -f ledger/contradictions.md ] && pass "a vault with no contradictions needs no register" || { cat build.txt; fail "register empty"; }
 sed -i 's/^- when:: \[\[temperature\]\] = 25 degC$/- when:: [[temperature]] = 45 degC/' $S3/P003-001-*.md
 python3 tools/mesh.py build > build.txt
-grep -q "check: 0 errors" build.txt && grep -q "1 possible contradiction is not on the register: values:P001-004~P003-001" build.txt && pass "check finds values that clash under the same conditions and asks for them to be logged" || { cat build.txt; fail "values clash"; }
-grep -q '^- `values:P001-004~P003-001`' ledger/contradictions.md && pass "the register lists possible contradictions not yet logged" || { cat ledger/contradictions.md; fail "register candidates"; }
-python3 tools/mesh.py discover contradictions > d.txt; grep -q "contradictions:log:values:P001-004~P003-001 · housekeeping" d.txt && pass "the contradictions miner raises it for the register" || { cat d.txt; fail "miner log"; }
+grep -q "check: 0 errors" build.txt && ! grep -q "values:P001-004~P003-001" build.txt && { [ ! -f ledger/contradictions.md ] || ! grep -q "values:" ledger/contradictions.md; } && pass "values that clash under the same conditions are not raised as a contradiction by check or the register (2.1.0)" || { cat build.txt; fail "values clash"; }
+python3 tools/mesh.py contradictions values > cv.txt; grep -q "^  values:P001-004~P003-001$" cv.txt && grep -q "^On a working vault this comparison raised several hundred pairs of which about one was a real conflict" cv.txt && pass "contradictions values still lists them, headed by what the comparison is worth" || { cat cv.txt; fail "values listed"; }
+python3 tools/mesh.py discover contradictions > d.txt; ! grep -q "log:values:" d.txt && pass "the contradictions miner does not raise a values pair" || { cat d.txt; fail "miner log"; }
 python3 tools/mesh.py contradictions add values:P001-004~P003-001 --by "import P003" > a.txt && V=$(ls contradictions/V001-*.md) && grep -q "^- sides:: \[\[P001-004-" $V && grep -q "^- sides:: \[\[P003-001-" $V && grep -q "^- kind:: values$" $V && grep -q "^- logged_by:: import P003$" $V && grep -q "^\*\*Why both cannot hold\.\*\* Both measure binding-capacity" $V && pass "contradictions add logs a V card with its sides, kind and who found it" || { cat a.txt; cat $V; fail "log contradiction"; }
 python3 tools/mesh.py build > build.txt; grep -q "V001: write why both sides cannot hold and the ways out" build.txt && ! grep -q "not on the register" build.txt && pass "a logged contradiction leaves the candidates; its card asks for the ways out" || { cat build.txt; fail "logged"; }
 sed -i 's/^\*\*Ways out\.\*\* (to write.*$/**Ways out.** The own films may have been heated for longer, or the 45 °C reading mislabelled; heating time is not recorded on either card./' $V
+python3 tools/mesh.py contradictions confirm V001 conflict "both films measured at 45 degC in water, far apart" --by "second reader" > /dev/null
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors" build.txt && ! grep -q "V001: write why" build.txt && grep -q "V001: P002 bears on this contradiction" build.txt && grep -q "nothing works on it yet: a source of theories, hypotheses and experiments" ledger/contradictions.md && grep -q "^- side_of:: \[\[V001-" $S1/P001-004-*.md && pass "the register shows an open contradiction nothing works on, its sides link back, and later papers owe it a decision" || { cat build.txt; cat ledger/contradictions.md; fail "register open"; }
 python3 tools/mesh.py discover contradictions > d.txt; grep -q "contradictions:seed:V001" d.txt && pass "the miner proposes theories and experiments for an open contradiction" || { cat d.txt; fail "miner seed"; }
 mkdir -p seeds
@@ -1093,6 +1094,8 @@ python3 tools/mesh.py discover implied > d.txt; grep -q "does alpha affect gamma
 printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-11-21\n---\n# Gamma did not change with alpha\n\nNo change in [[gamma]] was seen as [[alpha]] went from 1 to 2. **Source:** own test.\n\n## Codes\n- id:: P003-009\n- value:: [[gamma]] = no change\n- when:: [[alpha]] = 1 to 2\n- null:: true\n- anchor:: [[P003_text#^b0002]]\n' > $S3/P003-009-gamma-unchanged-with-alpha.md
 python3 tools/mesh.py discover implied > d.txt; ! grep -q "does alpha affect gamma" d.txt && grep -q "1 signal withheld: they predict an effect that evidence in the brain looked for and did not find" d.txt && pass "a miner withholds a prediction the evidence rules out" || { cat d.txt; fail "veto"; }
 python3 tools/mesh.py contradictions add P003-009 alpha "The test null result clashes with the recorded alpha effect chain" --kind null > /dev/null
+python3 tools/mesh.py discover implied > d.txt; ! grep -q "does alpha affect gamma (+)?" d.txt && pass "a contradiction awaiting its second reader frees nothing (2.1.0)" || { cat d.txt; fail "unconfirmed freed"; }
+python3 tools/mesh.py contradictions confirm V002 conflict "the null result and the chain are on the same variables" --by "second reader" > /dev/null
 grep -q "^- sides:: \[\[P003-009-" contradictions/V002-*.md && ! grep -q "^- sides:: \[\[P003-009\]\]" contradictions/V002-*.md && pass "a logged contradiction links its sides by card name, which Obsidian can open (1.14.8)" || { cat contradictions/V002-*.md; fail "sides names"; }
 python3 tools/mesh.py discover implied > d.txt; grep -q "does alpha affect gamma (+)?" d.txt && grep -q "against it: P003-009 found no effect, but V002 logs that contradiction: offer this as a way out of it" d.txt && pass "a logged contradiction frees the miner to propose against its side" || { cat d.txt; fail "freed"; }
 python3 tools/mesh.py facts binding-capacity temperature > f.txt; grep -q "^\[\[binding-capacity\]\] Binding capacity: " f.txt && grep -q "^finding: K001 " f.txt && grep -q "^logged contradiction: V001 \[open\]" f.txt && grep -q "^A proposal must agree with all of these" f.txt && pass "facts lists what a proposal must respect, and the contradictions that free a side" || { cat f.txt; fail "facts"; }
@@ -1262,6 +1265,7 @@ sed -i 's/^(to write: three to six sentences.*$/G002 is the place to work: nothi
 python3 tools/mesh.py report frontier > r.txt; grep -q "Reading kept" r.txt && grep -q "^G002 is the place to work: nothing else is open\.$" $F && pass "a report run again the same day keeps the Reading already written" || { cat r.txt; fail "reading kept"; }
 sed -i 's/^- when:: \[\[temperature\]\] = 25 degC$/- when:: [[temperature]] = 45 degC/' $S3/P003-001-*.md
 python3 tools/mesh.py contradictions add values:P001-004~P003-001 --by "import P003" > /dev/null; V=$(ls contradictions/V001-*.md)
+python3 tools/mesh.py contradictions confirm V001 conflict "both at 45 degC in water" --by "second reader" > /dev/null
 sed -i 's/^\*\*Ways out\.\*\* (to write.*$/**Ways out.** The own films may have been heated for longer; heating time is on neither card./' $V
 python3 tools/mesh.py build > /dev/null
 python3 tools/mesh.py report contradictions > r.txt; F=reports/$D-contradictions.md
@@ -1500,8 +1504,9 @@ cp -r "$ROOT/demo-vault" "$T/rt"; cd "$T/rt"; cp "$MESH" tools/mesh.py; python3 
 S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*); S3=$(ls -d sources/P003*); D=$(date +%F)
 card() { printf -- '---\ntype: %s\nstatus: %s\nupdated: 2026-11-23\n---\n# %s\n\n%s\n\n## Codes\n%s\n' "$2" "$3" "$4" "$5" "$6" > "$1"; }
 sed -i 's/^- when:: \[\[temperature\]\] = 25 degC$/- when:: [[temperature]] = 45 degC/' $S3/P003-001-*.md
-python3 tools/mesh.py discover > d.txt 2>&1 && grep -q "^## contradictions: .* ([1-9]" d.txt && grep -q "^## bridges: " d.txt && grep -q "^## limits: " d.txt && pass "discover runs every miner when a contradiction is waiting to be logged" || { tail -5 d.txt; fail "discover with an unlogged contradiction"; }
+python3 tools/mesh.py discover > d.txt 2>&1 && grep -q "^## contradictions: " d.txt && grep -q "^## bridges: " d.txt && grep -q "^## limits: " d.txt && pass "discover runs every miner when two values clash" || { tail -5 d.txt; fail "discover with values that clash"; }
 python3 tools/mesh.py contradictions add values:P001-004~P003-001 --by "test" > /dev/null
+python3 tools/mesh.py contradictions confirm V001 conflict "both at 45 degC in water" --by "second reader" > /dev/null
 python3 tools/mesh.py profile > p.txt; grep -q "^No research profile yet" p.txt && grep -q "batch-rebinding-assay (9 obs, 2 src); quartz-crystal-microbalance (4 obs, 1 src)" p.txt && pass "with no profile, profile lists the techniques to ask the user about" || { cat p.txt; fail "profile empty"; }
 python3 tools/mesh.py profile init > /dev/null; python3 tools/mesh.py profile have batch-rebinding-assay --note "our lab" > /dev/null; python3 tools/mesh.py profile out quartz-crystal-microbalance --note "no instrument" > /dev/null
 python3 tools/mesh.py profile designs experiment reanalysis > /dev/null; python3 tools/mesh.py profile brings "impedance spectroscopy" "from our sensor work" > /dev/null
@@ -1712,10 +1717,10 @@ python3 tools/mesh.py propose test-title "A concept whose title is given outrigh
 rm $S1/P001-03[123]-*.md
 obs $S2 P002-030 "The other paper at 31 degrees" "1.1" 31 b0003 "binding capacity was 3.9"
 (python3 tools/mesh.py check || true) | grep -q "P002-030 and P001-030: parallel results from different sources" && pass "parallel results in two sources are asked to be linked" || fail "parallel warning"
-K=$(python3 tools/mesh.py contradictions | grep -o "values:P00[12]-030~P00[12]-030" | head -1)
+K=$(python3 tools/mesh.py contradictions values | grep -o "values:P00[12]-030~P00[12]-030" | head -1)
 [ "$K" = "values:P001-030~P002-030" ] && python3 tools/mesh.py contradictions dismiss "$K" "different assays on different films, not one quantity" | grep -q "also settles .check.'s parallel-results warning" && ! (python3 tools/mesh.py check || true) | grep -q "parallel results" && pass "a pair dismissed on the register no longer warns as unlinked parallel results (issue #39)" || { (python3 tools/mesh.py check || true) | grep "parallel"; fail "dismissed pair still warns"; }
 obs $S1 P001-034 "Capacity at 36 degrees here" "4.2" 36 b0004 "binding capacity was 4.2"; obs $S2 P002-034 "Capacity at 36 degrees there" "4.2" 36 b0003 "binding capacity was 3.9"
-(python3 tools/mesh.py check || true) | grep -q "P002-034 and P001-034: parallel results" && ! python3 tools/mesh.py contradictions | grep -q "values:P001-034~P002-034" && python3 tools/mesh.py contradictions dismiss values:P002-034~P001-034 "not one quantity: two films of different make" | grep -q "^dismissed values:P001-034~P002-034" && ! (python3 tools/mesh.py check || true) | grep -q "parallel results" && pass "a parallel pair whose values agree can be dismissed too, in either order" || fail "dismiss agreeing pair"
+(python3 tools/mesh.py check || true) | grep -q "P002-034 and P001-034: parallel results" && ! python3 tools/mesh.py contradictions values | grep -q "values:P001-034~P002-034" && python3 tools/mesh.py contradictions dismiss values:P002-034~P001-034 "not one quantity: two films of different make" | grep -q "^dismissed values:P001-034~P002-034" && ! (python3 tools/mesh.py check || true) | grep -q "parallel results" && pass "a parallel pair whose values agree can be dismissed too, in either order" || fail "dismiss agreeing pair"
 python3 tools/mesh.py contradictions dismiss values:P001-034~P002-002 "not a pair of anything at all" > d39.txt 2>&1 && fail "dismiss took a pair that is not parallel" || { grep -q "not a pair of parallel results" d39.txt && pass "dismiss refuses a pair that is neither a candidate nor parallel"; }
 mkdir -p data-sets
 card data-sets/D001-a-chemical-lookup-database.md dataset open "A public database of chemical structures" "**What it is.** A database both studies looked structures up in." "- id:: D001
@@ -4442,7 +4447,7 @@ rm -rf "$T/mb"; cp -r "$ROOT/demo-vault" "$T/mb"; cd "$T/mb"; cp "$MESH" tools/m
 A="$S2/P002-090-capacity-2-0-at-30c-acetonitrile.md"; B="$S3/P003-090-capacity-3-0-at-30c-acetonitrile.md"
 sed -e 's/^- id:: P002-002$/- id:: P002-090/' -e 's/= 3.9 ± 0.4/= 2.0 ± 0.1/' -e 's/= 25 degC/= 30 degC/' "$S2"/P002-002-*.md > "$A"
 sed -e 's/^- id:: P003-004$/- id:: P003-090/' -e 's/= 3.9 ± 0.3/= 3.0 ± 0.1/' -e 's/= 25 degC/= 30 degC/' -e '/^- replicates::/d' "$S3"/P003-004-*.md > "$B"
-(python3 tools/mesh.py check --all || true) > m1.txt 2>&1; python3 tools/mesh.py contradictions > m1c.txt 2>&1 || true
+(python3 tools/mesh.py check --all || true) > m1.txt 2>&1; python3 tools/mesh.py contradictions values > m1c.txt 2>&1 || true
 grep -q "P003-090 and P002-090: parallel results from different sources" m1.txt && grep -q "say which on each card ('- when:: \[\[<the class>\]\] = <its name>'); \`mesh.py parallels\` lists them by quantity" m1.txt && grep -q "values:P002-090~P003-090" m1c.txt && pass "two results on one variable under the same conditions are parallel, and a possible contradiction when they differ" || { grep -n "P00[23]-090" m1.txt m1c.txt | head -5; fail "members: setup"; }
 python3 tools/mesh.py parallels > m2.txt 2>&1 || { cat m2.txt; fail "parallels failed"; }
 grep -q "^# Parallel results not yet judged: 1 pair in 1 quantity " m2.txt && grep -q "^1\. \[\[binding-capacity\]\] (observation) · solvent = acetonitrile; temperature = 30 degC · 2 cards from 2 sources · 1 pair not judged · 2 of its cards do not say which named thing they are about$" m2.txt && grep -q "^   - P002-090 · does not say which · 2.0 ± 0.1" m2.txt && grep -q '"next": 2' ledger/parallels.md && pass "parallels lists the results still to judge by quantity, with each card's value" || { cat m2.txt; fail "parallels list"; }
@@ -4450,7 +4455,7 @@ sed -i '/^- id:: P002-090$/a - when:: [[analyte-x]] = compound A (lot 1)' "$A"
 (python3 tools/mesh.py check --all || true) > m3.txt 2>&1; python3 tools/mesh.py parallels > m3p.txt 2>&1
 grep -q "P003-090 and P002-090: parallel results" m3.txt && grep -q "1 of its cards do not say which named thing they are about" m3p.txt && grep -q "^   - P002-090 · analyte-x: compound-a · " m3p.txt && pass "when only one card says which member it is about, the pair stays to be judged" || { cat m3p.txt; fail "members: one card says"; }
 sed -i '/^- id:: P003-090$/a - when:: [[analyte-x]] = Compound B' "$B"
-(python3 tools/mesh.py check --all || true) > m4.txt 2>&1; python3 tools/mesh.py contradictions > m4c.txt 2>&1 || true; python3 tools/mesh.py parallels > m4p.txt 2>&1
+(python3 tools/mesh.py check --all || true) > m4.txt 2>&1; python3 tools/mesh.py contradictions values > m4c.txt 2>&1 || true; python3 tools/mesh.py parallels > m4p.txt 2>&1
 ! grep -q "P003-090 and P002-090" m4.txt && ! grep -q "values:P002-090~P003-090" m4c.txt && grep -q "^parallels: no parallel results wait to be judged\.$" m4p.txt && pass "two cards that name different members are not one quantity: no parallel pair, no possible contradiction" || { grep -n "090" m4.txt m4c.txt; cat m4p.txt; fail "members: told apart"; }
 sed -i 's/^- when:: \[\[analyte-x\]\] = Compound B$/- when:: [[analyte-x]] = COMPOUND  a (another lot)/' "$B"
 (python3 tools/mesh.py check --all || true) > m5.txt 2>&1
@@ -5020,10 +5025,12 @@ S3=$(ls -d sources/P003*)
 sed -i 's/^- when:: \[\[temperature\]\] = 25 degC$/- when:: [[temperature]] = 45 degC/' $S3/P003-001-*.md
 python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py health > wk1.txt 2>&1
 grep -q "^## Disagreements on high-priority concepts: .* (0)$" wk1.txt && grep -q "^  No concept is set high, so none is looked for here" wk1.txt && pass "health prints the high-priority disagreements in a vault with no high concept, and says why there are none" || { grep -A2 "Disagreements" wk1.txt; fail "weekly: high-priority disagreements"; }
-grep -q "^## Possible contradictions not on the register .* (1)$" wk1.txt && grep -q "^  \`values:P001-004~P003-001\` · " wk1.txt && grep -q "^  By kind: values 1\." wk1.txt && pass "health lists the possible contradictions not on the register, by kind" || { grep -A4 "Possible contradictions" wk1.txt; fail "weekly: candidates in health"; }
+grep -q "^## Worth a reader's look, not counted as contradictions .* (0)$" wk1.txt && grep -q "^## Contradictions awaiting a second reader .* (0)$" wk1.txt && ! grep -q "values:P001-004~P003-001" wk1.txt && grep -q "^  Sources read in no pass: 3; in one: 0; in two or more: 0\. No pass has found anything yet\.$" wk1.txt && pass "health lists the prompts worth a reader's look, what awaits a second reader and the passes, and no values pair" || { grep -A4 "reader" wk1.txt; fail "weekly: candidates in health"; }
 grep -q "^## Open contradictions nothing works on: .* (0)$" wk1.txt && pass "and the open contradictions nothing works on, none yet" || { grep -A2 "Open contradictions" wk1.txt; fail "weekly: none open"; }
 python3 tools/mesh.py contradictions add values:P001-004~P003-001 --by "weekly test" > /dev/null; python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py health > wk2.txt 2>&1
-grep -q "^## Possible contradictions not on the register .* (0)$" wk2.txt && grep -q "^## Open contradictions nothing works on: .* (1)$" wk2.txt && grep -q "^  V001 " wk2.txt && pass "a logged contradiction leaves the candidates and is listed as open with nothing working on it" || { grep -A3 "contradictions" wk2.txt; fail "weekly: logged"; }
+grep -q "^## Contradictions awaiting a second reader .* (1)$" wk2.txt && grep -q "^  V001 proposed .* by weekly test: " wk2.txt && grep -q "^## Open contradictions nothing works on: .* (0)$" wk2.txt && pass "a proposal is listed as awaiting a second reader, not as open" || { grep -A3 "contradictions" wk2.txt; fail "weekly: logged"; }
+python3 tools/mesh.py contradictions confirm V001 conflict "both at 45 degC in water" --by "second reader" > /dev/null; python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py health > wk2.txt 2>&1
+grep -q "^## Contradictions awaiting a second reader .* (0)$" wk2.txt && grep -q "^## Open contradictions nothing works on: .* (1)$" wk2.txt && grep -q "^  V001 " wk2.txt && pass "once confirmed it is listed as open with nothing working on it" || { grep -A3 "contradictions" wk2.txt; fail "weekly: confirmed"; }
 mkdir -p references
 mkwk() {  # id slug title [one more Codes line]
 cat > "references/$1-$2.md" <<REF
@@ -5058,7 +5065,7 @@ sed -i 's/^- id:: R0903$/- id:: R0903\n- foundational:: the isotherm every later
 sed -i 's/^- cited_count:: 120 (OpenAlex, 2026-12-15)$/- cited_count:: 800 (OpenAlex, 2026-12-15)/' references/R0904-*.md
 python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py health > wk4.txt 2>&1
 grep -q "^Reading queue, ways to rise: marked high by you 1; marked high by the indexer 1; carrying \`foundational::\` 1; with a \`cited_count::\` of 500 or more 1\. Each is fed\.$" wk4.txt && pass "once each way is fed, the line says so" || { grep "ways to rise" wk4.txt; fail "weekly: queue paths fed"; }
-python3 tools/mesh.py structures --weekly > wk5.txt 2>&1; grep -q "the contradictions register\*\*: reports the possible contradictions not on the register, the open contradictions nothing works on" wk5.txt && grep -q "the ways of rising in it that nothing feeds" wk5.txt && pass "the weekly list sends the run to what health now prints" || { cat wk5.txt; fail "weekly: the register's lines"; }
+python3 tools/mesh.py structures --weekly > wk5.txt 2>&1; grep -q "the contradictions register\*\*: reports the contradictions awaiting a second reader and those disputed, the prompts worth a reader's look, the open contradictions nothing works on" wk5.txt && grep -q "the ways of rising in it that nothing feeds" wk5.txt && pass "the weekly list sends the run to what health now prints" || { cat wk5.txt; fail "weekly: the register's lines"; }
 cd "$ROOT"
 
 # 1.52.0: routes --readiness reports what theory work needs
@@ -5164,7 +5171,7 @@ mkv P001 P001-092 thickness-c "300 nm" "80 degC" acetonitrile
 mkv P003 P003-092 thickness-c "40 layers" "80 degC" acetonitrile
 git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
 same=1
-for cmd in "parallels" "contradictions" "discover constraints --full" "discover contradictions --full" "parallels 1"; do
+for cmd in "parallels" "discover constraints --full" "parallels 1"; do  # `contradictions` and its miner changed on purpose in 2.1.0: values pairs are no longer raised there
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; cp ledger/parallels.md old_par.md 2>/dev/null || true
   python3 tools/mesh.py $cmd > new.txt 2>&1 || true
   cmp -s old.txt new.txt || { echo "differs: $cmd"; diff old.txt new.txt | head -20; same=0; }
@@ -5177,7 +5184,7 @@ python3 tools/mesh.py health > h1.txt 2>&1
 python3 - <<'PY'
 import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
 PY
-python3 tools/mesh.py contradictions > c1.txt 2>&1; python3 tools/mesh.py parallels > p1.txt 2>&1; python3 tools/mesh.py discover constraints --full > d1.txt 2>&1
+python3 tools/mesh.py contradictions values > c1.txt 2>&1; python3 tools/mesh.py parallels > p1.txt 2>&1; python3 tools/mesh.py discover constraints --full > d1.txt 2>&1
 grep -q "Left out as not comparable: 3 pairs of values in units that are not declared convertible" c1.txt && grep -q "Left out as not comparable: 3 pairs" p1.txt \
   && ! grep -q "P001-091 and P002-091" c1.txt && ! grep -q "P001-092" p1.txt && grep -c "Left out as not comparable" c1.txt | grep -qx 1 \
   && grep -q "values in units that cannot be compared (µm, nm\|values in units that cannot be compared (nm, " d1.txt && grep -q "not declared convertible, so they are never compared with each other: \`mesh.py units\`" d1.txt \
@@ -5195,7 +5202,7 @@ grep -q "recorded 1 nm = 1e-09 m in MESH.json, as the vault owner's statement. R
 python3 -c "import json; d = json.load(open('MESH.json', encoding='utf-8'))['units']; assert d == {'nm': ['m', 1e-9], 'µm': ['m', 1e-6]}, d" || ok=0
 python3 tools/mesh.py units > u2.txt 2>&1; grep -q "^- 1 µm = 1e-06 m" u2.txt && grep -q "^- layers: 1 value line" u2.txt && ! grep -q "^- nm:" u2.txt || ok=0
 [ $ok = 1 ] && pass "units set records a conversion and refuses a factor that is not a positive number" || { cat us.txt us1.txt u2.txt MESH.json; fail "units set records a conversion and refuses a factor that is not a positive number"; }
-python3 tools/mesh.py contradictions > c2.txt 2>&1; python3 tools/mesh.py parallels > p2.txt 2>&1; python3 tools/mesh.py discover constraints --full > d2.txt 2>&1
+python3 tools/mesh.py contradictions values > c2.txt 2>&1; python3 tools/mesh.py parallels > p2.txt 2>&1; python3 tools/mesh.py discover constraints --full > d2.txt 2>&1
 grep -q "P001-091 and P002-091 measure film-thickness under the same conditions and disagree beyond their errors (150 nm against 0.5 µm)" c2.txt && ! grep -q "P001-090 and P002-090" c2.txt \
   && grep -q "Left out as not comparable: 1 pair of values" c2.txt && grep -q "Left out as not comparable: 1 pair " p2.txt \
   && grep -q "\[\[film-thickness\]\] (observation) · solvent = water; temperature = 60 degC · 2 cards from 2 sources · 1 pair not judged, 1 with the same value" p2.txt \
@@ -5354,9 +5361,19 @@ python3 "$T/cardsums.py" "$T/fx-after.json"
 [ "$(python3 -c "import json, sys; print(len(json.load(open(sys.argv[1]))))" "$T/fx-before.json")" -gt 20 ] && grep -q "^check: 0 errors" fb.txt && grep -q "^check: 0 errors" fc.txt && cmp -s "$T/fx-before.json" "$T/fx-after.json" \
   && pass "a format-1 vault builds and checks with no errors, and no card file changes" || { cat fb.txt fc.txt; diff "$T/fx-before.json" "$T/fx-after.json"; fail "a format-1 vault builds and checks with no errors, and no card file changes"; }
 same=1
-for cmd in "health" "check" "parallels" "contradictions" "gaps" "routes --readiness" "spaces" "discover --full"; do
+cat > "$T/no210.py" <<'PY'
+# 2.1.0 changed, on purpose, how contradictions are shown: health's sections on them, the heads of the contradictions and
+# moderators miners. Those parts are cut from both outputs, so every other line must still be the same.
+import re, sys
+t = open(sys.argv[1], encoding="utf-8").read()
+t = re.sub(r"(?ms)^## (?:Possible contradictions not on the register|Contradictions awaiting a second reader|Contradictions disputed|Coverage by passes for conflicts|Worth a reader's look)[^\n]*\n.*?(?=^## |\Z)", "", t)
+t = re.sub(r"(?m)^(## (?:contradictions|moderators): ).*( \(\d+\))$", r"\1\2", t)
+open(sys.argv[1], "w", encoding="utf-8").write(t)
+PY
+for cmd in "health" "check" "parallels" "gaps" "routes --readiness" "spaces" "discover --full"; do  # `contradictions` itself changed on purpose in 2.1.0
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true
   python3 tools/mesh.py $cmd > new.txt 2>&1 || true
+  python3 "$T/no210.py" old.txt; python3 "$T/no210.py" new.txt
   # routes --readiness gained a second block in 1.52.0, "What theory work needs:", which is not about format 2 and is
   # tested on its own above: only the first block, everything before the blank line ahead of that heading, must not change
   if [ "$cmd" = "routes --readiness" ] && grep -q "^What theory work needs:" new.txt; then head -n "$(( $(grep -n "^What theory work needs:" new.txt | cut -d: -f1) - 2 ))" new.txt > new1.txt; mv new1.txt new.txt; fi
@@ -5382,7 +5399,7 @@ open("ledger/migration.md", "w").write("# Migration\n\n- 2026-12-01 | P001 | rea
 PY
 python3 tools/mesh.py weekly > w2.txt 2>&1 || { cat w2.txt; fail "weekly failed in format 2"; }
 cp "$ROOT/demo-vault/MESH.json" MESH.json; rm -f ledger/migration.md
-[ "$(wc -l < w1.txt | tr -d ' ')" = 1 ] && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; format=1$" w1.txt \
+[ "$(wc -l < w1.txt | tr -d ' ')" = 1 ] && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_awaiting_second_reader=[0-9]*; sources_in_no_conflict_pass=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; format=1$" w1.txt \
   && grep -q "; format=2; migration_coded=1; migration_read=1$" w2.txt \
   && pass "weekly prints one line of counts with the date and the version" || { cat w1.txt w2.txt; fail "weekly prints one line of counts with the date and the version"; }
 python3 tools/mesh.py weekly --write > w3.txt 2>&1 || { cat w3.txt; fail "weekly --write failed"; }
@@ -5466,6 +5483,7 @@ f2edit "sources/P003-*/P003-002-*.md" "## Codes
 same=1
 for cmd in "check" "health" "independence" "independence K001"; do
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; python3 tools/mesh.py $cmd > new.txt 2>&1 || true
+  python3 "$T/no210.py" old.txt; python3 "$T/no210.py" new.txt  # health's contradiction sections changed on purpose in 2.1.0
   cmp -s old.txt new.txt || { echo "differs: $cmd"; diff old.txt new.txt | head -20; same=0; }
 done
 python3 tools/mesh.py routes --readiness > rd.txt 2>&1
@@ -5882,10 +5900,10 @@ grep -q "^P002-004 *E *C " m.txt && ! grep -q "theories:unseparated:T001~T002" d
 # 3. Two measurements that look contradictory and differ in conditions. 1.3 in water and 3.7 in acetonitrile, both at
 # 45 degC, are not a contradiction; the same two numbers in one solvent are.
 f2vault sc3 schema2
-python3 tools/mesh.py contradictions > c1.txt 2>&1
-grep -q "Possible contradictions not yet logged: 0" c1.txt || { cat c1.txt; fail "scenario 3: measurements in different solvents were raised as a contradiction"; }
+python3 tools/mesh.py contradictions values > c1.txt 2>&1
+grep -q "under the same recorded conditions: 0$" c1.txt || { cat c1.txt; fail "scenario 3: measurements in different solvents were raised as a contradiction"; }
 f2edit "sources/P002-*/P002-003-*.md" "- when:: [[solvent]] = [[acetonitrile]]" "- when:: [[solvent]] = [[water]]"
-python3 tools/mesh.py contradictions > c2.txt 2>&1
+python3 tools/mesh.py contradictions values > c2.txt 2>&1
 grep -q "values:P001-004~P002-003" c2.txt && scn 3 "PASS. Different conditions: no contradiction. The same conditions: raised" || { cat c2.txt; fail "scenario 3: the same quantity under the same conditions, differing beyond error, was not raised"; }
 
 # 4. Two competing models of the same data. One was tested on held-out films, the other only on the films it was fitted
@@ -5956,6 +5974,78 @@ f2edit "theories/T001-*.md" "- graded:: 2026-12-01 active — written from the c
 ! grep -q "T001: status is abandoned" k.txt && grep -q "^T001 \[abandoned\]" m.txt && grep -q "graded:: 2026-12-01 active" theories/T001-*.md && scn 10 "PART. Known answer given: an abandoned theory keeps its card, its verdicts and its grading history, and a status changed with no reason is flagged. Waiting: naming the theory that replaced it and carrying its verdicts over" || { cat m.txt; fail "scenario 10: the abandoned theory's record was not kept"; }
 n_pass=$(grep -c "PASS\|PART" "$T/scenarios.txt"); n_wait=$(grep -c "WAITING" "$T/scenarios.txt")
 [ "$n_pass" = 8 ] && [ "$n_wait" = 2 ] && pass "the ten science scenarios: 8 give their known answer as far as the release goes, 2 wait on the later build, none gives a wrong answer" || { cat "$T/scenarios.txt"; fail "the ten science scenarios"; }
+cd "$ROOT"
+
+# 2.1.0: how conflicts are found, graded, confirmed and counted. One definition and a three-way grade; a proposal counts
+# only once a second reader confirms it; scope differences are their own list, grouped by the condition, and feed
+# hypotheses about what moderates a result; coverage is counted by repeated passes; the values comparison finds nothing.
+rm -rf "$T/cf"; cp -r "$ROOT/demo-vault" "$T/cf"; cd "$T/cf"; cp "$MESH" tools/mesh.py; D=$(date +%F)
+S3=$(ls -d sources/P003*)
+sed -i 's/^- when:: \[\[temperature\]\] = 25 degC$/- when:: [[temperature]] = 45 degC/' $S3/P003-001-*.md
+python3 tools/mesh.py build > /dev/null
+python3 tools/mesh.py contradictions propose P001-004 P003-001 --grade conflict "Capacity at 45 degC in water is 1.3 in one study and 4.0 in another" --by "reader A" > c1.txt; V=$(ls contradictions/V001-*.md)
+grep -q "^- grade:: conflict$" $V && grep -q "^- proposed:: $D conflict — reader A$" $V && grep -q "^proposed V001 (conflict)" c1.txt && pass "propose makes a contradiction card with its grade and the proposal: date, grade and reader" || { cat c1.txt $V; fail "propose"; }
+python3 tools/mesh.py contradictions propose P001-004 P002-003 --grade scope "Capacity at 45 degC is 1.3 in water and 3.7 in acetonitrile" > c2.txt 2>&1 && fail "a scope difference with no condition was taken" || { grep -q "a scope difference names the condition that differs" c2.txt && [ ! -f contradictions/V002-*.md ] 2>/dev/null && pass "a scope difference with no condition named is refused" || { cat c2.txt; fail "scope without condition"; }; }
+python3 tools/mesh.py contradictions review > r1.txt
+grep -q "^V001, for a second reader$" r1.txt && grep -q "^  P001-004 (Smith & Jones (2021)): Binding capacity for analyte X falls to 1.3 at 45 °C in water$" r1.txt && grep -q "^      value: binding-capacity = 1.3" r1.txt && grep -q "^      when: temperature = 45 degC; solvent = water$" r1.txt \
+  && ! grep -qi "reader A" r1.txt && ! grep -q "in one study and 4.0 in another" r1.txt && ! grep -q "grade:: \|proposed" r1.txt && pass "review shows the sides' statements, values and conditions, and nothing of the proposer's grade, reason or title" || { cat r1.txt; fail "review blind"; }
+python3 tools/mesh.py routes --route resolve-contradiction > o1.txt; python3 tools/mesh.py contradictions > l1.txt
+! grep -q "resolve-contradiction: V001" o1.txt && grep -q "^Awaiting a second reader (1)$" l1.txt && grep -q "^  V001 \[awaiting\]" l1.txt && pass "a proposal awaiting its second reader is no need in routes and is listed apart" || { cat o1.txt l1.txt; fail "unconfirmed in routes"; }
+python3 tools/mesh.py contradictions confirm V001 conflict "same film, same assay" --by "Reader  A" > c3.txt 2>&1 && fail "a reader confirmed their own proposal" || { grep -q "a reader may not confirm their own proposal" c3.txt && ! grep -q "^- confirmed::" $V && pass "a reader may not confirm their own proposal" || { cat c3.txt; fail "own confirm"; }; }
+python3 tools/mesh.py contradictions confirm V001 conflict "both films at 45 degC in water, far beyond their errors" --by "reader B" > c4.txt; python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py routes --route resolve-contradiction > o2.txt
+grep -q "^V001 confirmed as a conflict (the same grade as proposed)" c4.txt && grep -q "^- confirmed:: $D conflict — reader B — both films at 45 degC" $V && grep -q "resolve-contradiction: V001 \[contradiction, open\]" o2.txt && grep -A3 "^## Confirmed conflicts (1)" ledger/contradictions.md | grep -q "V001" && pass "a proposal counts only once a second reader confirms it" || { cat c4.txt o2.txt ledger/contradictions.md; fail "confirm"; }
+python3 tools/mesh.py contradictions propose P001-003 P002-002 --grade conflict "Capacity at 25 degC is 4.2 in one film and 3.9 in the other" --by "reader A" > /dev/null
+python3 tools/mesh.py contradictions confirm V002 scope "the solvents differ" --condition "solvent — water against acetonitrile" --by "reader B" > c5.txt; python3 tools/mesh.py contradictions > l2.txt
+grep -q "^V002 is disputed: the readings differ (conflict, scope)" c5.txt && grep -q "a third reader" c5.txt && grep -q "^Disputed, awaiting a third reader (1)$" l2.txt && pass "a second reading of another grade marks the card disputed and lists it for a third reader" || { cat c5.txt l2.txt; fail "disputed"; }
+python3 tools/mesh.py contradictions confirm V002 scope "water against acetonitrile, both hold" --by "reader C" > c6.txt
+grep -q "^V002 confirmed as a scope difference (settled by majority, 2 of 3 readings)" c6.txt && grep -q "^- grade:: scope$" contradictions/V002-*.md && grep -q "^- condition:: \[\[solvent\]\] — water against acetonitrile$" contradictions/V002-*.md && pass "a third reading settles a disputed card by majority" || { cat c6.txt contradictions/V002-*.md; fail "third reading"; }
+python3 tools/mesh.py contradictions propose P002-002 P003-004 --grade conflict "Capacity in acetonitrile is 3.9 in both" --by "reader A" > /dev/null
+python3 tools/mesh.py contradictions confirm V003 none "the same value within error" --by "reader B" > c7.txt
+python3 tools/mesh.py contradictions propose P003-004 P002-002 --grade conflict "Capacity in acetonitrile again" --by "reader D" > c8.txt 2>&1 && fail "a pair a second reader graded none was proposed again" || { grep -q "^- retired:: $D a second reader found no disagreement — the same value within error$" contradictions/V003-*.md && grep -q "^- pair:P002-002~P003-004 — $D: a reader found no disagreement (V003) — the same value within error$" ledger/contradictions.md \
+  && grep -q "were judged not a contradiction ($D: a reader found no disagreement (V003)" c8.txt && [ "$(ls contradictions | wc -l)" = 3 ] && pass "a second reader's none retires the card, puts its pair under Not contradictions, and the pair is not proposed again" || { cat c7.txt c8.txt; fail "none"; }; }
+printf -- '---\ntype: contradiction\nstatus: open\nupdated: 2026-11-20\n---\n# Thickening and the null result in acetonitrile\n\n**The clash.** A test clash logged before 2.1.0.\n\n**Why both cannot hold.** A test.\n\n**Ways out.** A test.\n\n## Codes\n- id:: V004\n- sides:: [[P001-005-film-thickens-18-percent]] — thickens\n- sides:: [[P002-004-no-change-on-heating-in-acetonitrile]] — no change\n- concepts:: [[binding-capacity]]\n- kind:: other\n- logged_by:: import P002\n- graded:: 2026-11-20 open — logged from import P002\n' > contradictions/V004-thickening-and-the-null-result.md
+python3 tools/mesh.py build > b1.txt; python3 tools/mesh.py contradictions > l3.txt; python3 tools/mesh.py health > h1.txt
+grep -q "check: 0 errors" b1.txt && grep -A2 "^Awaiting a second reader (1)$" l3.txt | grep -q "^  V004 \[awaiting\]" && grep -q "^  V004 proposed 2026-11-20 by import P002: " h1.txt && pass "a card logged before 2.1.0, with only logged_by, counts as a proposal awaiting a second reader" || { cat b1.txt l3.txt; grep -A3 "awaiting" h1.txt; fail "old card"; }
+python3 tools/mesh.py contradictions propose P001-003 P001-004 --grade conflict "The paper's text and table give different capacities" --by "reader A" > c9.txt; python3 tools/mesh.py build > /dev/null
+grep -q "Every side is in P001: it is listed as a source against itself" c9.txt && grep -A4 "^## A source against itself (1)" ledger/contradictions.md | grep -q "V005" && ! grep -A4 "^## Confirmed conflicts" ledger/contradictions.md | grep -q "V005" && pass "a contradiction whose sides are all one source's is listed as a source against itself" || { cat c9.txt ledger/contradictions.md; fail "one source"; }
+python3 tools/mesh.py contradictions propose P002-003 P001-004 --grade scope --condition "[[solvent]] — water against acetonitrile" "Capacity at 45 degC holds in acetonitrile and falls in water" --by "reader A" > /dev/null
+python3 tools/mesh.py contradictions confirm V006 scope "the solvents differ" --by "reader B" > /dev/null
+python3 tools/mesh.py contradictions propose P003-002 P002-003 --grade scope --condition "heating time — ten minutes against an hour" "Own films lose capacity where the other study's do not" --by "reader A" > /dev/null
+python3 tools/mesh.py contradictions confirm V007 scope "heated for different times" --by "reader B" > /dev/null
+python3 tools/mesh.py build > b2.txt; python3 tools/mesh.py contradictions scope > s1.txt
+grep -q "^solvent (2; sources P001 P002)$" s1.txt && grep -q "^heating time (1; sources P002 P003)$" s1.txt && grep -q "^  V006: water against acetonitrile$" s1.txt && grep -q "^      holds on one side: P002-003 " s1.txt && grep -q "^\*\*\[\[solvent\]\] (2)\*\*$" ledger/contradictions.md \
+  && grep -q "scope differences whose condition is in plain words: a concept worth proposing" b2.txt && pass "contradictions scope groups the scope differences by the condition, and a condition in plain words is noted as a concept worth proposing" || { cat s1.txt b2.txt; fail "scope groups"; }
+python3 tools/mesh.py routes --route mechanism > o3.txt; python3 tools/mesh.py discover moderators > d1.txt
+grep -q "mechanism: what does solvent change, and why? 2 confirmed scope differences from 2 sources name it (V002 V006)" o3.txt && ! grep -q "what does heating time change" o3.txt && grep -q "2 confirmed scope differences from 2 sources (P001 P002) name solvent: what does it change, and why?" d1.txt && pass "two scope differences on one condition from two sources raise a moderator need in routes and lead the moderators miner" || { cat o3.txt; head -20 d1.txt; fail "moderator need"; }
+rm -rf "$T/cp"; cp -r "$ROOT/demo-vault" "$T/cp"; cd "$T/cp"; cp "$MESH" tools/mesh.py
+S3=$(ls -d sources/P003*); sed -i 's/^- when:: \[\[temperature\]\] = 25 degC$/- when:: [[temperature]] = 45 degC/' $S3/P003-001-*.md
+python3 tools/mesh.py build > b3.txt; python3 tools/mesh.py routes > o4.txt; python3 tools/mesh.py contradictions > l4.txt; python3 tools/mesh.py contradictions values > v4.txt
+! grep -q "values:" b3.txt o4.txt l4.txt && { [ ! -f ledger/contradictions.md ] || ! grep -q "values:" ledger/contradictions.md; } && grep -q "^  values:P001-004~P003-001$" v4.txt && head -1 v4.txt | grep -q "it is a check on how numbers are filed, not a way to find conflicts\.$" && pass "values pairs are no longer under the register, in routes or among the contradictions, and contradictions values still lists them" || { cat l4.txt v4.txt; fail "values"; }
+python3 tools/mesh.py contradictions pass start --by "reader A" --how "claims and citations" P001 > p1.txt
+grep -q "^C001: pass opened over P001 by reader A (claims and citations)" p1.txt && grep -q "^- C001 | opened $(date +%F) | by: reader A | how: claims and citations | sources: P001 | open$" ledger/conflict-passes.md || { cat p1.txt ledger/conflict-passes.md; fail "pass start"; }
+python3 tools/mesh.py contradictions propose P001-003 P002-002 --grade conflict "Clash one" --by "reader A" --pass C001 > /dev/null
+python3 tools/mesh.py contradictions propose P001-003 P003-001 --grade conflict "Clash two" --by "reader A" --pass C001 > /dev/null
+python3 tools/mesh.py contradictions propose P001-004 P002-003 --grade conflict "Clash three" --by "reader A" --pass C001 > /dev/null
+python3 tools/mesh.py contradictions pass close C001 --read 30 > p2.txt
+python3 tools/mesh.py contradictions propose P001-004 P003-001 --grade conflict "Clash after closing" --by "reader A" --pass C001 > p3.txt 2>&1 && fail "a proposal was taken in a closed pass" || true
+grep -q "^C001 closed: 3 new finds, 0 found before" p2.txt && grep -q "| closed $(date +%F) | pairs read: 30$" ledger/conflict-passes.md && grep -q "pass C001 is closed" p3.txt || { cat p2.txt p3.txt; fail "pass close"; }
+python3 tools/mesh.py contradictions pass start --by "reader B" --how "full text" P001 > /dev/null
+python3 tools/mesh.py contradictions propose P002-003 P001-004 --grade conflict "Clash three, read again" --by "reader B" --pass C002 > p4.txt
+python3 tools/mesh.py contradictions propose P001-005 P002-004 --grade conflict "Clash four" --by "reader B" --pass C002 > /dev/null
+python3 tools/mesh.py contradictions pass close C002 > /dev/null
+grep -q "^found again: P002-003 and P001-004 are already on V003; pass C002 is recorded on it as finding it again (no second card)" p4.txt && grep -q "^- found_again:: C002 $(date +%F) conflict$" contradictions/V003-*.md && [ "$(ls contradictions | wc -l)" = 4 ] && pass "a pass is opened and closed, and a second pass re-proposing a pair adds found_again and no second card" || { cat p4.txt; ls contradictions; fail "found again"; }
+for v in V001 V002 V003 V004; do python3 tools/mesh.py contradictions confirm $v conflict "they cannot both hold" --by "reader C" > /dev/null; done
+python3 tools/mesh.py contradictions coverage > cv1.txt; python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py health > h2.txt
+grep -q "^P001: read in 2 passes: C001 by reader A (claims and citations); C002 by reader B (full text)$" cv1.txt && grep -q "^  confirmed conflicts found: 4 (V001 V002 V003 V004); scope differences: 0$" cv1.txt && grep -q "^  the latest pass, C002: 1 new, 1 found before$" cv1.txt \
+  && grep -q "^  estimate from C001 and C002 (found 3 and 2, 1 by both): about 5.0 confirmed conflicts in all, 4 found, about 1.0 still unfound$" cv1.txt && grep -q "assumes every conflict is equally easy to find, so it tends to be too low" cv1.txt && grep -q "^Never read in a pass (2): P002 P003$" cv1.txt \
+  && grep -q "Sources read in no pass: 2; in one: 0; in two or more: 1. The latest pass with finds, C002: 1 of its 2 finds were new (50%)." h2.txt && grep -q "about 1.0 confirmed conflicts still unfound (Chapman, C001 and C002)" ledger/conflict-passes.md \
+  && pass "coverage gives Chapman's estimate of the conflicts still unfound: 3 and 2 found, 1 by both, about 5 in all and 1 unfound" || { cat cv1.txt; grep -A1 "Coverage" h2.txt; cat ledger/conflict-passes.md; fail "coverage"; }
+python3 tools/mesh.py contradictions pass start --by "reader D" --how "claims" P001 > /dev/null; python3 tools/mesh.py contradictions pass close C003 > /dev/null; python3 tools/mesh.py contradictions coverage P001 > cv2.txt
+grep -q "the latest pass, C003: 0 new, 0 found before · no new conflict in the last pass" cv2.txt && pass "a source whose last pass found nothing new is reported as such" || { cat cv2.txt; fail "nothing new"; }
+cd "$ROOT"; python3 "$MESH" structures --verify > "$T/st210.txt" 2>&1 && python3 "$MESH" schema --markers > "$T/mk210.txt" 2>&1 && python3 -c "import json,sys; d = json.load(open(sys.argv[1])); assert {'grade', 'condition', 'confirmed', 'found_again'} <= set(d) and 'contradiction' in d['proposed']['on']" "$T/mk210.txt" && pass "structures --verify and schema --markers pass with the new lines and file" || { cat "$T/st210.txt"; fail "structures and markers"; }
+rm -rf "$T/old210"; mkdir -p "$T/old210"; git -C "$ROOT" archive 06e920d demo-vault | tar -x -C "$T/old210" || fail "the demo vault of release 2.0.2 (06e920d) is not in this clone's history: fetch the full history"
+cd "$T/old210/demo-vault"; python3 tools/mesh.py build > ob0.txt 2>&1; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > ob1.txt 2>&1
+grep -q "check: 0 errors" ob0.txt && grep -q "check: 0 errors" ob1.txt && [ "$(grep -c '^ERROR\|^warn' ob1.txt)" = "$(grep -c '^ERROR\|^warn' ob0.txt)" ] && pass "an old vault (the demo vault of 2.0.2) builds with the new tooling with no new error or warning" || { cat ob0.txt ob1.txt; fail "old vault"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

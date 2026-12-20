@@ -17,7 +17,7 @@ everything else. It ends where discovery always ends: with proposals put to the 
 2. **Ideas compete; information does not.** Every agent writes what it learns in its shared notes. A proposal cannot score
    on anything that was not shared at a meeting before it was scored.
 3. **The facts are constraints.** Rule 2 of `brain-mesh-discover` holds for every proposal: it agrees with every evidence
-   card, finding and concept fact that bears on it, unless a logged contradiction frees that card.
+   card, finding and concept fact that bears on it, unless a confirmed contradiction frees that card (`brain-mesh` SKILL.md, **What counts as a contradiction**).
 4. **Outside knowledge is a lead.** What an agent finds on the web may aim a proposal and must be cited in it; it enters the
    brain only as a carded source, through a download request the user approves.
 5. **Registered before run.** A proof of concept is preregistered and sealed before its code is run; changes after that are
@@ -275,7 +275,7 @@ system, such as a horizon, a ceiling or a coefficient, outlives one of an artefa
 reach, durability and what it leaves for others to reuse.
 
 **Gates.** A proposal fails a gate, and scores 0 however good it looks, when: a claim traces to no card and no cited source;
-it clashes with a fact or piece of evidence no logged contradiction frees; it has no way to be killed; or its proof of concept
+it clashes with a fact or piece of evidence no confirmed contradiction frees; it has no way to be killed; or its proof of concept
 was reported without registration, the registration was changed afterwards, or the verifier could not reproduce it.
 
 **Novelty** multiplies: open 1, unchecked 0.8, partly 0.6, answered 0. The verifier's verdict counts; without one, the most

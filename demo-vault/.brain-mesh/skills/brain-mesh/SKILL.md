@@ -94,7 +94,7 @@ notes/                                     the user's own notes, ignored by the 
 | Claims card | `P012-claims` | The paper's main claim and up to five sub-claims, in its authors' voice. Never a finding |
 | Finding | `K` | The brain's own proposition with its scope, built from every source that bears on it, graded |
 | Tension | `X` | A disagreement worked up into a question, with its sides and possible explanations |
-| Contradiction | `V` | Two or more cards that cannot both hold as stated: the contradictions register |
+| Contradiction | `V` | Two or more cards that cannot both hold as stated, proposed by one reader and confirmed by a second: the contradictions register |
 | Gap | `G` | Something the brain does not know, on a ladder from "not in the brain" to a research gap |
 | Hypothesis, experiment | `H`, `E` | The workbench: proposed explanations, and designs with registered predictions |
 | Theory, analogy, seed | `T`, `A`, `S` | Discovery cards: rival accounts, mappings between systems, ideas the user judged worth a card |
@@ -110,6 +110,18 @@ Every card has properties, a title stating its point as a sentence, plain prose,
 - **Study design** (`design::` on a source card): `experiment`, `observational`, `reanalysis`, `computational-model`, `simulation`, `theory`, `review`, `method`, `case`. It sets what the source's results can establish.
 - **Relation basis** (on `affects::` lines): `tested`, `correlational`, `proposed`, `inferred`. Causal wording ("causes", "raises", "lowers") only for `tested`; "is associated with" or "predicts" for `correlational`; "is proposed to" for `proposed`; "the evidence suggests" for `inferred`.
 - **Coverage** (on a source card): what was read in full, skimmed or not read. "Not in the brain" is never "not in the paper", and never "not known".
+
+## What counts as a contradiction (2.1.0)
+
+Every reader grades a possible contradiction by this one definition, and every skill that touches contradictions refers here.
+
+- **Conflict:** as stated, the cards cannot both hold: opposite findings, incompatible values of one quantity under compatible conditions, a null result against an effect, one mechanism excluding the other, or one source misreporting what another found.
+- **Scope difference:** the statements differ only because a condition differs (the system, the preparation, the dose, a definition, a criterion, a version of the data), and both can hold. The condition is named. It is a lead on what moderates the result, not a contradiction.
+- **None:** different quantities or subjects, one elaborating the other, or a misreading.
+
+Two readers, not one. The reader who finds it **proposes** it with a grade (`mesh.py contradictions propose <card> <card> --grade conflict|scope [--condition "<concept> — <what differs>"] "<the clash>" --by "<who>"`). It counts only once a **second reader**, who has not seen that grade or reasoning, **confirms** it from the sides alone (`contradictions review` is the worklist; `contradictions confirm <V###> conflict|scope|none "<what decides it>" --by "<who>"`). The same grade confirms it; `none` retires the card and keeps the pair off the register; conflict against scope leaves it disputed until a third reader settles it by majority. A reader never confirms their own proposal. Only confirmed conflicts count as open contradictions anywhere: in routes, discovery, gaps, reports, the counts, and the permission for a proposal to go against the evidence. Confirmed scope differences are listed by their condition (`contradictions scope`) and feed hypotheses about what moderates a result. A contradiction whose sides are all one source's is **a source against itself**: a slip in that paper, which says something about the source and nothing about the field.
+
+How conflicts are found: by reading, never by the Codes alone. Read the source's claims; every card where it reports, criticises, corrects or relies on a work the brain holds, against that work's own cards; the passages where its authors argue with others (introduction and discussion); its headline numbers, null results and stated mechanisms against what the brain holds on the same matter (`facts <concept>`). Shared words or a shared quantity are not evidence of a conflict: comparing coded numbers raised several hundred candidates on a working vault, of which about one was real (`contradictions values` keeps that comparison as a check on how numbers are filed). Coverage is counted by passes, not by a share of a register that is never complete: each reading is a pass (`contradictions pass start`), and two passes over the same sources estimate how many conflicts are still unfound (`contradictions coverage`).
 
 ## Priority
 
@@ -145,7 +157,7 @@ Without code execution the same route works by reading `MAP.md`, then the concep
 - Record each completed operation with `python3 tools/mesh.py log "<what changed>"`.
 - Before creating any card, apply the duplicate rules in `brain-mesh-add-paper`.
 - Propose concepts; do not create them: new concepts are the user's call (FORMATS.md, **Concept cards**).
-- Log every contradiction you find on the register (FORMATS.md, **Contradiction**); never resolve one by quietly dropping or rewording a side.
+- Propose every contradiction you find, graded by the definition above (**What counts as a contradiction**), and leave its confirmation to a second reader; never resolve one by quietly dropping or rewording a side.
 - Keep prose and Codes in agreement on every card touched, and set its `updated` date.
 - If the vault is a git repository, every change ends up on GitHub: `python3 tools/mesh.py sync "<what changed>"` at the end of each completed operation, as `brain-mesh-access` says.
 

@@ -52,7 +52,8 @@ A card counts for a pair when its Codes name a concept of each space. That says 
 | signal in the scan | kind of gap it may indicate |
 |---|---|
 | findings resting on one source, or on sources that are not independent of each other (shared data set or authors) | `unreplicated` |
-| open tensions | `unresolved-tension` |
+| open tensions, and confirmed open contradictions (only those a second reader confirmed: `brain-mesh` SKILL.md, **What counts as a contradiction**; a proposal awaiting its second reader is not yet one) | `unresolved-tension` |
+| a condition that two or more confirmed scope differences name (`python3 tools/mesh.py contradictions scope`): what does it change, and why? | `open-question` |
 | authors' open questions not taken up | `open-question` |
 | oddities not taken up | `unexplained` |
 | assumptions not taken up | `untested-assumption` |

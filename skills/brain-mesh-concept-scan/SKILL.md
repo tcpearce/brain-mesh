@@ -64,14 +64,14 @@ If the source has no reference cards yet, make them first: `refs P012`, check th
 The facts a concept scan adds are the ones most likely to clash with the brain: statements made in passing, in introductions and discussions, that nobody has yet set against the other papers.
 
 1. As you card each new fact, read it against the concept's hub facts and evidence (`python3 tools/mesh.py facts <concept>`). Does it deny a fact on the hub, contradict another source's card, or exclude a mechanism the brain holds?
-2. `python3 tools/mesh.py contradictions P012` lists what the tooling sees in the Codes, including any `contradicts::` link you made.
-3. Log every real one: `contradictions add <key>`, or `contradictions add <card> <card> "<the clash>" --by "concept scan P012"`, and write **Why both cannot hold** and **Ways out**. Dismiss a candidate that is not one with its reason. Never edit a hub fact or another source's card to make a clash go away: the register keeps it until evidence explains or resolves it.
+2. Grade each possible clash by the one definition (`brain-mesh` SKILL.md, **What counts as a contradiction**): conflict, scope difference (a named condition differs and both hold) or none. Shared words or a shared quantity are not evidence of a conflict. `python3 tools/mesh.py contradictions P012` lists what is already logged on the source's cards and a few prompts worth a look.
+3. Read the scan as a pass (`contradictions pass start --by "concept scan" --how "arguments, numbers" P012`), propose each conflict or scope difference (`contradictions propose <card> <card> --grade conflict|scope [--condition "<what differs between the studies> — <how it differs>"] "<the clash>" --by "concept scan P012" --pass C###`), write **Why both cannot hold** and **Ways out** on a conflict, and close the pass. A second reader confirms each one (`contradictions review`); never confirm your own. Dismiss a prompt that is not one with its reason. Never edit a hub fact or another source's card to make a clash go away: the register keeps it until evidence explains or resolves it.
 
 ## 4. Close the source
 
-1. `python3 tools/mesh.py scan P012` again, until **To do**, **Citations to add** and **Equations and figures for the hubs** are empty (step 7), and `python3 tools/mesh.py contradictions P012` shows nothing unlogged.
+1. `python3 tools/mesh.py scan P012` again, until **To do**, **Citations to add** and **Equations and figures for the hubs** are empty (step 7), and every possible clash you read is proposed or dismissed.
 2. `python3 tools/mesh.py check P012`: fix every error, clear every warning or record why it stands.
-3. Add a pass line to the source card: `- pass:: <date> | concept scan | <n> new cards, <m> citations added | <k> concepts decided, <c> contradictions logged`.
+3. Add a pass line to the source card: `- pass:: <date> | concept scan | <n> new cards, <m> citations added | <k> concepts decided, <c> contradictions proposed`.
 
 ## 5. Link and place the new cards
 

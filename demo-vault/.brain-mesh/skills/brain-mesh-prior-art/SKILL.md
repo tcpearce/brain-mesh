@@ -22,7 +22,7 @@ Seven kinds of card, each with the question a search puts to the literature:
 | Gap `G` | open, fillable, confirmed, planned | Is this answered in the literature? |
 | Hypothesis `H` | open | Has this been tested? |
 | Tension `X` | open | Has this disagreement been settled? |
-| Contradiction `V` | open, with sides in two or more sources | Has a later paper said which side holds? |
+| Contradiction `V` | open and confirmed by a second reader, with sides in two or more sources | Has a later paper said which side holds? |
 | Finding `K` | single-source, tentative | Has an independent group reported this? |
 | Seed `S` | new, developing | Has this been done? |
 

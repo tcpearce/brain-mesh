@@ -62,7 +62,7 @@ Every session starts and ends with one command, `python3 tools/mesh.py sync` (`p
 This step connects the new paper to everything already in the brain. It is part of adding a paper, and `check` keeps warning until it is done.
 
 1. **Concept scan** (`scan P012`): every concept the brain holds is looked for across the paper, so facts mentioned in passing are carded too, each with the works the paper cites for it.
-2. **Contradictions** (`contradictions P012`): every clash with what the brain holds is logged on the register, or dismissed with the reason. Never smooth one over: contradictions are where new theories and experiments come from.
+2. **Contradictions** (`contradictions propose`, `contradictions review`): the paper is read, as a pass, for what cannot hold with what the brain holds, where it tests, corrects or criticises another work; each clash is graded by one definition (conflict, scope difference or none) and proposed, and counts only once a second reader confirms it. Never smooth one over: contradictions are where new theories and experiments come from, and scope differences point at what moderates a result.
 3. **Placement** (`place P012`): each result supports or counts against a finding, and every open gap, tension, contradiction and hypothesis the paper bears on gets a recorded decision.
 4. **Grading** (`independence`): findings are graded on independent groups of sources. Two papers from one group, or on one data set, count once.
 5. **Hubs:** each concept card gains what the paper adds, and every relation says how far it is causal: tested, correlational, proposed or inferred.

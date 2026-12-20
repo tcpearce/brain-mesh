@@ -28,7 +28,7 @@ A study in a brain mesh is four linked cards and one sealed record, and nothing 
 Draw candidates from, roughly in this order of value:
 
 1. **Confirmed research gaps**, high priority first (`gaps/RESEARCH-GAPS.md`, or `python3 tools/mesh.py gaps`). Propose for high-priority gaps, tensions and hypotheses first and design them in full; a low-priority one gets a one-line idea at most. If a gap's search is old, repeat it first with `brain-mesh-gaps`.
-2. **Open contradictions and tensions** (`ledger/contradictions.md`). The best experiment is the one whose result differs depending on which side is right, or which tells the ways out of a contradiction apart (its **Ways out** section). A hypothesis written for one `explains::` it, and an experiment `addresses::` it, so the register shows what works on it.
+2. **Confirmed open contradictions and tensions** (`ledger/contradictions.md`; a contradiction counts once a second reader has confirmed it, `brain-mesh` SKILL.md, **What counts as a contradiction**). A condition that several confirmed scope differences name (`contradictions scope`) is a moderator to vary alone. The best experiment is the one whose result differs depending on which side is right, or which tells the ways out of a contradiction apart (its **Ways out** section). A hypothesis written for one `explains::` it, and an experiment `addresses::` it, so the register shows what works on it.
 3. **Findings resting on one source**, where much depends on them: replication.
 4. **Untested assumptions** beneath important observations.
 5. **Models** never tested outside the range they were fitted on.

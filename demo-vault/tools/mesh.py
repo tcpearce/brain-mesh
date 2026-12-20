@@ -3487,6 +3487,24 @@ def harvest_notes(doc, skip=()):
     return out, odd, at
 
 
+_SHAPE_GROWS = {}
+
+
+def shape_growth(fitz, kind, width):
+    """How far this PyMuPDF's reported box of a drawn rectangle or ellipse lies outside the box it was drawn with, per side
+    (x0, y0, x1, y1). Releases up to 2.1 add a point all round; 2.3 reports the box as drawn. Measured on a scratch page for
+    each border width, so a reader's shape keeps its place on every release and at every width."""
+    key = (kind, width)
+    if key not in _SHAPE_GROWS:
+        try:
+            d = fitz.open(); pg = d.new_page(); box = fitz.Rect(100, 100, 200, 200)
+            a = pg.add_rect_annot(box) if kind == "Square" else pg.add_circle_annot(box)
+            if width is not None: a.set_border(width=width)
+            a.update(); r = a.rect; _SHAPE_GROWS[key] = (r.x0 - 100, r.y0 - 100, r.x1 - 200, r.y1 - 200); d.close()
+        except Exception: _SHAPE_GROWS[key] = (0.0, 0.0, 0.0, 0.0)
+    return _SHAPE_GROWS[key]
+
+
 def apply_note(fitz, page, rec):
     """Draw one recorded annotation on a page. Returns its object number, or None if the record cannot be drawn.
     (The number, not the annotation: PyMuPDF unbinds an annotation once its page object is released.)"""
@@ -3501,8 +3519,8 @@ def apply_note(fitz, page, rec):
         a = page.add_freetext_annot(fitz.Rect(R), rec.get("content", ""), fontsize=float(fs.group(1)) if fs else 10,
                                     text_color=tuple(float(x) for x in tc.groups()) if tc else (0, 0, 0), fill_color=tuple(rec["stroke"]) if rec.get("stroke") else None)
     elif kind == "Ink": a = page.add_ink_annot([[(q[0], q[1]) for q in st] for st in v])
-    elif kind in ("Square", "Circle"):  # the stored box includes the border, which is added again when the shape is drawn
-        box = fitz.Rect(R[0] + w, R[1] + w, R[2] - w, R[3] - w); box = box if box.width > 0 and box.height > 0 else fitz.Rect(R)
+    elif kind in ("Square", "Circle"):  # the stored box is the one the library reports, which on some releases includes the border
+        g = shape_growth(fitz, kind, rec.get("width")); box = fitz.Rect(R[0] - g[0], R[1] - g[1], R[2] - g[2], R[3] - g[3]); box = box if box.width > 0 and box.height > 0 else fitz.Rect(R)
         a = page.add_rect_annot(box) if kind == "Square" else page.add_circle_annot(box)
     elif kind == "Line" and len(v) >= 2: a = page.add_line_annot(P(v[0]), P(v[1]))
     elif kind == "Polygon" and len(v) >= 3: a = page.add_polygon_annot([P(q) for q in v])

@@ -2080,6 +2080,17 @@ cp -r sources "$T/mk-src1"; cp index/marks.json "$T/mk-marks1.json"; rm -rf inde
 python3 tools/mesh.py build | grep -q "marked PDFs rewritten for: none" && pass "a marked copy that is current is left alone" || fail "marked copy rebuilt needlessly"
 python3 "$T/annot.py" . add; python3 "$T/land.py" . | grep "^user" > u0.txt; python3 tools/mesh.py build > b3.txt 2>&1 || true; python3 "$T/land.py" . > l3.txt
 [ "$(wc -l < u0.txt)" = 7 ] && [ -f $S1/P001_annotations.json ] && [ "$(grep -c '"id"' $S1/P001_annotations.json)" = 7 ] && grep "^user" l3.txt | cmp -s - u0.txt && grep -q "^land $n miss 0$" l3.txt && pass "annotations a reader adds to a marked copy are saved to P001_annotations.json and drawn again on the rebuilt copy: kind, place, colour, text and author" || { cat b3.txt l3.txt; fail "user annotations kept"; }
+python3 - "$ROOT/tools" <<'PY' && pass "a reader's rectangle or ellipse keeps its box when drawn again, at border widths of 0.5, 1 and 2 points, whatever the PyMuPDF release reports for a drawn shape" || fail "a redrawn shape moves"
+import sys; sys.path.insert(0, sys.argv[1]); import warnings; warnings.simplefilter("ignore"); import mesh, fitz
+for kind in ("Square", "Circle"):
+    for w in (0.5, 1, 2):
+        d = fitz.open(); p = d.new_page(); box = fitz.Rect(200, 300, 260, 340)
+        a = p.add_rect_annot(box) if kind == "Square" else p.add_circle_annot(box); a.set_border(width=w); a.set_info(title="Reader"); a.update()
+        first = rec = mesh.note_record(d, a, 1)
+        for _ in range(3):
+            d2 = fitz.open(); p2 = d2.new_page(); x = mesh.apply_note(fitz, p2, rec); rec = mesh.note_record(d2, [q for q in p2.annots() if q.xref == x][0], 1)
+        assert rec["rect"] == first["rect"], (kind, w, first["rect"], rec["rect"])
+PY
 cp $S1/P001_annotations.json side1.json; python3 tools/mesh.py build | grep -q "marked PDFs rewritten for: none" && cmp -s $S1/P001_annotations.json side1.json && pass "the next build changes neither the marked copy nor the side file" || fail "annotations stable"
 rm -rf "$T/mk2"; cp -r "$T/mk" "$T/mk2"; rm -rf "$T/mk2/index/.scratch" "$T"/mk2/sources/*/P*_marked.pdf; (cd "$T/mk2" && python3 tools/mesh.py build > b.txt 2>&1 || true)
 python3 "$T/land.py" "$T/mk2" | grep "^user" | cmp -s - u0.txt && cmp -s "$T"/mk2/$S1/P001_annotations.json side1.json && pass "a second computer draws the same annotations from the side file" || { python3 "$T/land.py" "$T/mk2"; fail "annotations on a second computer"; }

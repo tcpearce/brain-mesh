@@ -72,6 +72,14 @@ named an answer; and that at most one proposal in ten survived an independent ch
   nothing left to grade, then shows where every reading of theirs stands. `contradictions pass start` refuses a
   "claims" pass over a source with no claims card. `show <card> --plain` prints the card's own statement and Codes;
   `facts <concept> --limit n`.
+- **The ranked list of gaps holds only questions the vault itself states (Part I).** `gaps --ranked` lists gap cards;
+  open questions papers state (two or more independent groups first, near-duplicates merged); oddities ("Why: …");
+  confirmed conflicts ("Which holds: … or …?"); assumptions much rests on that nothing tests ("Does it hold that …?");
+  and findings resting on one independent group, each in the card's own words with its key, origin, standing and
+  challenge state. A question or oddity another card answers is left out. Route signals, unification and pooling, the
+  grid's unmapped pairs and beyond's pointers and terms are prompts and reading leads, not gaps: the list ends with one
+  line counting them and naming the commands that list them. The "What measurement or analysis would settle this"
+  wrapper is gone. The gaps and beyond skills say so.
 - **Tests changed on purpose.** Older tests that expected the miners to put forward a definition, a pool in mixed
   units or one account of a condition variable now look for them in `health` or check they are left out; two passes
   over a source with no claims card no longer name claims; the misreport test reads the outcome after the reader's

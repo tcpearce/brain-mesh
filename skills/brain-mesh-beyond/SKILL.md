@@ -34,6 +34,10 @@ Every miner, route and verdict works on what the ontology can name. A concept th
 
 `beyond terms` and `beyond pointers` read only the vault and cost nothing: run them first. The rest need a literature connector, a web tool or a network.
 
+**Pointers and terms are reading leads, not gaps (2.2.0).** A passage that points to another field, or a term the
+brain cannot name, is never shown to the owner as a gap and is not in `gaps --ranked`: it becomes one only once it is
+read and turned into a specific question on a card.
+
 ## A session
 
 1. **`python3 tools/mesh.py beyond`**: what was compared before, which topics never were, what new sources moved, the tools kept.

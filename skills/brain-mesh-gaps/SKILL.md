@@ -47,10 +47,19 @@ A card counts for a pair when its Codes name a concept of each space. That says 
 
 ## 1. Start from the ranked list (2.2.0)
 
-A gap session starts from `python3 tools/mesh.py gaps --ranked [n]`: one ordered list across the gap cards, the
-routes, the grid's pairs of spaces with no concept about the mapping, and `beyond`, each row phrased as a question and
-saying where it came from, with the same need merged into one row (a route that restates a gap card, a grid pair that is
-a gap card's question). Work it from the top.
+A gap session works from `python3 tools/mesh.py gaps --ranked [n]`. A gap is a specific question that the vault's own
+cards state or directly imply, and the list holds only those, each in its card's own words, in this order: gap cards
+(the owner's); open questions the papers state (question cards; those two or more independent groups state first,
+near-duplicates across sources merged into one row); oddities, results their authors could not explain ("Why: …");
+confirmed conflicts between sources ("Which holds: … or …?"); assumptions several cards rest on that no card tests
+("Does it hold that …?"); and findings resting on one independent group. Each row keeps its key, where it came from,
+its standing and its challenge state, and `outside <key>` works for every row. A question or oddity that another card
+answers (`answered_by::`, or an `answers::`, `explains::` or `resolves::` link to it) is left out.
+
+The routes, the grid's pairs of spaces with no concept about the mapping, and beyond's pointers and terms are **not
+gaps**: they are prompts for a discovery session (`routes`, `discover`), the map (`spaces grid`) and reading leads
+(`beyond`). The list ends with one line saying how many there are and where; never show one to the owner as a gap.
+A prompt counts as anything only once it has been turned into a specific statement on a card.
 
 What the list leaves out, on purpose:
 

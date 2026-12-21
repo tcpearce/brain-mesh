@@ -5110,7 +5110,8 @@ grep -q "^What theory work needs:" out.txt && grep -q "^- hypotheses graded at l
 grep -q "^- model cards with an equation: 1 of 2 (50%) · limits:" out.txt && pass "a model card with an equation is counted, one without is not" || { cat out.txt; fail "a model card with an equation is counted, one without is not"; }
 grep -q "^- assumption cards linked to the statement they underlie: 1 of 2 (50%) · limits:" out.txt && pass "an assumption card linked to what it underlies is counted" || { cat out.txt; fail "an assumption card linked to what it underlies is counted"; }
 head -n "$(( $(grep -n "^What theory work needs:" out.txt | cut -d: -f1) - 2 ))" out.txt > first.txt
-grep -q "^- theory cards: 0 · limits: decisive-test, concept-transfer" old.txt && cmp -s old.txt first.txt \
+grep -v "^- needs the routes show that have been checked outside" old.txt > old2.txt; grep -v "^- needs the routes show that have been checked outside" first.txt > first2.txt  # 2.2.0 leaves out the needs built on a condition variable
+grep -q "^- theory cards: 0 · limits: decisive-test, concept-transfer" old.txt && cmp -s old2.txt first2.txt \
   && pass "the first block of the readiness report is unchanged" || { diff old.txt first.txt; fail "the first block of the readiness report is unchanged"; }
 # 1.52.0: format 2, a value read in parts, and the units a vault declares convertible
 rm -rf "$T/vp"; cp -r "$ROOT/demo-vault" "$T/vp"; cd "$T/vp"; cp "$MESH" tools/mesh.py
@@ -6250,8 +6251,8 @@ git checkout -q MESH.json 2>/dev/null || python3 - <<'PY'
 import json; d = json.load(open("MESH.json")); d.pop("condition_share", None); json.dump(d, open("MESH.json", "w"), indent=1)
 PY
 python3 tools/mesh.py gaps --ranked 40 > a12.txt
-grep -q "^# Open questions, ranked" a12.txt && grep -q "^1\. Whether the film swells at all in acetonitrile between 25 and 45 °C?" a12.txt && grep -q "from: gap card G002 \[confirmed, priority normal\]; route .*fill-gap.* · key G002" a12.txt \
-  && ! grep -q "^[0-9]*\. .*· key fill-gap" a12.txt && [ "$(grep -c "key G002" a12.txt)" = "1" ] && ! grep -q "temperature\b.*key unify\|key constraints:film-thickness" a12.txt \
+grep -q "^# Open questions, ranked" a12.txt && grep -q "^1\. Whether the film swells at all in acetonitrile between 25 and 45 °C?" a12.txt && grep -q "from: gap card G002 \[confirmed, priority normal\] · key G002" a12.txt \
+  && [ "$(grep -c "key G002" a12.txt)" = "1" ] && ! grep -q "key unify\|key constraints:\|key bridges:\|What measurement or analysis" a12.txt \
   && [ "$(grep -c '^[0-9]*\. ' a12.txt)" = "$(grep -c '^[0-9]*\. .*?' a12.txt)" ] \
   && pass "gaps --ranked prints one list, each row a question saying where it came from, a route that restates a gap card merged into its row" || { cat a12.txt; fail "gaps --ranked"; }
 printf 'Extra The QCM readings by analogy to vision, QCM and QCM again with QCM. ^b0099\n' >> sources/P001-smith-2021-temperature-binding-water/P001_text.md
@@ -6293,7 +6294,7 @@ grep "G002" b9.txt | grep -q "AN ANSWER IS WAITING TO BE READ: its Search log na
 printf 'Extra Future work could be addressed by ellipsometry, by analogy to vision. ^b0099\n' >> sources/P001-smith-2021-temperature-binding-water/P001_text.md
 python3 tools/mesh.py gaps --ranked 60 | grep -o "· key [^ ]*" | sed 's/^· key //' > keys.txt
 ok=1; for k in $(cat keys.txt); do python3 tools/mesh.py outside "$k" > o.txt 2>&1 || { ok=0; echo "$k"; cat o.txt; }; done
-grep -q "^beyond:P001-b0099$" keys.txt && grep -q "^G00" keys.txt && grep -q "^bridges:" keys.txt && [ $ok = 1 ] && pass "outside works for every key the ranked list prints" || { cat keys.txt; fail "outside every key"; }
+! grep -q "^beyond:\|^bridges:" keys.txt && grep -q "^G00" keys.txt && grep -q "^P001-009$" keys.txt && [ $ok = 1 ] && pass "outside works for every key the ranked list prints" || { cat keys.txt; fail "outside every key"; }
 cd "$ROOT"
 
 # 2.2.0, Part C: known, partly known, not known: grep, quote, stated, and the lines ask ends with
@@ -6366,9 +6367,9 @@ n=$(sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep -c '^  ')
 [ "$n" -ge 3 ] && [ "$n" -le 5 ] && ! sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep '^  ' | awk '{ if (NF > 6) exit 1 }' | grep -q . && sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep -q '^  "Film thickness" Acetonitrile' \
   && grep -q "^Abstracts on file that bear on it (4; read these first" f1.txt && [ "$(grep -c '^  R000[1-4] \[not-held\]' f1.txt)" = 3 ] && grep -q "^  … 1 more (\`mesh.py outside G002 --more\`)" f1.txt && [ "$(grep -c '^  R000[1-4] \[not-held\]' f2.txt)" = 4 ] \
   && pass "outside prints three to five ready queries of two or three terms, most specific first, and the abstracts on file with --more" || { cat f1.txt; fail "outside queries and abstracts"; }
-python3 tools/mesh.py outside add transfer:film-thickness@solvent=acetonitrile nothing --where "an index" --query "film thickness acetonitrile" > /dev/null
+python3 tools/mesh.py outside add recognised:acetonitrile~film-thickness nothing --where "an index" --query "film thickness acetonitrile" > /dev/null
 python3 tools/mesh.py outside G002 > f3.txt
-grep -q "^Checked before under transfer:film-thickness@solvent=acetonitrile (the same need): $(date +%F) nothing" f3.txt && pass "outside says when the same need was checked under another key" || { cat f3.txt; fail "outside checked before"; }
+grep -q "^Checked before under recognised:acetonitrile~film-thickness (the same need): $(date +%F) nothing" f3.txt && pass "outside says when the same need was checked under another key" || { cat f3.txt; fail "outside checked before"; }
 cd "$ROOT"
 
 # 2.2.0, Part G: read-only sessions, and --dry-run on every recording command
@@ -6423,6 +6424,28 @@ grep -q "P003 has no claims card, so no pass reads its claims" h10.txt && python
 python3 tools/mesh.py show H001 --plain > h11.txt; python3 tools/mesh.py facts binding-capacity --limit 2 > h12.txt
 grep -q "^# The loss of binding capacity on heating in water is reversible swelling, not damage$" h11.txt && grep -q "^- id:: H001$" h11.txt && ! grep -q "Linked from\|tested_by::\|AUTO:START\|## Connections" h11.txt \
   && [ "$(grep -c '^evidence: P' h12.txt)" = 2 ] && grep -q "^evidence: … [0-9]* more, ranked lower (\`--limit" h12.txt && pass "show --plain prints a card's own statement and Codes, and facts takes --limit" || { cat h11.txt; tail -3 h12.txt; fail "show plain"; }
+cd "$ROOT"
+
+# 2.2.0, Part I: the ranked list of gaps holds only questions the vault itself states
+cp -r "$ROOT/demo-vault" "$T/qi"; cd "$T/qi"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+printf -- '---\ntype: finding\nstatus: single-source\nupdated: 2026-12-01\n---\n# Capacity in acetonitrile is unchanged between 25 and 45 °C\n\n**In brief.** One study measured the film at both temperatures in acetonitrile and found the capacity within error ([[P002-004-no-change-on-heating-in-acetonitrile|Garcia and Chen 2023]]).\n\n## Evidence\nOnly P002 reports it.\n\n## Codes\n- id:: K002\n- support:: [[P002-004-no-change-on-heating-in-acetonitrile]]\n- concepts:: [[binding-capacity]], [[acetonitrile]]\n- when:: [[solvent]] = [[acetonitrile]]\n' > findings/K002-capacity-unchanged-in-acetonitrile.md
+python3 tools/mesh.py spaces define material "the film itself" > /dev/null; python3 tools/mesh.py spaces define response "what the film does" > /dev/null
+python3 tools/mesh.py spaces set imprinted-polymer-film material > /dev/null; python3 tools/mesh.py spaces set binding-capacity response > /dev/null
+python3 - <<'PY'
+import json; d = json.load(open("MESH.json")); d["condition_share"] = 0.95; json.dump(d, open("MESH.json", "w"), indent=1)
+PY
+sed -i 's/^- kind:: variable$/- kind:: variable\n- affects:: [[swelling]] — proposed: heating swells the film/' concepts/temperature.md  # so the unify miner raises one account for temperature
+python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py gaps --ranked > i1.txt; python3 tools/mesh.py spaces grid > i2.txt; python3 tools/mesh.py discover unify --top 10 > i3.txt
+grep -q "^[0-9]*\. Whether the capacity loss reverses on cooling?$" i1.txt && grep -q "from: open question stated by P001-011" i1.txt \
+  && grep -q "^[0-9]*\. Why: one film at 35 °C showed an unexplained transient rise in capacity?$" i1.txt \
+  && grep -q "^[0-9]*\. Does it hold that the assay assumes binding reaches equilibrium within 60 minutes?$" i1.txt \
+  && grep -q "^[0-9]*\. Does it hold in an independent group that capacity in acetonitrile is unchanged between 25 and 45 °C?$" i1.txt \
+  && grep -q "material + response" i2.txt && grep -q "key unify:" i3.txt && ! grep -q "key grid:\|key unify:\|key bridges:\|key beyond:\|bears on\|What measurement" i1.txt \
+  && grep -q "^Not gaps, and not listed here: [0-9]* prompts for a discovery session or for reading ([0-9]* needs in \`routes\` and \`discover\`, [1-9][0-9]* pairs of spaces in \`spaces grid\`" i1.txt \
+  && pass "the ranked list holds the questions the cards state, in their words, and no route, unify signal or grid pair" || { cat i1.txt; grep "+" i2.txt; grep key i3.txt; fail "ranked list of questions"; }
+python3 tools/mesh.py answer P001-011 by P003-003 "capacity recovers on cooling" > /dev/null; python3 tools/mesh.py gaps --ranked > i4.txt
+! grep -q "key P001-011" i4.txt && grep -q "key P001-006" i4.txt && pass "a question card another card answers leaves the ranked list" || { cat i4.txt; fail "answered question"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

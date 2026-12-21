@@ -14680,7 +14680,10 @@ def cmd_outside(m, args):
     print("\nWhere: the literature connectors this session has" + (" (" + ", ".join(res) + ")" if res else "") + ", then web search; follow citations as well as keywords; two independent routes for anything a decision will rest on.")
     row_ = next((r for r in ranked_needs(m) if need_ == r["key"] or need_ in r["also"]), None) if log else None
     merged_ = set([row_["key"]] + row_["also"]) - {need_} if row_ else set()
-    same = sorted(k_ for k_ in log if k_ != need_ and ((Q and outside_concepts(m, k_) == set(Q)) or k_ in merged_))  # 2.2.0: the same need met under another key
+    def same_need(k_):
+        kc = outside_concepts(m, k_); q_ = set(Q)
+        return bool(q_) and len(kc & q_) >= min(2, len(q_)) and (kc <= q_ or q_ <= kc)
+    same = sorted(k_ for k_ in log if k_ != need_ and (same_need(k_) or k_ in merged_))  # 2.2.0: the same need met under another key
     for k_ in same: print(f"Checked before under {k_} (the same need): " + "; ".join(f"{d_} {v}" + (f" ({one(r_, 80)})" if r_ else "") for d_, v, r_ in log[k_][-2:]))
     prev = log.get(need_)
     if prev: print("Checked before: " + "; ".join(f"{d_} {v}" + (f" ({one(r_, 80)})" if r_ else "") for d_, v, r_ in prev[-3:]))
@@ -18082,12 +18085,14 @@ def grid_pairs(m, sp=None, sm=None):
 
 
 def as_question(text):
-    """A need's text phrased as a question."""
+    """A card's words as a question: kept as they are when they hold one, a leading whether/how/… made a question,
+    else the words themselves. Nothing is wrapped round them (2.2.0, Part I)."""
     t = " ".join(plain(text).split()).rstrip(". ")
     if "?" in t: return t
+    t = re.sub(r"(?i)\s+(?:is|are|remains?|was|were)\s+(?:still\s+)?(?:unknown|unclear|not known|untested)$", "", t)
     mo = re.match(r"(?i)(?:\*{0,2}unknown\.?\*{0,2}\s*)?(whether|how|what|why|when|which|does|do|is|are|can)\s+(.*)", t)
     if mo: return mo.group(1)[:1].upper() + mo.group(1)[1:] + " " + mo.group(2) + "?"
-    return f"What measurement or analysis would settle this: {t[:1].lower() + t[1:]}?"
+    return t
 
 
 def gap_question(c):
@@ -18097,70 +18102,84 @@ def gap_question(c):
     return as_question(mo.group(1)) if mo else as_question(c.title)
 
 
+ANSWERING = ("answers", "explains", "resolves")   # a link from another card that answers the card it points at
+
+
+def answered_card(m, c, inbound):
+    """Whether a question or oddity card is answered: its own answered_by:: or answered_outside:: (with nothing still
+    open), or another card's answering link to it."""
+    return not gap_open(m, c) or bool(inbound.get(c.id))
+
+
 def ranked_needs(m):
-    """One list across gap cards, the routes, the grid's unmapped pairs and `beyond`, the same need merged into one row,
-    each phrased as a question: [dict(key, question, score, came=[where it came from], also=[merged keys], concepts)]."""
+    """The ranked list of gaps (2.2.0, Part I): only the questions the vault's own cards state or directly imply, in this
+    order: gap cards; open questions papers state (those two or more independent groups state first, near-duplicates
+    merged); oddities; confirmed conflicts; load-bearing untested assumptions; findings resting on one independent
+    group. Each row is phrased from the card's own words: [dict(key, question, score, came, also, concepts)]."""
     if getattr(m, "_ranked", None) is not None: return m._ranked
-    rows, gaps_ = [], {}
-    W = {"high": 3.0, "elevated": 2.5, "normal": 2.0, "low": 1.0}
-    for g in sorted(m.pages("G"), key=lambda c: c.id):
-        if g.get("retired") or g.status not in OPEN_STATUS["G"] or not gap_open(m, g): continue
-        r = dict(key=g.id, question=gap_question(g), score=W.get(m.level(g.id), 2.0), came=[f"gap card {g.id} [{g.status}, priority {m.level(g.id)}]"], also=[], concepts=set(m.terms(g)))
-        rows.append(r); gaps_[g.id] = r
-    def gap_for(ids, Q):
-        hit = [gaps_[i] for i in ids if i in gaps_]
-        if hit: return hit[0]
-        if any(i in m.cards and m.cards[i].fam == "page" for i in ids): return None  # a need about another synthesis card is its own row
-        return next((r for r in gaps_.values() if len(Q) >= 2 and Q <= r["concepts"]), None)
-    best, byneed = max([o["score"] for o in opportunities(m)] or [1.0]), {}
-    for o in opportunities(m):
-        g = gap_for(set(o["ids"]) | {o["need"]}, set(o["concepts"]))
-        if g is not None:
-            tag = f"route {o['route']}"
-            if tag not in g["came"]: g["came"].append(tag)
-            if o["need"] != g["key"] and o["need"] not in g["also"]: g["also"].append(o["need"])
-            continue
-        r = byneed.get(o["need"])
-        if r is None:
-            title = o["title"] if o["need"] not in m.cards else m.cards[o["need"]].title
-            r = byneed[o["need"]] = dict(key=o["need"], question=as_question(re.sub(r"^\[[^\]]*\]\s*", "", title)), score=2.0 * o["score"] / (best or 1.0), came=[], also=[], concepts=set(o["concepts"]))
-            rows.append(r)
-        r["came"].append(f"route {o['route']}")
-    sp = spaces_declared(m)
-    if sp:
-        sm = space_map(m)[0]; gr = grid_pairs(m, sp, sm); top = max([n for n, *_r in gr] or [1])
-        for n, s_, x, y in gr:
-            g = next((r for r in gaps_.values() if {sm[t][1][0] for t in r["concepts"] if t in sm and sm[t][0] == "in"} >= {x, y}), None)
-            k = f"{GRID_KEY}{x}+{y}"
-            if g is not None: g["came"].append(f"grid pair {x} + {y}"); g["also"].append(k); continue
-            rows.append(dict(key=k, question=f"How does {x} map onto {y}? {n} evidence cards in {s_} sources name both, and no concept is about the mapping.", score=1.5 * math.log1p(n) / math.log1p(top), came=[f"grid: {x} + {y}"], also=[], concepts=set()))
-    ptr = outside_pointers(m)[:15]; topb = max([p[0] for p in ptr] or [1])
-    for sc, s_, a, kind_, snip, cards in ptr:
-        rows.append(dict(key=f"{BEYOND_KEY}{s_}-{a}", question=f"What does the work this passage of {s_} points to ({kind_}) hold? “{one(snip, 200)}”", score=1.0 * sc / topb, came=[f"beyond: {s_} {a} points outside the brain ({kind_})"], also=[], concepts=set()))
+    rows, pr = [], lambda c: PRANK.get(m.level(c.id), 1)
+    inbound = defaultdict(list)
+    for x, r_, y in m.edges():
+        if r_ in ANSWERING: inbound[y].append(x)
+    tested = defaultdict(list)
+    for x, r_, y in m.edges():
+        if r_ in ("supports", "contradicts", "replicates", "tests", "addresses", "support", "against"): tested[y].append(x)
+    def add(rank, c, q, came, also=(), extra=0.0):
+        rows.append(dict(key=c.id, question=q, score=(10 - rank) * 10 - pr(c) - extra, came=[came], also=list(also), concepts=set(m.terms(c)), kind=rank))
+    for g in sorted(m.pages("G"), key=lambda c: (pr(c), c.id)):
+        if not g.get("retired") and g.status in OPEN_STATUS["G"] and gap_open(m, g): add(0, g, gap_question(g), f"gap card {g.id} [{g.status}, priority {m.level(g.id)}]")
+    qs = [c for c in m.evidence() if c.type == "question" and not answered_card(m, c, inbound)]
+    groups_ = []
+    for c in sorted(qs, key=lambda c: c.id):
+        tk = toks(c.title)
+        g = next((g for g in groups_ if any(jac(tk, toks(x.title)) >= 0.5 for x in g)), None)
+        (g.append(c) if g is not None else groups_.append([c]))
+    for g in groups_:
+        srcs = sorted({c.id[:4] for c in g}); ng = len(independent_groups(m, srcs)) if len(srcs) > 1 else 1
+        lead = g[0]
+        add(1 if ng >= 2 else 2, lead, as_question(lead.title), f"open question stated by {' '.join(c.id for c in g)} ({', '.join(short_cite(m.cards[s_]) for s_ in srcs if s_ in m.cards)}" + (f"; {ng} independent groups" if ng >= 2 else "") + ")", [c.id for c in g[1:]], extra=-len(srcs))
+    for c in sorted((c for c in m.evidence() if c.type == "oddity" and not answered_card(m, c, inbound)), key=lambda c: c.id):
+        t = " ".join(plain(c.title).split()).rstrip(".")
+        add(3, c, t if t.endswith("?") else "Why: " + t[:1].lower() + t[1:] + "?", f"oddity {c.id} ({short_cite(m.cards[c.id[:4]]) if c.id[:4] in m.cards else c.id[:4]}): a result its authors could not explain")
+    for v in sorted(m.pages("V"), key=lambda c: c.id):
+        if v.get("retired") or v.vstate != "conflict" or v.status != "open": continue
+        sd = [m.cards[i] for i in vsides(m, v) if i in m.cards][:2]
+        if len(sd) == 2: add(4, v, f"Which holds: {one(plain(sd[0].title), 140)}, or {one(plain(sd[1].title), 140)}?", f"confirmed conflict {v.id} ({sd[0].id} against {sd[1].id})")
+    for a in sorted((c for c in m.evidence() if c.type == "assumption"), key=lambda c: c.id):
+        dep = m.dependants({a.id})
+        if len(dep) >= 2 and not tested.get(a.id): add(5, a, f"Does it hold that {one(plain(a.title), 200)[:1].lower() + one(plain(a.title), 200)[1:].rstrip('.')}?", f"assumption {a.id}: {len(dep)} cards rest on it and no card tests it", extra=min(len(dep), 9) / 10)
+    for k in sorted(m.pages("K"), key=lambda c: c.id):
+        if k.get("retired") or k.status in ("contested",): continue
+        if len(independent_groups(m, support_sources(m, k), waived_pairs(m, k))) <= 1:
+            add(6, k, f"Does it hold in an independent group that {one(plain(k.title), 200)[:1].lower() + one(plain(k.title), 200)[1:].rstrip('.')}?", f"finding {k.id} [{k.status}] rests on one independent group")
     rows.sort(key=lambda r: (-r["score"], r["key"]))
     m._ranked = rows
     return rows
 
 
 def cmd_gaps_ranked(m, n=None):
-    """`gaps --ranked [n]`: the one ordered list a gap session starts from."""
+    """`gaps --ranked [n]`: the one ordered list a gap session starts from: the questions the vault's cards state."""
     rows = ranked_needs(m)
     n = len(rows) if n is None else n
-    print(f"# Open questions, ranked ({len(rows)}): gap cards, routes, the grid's unmapped pairs and beyond, the same need once\n")
-    print("Each row is a question a measurement or analysis could answer. Housekeeping (a definition, a unit conversion, a missing parent or space) is in `health`, and needs built on a condition variable are left out (`routes --why <key>` says why).\n")
+    print(f"# Open questions, ranked ({len(rows)}): the questions the vault's own cards state or directly imply\n")
+    print("Gap cards, then open questions papers state (two or more independent groups first), oddities, confirmed conflicts, untested assumptions much rests on, and findings resting on one independent group. Each row is in its card's words.\n")
     for i, r in enumerate(rows[:n], 1):
         print(f"{i}. {r['question']}")
         print(f"   from: {'; '.join(r['came'])} · key {r['key']}" + (f" · also {', '.join(r['also'][:4])}" if r["also"] else ""))
         for l in ranked_extra(m, r): print("   " + l)
     if n < len(rows): print(f"\n… {len(rows) - n} more (`gaps --ranked {len(rows)}`)")
-    print("\nBefore a row is shown to the owner as open: check it (`stated`, `grep`, `outside <key>`) and have it challenged (brain-mesh-discover, The challenge).")
+    sp = spaces_declared(m)
+    nr, ng, nb = len({o["need"] for o in opportunities(m)}), len(grid_pairs(m, sp)) if sp else 0, len(outside_pointers(m))
+    print(f"\nNot gaps, and not listed here: {nr + ng + nb} prompts for a discovery session or for reading ({nr} needs in `routes` and `discover`, {ng} pairs of spaces in `spaces grid`, {nb} passages in `beyond pointers`, and the terms of `beyond terms`). One counts only once it is turned into a specific statement.")
+    print("Before a row is shown to the owner as open: check it (`stated`, `grep`, `outside <key>`) and have it challenged (brain-mesh-discover, The challenge).")
 
 
 def ranked_extra(m, r):
-    """Lines a ranked row carries beyond its question: a gap's standing (and whether an answer waits to be read), and
+    """Lines a ranked row carries beyond its question: its standing (and whether an answer waits to be read), and
     whether a proposal was challenged."""
     out = []
-    if r["key"] in m.cards and r["key"][0] == "G": out.append("standing: " + standing(m, m.cards[r["key"]]))
+    c = m.cards.get(r["key"])
+    if c is not None and (r["key"][0] == "G" or (c.fam == "evidence" and c.type == "question")): out.append("standing: " + standing(m, c))
     if challenge_label(m, r["key"]): out.append(challenge_label(m, r["key"]))
     return out
 

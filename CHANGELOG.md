@@ -51,6 +51,12 @@ named an answer; and that at most one proposal in ten survived an independent ch
   data-set card it uses has a `holds:: value = …` line. `routes` asks what else a data set could answer only of one
   that states what it holds; `health` lists, with the count, the data-set cards that state nothing. The add-paper
   skill tells the extractor to write the lines when it cards a data set. The demo vault gains its data set, D050.
+- **The outside check is the default step (Part F).** `outside <key>` prints three to five ready queries, two or three
+  key terms each and most specific first (a literature index joins terms with AND; a sentence finds nothing), the
+  abstracts on file that bear on the need with how many more there are (`--more` prints them), and says when the same
+  need was checked before under another key. `brain-mesh` SKILL.md gains **Checking outside the brain: read the
+  abstract**: abstracts on file, then works the brain cites, then the literature online; read the abstract before
+  relying on a paper; each outside statement marked `found: <DOI>` or `from memory, not verified`.
 
 ## 2.1.0 (2026-12-20)
 

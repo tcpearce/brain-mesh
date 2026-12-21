@@ -14527,6 +14527,12 @@ def outside_state(m, need_):
     return "unknown", f"{OUTSIDE_VERDICTS[verdict]} ({date}): {one(rest, 140)}"
 
 
+def outside_concepts(m, key):
+    """The concepts a need's key stands for: a card's concepts, else those its key names."""
+    if key in m.cards: return set(m.terms(m.cards[key])) if m.cards[key].fam != "concept" else {key}
+    return set(key_concepts(m, key))
+
+
 def cmd_outside(m, args):
     """`outside <need>` prints the brief for an outside check of one need (a card id or a signal key): what the brain
     holds, the search terms, and the questions to put first to Claude's own knowledge and then to the literature, one for
@@ -14561,6 +14567,7 @@ def cmd_outside(m, args):
               " A lead is not evidence: search for a source that states it, then record what the search finds." if verdict == "lead" else ""))
         if need_ in m.cards and need_[0] == "G": print("  For a gap, also write the search in the gap card's Search log and set its status (brain-mesh-gaps, rung 2).")
         return
+    more = "--more" in args; args = [x for x in args if x != "--more"]
     need_ = " ".join(args)
     need_ = m.cards[need_].id if need_ in m.cards else (need(m, need_).id if not re.fullmatch(r"[a-z]+:\S+", need_) else need_)
     byroute = {r[0]: r for r in ROUTES}
@@ -14588,6 +14595,17 @@ def cmd_outside(m, args):
         c = m.cards.get(p)
         if c is not None: print(f"  {p} {short_cite(c)}" + (f" doi:{c.get('doi')}" if c.get("doi") else "") + (" · PREPRINT: has it been published, corrected or withdrawn?" if c.get("kind") == "preprint" else ""))
     print("Search terms: " + "; ".join(title(t) + (" (" + ", ".join(str(a) for a in aliases(m.cards[t])[:3]) + ")" if aliases(m.cards[t]) else "") for t in Q[:5]))
+    # 2.2.0: queries a literature index takes as they are (it joins terms with AND, so a sentence finds nothing)
+    kw_ = key_terms(m, o["title"])[1] if not Q else {}
+    ctx_ = [t for t, _n in Counter(t for i in o["cards"] if i in m.cards for t in m.terms(m.cards[i]) if m.cards[t].get("kind") == "entity" and t not in Q[:4]).most_common(2)]
+    rq = ready_queries(m, set(Q[:4]), kw_, extra=ctx_ + list(Q[4:6]))
+    if rq: print("Ready queries, most specific first (paste each as it is; the index joins the terms with AND):\n" + "\n".join(f"  {q}" for q in rq))
+    ab_ = abstracts_on(m, set(Q[:4]), kw_)
+    if ab_:
+        print(f"Abstracts on file that bear on it ({len(ab_)}; read these first, before any search; the brain knows of these works, it does not hold them):")
+        for _sc, r, best in (ab_ if more else ab_[:3]): print(f"  {r.id} [{r.status}] {one(plain(r.title), 100)}: {one(best, 240)}")
+        if len(ab_) > 3 and not more: print(f"  … {len(ab_) - 3} more (`mesh.py outside {need_} --more`)")
+    else: print("Abstracts on file that bear on it: none.")
     qs = ["Has this already been answered, explained or disputed? Look at the papers that cite " + fill["srcs"] + ", and at recent reviews."]
     for k in dict.fromkeys(k for x in opps for k, _t in x["missing"] + x["unknown"]):
         if k in ASK: qs.append(ASK[k].format(**fill))
@@ -14600,6 +14618,10 @@ def cmd_outside(m, args):
     for n, q in enumerate(qs, 1): print(f"{n}. {q}")
     res = m.cfg.get("resources") or []
     print("\nWhere: the literature connectors this session has" + (" (" + ", ".join(res) + ")" if res else "") + ", then web search; follow citations as well as keywords; two independent routes for anything a decision will rest on.")
+    row_ = next((r for r in ranked_needs(m) if need_ == r["key"] or need_ in r["also"]), None) if log else None
+    merged_ = set([row_["key"]] + row_["also"]) - {need_} if row_ else set()
+    same = sorted(k_ for k_ in log if k_ != need_ and ((Q and outside_concepts(m, k_) == set(Q)) or k_ in merged_))  # 2.2.0: the same need met under another key
+    for k_ in same: print(f"Checked before under {k_} (the same need): " + "; ".join(f"{d_} {v}" + (f" ({one(r_, 80)})" if r_ else "") for d_, v, r_ in log[k_][-2:]))
     prev = log.get(need_)
     if prev: print("Checked before: " + "; ".join(f"{d_} {v}" + (f" ({one(r_, 80)})" if r_ else "") for d_, v, r_ in prev[-3:]))
     print(f"\nRecord what comes back: `mesh.py outside add {need_} nothing|answered|partly|lead --where \"<where>\" --query \"<queries>\" --found \"<DOIs>\" --note \"<what it means>\"`.")
@@ -18186,20 +18208,28 @@ def sents(t):
     return [t[a:b].strip() for a, b in sentences(t) if t[a:b].strip()]
 
 
-def ready_queries(m, Q, kw, n=5):
+def ready_queries(m, Q, kw, n=5, extra=()):
     """Queries a literature index takes as they are: two or three key terms each (the index joins terms with AND; a
-    sentence finds nothing), most specific first: the rarest concepts by their names, then the question's own words."""
-    w0 = rarity(m); terms = []
-    for t in sorted(Q, key=lambda t: (-w0(t), t)):
-        nm = (m.cards[t].title or t.replace("-", " ")).strip()
-        terms.append(f'"{nm}"' if " " in nm else nm)
+    sentence finds nothing), three to five of them, most specific first: the rarest concepts by their names, then the
+    question's own words, then each concept by another of its names, then with a term of context (extra: concepts of
+    the system the need is about)."""
+    w0 = rarity(m); q = lambda x: f'"{x}"' if " " in x else x
+    con = sorted(Q, key=lambda t: (-w0(t), t))
+    terms = [q((m.cards[t].title or t.replace("-", " ")).strip()) for t in con]
     terms += [w for w, _v in sorted(kw.items(), key=lambda r: -r[1]) if w not in " ".join(terms).lower()]
     terms = terms[:5]
-    if len(terms) == 1:
-        t = next(iter(Q), None); al = [str(a) for a in aliases(m.cards[t])][:2] if t else []
-        return [terms[0]] + [f'"{a}"' if " " in a else a for a in al]
-    out = [" ".join(c) for c in itertools.combinations(terms, 3)][:2] + [" ".join(c) for c in itertools.combinations(terms, 2)]
-    return list(dict.fromkeys(out))[:n]
+    alt = {}
+    for t, nm in zip(con, terms):
+        al = [str(a) for a in aliases(m.cards[t]) if len(str(a)) > 2 and str(a).lower() != nm.strip('"').lower() and str(a).lower() not in nm.lower()]
+        if al: alt[nm] = q(al[0])
+    ctx = [q((m.cards[t].title or t.replace("-", " ")).strip()) if t in m.cards else q(t) for t in extra if t not in Q][:2]
+    out = [" ".join(c) for c in itertools.combinations(terms, 3)][:2] + [" ".join(c) for c in itertools.combinations(terms, 2)][:3]
+    pair = terms[:2] if len(terms) >= 2 else terms[:1]
+    for nm, a in alt.items():
+        if nm in pair: out.append(" ".join(a if x == nm else x for x in pair))
+    for cx in ctx: out.append(" ".join(pair + [cx]))
+    if len(terms) == 1: out = [terms[0]] + out
+    return [x for x in dict.fromkeys(out) if x][:n]
 
 
 def statement_lines(c):

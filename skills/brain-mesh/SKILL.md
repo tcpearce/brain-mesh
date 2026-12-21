@@ -172,6 +172,22 @@ When answering: cite card ids, and the source in words (authors, year, page) for
 
 Without code execution the same route works by reading `MAP.md`, then the concept card's prose, then only the cards it cites for the point in question.
 
+## Checking outside the brain: read the abstract (2.2.0)
+
+The outside check is the default step for any need before it is called open or new, not a last resort.
+`python3 tools/mesh.py outside <key>` works for every key `routes` and `gaps --ranked` print. It gives:
+
+- **Ready queries**, three to five, most specific first, each two or three key terms: a literature index joins its
+  terms with AND, so a sentence finds nothing. Paste them as they are.
+- **The abstracts on file that bear on the need**, and how many more there are (`--more` prints them all).
+- **Whether the same need was checked before**, under whichever key or topic it was met (the outside ledger).
+
+The order is fixed: the abstracts on file first, then the works the brain cites (`ask`'s `Cited but not read`, the
+reading queue), then the literature online. **Read the abstract before relying on a paper**: a title is not a finding.
+Mark each statement from outside the brain `found: <DOI>` when a source in hand says it, or `from memory, not verified`
+when it does not; nothing else. Outside knowledge is a lead until its source is carded (`brain-mesh-add-paper`):
+record what came back with `outside add`, and put the paper on the reading queue.
+
 ## Rules that keep it sound
 
 - Read FORMATS.md before writing or changing any card.

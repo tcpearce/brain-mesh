@@ -6357,4 +6357,17 @@ grep -q "^1\. scale: D050 (open) is used by no card in the brain: what else coul
 grep -q "^experiment register: E002 analyses D051, and nothing says what one value is" e7.txt && grep -q "^E002 sealed " e8.txt && pass "experiment register refuses an analysis of a data set until its values are said to have been read" || { cat e7.txt e8.txt; fail "values_checked"; }
 cd "$ROOT"
 
+# 2.2.0, Part F: the outside check is the default step
+cp -r "$ROOT/demo-vault" "$T/qf"; cd "$T/qf"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+mkdir -p references; for n in 1 2 3 4; do printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Lee (202%s) Film thickness in acetonitrile, study %s\n\n## Abstract\nWe report film thickness of imprinted films in acetonitrile at 25 and 45 °C, study %s. Swelling was small.\n\n## Codes\n- id:: R000%s\n- title:: Film thickness in acetonitrile, study %s\n- year:: 202%s\n- cited_by:: [[P001]] ref %s\n' $n $n $n $n $n $n $n > references/R000$n-lee-202$n-thickness.md; done
+python3 tools/mesh.py outside G002 > f1.txt; python3 tools/mesh.py outside G002 --more > f2.txt
+n=$(sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep -c '^  ')
+[ "$n" -ge 3 ] && [ "$n" -le 5 ] && ! sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep '^  ' | awk '{ if (NF > 6) exit 1 }' | grep -q . && sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep -q '^  "Film thickness" Acetonitrile' \
+  && grep -q "^Abstracts on file that bear on it (4; read these first" f1.txt && [ "$(grep -c '^  R000[1-4] \[not-held\]' f1.txt)" = 3 ] && grep -q "^  … 1 more (\`mesh.py outside G002 --more\`)" f1.txt && [ "$(grep -c '^  R000[1-4] \[not-held\]' f2.txt)" = 4 ] \
+  && pass "outside prints three to five ready queries of two or three terms, most specific first, and the abstracts on file with --more" || { cat f1.txt; fail "outside queries and abstracts"; }
+python3 tools/mesh.py outside add transfer:film-thickness@solvent=acetonitrile nothing --where "an index" --query "film thickness acetonitrile" > /dev/null
+python3 tools/mesh.py outside G002 > f3.txt
+grep -q "^Checked before under transfer:film-thickness@solvent=acetonitrile (the same need): $(date +%F) nothing" f3.txt && pass "outside says when the same need was checked under another key" || { cat f3.txt; fail "outside checked before"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

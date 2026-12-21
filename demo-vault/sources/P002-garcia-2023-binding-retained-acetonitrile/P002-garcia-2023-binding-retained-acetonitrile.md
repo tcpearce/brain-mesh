@@ -34,6 +34,9 @@ updated: 2026-11-20
 **Limitation (1)**
 - [[P002-007-single-film-thickness-tested|Only one film thickness, 200 nm, was tested]] · reported
 
+**Oddity (1)**
+- [[P002-041-film-count-differs|The paper reports four films for the heating comparison but a single film for the thickness check]] · reported
+
 <!--AUTO:END-->
 
 ## Codes

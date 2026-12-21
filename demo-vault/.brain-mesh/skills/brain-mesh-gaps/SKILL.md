@@ -52,7 +52,8 @@ cards state or directly imply, and the list holds only those, each in its card's
 (the owner's); open questions the papers state (question cards; those two or more independent groups state first,
 near-duplicates across sources merged into one row); oddities, results their authors could not explain ("What explains
 this: …?"; an oddity card with `origin:: claude` or a `flag::` line is the reader's own catch of a reporting
-inconsistency in one paper, a check on that paper and not a gap: it is left out, counted, and listed by `health`);
+inconsistency in one paper, a check on that paper and not a gap: it is left out, counted, and listed by `health`;
+only an oddity whose card says `oddity_kind:: unexplained` is listed, and one not yet sorted is counted apart);
 confirmed conflicts between sources ("Which holds: … or …?"); assumptions several cards rest on that no card tests
 ("Does it hold that …?"); and findings resting on one independent group. Each row keeps its key, where it came from,
 its standing and its challenge state, and `outside <key>` works for every row. A question or oddity that another card

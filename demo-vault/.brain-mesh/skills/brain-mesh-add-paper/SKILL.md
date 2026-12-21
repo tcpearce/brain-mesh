@@ -124,6 +124,20 @@ Extract every equation the source states, printed or defined in words, as LaTeX.
 4. An equation defined only in words ("the square root of the sum of squared differences") is written out too, anchored to its paragraph, and the prose says that the paper prints none. Add nothing the source does not state: where it leaves a choice open (a sign convention, a normalisation), say so instead of filling it in.
 5. Check each transcription: `python3 tools/mesh.py latex P012-007` draws the LaTeX beside the cropped original. Compare symbol by symbol: subscripts, signs, limits of sums, and what is in a numerator.
 
+### Oddities: say which kind (2.2.0)
+
+An oddity card holds one of two different things, and every oddity card you write says which, on its own line:
+
+- `- oddity_kind:: unexplained`: a result the authors, or you, cannot account for, which runs against the paper's own
+  account or against expectation with no explanation given. In the demo vault: one film at 35 °C showed a transient
+  rise in capacity that the authors could not explain (P001-006).
+- `- oddity_kind:: reporting`: an inconsistency or slip in how the paper reports: numbers, labels, legends, citations,
+  counts or declarations that do not agree with each other. In the demo vault: four films are reported for the heating
+  comparison and one film for the thickness check, with nothing said of how they relate (P002-041).
+
+Only an unexplained oddity is a question for `gaps --ranked`; a reporting one is a check on the paper, which `health`
+lists. Once any oddity card in the vault has the line, `check` warns of each one without it.
+
 ### Data sets and code
 
 Every data set and every code base or software package the study uses gets a card, so the brain knows what each result was computed from and others can find it again.

@@ -11,6 +11,7 @@ One [[imprinted-polymer-film|film]] at 35 °C in [[water]] showed a transient in
 
 ## Codes
 - id:: P001-006
+- oddity_kind:: unexplained
 - when:: [[temperature]] = 35 degC
 - when:: [[solvent]] = [[water]]
 - concepts:: [[binding-capacity]], [[imprinted-polymer-film]]

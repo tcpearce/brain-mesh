@@ -27,3 +27,6 @@ updated: 2026-11-20
 - holds:: value = binding capacity in µmol per g of film, larger is more bound — the run folder's README
 - holds:: selection = none fixed by design; every film made was measured — the run folder's README
 - holds:: access = open — the run folder
+
+## Linked from
+- needs_of_data_of:: [[H001-loss-is-reversible-swelling|The loss of binding capacity on heating in water is reversible swelling, not damage]]

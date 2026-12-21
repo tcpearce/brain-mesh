@@ -97,6 +97,11 @@ named an answer; and that at most one proposal in ten survived an independent ch
   `origin:: claude` or a `flag::` line is left out of `gaps --ranked`, counted in its closing line, and listed by
   `health` under **Reporting inconsistencies the reader caught**. The oddity rows that remain read "What explains this:
   …?".
+- **An oddity card says which kind it is (Part M).** New line `oddity_kind:: unexplained | reporting` on oddity cards.
+  `gaps --ranked` takes an oddity only when it says `unexplained`; one marked `reporting`, or with `origin:: claude` or a
+  `flag::` line and no kind, is a reporting inconsistency; one with neither is "not yet sorted", counted in the closing
+  line and listed by `health`. `check` warns of an oddity card without the line once any oddity card in the vault has
+  it. The demo vault shows one of each (P001-006 unexplained, P002-041 reporting).
 - **Tests changed on purpose.** Older tests that expected the miners to put forward a definition, a pool in mixed
   units or one account of a condition variable now look for them in `health` or check they are left out; two passes
   over a source with no claims card no longer name claims; the misreport test reads the outcome after the reader's

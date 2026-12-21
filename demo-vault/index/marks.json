@@ -94,6 +94,11 @@
     "page": 1,
     "annot": 16,
     "how": "highlight"
+   },
+   "P002-041": {
+    "page": 1,
+    "annot": 50,
+    "how": "highlight"
    }
   }
  }

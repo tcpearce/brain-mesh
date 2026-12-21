@@ -2008,6 +2008,12 @@ class Mesh:
         for nm, ids_ in sorted(plinks.items()):
             W.append(f"[[{nm}]] is a proposed concept ({', '.join(s.staged()[nm])}), not yet a card, linked by {len(ids_)} card{'s' * (len(ids_) > 1)} ({', '.join(sorted(ids_)[:4])}{' …' if len(ids_) > 4 else ''}): the user makes it a card (`adopt {nm}`), or fold it into a concept (`adopt {nm} into <concept>`), or turn it down (`reject {nm} \"<why>\"`)")
         if format2(s): s.check_f2(E, W, only)  # 2.0.0: the lines theories need, in a format-2 vault only
+        odd_ = [c for c in s.evidence() if c.type == "oddity" and (not only or c.id.startswith(only))]
+        if any(c.get("oddity_kind") for c in s.evidence() if c.type == "oddity"):  # 2.2.0, Part M: once the vault has begun sorting its oddities
+            for c in odd_:
+                k_ = c.get("oddity_kind")
+                if not k_: W.append(f"{c.id}: an oddity card says which kind it is: '- oddity_kind:: unexplained' (a result nobody accounts for) or '- oddity_kind:: reporting' (an inconsistency in how the paper reports)")
+                elif k_ not in ODDITY_KINDS: W.append(f"{c.id}: oddity_kind is unexplained or reporting, not '{k_}'")
         return notes
 
     def check_f2(s, E, W, only=None):
@@ -4953,7 +4959,8 @@ def cmd_health(m):
     except Exception as e_: print(f"\n## Parallel results: could not be counted ({type(e_).__name__})")
     ds_ = [d for d in m.pages("D") if not d.get("retired") and not holds_of(d)]  # 2.2.0
     sec(f"Data-set cards that state nothing of what their data hold ({len(ds_)} of {sum(1 for d in m.pages('D') if not d.get('retired'))}; `mesh.py dataset holds <D###>`, read from the deposit's documentation)", [f"{d.id} {one(plain(d.title), 90)}" for d in sorted(ds_, key=lambda d: d.id)])
-    sec("Reporting inconsistencies the reader caught (oddity cards with origin:: claude or a flag:: line): raise each with the paper's cards, never as a gap", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if reporting_check(c)])
+    sec("Reporting inconsistencies the reader caught (oddity cards with oddity_kind:: reporting, or origin:: claude or a flag:: line): raise each with the paper's cards, never as a gap", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if reporting_check(c)])
+    sec("Oddity cards not yet sorted: write '- oddity_kind:: unexplained' or '- oddity_kind:: reporting' on each (brain-mesh-add-paper)", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if c.type == "oddity" and oddity_sort(c) == "unsorted"])
     sec("Question cards that hold several questions (split each into one question a card, so the ranked list can rank them)", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if c.type == "question" and compound_question(c.title)])
     hk_ = housekeeping_needs(m)  # 2.2.0: needs that are not questions are worked here, never in a gap or discovery session
     sec("Housekeeping needs: a definition, or values in mixed units (brain-mesh-housekeeping; not gaps, never in `routes` or `gaps --ranked`)", [f"`{k_}` · {w_}" for k_, w_ in hk_], 15)
@@ -18118,10 +18125,20 @@ def answered_card(m, c, inbound):
     return not gap_open(m, c) or bool(inbound.get(c.id))
 
 
+ODDITY_KINDS = ["unexplained", "reporting"]   # 2.2.0, Part M: what an oddity card holds
+
+
+def oddity_sort(c):
+    """unexplained, reporting or unsorted, for an oddity card: its oddity_kind:: line; without one, the reader's own
+    catch (`origin:: claude`) or a `flag::` line counts as reporting (Part L), and anything else is not yet sorted."""
+    k = c.get("oddity_kind")
+    if k in ODDITY_KINDS: return k
+    return "reporting" if c.get("origin") == "claude" or c.all("flag") else "unsorted"
+
+
 def reporting_check(c):
-    """An oddity card that is the reader's own catch of a reporting inconsistency inside one paper, not a result its
-    authors could not explain: it carries `origin:: claude` or a `flag::` line (2.2.0, Part L)."""
-    return c.type == "oddity" and (c.get("origin") == "claude" or bool(c.all("flag")))
+    """An oddity card that is a reporting inconsistency inside one paper, not a result its authors could not explain."""
+    return c.type == "oddity" and oddity_sort(c) == "reporting"
 
 
 def source_year(m, pid):
@@ -18211,9 +18228,11 @@ def ranked_needs(m):
         q, plainq = question_words(lead.title)
         block.append(dict(c=lead, q=q, rec=ng >= 2, shape=0 if plainq and not compound_question(lead.title) else 1 if plainq else 2,
                           came=f"open question stated by {' '.join(c.id for c in g)} ({', '.join(short_cite(m.cards[s_]) for s_ in srcs if s_ in m.cards)}" + (f"; {ng} independent groups" if ng >= 2 else "") + ")", also=[c.id for c in g if c is not lead]))
-    m._caught = []
+    m._caught, m._unsorted = [], []
     for c in sorted((c for c in m.evidence() if c.type == "oddity" and not answered_card(m, c, inbound)), key=lambda c: c.id):
-        if reporting_check(c): m._caught.append(c); continue  # 2.2.0, Part L: the reader's catch in the reporting, a check on the paper
+        k_ = oddity_sort(c)
+        if k_ == "reporting": m._caught.append(c); continue  # 2.2.0, Part L: an inconsistency in the reporting, a check on the paper
+        if k_ == "unsorted": m._unsorted.append(c); continue  # Part M: not yet said which it is
         t = " ".join(plain(c.title).split()).rstrip(".")
         block.append(dict(c=c, q=t if t.endswith("?") else "What explains this: " + t[:1].lower() + t[1:] + "?", rec=False, shape=0, came=f"oddity {c.id} ({short_cite(m.cards[c.id[:4]]) if c.id[:4] in m.cards else c.id[:4]}): a result its authors could not explain", also=[]))
     for b in block: b["ev"] = sum(len(cpost.get(t, ())) for t in m.terms(b["c"]))
@@ -18254,7 +18273,8 @@ def cmd_gaps_ranked(m, n=None):
     sp = spaces_declared(m)
     nr, ng, nb = len({o["need"] for o in opportunities(m)}), len(grid_pairs(m, sp)) if sp else 0, len(outside_pointers(m))
     print(f"\nNot gaps, and not listed here: {nr + ng + nb} prompts for a discovery session or for reading ({nr} needs in `routes` and `discover`, {ng} pairs of spaces in `spaces grid`, {nb} passages in `beyond pointers`, and the terms of `beyond terms`). One counts only once it is turned into a specific statement.")
-    if getattr(m, "_caught", None): print(f"{len(m._caught)} reporting inconsistencies the reader caught (oddity cards with `origin:: claude` or a `flag::` line): checks on their papers, not gaps; `health` lists them.")
+    if getattr(m, "_caught", None): print(f"{len(m._caught)} reporting inconsistencies the reader caught (oddity cards with `oddity_kind:: reporting`, or `origin:: claude` or a `flag::` line and no kind): checks on their papers, not gaps; `health` lists them.")
+    if getattr(m, "_unsorted", None): print(f"{len(m._unsorted)} oddity cards not yet sorted into unexplained result or reporting inconsistency: `health` lists them.")
     print("Before a row is shown to the owner as open: check it (`stated`, `grep`, `outside <key>`) and have it challenged (brain-mesh-discover, The challenge).")
 
 
@@ -19190,6 +19210,7 @@ MARKERS = {
     "needs_of_data": dict(on=["hypothesis", "experiment", "seed"], many=True, form="[[D###]] — <repeats per unit; levels of which condition; matched units; …>", means="What the proposed test needs of the data set it names, so `dataset fits` can set it beside what the data hold.", reads=["dataset"], writes=["brain-mesh-experiment", "brain-mesh-discover"]),
     "values_checked": dict(on=["experiment"], form="<date> — <for each data set: what one value is, its units, which way it is signed, where that is documented, the range seen>", means="That someone read what the values of the data sets the experiment analyses are, before it was registered.", reads=["experiment"], writes=["brain-mesh-experiment"]),
     "found_outside": dict(on=["contradiction"], many=True, form="<DOI> — read outside the vault by <who>", means="An outside source the proposer read for one side of the contradiction (2.2.0); a lead until it is carded.", reads=["contradictions"], writes=["contradictions"]),
+    "oddity_kind": dict(on=["evidence"], types=["oddity"], form="unexplained | reporting", values=ODDITY_KINDS, means="Which kind of oddity the card holds: a result nobody accounts for (unexplained), or an inconsistency in how the paper reports (reporting).", reads=["gaps", "health", "check"], writes=_ADD),
     "challenged": dict(on=["seed", "hypothesis", "gap", "experiment"], many=True, form="<date> new|partly|known-in-vault|known-in-literature|ill-posed — <what decides it> — by <who>[ — found <DOI or card>]", values=CHALLENGE_VERDICTS, means="A second reader's challenge of the proposal, given only its statement and proposed test; the last line stands.", reads=["routes", "report", "gaps"], writes=["challenge", "brain-mesh-discover"]),
     "test_judged": dict(on=["seed", "hypothesis", "gap", "experiment"], many=True, form="<date> sound|unsound — <why> — by <who>", means="Whether the proposed test can bear on the claim on the data named, as the challenger judged it.", reads=["routes", "report"], writes=["challenge", "brain-mesh-discover"]),
     "still_open": dict(on=["gap", "evidence"], types=["question"], form="<the part no card and no paper answers>", means="What of the gap or question is still open after what answers part of it; without it, a gap answered by a card or a paper is not listed as open.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
@@ -19535,6 +19556,14 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-experiment"], keyword="holds::",
          survives="a merge of data-set cards keeps the lines of the card kept, as any Codes line; upgrade leaves cards alone",
          tested_by="a data-set card says what its data hold, and a test's needs are set beside them"),
+    dict(name="the kind of an oddity", weekly="reports the oddity cards not yet sorted and the reporting inconsistencies, from `health`", since="2.2.0", lines=["oddity_kind"],
+         stored="`- oddity_kind:: unexplained | reporting` in the Codes of an evidence card of type oddity",
+         written_by="split (from a batch file; otherwise by hand as brain-mesh-add-paper says)",
+         checked_by="check warns of an oddity card without the line, or with another value, once any oddity card in the vault has it",
+         reminded_by="gaps --ranked counts the oddity cards not yet sorted and health lists them", marks=["Oddity cards not yet sorted"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="oddity_kind::",
+         survives="a merge keeps the line of the card kept, as any Codes line; upgrade leaves cards alone",
+         tested_by="an oddity enters the ranked list only when it says it is unexplained"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.

@@ -21,6 +21,7 @@ After heating to 45 °C and cooling back to 25 °C in [[water]], the [[binding-c
 - loc:: "capacity recovered to 3.8"
 
 ## Linked from
+- answers:: [[G001-is-capacity-loss-reversible-on-cooling|Is the loss of binding capacity on heating in water reversible on cooling?]] — capacity returns to its 25 °C value after one heat-then-cool cycle
 - closes:: [[G001-is-capacity-loss-reversible-on-cooling|Is the loss of binding capacity on heating in water reversible on cooling?]]
 - in_source:: [[P003-own-2026-heat-cool-cycle-results|Own result (2026) Heat-then-cool cycle in water and acetonitrile, experiment E001]]
 - mentioned_in:: [[E001-heat-cool-cycle-two-solvents|Heat-then-cool cycle in water and acetonitrile with one assay]]

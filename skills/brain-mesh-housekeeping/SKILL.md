@@ -41,6 +41,10 @@ question lists; `routes --why <key>` says why for one.
 cards (correct a card that took the wrong one; say on the card which the paper means where it can be told); never
 present one as a gap.
 
+**Oddity cards not yet sorted (2.2.0).** `health` lists the oddity cards with no `oddity_kind::` line and neither
+`origin:: claude` nor a `flag::` line. Read each against its page and write `- oddity_kind:: unexplained` or
+`- oddity_kind:: reporting` (`brain-mesh-add-paper`, **Oddities: say which kind**); `gaps --ranked` counts the rest.
+
 **Question cards that hold several questions (2.2.0).** `health` names each question card whose title holds several
 questions ("poses three questions: …"). Such a card ranks below single questions in `gaps --ranked`; split it into one
 question a card (`brain-mesh-add-paper`), keeping the anchor, and retire the compound card as a pointer.

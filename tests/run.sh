@@ -6159,7 +6159,7 @@ S2=$(ls -d sources/P002*)
 sed -i 's/^\(- concepts:: \[\[swelling\]\].*\)$/\1\n- cites:: [[P001-smith-2021-temperature-binding-water]] — reports what Smith and Jones found in water/' $S2/P002-006-*.md
 python3 tools/mesh.py build > /dev/null
 python3 tools/mesh.py contradictions cited P002 > h1.txt; python3 tools/mesh.py contradictions cited P001 > h2.txt; python3 tools/mesh.py contradictions P002 > h3.txt
-grep -q "^P002 Garcia & Chen (2023): 1 cited work the vault holds as a source, 0 sources in the vault citing it\.$" h1.txt && grep -q "^  P001 Smith & Jones (2021)$" h1.txt && grep -q "^    its claims: P001-claims " h1.txt && grep -q "^    P002-006 \[claim\]: " h1.txt && grep -q "^      beside: P001-" h1.txt \
+grep -q "^P002 Garcia & Chen (2023): 1 cited work the vault holds as a source, 0 sources in the vault citing it\.$" h1.txt && grep -q "^  P001 Smith & Jones (2021)$" h1.txt && grep -q "^    its claims: P001-claims " h1.txt && grep -q "^    P002-006 \[claim\]: " h1.txt && grep -q "^      beside it: P001-" h1.txt \
   && grep -A2 "^(b) Sources in the vault that cite it" h2.txt | grep -q "^  P002 Garcia & Chen (2023)$" && grep -q "^    P002-006 \[claim\]: " h2.txt && grep -q "^To read beside P002: 1 cited work the vault holds and 0 sources citing it (\`mesh.py contradictions cited P002\`)\.$" h3.txt \
   && pass "contradictions cited lists the works a source cites that the vault holds, with the cards to set beside them, and the sources citing it; contradictions P### points at it" || { cat h1.txt h2.txt h3.txt; fail "cited"; }
 mkdir -p sources/P004-lee-2024-registered-only; printf -- '---\ntype: source\nstatus: registered\nupdated: 2026-12-01\n---\n# Lee (2024) A registered study\n\n## Codes\n- id:: P004\n- kind:: paper\n- authors:: Lee, A.\n- year:: 2024\n' > sources/P004-lee-2024-registered-only/P004-lee-2024-registered-only.md
@@ -6506,8 +6506,22 @@ cd "$ROOT"
 cp -r "$ROOT/demo-vault" "$T/ql"; cd "$T/ql"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
 printf -- '---\ntype: oddity\nstatus: reported\nupdated: 2026-12-01\n---\n# The number of films is given as three in the methods and four in the table\n\nThe methods say three films per condition; the table lists four.\n\n## Codes\n- id:: P001-040\n- origin:: claude\n- concepts:: [[imprinted-polymer-film]]\n- anchor:: [[P001_text#^b0003]]\n' > sources/P001-smith-2021-temperature-binding-water/P001-040-film-count-differs.md
 python3 tools/mesh.py build > /dev/null 2>&1 || true; python3 tools/mesh.py gaps --ranked > l1.txt; python3 tools/mesh.py health > l2.txt
-! grep -q "key P001-040" l1.txt && grep -q "^[0-9]*\. What explains this: one film at 35 °C showed an unexplained transient rise in capacity?$" l1.txt && grep -q "^1 reporting inconsistencies the reader caught" l1.txt \
+! grep -q "key P001-040" l1.txt && grep -q "^[0-9]*\. What explains this: one film at 35 °C showed an unexplained transient rise in capacity?$" l1.txt && grep -q "^2 reporting inconsistencies the reader caught" l1.txt \
   && grep -A1 "^## Reporting inconsistencies the reader caught" l2.txt | grep -q "P001-040" && pass "an oddity the reader caught in the reporting leaves the ranked list, is counted, and health lists it" || { cat l1.txt; fail "reporting oddity"; }
+cd "$ROOT"
+
+# 2.2.0, Part M: an oddity card says which kind it is
+cp -r "$ROOT/demo-vault" "$T/qm"; cd "$T/qm"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > m0.txt 2>&1 || true
+od() { printf -- '---\ntype: oddity\nstatus: reported\nupdated: 2026-12-01\n---\n# %s\n\n%s\n\n## Codes\n- id:: %s\n%s- concepts:: [[imprinted-polymer-film]]\n- anchor:: [[P001_text#^b0004]]\n' "$2" "$2" "$3" "$4" > sources/P001-smith-2021-temperature-binding-water/$1; }
+od P001-051-x.md "One film lost its capacity overnight at room temperature" P001-051 ""
+od P001-052-y.md "The legend gives 45 °C where the text gives 40 °C" P001-052 "- flag:: the two temperatures disagree\n"
+python3 tools/mesh.py gaps --ranked > m1.txt; python3 tools/mesh.py health > m2.txt; python3 tools/mesh.py check > m3.txt 2>&1 || true
+grep -q "key P001-006" m1.txt && ! grep -q "key P001-051\|key P001-052\|key P002-041" m1.txt \
+  && grep -q "^2 reporting inconsistencies the reader caught" m1.txt && grep -q "^1 oddity cards not yet sorted into unexplained result or reporting inconsistency: \`health\` lists them\.$" m1.txt \
+  && grep -A1 "^## Oddity cards not yet sorted" m2.txt | grep -q "P001-051" && grep -A2 "^## Reporting inconsistencies the reader caught" m2.txt | grep -q "P001-052\|P002-041" \
+  && grep -q "P001-051: an oddity card says which kind it is" m3.txt && grep -q "P001-052: an oddity card says which kind it is" m3.txt && ! grep -q "P001-006: an oddity card says" m3.txt \
+  && grep -q "^check: 0 errors, 0 warnings" m0.txt \
+  && pass "an oddity enters the ranked list only when it says it is unexplained" || { cat m1.txt m3.txt; fail "oddity kinds"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

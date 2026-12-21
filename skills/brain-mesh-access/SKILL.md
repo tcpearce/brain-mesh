@@ -67,6 +67,9 @@ Tools:
 | What the brain cannot name: terms the sources share with no concept, where a source points to another field, and names or works from any outside map sorted by where they stand in the brain | `beyond terms`, `beyond pointers`, `beyond probe ...`, `beyond wiki ...`, `beyond works ...` (`brain-mesh-beyond`) |
 | Explore the brain from the top, most need to know first | `zoom`: the topics; then `zoom topic:<slug>`, `zoom <concept>`, `zoom <id>` down to a card's page. Each level fits in about 1,000 tokens; `--explored "<note>"` records a branch worked |
 | Find cards | `find <words>`: most relevant first, 25 shown; narrow with `--type observation`, `--source P012` |
+| Search the cards' own statements, line by line | `grep "<words or /regex/>" [--in P012 or <concept>]`: titles, statements, value and when lines (no generated blocks or back-links), grouped by source with the matching line; `--abstracts` searches the abstracts on file on reference cards, `--sources` the summaries of papers known and not read |
+| Whether a card says something word for word | `quote <card id> "<text>"`: yes, or the nearest sentence on the card |
+| Whether a statement is already stated | `stated "<one sentence>"`: evidence cards sharing its key terms, the findings, gaps, hypotheses and experiments already aimed at it, the abstracts on file, and one plain line at the end |
 | See a card, its source paragraph and what links to it | `show <id>`. Long generated lists are cut to their first lines with a count; `--all` prints everything |
 | See a concept | `show <concept>`: its prose and Codes, and the 15 cards that use it most; `concept <name>` finds it by any of its names |
 | Lay the evidence on a concept or finding side by side | `table <concept or K001>`: one row per card with the study, its design and sample, the result, its conditions, how it was obtained, what limits it and the page. It shows the 25 most relevant rows, taken from each source in turn; `--limit 0` for every row. `table <concept> relations` for the relations it has and their basis; `table <concept> definitions` for how each source defines and measures it. `--out notes/tables/<name>.md` saves every row with links. |
@@ -92,6 +95,23 @@ Tools:
 - **One `ask` before a chain of `find` and `show`.** Raise its budget before opening cards one by one.
 - **Reports are files.** Read the Reading and the top of each table, then only the rows you need.
 - **Hand wide sweeps to a subagent** where the session can start one (an Agent or Task tool): a full discovery pass, a concept scan of many sources, the audit of a long draft, a housekeeping audit. Give it the task and the commands; it works in its own context and returns only its conclusions, with card ids, so the main conversation keeps the answer and none of the reading. Subagents that write follow `brain-mesh-batch`: each writes only in its own source's folder, and the session that started them writes the shared cards, builds and syncs. Without subagents, do the sweep in steps and keep a short written note of what each step found.
+
+### Known, partly known, not known (2.2.0)
+
+Three answers, each with its own proof. Give one of them, never a guess between them:
+
+- **Known** needs up to three cards quoted word for word, each checked with `python3 tools/mesh.py quote <card id>
+  "<the words>"`, that together state the fact in the question's own system (the same species, material, condition).
+  A card about another system is not the answer, however close.
+- **Partly known** names the part the cards state, quoted as above, and the part they do not.
+- **Not known** is said only after a second search worded independently of the first (`grep` with other words: an
+  alias, a synonym, the variable's name; and `stated "<the claim in one sentence>"`) and a look at the abstracts on
+  file (`grep ... --abstracts`, and the end of `ask`).
+
+An abstract on a reference card, or the summary on the source card of a paper the vault has not read, is "the brain
+knows of it", never "the brain holds it": say so, and read the paper before relying on it. `ask` ends with the lines
+that say where it stops: `No evidence card names <terms>`, `Cited but not read: R####, … (abstract on file)`, and
+`Look outside: <queries>` when the brain does not hold the answer.
 
 Principles:
 

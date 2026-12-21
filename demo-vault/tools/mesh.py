@@ -4404,7 +4404,30 @@ def cmd_ask(m, args):
     out += ["", f"## Evidence, most relevant first: one statement each, from one source ({len(kept)} of {len(ev)})"] + (kept or ["(the budget is spent; raise --budget)"] if ev else ["None holds these concepts or words."])
     if covl: out += ["", "## Not read in full, in sources holding these concepts (not in the brain is not not in the paper)"] + covl
     if named and not Q and not ev: out += ["", "Nothing found beyond the cards named."]
+    out += ask_tail(m, order, Q, kw, cand, ev)  # 2.2.0: what the brain does not name, knows of without holding, and where to look outside
     print("\n".join(out + [""] + foot))
+
+
+def ask_tail(m, order, Q, kw, cand, ev):
+    """The explicit lines `ask` ends with (2.2.0): the terms no evidence card names; the works cited and not read whose
+    abstract on file bears on the question; the summaries of papers known and not read; and where the brain does not
+    hold the answer, queries ready for a literature index. An abstract or a summary is what the brain knows of, never
+    what it holds."""
+    evs = m.evidence(); out = []
+    none_c = [m.cards[t].title or t for t in order if not any(t in m.terms(c) for c in evs)]
+    none_w = sorted(x for x in cand if not any(x in card_words(m, c) for c in evs))
+    if none_c or none_w: out += ["", "No evidence card names " + ", ".join(none_c + none_w)]
+    ab = [(sc, r, b) for sc, r, b in abstracts_on(m, Q, kw) if r.status in ("not-held", "suggested", "queued")]
+    if ab:
+        out += ["", "Cited but not read: " + ", ".join(r.id for _s, r, _b in ab[:8]) + " (abstract on file; the brain knows of these works, it does not hold them)"]
+        out += [f"  {r.id} {one(plain(r.title), 90)}: {one(b, 220)}" for _s, r, b in ab[:4]]
+    words = set(kw) | {w for t in Q for w in text_words(m.cards[t].title or t)}
+    known = [c for c in m.cards.values() if source_summary(c) and len(words & text_words(c.title + " " + source_summary(c))) >= min(2, len(words))]
+    if known: out += ["", "Known, not read (the source card's summary; not in the brain until read):"] + [f"  {c.id} {short_cite(c)}: {one(plain(c.title), 100)} — {one(source_summary(c), 160)}" for c in sorted(known, key=lambda c: c.id)[:4]]
+    if Q or kw:
+        held = [c for _s, c in ev if Q and Q <= m.terms(c)] if Q else [c for _s, c in ev]
+        if not held or none_c or none_w: out += ["", "Look outside: " + "; ".join(ready_queries(m, Q, {**kw, **{w: 1.0 for w in none_w}}))]
+    return out
 
 
 def condense(text, cid, n_auto=10, n_lf=12, concept=False):
@@ -18138,6 +18161,196 @@ def cmd_answer(m, args):
 
 
 
+# ---- 2.2.0, Part C: known, partly known, not known. Most proposals that failed an independent challenge were already
+# stated on cards the proposer did not find, or in abstracts the vault held on its reference cards. These commands are
+# the check a proposer and a challenger both need ----
+def sents(t):
+    """The sentences of a text, as strings."""
+    return [t[a:b].strip() for a, b in sentences(t) if t[a:b].strip()]
+
+
+def ready_queries(m, Q, kw, n=5):
+    """Queries a literature index takes as they are: two or three key terms each (the index joins terms with AND; a
+    sentence finds nothing), most specific first: the rarest concepts by their names, then the question's own words."""
+    w0 = rarity(m); terms = []
+    for t in sorted(Q, key=lambda t: (-w0(t), t)):
+        nm = (m.cards[t].title or t.replace("-", " ")).strip()
+        terms.append(f'"{nm}"' if " " in nm else nm)
+    terms += [w for w, _v in sorted(kw.items(), key=lambda r: -r[1]) if w not in " ".join(terms).lower()]
+    terms = terms[:5]
+    if len(terms) == 1:
+        t = next(iter(Q), None); al = [str(a) for a in aliases(m.cards[t])][:2] if t else []
+        return [terms[0]] + [f'"{a}"' if " " in a else a for a in al]
+    out = [" ".join(c) for c in itertools.combinations(terms, 3)][:2] + [" ".join(c) for c in itertools.combinations(terms, 2)]
+    return list(dict.fromkeys(out))[:n]
+
+
+def statement_lines(c):
+    """A card's own statements, as (label, text) lines: its title, its prose (no generated block, no back-links, no
+    Codes), and its value:: and when:: lines."""
+    out = [("title", c.title)] if c.title else []
+    body = re.split(r"(?m)^## Connections\s*$", c.prose())[0]  # `hypothesis deepen` writes that section: generated, not the card's own statement
+    for para in re.split(r"\n\s*\n", body):
+        for l in para.split("\n"):
+            l = re.sub(r"\*\*|__", "", l).strip()
+            if l and not l.startswith(("<!--", "#", "|")): out.append(("text", l.lstrip("-* ").strip()))
+    out += [(k, f"{k}:: {v}") for k, v in c.codes if k in ("value", "when")]
+    return out
+
+
+def flat(t):
+    """Text for matching: links made plain, markdown emphasis and code marks dropped, whitespace squeezed, lower case,
+    accents folded."""
+    t = plain(str(t)); t = re.sub(r"[*_`]+", "", t)
+    return " ".join(ascii_fold(t).lower().split())
+
+
+def matcher(pattern):
+    """A test on one line from `grep`'s pattern: /regex/ (case ignored), else every word, each as a word start."""
+    if len(pattern) > 2 and pattern.startswith("/") and pattern.endswith("/"):
+        rx = re.compile(pattern[1:-1], re.I)
+        return lambda t: bool(rx.search(plain(t)))
+    ws = [w for w in re.findall(r"[a-z0-9][a-z0-9.\-]*", ascii_fold(pattern).lower())]
+    rxs = [re.compile(r"(?<![a-z0-9])" + re.escape(w)) for w in ws]
+    return lambda t: bool(rxs) and all(r.search(flat(t)) for r in rxs)
+
+
+def ref_abstract(r):
+    """The abstract on file on a reference card, '' when it has none."""
+    return " ".join(section_text(r.raw, "Abstract").split()) if "## Abstract" in r.raw else ""
+
+
+def source_summary(c):
+    """The summary on the source card of a paper the vault knows of and has not read (status registered), else ''."""
+    return " ".join(c.prose().split()) if c.fam == "source" and c.status == "registered" else ""
+
+
+def cmd_grep(m, args):
+    """`grep "<words or /regex/>" [--abstracts] [--sources] [--in <P###|concept>] [--limit n]`: the cards' own
+    statements that match, grouped by source with the matching line."""
+    o, rest = opts_any(args, ("--in", "--limit"), ("--abstracts", "--sources"), "grep")
+    if not rest: sys.exit('grep: give the words, or a /regular expression/, in quotes: grep "capacity recovers" [--abstracts] [--sources] [--in P###|concept]')
+    pat = " ".join(rest); ok = matcher(pat); lim = int(o.get("limit") or 40)
+    scope = o.get("in"); con = concept_arg(m, scope) if scope and not re.fullmatch(r"P\d{3}", scope) else None
+    if scope and not con and not (re.fullmatch(r"P\d{3}", scope) and scope in m.cards): sys.exit(f"grep: --in takes a source (P###) or a concept; '{scope}' is neither")
+    def inscope(c): return not scope or (c.id.startswith(scope) if not con else con in m.terms(c))
+    if o.get("abstracts") or o.get("sources"):
+        pool = [r for r in m.cards.values() if r.fam == "reference" and ref_abstract(r) and not r.get("retired")] if o.get("abstracts") else [c for c in m.cards.values() if source_summary(c)]
+        hits = []
+        for r in sorted(pool, key=lambda r: r.id):
+            text = ref_abstract(r) if r.fam == "reference" else source_summary(r)
+            got = [x for x in sents(text) if ok(x)] or ([text] if ok(r.title + " " + text) else [])
+            if got: hits.append((r, got))
+        what = "abstracts on file on reference cards (the brain knows of these works; it does not hold them)" if o.get("abstracts") else "summaries on the source cards of papers the vault knows of and has not read"
+        print(f'grep "{pat}" in the {what}: {len(hits)}')
+        for r, ss in hits[:lim]: print(f"{r.id} {one(plain(r.title), 100)}\n  {one(ss[0], 300)}")
+        if len(hits) > lim: print(f"… {len(hits) - lim} more (--limit {len(hits)})")
+        return
+    by = defaultdict(list)
+    for c in m.cards.values():
+        if c.get("retired") or c.fam not in ("evidence", "claims", "page") or not inscope(c): continue
+        ls = [t for _k, t in statement_lines(c) if ok(t)]
+        if ls: by[c.id[:4] if c.fam in ("evidence", "claims") else "synthesis"].append((c, ls))
+    n = sum(len(v) for v in by.values())
+    print(f'grep "{pat}": {n} cards' + (f" in {scope}" if scope else "") + ", by source (the cards' own statements: title, text, value and when lines)")
+    shown = 0
+    for s_ in sorted(by, key=lambda k: (k == "synthesis", k)):
+        if shown >= lim: break
+        head = m.cards[s_] if s_ in m.cards else None
+        print(f"\n{s_}" + (f" {short_cite(head)}" if head is not None else " (findings, gaps, hypotheses and other synthesis cards)"))
+        for c, ls in sorted(by[s_], key=lambda r: r[0].id):
+            if shown >= lim: break
+            print(f"  {c.id} [{c.type}]: {one(plain(ls[0]), 220)}"); shown += 1
+    if n > shown: print(f"\n… {n - shown} more (--limit {n})")
+    if not n: print("No card states it in these words. Search again with other words (an alias, a synonym, the variable's name) before calling it absent, then `grep ... --abstracts`.")
+
+
+def opts_any(args, names, flags, cmd):
+    """opts for any command, naming the command in its refusal."""
+    o, rest, k = {}, [], 0
+    while k < len(args):
+        if args[k] in names and k + 1 < len(args): o[args[k][2:]] = args[k + 1]; k += 2
+        elif args[k] in flags: o[args[k][2:]] = True; k += 1
+        elif args[k].startswith("--") and args[k] not in names: sys.exit(f"{cmd}: unknown option '{args[k]}'")
+        else: rest.append(args[k]); k += 1
+    return o, rest
+
+
+def cmd_quote(m, args):
+    """`quote <card id> "<text>"`: whether the text is on the card word for word (whitespace, case and markdown link
+    syntax ignored), and the nearest sentence when it is not. Exit status 1 when it is not."""
+    if len(args) < 2: sys.exit('quote: give <card id> "<the text quoted>"')
+    c = need(m, args[0]); q = flat(" ".join(args[1:]).strip().strip('"“”'))
+    whole = [t for _k, t in statement_lines(c)] + [l for l in c.human.split("\n")] + [f"{k}:: {v}" for k, v in c.codes]
+    if q and any(q in flat(t) for t in whole) or q in flat(" ".join(t for _k, t in statement_lines(c))):
+        print(f"{c.id}: on the card word for word."); return
+    ss = [x for t in whole for x in sents(plain(t)) if x.strip()]
+    best = max(ss, key=lambda x: difflib.SequenceMatcher(None, q, flat(x)).ratio(), default="")
+    r = difflib.SequenceMatcher(None, q, flat(best)).ratio() if best else 0
+    print(f"{c.id}: NOT on the card word for word. Nearest sentence ({r:.0%} alike): {one(best, 400)}")
+    sys.exit(1)
+
+
+def key_terms(m, text):
+    """(concepts named, {content word: weight}) of a statement."""
+    order, spans = question_concepts(m, text)
+    covered = "".join(" " if any(a <= i < b for a, b, _c in spans) else ch for i, ch in enumerate(text))
+    cand = {x for x in text_words(covered) if x not in STOPWORDS and not re.fullmatch(r"[a-z]\d+|\d.*", x)}
+    return order, {x: v for x, v in sorted(word_weights(m, cand).items(), key=lambda r: -r[1])[:8] if v >= 0.5}
+
+
+def abstracts_on(m, Q, kw, words=()):
+    """Reference cards with an abstract on file that bear on the concepts Q and words kw: [(score, card, best sentence)]."""
+    if getattr(m, "_absw", None) is None:
+        m._absw = [(r, text_words(r.title + " " + ref_abstract(r)), ref_abstract(r)) for r in m.cards.values() if r.fam == "reference" and not r.get("retired") and ref_abstract(r)]
+    names = {t: {w for a in [t.replace("-", " "), m.cards[t].title] + [str(x) for x in aliases(m.cards[t])] for w in text_words(a)} for t in Q}
+    out = []
+    for r, ws, ab in m._absw:
+        hitc = [t for t in Q if names[t] and names[t] <= ws]
+        hitw = [w for w in list(kw) + list(words) if w in ws]
+        if not hitc and len(hitw) < 2: continue
+        sc = 2 * len(hitc) + sum(kw.get(w, 0.5) for w in hitw)
+        need_ = set().union(*[names[t] for t in hitc]) | set(hitw)
+        best = max(sents(ab) or [ab], key=lambda x: len(text_words(x) & need_))
+        out.append((sc, r, best))
+    return sorted(out, key=lambda x: (-x[0], x[1].id))
+
+
+def cmd_stated(m, args):
+    """`stated "<a statement in one sentence>"`: is it already stated? Evidence cards sharing its key terms; findings,
+    tensions, hypotheses, gaps and experiments already aimed at it; abstracts on file that bear on it; one plain line."""
+    o, rest = opts_any(args, ("--limit",), (), "stated")
+    text = " ".join(rest).strip()
+    if not text: sys.exit('stated: give the statement in one sentence, in quotes: stated "capacity recovers on cooling in water"')
+    lim = int(o.get("limit") or 8)
+    Q_, kw = key_terms(m, text); Q = set(Q_); w0 = rarity(m)
+    if not Q and not kw: print("Key terms: none the brain knows (no concept named, no word on any card).\n\nNo card states this."); return
+    print(f"Statement: {text}\nKey terms: " + ", ".join([f"[[{t}]]" for t in Q_] + list(kw)))
+    def cover(c):
+        cs = m.terms(c) & Q; ws = {x for x in kw if x in card_words(m, c)}
+        return cs, ws
+    ev = sorted(((card_score(m, c, Q, w0, kw), c) for c in m.evidence()), key=lambda r: (-r[0], r[1].id))
+    ev = [(sc, c) for sc, c in ev if sc > 0][:lim]
+    strong = []
+    for sc, c in ev:
+        cs, ws = cover(c)
+        if (Q and len(cs) >= min(2, len(Q))) or (kw and len(ws) * 2 >= len(kw)): strong.append(c.id)
+    print(f"\nEvidence cards sharing its key terms, most relevant first ({len(ev)} shown):")
+    for sc, c in ev: print(f"  {c.id} [{c.type}, {c.status}] {one(plain(c.title), 160)}")
+    if not ev: print("  none")
+    aims = {"K": "already concludes this or part of it", "X": "already sets sides against each other on it", "H": "already proposes this", "G": "already asks this", "E": "already tests this", "S": "already holds this as a seed", "V": "already logs a contradiction on it", "T": "already accounts for it"}
+    pg = sorted(((card_score(m, p, Q, w0, kw), p) for p in m.pages("KXHGESVT") if not p.get("retired")), key=lambda r: (-r[0], r[1].id))
+    pg = [(sc, p) for sc, p in pg if sc > 0 and ((Q and len(m.terms(p) & Q) >= min(2, len(Q))) or (kw and len({x for x in kw if x in card_words(m, p)}) * 2 >= len(kw)))]
+    print("\nAlready aimed at it:")
+    for _sc, p in pg[:lim]: print(f"  {p.id} {aims[p.id[0]]} [{p.status}]: {one(plain(p.title), 150)}"); strong.append(p.id)
+    if not pg: print("  none")
+    ab = abstracts_on(m, Q, kw)
+    print(f"\nAbstracts on file that bear on it ({len(ab)}; the brain knows of these works, it does not hold them):")
+    for _sc, r, best in ab[:5]: print(f"  {r.id} {one(plain(r.title), 100)}\n    {one(best, 260)}")
+    if not ab: print("  none")
+    print("\n" + ("Cards state this or part of it: read them before calling it new" if strong else "No card states this") + (" (an abstract on file bears on it: read it before calling it new)" if ab and not strong else "") + ".")
+
+
 HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
@@ -18177,6 +18390,10 @@ profile [init | have|reach|out <concept ...> [--note "<why>"] | drop <concept ..
 ask "<question>" [--budget n] [--concepts a b] [--source P###]   what the brain holds on a question, best first, in about n tokens
                               (default 2500): named cards, conclusions, hub facts, relations, ranked evidence, unread parts
 find <words> [--type t] [--source P###] [--limit n]   search all cards, most relevant first (concept aliases expand; 25 shown)
+grep "<words or /regex/>" [--abstracts] [--sources] [--in <P###|concept>] [--limit n]   the cards' own statements (title, statement, value and when lines; no generated blocks or back-links) that match, grouped by source with the matching line; --abstracts: the abstracts on file on reference cards; --sources: the summaries of papers known and not read
+quote <card id> "<text>"      whether the text is on the card word for word (whitespace, case and link syntax ignored), else the nearest sentence
+stated "<one sentence>"       is it already stated? evidence cards sharing its key terms, the findings, gaps, hypotheses and experiments aimed at it, the abstracts on file, then `No card states this` or `Cards state this or part of it`
+answer <G###|card> by <card> ["<what>"] | outside <DOI> "<what the paper reports>" | open "<what is still open>" [--dry-run]   where a gap or question stands
 show <id|concept> [--all]     a card, its source paragraphs and what links to it; long generated lists cut to their first lines unless --all
 link <id> [<id> ...]          the full [[file name]] link for each id
 matrix <var> [<var>] [--all]  cross-tab observations by condition (also: type, source)
@@ -18256,6 +18473,8 @@ seal [P###]                   record checksums for source files that have none, 
 seal P### --again <file> --why "<how checked>"  record a registered file's checksum again, on the user's word that it is the registered file
 linked [<file> [--from <where>] | --all | --restore | --verify]  source files over the size limit (MESH.json large_file_mb, 10) kept out of git: list, link, restore from history, check
 gaps [--all]                  scan for candidate gaps (signals to judge): the head of each section, or every row
+gaps --ranked [n]             one ranked list of open questions across gap cards, routes, the grid's unmapped pairs and beyond, each row a question with where it came from and the gap's standing
+routes --why <key>            why a need is put forward, or left out (built on a condition variable, or housekeeping)
 gapsdoc                       assemble gaps/RESEARCH-GAPS.md from the gap cards
 campaign init <name> (--scope <topic:slug|concept|id> | --sources P004,P005) [--agents a,b,c] [--rounds n] [--minutes n] [--rank impact|composite] [--constraint "<text>"]
 campaign status | check | score <id> … | compare <A> <B> --winner … | set <id> <status> --why … | poc register|verify|replicate <id>
@@ -19030,6 +19249,9 @@ def main():
     elif c == "gaps": cmd_gaps(m, "--all" in a)
     elif c == "gapsdoc": cmd_gapsdoc(m)
     elif c == "answer": cmd_answer(m, a)
+    elif c == "grep": cmd_grep(m, a)
+    elif c == "quote": cmd_quote(m, a)
+    elif c == "stated": cmd_stated(m, a)
     elif c == "discover": cmd_discover(m, a)
     elif c == "campaign": cmd_campaign(m, a)
     elif c == "obvious": cmd_obvious(m, a)

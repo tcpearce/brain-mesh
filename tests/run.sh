@@ -6293,4 +6293,21 @@ ok=1; for k in $(cat keys.txt); do python3 tools/mesh.py outside "$k" > o.txt 2>
 grep -q "^beyond:P001-b0099$" keys.txt && grep -q "^G00" keys.txt && grep -q "^bridges:" keys.txt && [ $ok = 1 ] && pass "outside works for every key the ranked list prints" || { cat keys.txt; fail "outside every key"; }
 cd "$ROOT"
 
+# 2.2.0, Part C: known, partly known, not known: grep, quote, stated, and the lines ask ends with
+cp -r "$ROOT/demo-vault" "$T/qc"; cd "$T/qc"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+mkdir -p references; printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Novak (2024) Swelling of imprinted films in ethanol\n\n## Abstract\nWe measured film thickness of imprinted films in ethanol between 20 and 50 °C. The films swelled by 9% and binding capacity recovered on cooling.\n\n## Codes\n- id:: R0001\n- title:: Swelling of imprinted films in ethanol\n- year:: 2024\n- cited_by:: [[P001]] ref 1\n' > references/R0001-novak-2024-swelling-ethanol.md
+python3 tools/mesh.py grep "capacity recovers" > c1.txt; python3 tools/mesh.py grep "/thick\w+/" --in P001 > c2.txt; python3 tools/mesh.py grep "ethanol" --abstracts > c3.txt; python3 tools/mesh.py grep "cooling" --in swelling > c4.txt
+grep -q "^P003 " c1.txt && grep -q "^  P003-003 \[observation\]: Own films: binding capacity recovers to 3.8 after cooling back to 25 °C in water$" c1.txt && ! grep -q "bears:" c1.txt \
+  && grep -qF 'grep "/thick\w+/": 4 cards in P001' c2.txt && ! grep -q "P002-" c2.txt && grep -q "^R0001 Novak (2024) Swelling of imprinted films in ethanol" c3.txt && grep -q "We measured film thickness of imprinted films in ethanol" c3.txt \
+  && pass "grep searches the cards' own statements by source, a /regex/, --in a source or a concept, and the abstracts on file as their own class" || { cat c1.txt c2.txt c3.txt; fail "grep"; }
+python3 tools/mesh.py quote P001-004 "At 45 °C it  decreased to [[binding-capacity|1.3]]" > c5.txt; python3 tools/mesh.py quote P003-003 "capacity recovers on cooling" > c6.txt && fail "quote took words not on the card" || true
+grep -q "^P001-004: on the card word for word\.$" c5.txt && grep -q "^P003-003: NOT on the card word for word\. Nearest sentence" c6.txt && pass "quote says whether text is on a card word for word, and the nearest sentence when not" || { cat c5.txt c6.txt; fail "quote"; }
+python3 tools/mesh.py stated "binding capacity recovers when the film is cooled after heating in water" > c7.txt; python3 tools/mesh.py stated "the dielectric spectrum of the cross-linker" > c8.txt
+grep -q "^  P003-003 \[observation, measured\]" c7.txt && grep -q "^  E001 already tests this \[done\]" c7.txt && grep -q "^  G001 already asks this" c7.txt && [ "$(tail -1 c7.txt)" = "Cards state this or part of it: read them before calling it new." ] \
+  && [ "$(tail -1 c8.txt)" = "No card states this." ] && pass "stated finds the cards that state a claim and what already tests it, and ends with one plain line" || { cat c7.txt c8.txt; fail "stated"; }
+python3 tools/mesh.py ask "does the film swell in ethanol on cooling?" > c9.txt
+grep -q "^No evidence card names ethanol" c9.txt && grep -q "^Cited but not read: R0001 (abstract on file; the brain knows of these works, it does not hold them)" c9.txt && grep -q "^  R0001 .*binding capacity recovered on cooling\|^  R0001 .*ethanol" c9.txt && grep -q "^Look outside: .*ethanol" c9.txt \
+  && pass "ask ends with what no card names, the works cited and not read with an abstract that bears on it, and queries to look outside" || { cat c9.txt; fail "ask lines"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

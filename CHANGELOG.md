@@ -24,6 +24,17 @@ named an answer; and that at most one proposal in ten survived an independent ch
   routes. `gaps` and `gaps --ranked` show each gap's standing and flag **an answer is waiting to be read** where the
   gap's own Search log, the outside ledger or the reading queue names a work as answering it. `outside <key>` works for
   every key the ranked list prints (gap cards, route needs, grid pairs, passages beyond).
+- **Known, partly known, not known (Part C).** `grep "<words or /regex/>" [--abstracts] [--sources] [--in <P###|concept>]`
+  searches the cards' own statements (title, statement, value and when lines; never generated blocks or back-links),
+  grouped by source with the matching line; `--abstracts` the abstracts on file on reference cards, `--sources` the
+  summaries of papers known and not read, each as its own class. `quote <card> "<text>"` says whether the text is on the
+  card word for word, else prints the nearest sentence. `stated "<one sentence>"` prints the evidence cards that share
+  the statement's key terms, the findings, tensions, hypotheses, gaps and experiments already aimed at it ("E### already
+  tests this"), the abstracts on file that bear on it, and ends `No card states this` or `Cards state this or part of
+  it: read them before calling it new`. `ask` ends with `No evidence card names <terms>`, `Cited but not read: R####, …
+  (abstract on file)` with the abstracts that bear on the question, the summaries of papers known and not read, and
+  `Look outside: <ready queries>` when the brain does not hold the answer. The rule is in `brain-mesh-access` under
+  **Known, partly known, not known**.
 
 ## 2.1.0 (2026-12-20)
 

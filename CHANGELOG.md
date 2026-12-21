@@ -35,6 +35,13 @@ named an answer; and that at most one proposal in ten survived an independent ch
   (abstract on file)` with the abstracts that bear on the question, the summaries of papers known and not read, and
   `Look outside: <ready queries>` when the brain does not hold the answer. The rule is in `brain-mesh-access` under
   **Known, partly known, not known**.
+- **Nothing reaches the owner as new without a challenge (Part D).** `challenge packet <ids …>` prints, for seeds,
+  hypotheses, gaps or experiments, only each one's statement and proposed test, numbered: what a second reader gets;
+  `challenge packet --from <file.jsonl>` does the same for statements kept in a file. `challenge record <id>
+  new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found …] [--test
+  sound|unsound "<why>"]` writes the new lines `challenged::` and `test_judged::`. `routes`, `gaps --ranked` and the
+  frontier report say `challenged: <verdict>` or `not yet challenged` on each proposal and list the unchallenged apart.
+  `brain-mesh-discover` gains **The challenge**; the experiment and gaps skills point to it.
 
 ## 2.1.0 (2026-12-20)
 

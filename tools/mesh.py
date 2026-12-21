@@ -10951,6 +10951,13 @@ def report_frontier(m, focus=None, top=25):
     for kind in dict.fromkeys(r["kind"] for r in items):
         rs = [r for r in items if r["kind"] == kind]
         L += [f"**{kind[:1].upper() + kind[1:]} ({len(rs)})**"] + [f"- {what(r)}" + (f" · working on it: {work(r)}" if r["working"] else "") for r in rs] + [""]
+    props = [p for p in live(CHALLENGE_KINDS) if p.status in OPEN_STATUS.get(p.id[0], ()) or p.status in ("new", "developing")]
+    if props:  # 2.2.0: nothing reaches the owner as new without a challenge
+        L += ["## Challenged, and not yet challenged", ""]
+        L += [f"- {rl(p)} {one(plain(p.title), 110)}: " + (f"challenged: {challenge_state(p)[1]} ({challenge_state(p)[0]}; {one(challenge_state(p)[2], 120)})" if challenge_state(p) else "not yet challenged") for p in props if challenge_state(p)]
+        un = [p for p in props if not challenge_state(p)]
+        if un: L += ["", f"Not yet challenged ({len(un)}): " + ", ".join(rl(p) for p in un) + ". None goes to the owner as new until a second reader has had its statement and test (`mesh.py challenge packet`)."]
+        L += [""]
     gs = [p for p in live("G") if p.status in ("open", "fillable")]
     if gs and not focus:
         L += ["## Before acting on a gap", "", "A gap is a gap to do science on only once a logged search has found no answer (`brain-mesh-gaps`, the ladder). Not there yet:", ""]
@@ -15115,7 +15122,7 @@ def cmd_routes(m, args):
     for n, o in enumerate(opps[:top] if top else opps, 1):
         short = len(o["missing"]) == 1 and not o["unknown"]
         what = f"{o['need']} {o['title']}" if o["need"] in m.cards else f"{o['title']} (`{o['need']}`)"
-        blk = [f"{n}. {o['route']}: {what}" + (f" · topic:{o['topic']}" if o["topic"] and not node.startswith("topic:") else "") + (" · ONE INGREDIENT SHORT" if short else "")]
+        blk = [f"{n}. {o['route']}: {what}" + (f" · topic:{o['topic']}" if o["topic"] and not node.startswith("topic:") else "") + (" · ONE INGREDIENT SHORT" if short else "") + (f" · {challenge_label(m, o['need'])}" if challenge_label(m, o["need"]) else "")]
         if o["has"]: blk.append("   has: " + " · ".join(t for _k, t in o["has"]))
         if o["missing"]: blk.append("   missing: " + " · ".join(t for _k, t in o["missing"]))
         if o["unknown"]: blk.append("   not coded: " + " · ".join(t for _k, t in o["unknown"]))
@@ -15130,6 +15137,8 @@ def cmd_routes(m, args):
     print("\n".join(head) + "\n")
     print("\n".join(kept) if kept else "Nothing here." + (" Try `--reach all`." if P else ""))
     if len(kept) < len(lines): print(f"\n… {len(lines) - len(kept)} more (`--budget {int(opt['--budget']) * 2}`, `--route <name>`, or a narrower scope)")
+    unch = sorted({o["need"] for o in opps if challenge_label(m, o["need"]) == "not yet challenged"})
+    if unch: print(f"\nNot yet challenged ({len(unch)}): {', '.join(unch)}. None goes to the owner as new before a second reader has tried to show it known or ill-posed (`mesh.py challenge packet <ids>`; brain-mesh-discover, The challenge).")
     print(f"\nOpen a need with `zoom <id>`; mine one route with `--route <name>`; `routes --list` describes the routes and `routes --readiness` what the brain does not code yet. After working one: `zoom <node> --explored \"<what was done>\"`.")
 
 
@@ -18060,9 +18069,11 @@ def cmd_gaps_ranked(m, n=None):
 
 
 def ranked_extra(m, r):
-    """Lines a ranked row carries beyond its question: a gap's standing (and whether an answer waits to be read)."""
+    """Lines a ranked row carries beyond its question: a gap's standing (and whether an answer waits to be read), and
+    whether a proposal was challenged."""
     out = []
     if r["key"] in m.cards and r["key"][0] == "G": out.append("standing: " + standing(m, m.cards[r["key"]]))
+    if challenge_label(m, r["key"]): out.append(challenge_label(m, r["key"]))
     return out
 
 
@@ -18351,6 +18362,96 @@ def cmd_stated(m, args):
     print("\n" + ("Cards state this or part of it: read them before calling it new" if strong else "No card states this") + (" (an abstract on file bears on it: read it before calling it new)" if ab and not strong else "") + ".")
 
 
+
+# ---- 2.2.0, Part D: nothing reaches the owner as new without a challenge. At most one proposal in ten survived an
+# independent challenge as new: most were stated on cards the proposer had not found. A second reader gets only the
+# statement and the proposed test, and records a verdict ----
+CHALLENGE_VERDICTS = ["new", "partly", "known-in-vault", "known-in-literature", "ill-posed"]
+CHALLENGE_KINDS = "SHGE"   # seeds, hypotheses, gaps, experiments
+TEST_SECTIONS = ("Proposed test", "How to test it", "Test", "Predictions", "Discriminating predictions", "What would close it", "Analysis plan", "Registered predictions", "Decision rule")
+
+
+def proposal_statement(c):
+    """A proposal's statement as a second reader gets it: the gap's question, the experiment's question, else the title."""
+    if c.id[0] == "G": return gap_question(c)
+    if c.id[0] == "E":
+        q = " ".join(section_text(c.raw, "Question").split())
+        if q: return plain(q)
+    return plain(c.title)
+
+
+def proposal_test(c):
+    """The test a proposal proposes, from its own sections, links made plain; '' when none is written."""
+    got = []
+    for h in TEST_SECTIONS:
+        t = " ".join(re.sub(r"<!--.*?-->", "", section_text(c.raw, h), flags=re.S).split())
+        if t and not still_template(t): got.append(h + ": " + " ".join(plain(t).replace("**", "").split()))
+        if len(got) >= 2: break
+    return " | ".join(got)
+
+
+def challenge_state(c):
+    """The last challenge recorded on a card: (date, verdict, what decides it) or None."""
+    vs = c.all("challenged")
+    if not vs: return None
+    mo = re.match(r"\s*(\d{4}-\d\d-\d\d)\s+(\S+)\s*(?:—\s*(.*))?$", vs[-1])
+    return (mo.group(1), mo.group(2), (mo.group(3) or "").strip()) if mo else ("", vs[-1].split()[0] if vs[-1].split() else "", "")
+
+
+def challenge_label(m, i):
+    """`challenged: <verdict>` or `not yet challenged` for a proposal card; '' for anything else."""
+    c = m.cards.get(i)
+    if c is None or c.fam != "page" or i[0] not in CHALLENGE_KINDS: return ""
+    st = challenge_state(c)
+    return f"challenged: {st[1]}" if st else "not yet challenged"
+
+
+def cmd_challenge(m, args):
+    """`challenge packet <ids ...> | --from <file.jsonl>` prints what a second reader gets; `challenge record <id>
+    new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found <DOI or card>]
+    [--test sound|unsound "<why>"] [--dry-run]` writes the verdict."""
+    if not args or args[0] not in ("packet", "record"): sys.exit('challenge: packet <S###|H###|G###|E### ...> | packet --from <file.jsonl> | record <id> <verdict> "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"] [--dry-run]')
+    if args[0] == "packet":
+        items = []
+        if "--from" in args:
+            f = args[args.index("--from") + 1] if args.index("--from") + 1 < len(args) else ""
+            if not os.path.exists(f): sys.exit(f"challenge packet: no file '{f}'")
+            for n, line in enumerate(rd(f).splitlines(), 1):
+                if not line.strip(): continue
+                try: d = json.loads(line)
+                except ValueError: sys.exit(f"challenge packet: {f} line {n} is not JSON")
+                if not str(d.get("statement") or "").strip(): sys.exit(f"challenge packet: {f} line {n} has no statement")
+                items.append((str(d["statement"]).strip(), str(d.get("proof") or "").strip()))
+        else:
+            for x in args[1:]:
+                c = need(m, x)
+                if c.fam != "page" or c.id[0] not in CHALLENGE_KINDS: sys.exit(f"challenge packet: {c.id} is not a seed, hypothesis, gap or experiment")
+                items.append((proposal_statement(c), proposal_test(c)))
+        if not items: sys.exit("challenge packet: name the proposals, or give --from <file.jsonl>")
+        print(f"For a second reader: {len(items)} proposal{'s' * (len(items) != 1)}, each its statement and its proposed test only. Try to show, for each, that the vault already states it or its opposite (`stated`, `grep`, quotes checked with `quote`), that the literature does (abstracts on file first, then online), or that the test cannot bear on it on the data named (`dataset holds`). Number your verdicts as these are numbered.\n")
+        for n, (st, pr) in enumerate(items, 1):
+            print(f"{n}. Statement: {one(st, 600)}\n   Proposed test: {one(pr, 800) or '(none written)'}\n")
+        return
+    o, rest = opts_any(args[1:], ("--by", "--found", "--test"), (), "challenge record")
+    if len(rest) < 3 or rest[1] not in CHALLENGE_VERDICTS: sys.exit(f'challenge record: give <id> {"|".join(CHALLENGE_VERDICTS)} "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"]')
+    c = need(m, rest[0])
+    if c.fam != "page" or c.id[0] not in CHALLENGE_KINDS: sys.exit(f"challenge record: {c.id} is not a seed, hypothesis, gap or experiment")
+    if not o.get("by"): sys.exit("challenge record: say who challenged it with --by (a second reader, never the proposer)")
+    tv = None
+    if o.get("test"):
+        tv = o["test"]
+        if tv not in ("sound", "unsound"): sys.exit('challenge record: --test sound|unsound "<why>"')
+        why_t = rest[3] if len(rest) > 3 else ""
+        if not why_t.strip(): sys.exit('challenge record: --test sound|unsound needs "<why>" after the reason for the verdict')
+    verdict, why = rest[1], rest[2].strip()
+    if not why: sys.exit("challenge record: say what decides it")
+    if verdict in ("known-in-vault", "known-in-literature", "partly") and not o.get("found"): sys.exit(f"challenge record: a verdict of {verdict} names what states it with --found <card id or DOI>")
+    raw = append_code(c.raw, "challenged", f"- challenged:: {TODAY} {verdict} — {' '.join(why.split())} — by {o['by']}" + (f" — found {o['found']}" if o.get("found") else ""))
+    if tv: raw = append_code(raw, "test_judged", f"- test_judged:: {TODAY} {tv} — {' '.join(rest[3].split())} — by {o['by']}")
+    wr(c.path, raw)
+    if not DRY: print(f"{c.id}: challenged: {verdict}" + (f"; its test judged {tv}" if tv else "") + ". " + ("It may go to the owner as new." if verdict == "new" else "It does not go to the owner as new: say what the challenge found."))
+
+
 HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
@@ -18393,6 +18494,8 @@ find <words> [--type t] [--source P###] [--limit n]   search all cards, most rel
 grep "<words or /regex/>" [--abstracts] [--sources] [--in <P###|concept>] [--limit n]   the cards' own statements (title, statement, value and when lines; no generated blocks or back-links) that match, grouped by source with the matching line; --abstracts: the abstracts on file on reference cards; --sources: the summaries of papers known and not read
 quote <card id> "<text>"      whether the text is on the card word for word (whitespace, case and link syntax ignored), else the nearest sentence
 stated "<one sentence>"       is it already stated? evidence cards sharing its key terms, the findings, gaps, hypotheses and experiments aimed at it, the abstracts on file, then `No card states this` or `Cards state this or part of it`
+challenge packet <S###|H###|G###|E### ...> | packet --from <file.jsonl> | record <id> new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"] [--dry-run]
+                              what a second reader gets (each proposal's statement and proposed test only), and the verdict (brain-mesh-discover, The challenge)
 answer <G###|card> by <card> ["<what>"] | outside <DOI> "<what the paper reports>" | open "<what is still open>" [--dry-run]   where a gap or question stands
 show <id|concept> [--all]     a card, its source paragraphs and what links to it; long generated lists cut to their first lines unless --all
 link <id> [<id> ...]          the full [[file name]] link for each id
@@ -18648,6 +18751,8 @@ MARKERS = {
     "promoted_to": dict(on=["seed"], form="[[<card>]] — <why>", means="The card the seed became.", reads=_LINK + ["check"], writes=["brain-mesh-discover"]),
     "answered_by": dict(on=["seed", "gap", "evidence"], types=["question"], many=True, form="[[<card>]] — <what it answers>", means="What already answers the seed, or the gap or question card (2.2.0): a card in the brain.", reads=_LINK + ["discover", "gaps", "routes", "answer"], writes=["answer", "brain-mesh-discover", "brain-mesh-gaps"]),
     "answered_outside": dict(on=["gap", "evidence"], types=["question"], many=True, form="<DOI> — <what the paper reports, in one sentence>", means="A paper outside the brain that answers the gap or question; a lead until its source is carded.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
+    "challenged": dict(on=["seed", "hypothesis", "gap", "experiment"], many=True, form="<date> new|partly|known-in-vault|known-in-literature|ill-posed — <what decides it> — by <who>[ — found <DOI or card>]", values=CHALLENGE_VERDICTS, means="A second reader's challenge of the proposal, given only its statement and proposed test; the last line stands.", reads=["routes", "report", "gaps"], writes=["challenge", "brain-mesh-discover"]),
+    "test_judged": dict(on=["seed", "hypothesis", "gap", "experiment"], many=True, form="<date> sound|unsound — <why> — by <who>", means="Whether the proposed test can bear on the claim on the data named, as the challenger judged it.", reads=["routes", "report"], writes=["challenge", "brain-mesh-discover"]),
     "still_open": dict(on=["gap", "evidence"], types=["question"], form="<the part no card and no paper answers>", means="What of the gap or question is still open after what answers part of it; without it, a gap answered by a card or a paper is not listed as open.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
     "graded": dict(on=["finding", "tension", "gap", "hypothesis", "theory", "analogy", "contradiction"], many=True, form="<date> <status> — <why>", means="One change of the card's status with its reason; the last line must match the status.", reads=["build", "check", "chronology", "report", "place"], writes=["build", "contradictions", "prior-art", "brain-mesh"]),
     "reviewed": dict(on=_SYN + ["experiment"], many=True, form="<date> <P### or id> — <what changes | untouched: <why>>", means="The decision recorded on an open card after a paper or a search that bears on it.", reads=["check", "place", "chronology", "report"], writes=["brain-mesh-add-paper", "brain-mesh-prior-art", "brain-mesh-experiment"]),
@@ -18975,6 +19080,14 @@ STRUCTURES = [
          documented_in=["brain-mesh-gaps"], keyword="answered_outside::",
          survives="a merge points answered_by at the card kept, as it does every link; a retired gap is not listed; upgrade leaves cards alone",
          tested_by="a gap answered by a card or a paper is not listed as open, and still_open keeps it open"),
+    dict(name="the challenge of a proposal", weekly="reports the proposals not yet challenged, from `routes` and the frontier report", since="2.2.0", lines=["challenged", "test_judged"],
+         stored="`- challenged:: <date> <verdict> — <what decides it> — by <who>` and `- test_judged:: <date> sound|unsound — <why> — by <who>` in the Codes of a seed, hypothesis, gap or experiment",
+         written_by="challenge record (otherwise by hand as brain-mesh-discover says)",
+         checked_by="challenge record refuses a verdict outside the list, a verdict with no reason or no reader, and a known or partly verdict with nothing found",
+         reminded_by="routes and the frontier report say challenged or not yet challenged on each proposal and list the unchallenged apart", marks=["Not yet challenged ("],
+         documented_in=["brain-mesh-discover", "brain-mesh-experiment", "brain-mesh-gaps"], keyword="challenge packet",
+         survives="a merge keeps the lines on the card kept as any Codes line; a retired card is not listed; upgrade leaves cards alone",
+         tested_by="challenge packet gives a second reader only the statement and the test, and challenge record writes the verdict"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.
@@ -19252,6 +19365,7 @@ def main():
     elif c == "grep": cmd_grep(m, a)
     elif c == "quote": cmd_quote(m, a)
     elif c == "stated": cmd_stated(m, a)
+    elif c == "challenge": cmd_challenge(m, a)
     elif c == "discover": cmd_discover(m, a)
     elif c == "campaign": cmd_campaign(m, a)
     elif c == "obvious": cmd_obvious(m, a)

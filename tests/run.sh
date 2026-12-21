@@ -6310,4 +6310,20 @@ grep -q "^No evidence card names ethanol" c9.txt && grep -q "^Cited but not read
   && pass "ask ends with what no card names, the works cited and not read with an abstract that bears on it, and queries to look outside" || { cat c9.txt; fail "ask lines"; }
 cd "$ROOT"
 
+# 2.2.0, Part D: nothing reaches the owner as new without a challenge
+cp -r "$ROOT/demo-vault" "$T/qd"; cd "$T/qd"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py challenge packet H001 G002 > d1.txt
+printf '{"statement": "Capacity recovers on cooling in ethanol", "proof": "one heat-then-cool cycle in ethanol"}\n' > props.jsonl; python3 tools/mesh.py challenge packet --from props.jsonl > d2.txt
+grep -q "^1\. Statement: The loss of binding capacity on heating in water is reversible swelling, not damage$" d1.txt && grep -q "^   Proposed test: Predictions: - If true: capacity after a 25 → 45 → 25 °C cycle" d1.txt && grep -q "^2\. Statement: Whether the film swells at all in acetonitrile between 25 and 45 °C?$" d1.txt \
+  && ! grep -qi "rationale\|rival\|P001-\|from::\|concepts::" d1.txt && grep -q "^1\. Statement: Capacity recovers on cooling in ethanol$" d2.txt && grep -q "^   Proposed test: one heat-then-cool cycle in ethanol$" d2.txt \
+  && python3 tools/mesh.py challenge record H001 known-in-vault "P003-003 states the recovery" --by "reader B" > d3.txt 2>&1 && fail "a known verdict with nothing found was taken" || true
+python3 tools/mesh.py routes --reach all --budget 20000 > d4.txt
+python3 tools/mesh.py challenge record G002 new "no card or abstract states it; the test needs thickness in acetonitrile, which no data set holds" --by "reader B" --test sound "ellipsometry measures thickness directly" > d5.txt
+python3 tools/mesh.py routes --reach all --budget 20000 > d6.txt; python3 tools/mesh.py report frontier > /dev/null; R=$(ls reports/*frontier*.md | head -1)
+grep -q "a verdict of known-in-vault names what states it with --found" d3.txt && grep -q "fill-gap: G002 .* · not yet challenged" d4.txt && grep -q "^Not yet challenged (.*G002" d4.txt \
+  && grep -q "^- challenged:: $(date +%F) new — no card or abstract states it; the test needs thickness in acetonitrile, which no data set holds — by reader B$" gaps/G002-*.md && grep -q "^- test_judged:: $(date +%F) sound — ellipsometry measures thickness directly — by reader B$" gaps/G002-*.md \
+  && grep -q "fill-gap: G002 .* · challenged: new" d6.txt && grep -q "G002.*challenged: new" $R \
+  && pass "challenge packet gives a second reader only the statement and the test, and challenge record writes the verdict" || { cat d1.txt d3.txt d5.txt; grep G002 d4.txt d6.txt; fail "challenge"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

@@ -181,7 +181,8 @@ carded: put the paper on the reading queue and set the status to `fillable`.
 **Before a gap is shown to the owner as open** (2.2.0): check it by the rule **Known, partly known, not known**
 (`brain-mesh-access`: `stated`, a second search with other words, the abstracts on file), run the outside check
 (`python3 tools/mesh.py outside <key>`, which works for every key `gaps --ranked` prints), and have it challenged
-(`brain-mesh-discover`, **The challenge**). A gap that fails any of the three is not open.
+(`brain-mesh-discover`, **The challenge**: `challenge packet G###` for the second reader, `challenge record` for the
+verdict). A gap that fails any of the three is not open.
 
 A search goes stale: after 90 days for a high-priority gap, 180 for normal and 365 for low. Repeat it before an experiment is designed on a confirmed gap, and whenever `python3 tools/mesh.py health` reports it as stale; `check` warns about a high-priority gap whose search is stale or not yet made.
 

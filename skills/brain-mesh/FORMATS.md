@@ -241,6 +241,8 @@ Hypothesis `H` and experiment `E`: see `brain-mesh-experiment`.
 
 ### Discovery cards
 
+A seed, hypothesis, gap or experiment that a second reader challenged carries the verdict (2.2.0): `- challenged:: <date> new|partly|known-in-vault|known-in-literature|ill-posed — <what decides it> — by <who> — found <DOI or card>` and `- test_judged:: <date> sound|unsound — <why> — by <who>`, written by `mesh.py challenge record` (`brain-mesh-discover`, **The challenge**).
+
 Theory `T` (a rival account, judged against every finding with `explains::` and `conflicts_with::`), analogy `A` (a mapping between two systems, `maps:: [[base]] = [[target]] — role`) and seed `S` (an idea the user judged worth a card, not yet a hypothesis or gap). Claude proposes them from the miners and reading passes, and writes only what the user accepts. A card that came from a miner carries a `- mined::` stamp, so `discover --recheck` can tell, after new sources, whether its signal stands, grew, weakened or dissolved. See `brain-mesh-discover`.
 
 ### Reference cards: what the sources cite

@@ -121,6 +121,11 @@ nobody has weighed. The `## Connections` section is generated — it is left out
 cannot make every route look taken up.
 
 
+**Challenge before it is designed (2.2.0).** A hypothesis or an experiment goes to the owner as new only after a second
+reader has had its statement and its proposed test alone and tried to show it known or ill-posed: `challenge packet`,
+then `challenge record` (`brain-mesh-discover`, **The challenge**). A test that cannot bear on the claim on the data
+named (`dataset fits <H###|E###>`) is redesigned before anything is registered.
+
 ## 3. Design the experiment
 
 ### 3.1 Sweep the whole brain first: no stone unturned

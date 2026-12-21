@@ -17,8 +17,8 @@ updated: 2026-11-20
 - id:: D050
 - name:: Heat-then-cool cycle measurements
 - year:: 2026
+- concepts:: [[imprinted-polymer-film]]
 - accession:: the vault's own run folder, demo-cycle-1 (invented)
-- concepts:: [[binding-capacity]], [[temperature]], [[solvent]]
 - used_by:: [[P003-own-2026-heat-cool-cycle-results]] — the own result is computed from it
 - holds:: units = one row per film per step; 6 films (3 per solvent) — the run folder's README
 - holds:: conditions = temperature at 3 steps (25, 45, back to 25 °C); solvent at 2 levels (water, acetonitrile) — the run folder's README

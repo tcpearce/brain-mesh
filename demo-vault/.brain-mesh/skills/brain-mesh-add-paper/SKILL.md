@@ -132,6 +132,15 @@ Every data set and every code base or software package the study uses gets a car
 2. For each one the study uses (not merely mentions): find its card (`find <name>`) or make one (`id D` or `id C`) in the format of `brain-mesh` FORMATS.md, and add `- used_by:: [[P012]] — how the study uses it`. A data set the paper itself releases is a data-set card too. A database or catalogue the study only looks things up in (structures in PubChem, a supplier's list, a compendium) gets `- role:: lookup` on its card, so that it does not make its users count as one group.
 3. A code card summarises the code as its README would. Read the README (`python3 tools/mesh.py repoinfo <github URL>`, or the repository page) before writing; commercial software without a README is described from its documentation and marked `restricted`.
 4. Link the evidence cards that rest on it: `- uses_data:: [[D003]] — training set`, `- uses_code:: [[C002]] — model training`. The method card that describes the data or code is the usual place.
+5. **Say what the data hold (2.2.0).** When you card a data set, read the deposit's own documentation (its README,
+   data descriptor or the paper's data section) and write one line for each property it documents:
+   `- holds:: <property> = <value> — <where this is documented>`, with the properties `units` (what one row or column
+   is, and how many), `conditions` (each condition varied and its number of levels), `repeats` (trials kept, or means
+   only), `matched` (whether the same units are measured at every level), `value` (what one value is, its units, which
+   way it is signed), `selection` (anything fixed by design that a test might mistake for a result) and `access`.
+   `python3 tools/mesh.py dataset holds D003` says what the card states and what it does not state yet. Write only what
+   the documentation says; a property it does not document stays unstated, and `health` counts the cards that state
+   nothing.
 
 ### What a theory will need
 

@@ -86,6 +86,7 @@ the mechanism of one stage, an alternative route, a confound, a scope limit, or 
 - id:: H001
 - explains:: [[K001-capacity-falls-on-heating-in-water]], [[X001-does-heat-or-solvent-uptake-lower-capacity]]
 - concepts:: [[binding-capacity]], [[swelling]], [[temperature]], [[water]]
+- needs_of_data:: [[D050-own-heat-cool-cycle-measurements]] — repeats per film at each step; levels of temperature at three steps; matched films at every step
 - challenged:: 2026-11-22 new — no card and no abstract on file stated that the loss reverses on cooling before E001 — by reader B
 - test_judged:: 2026-11-22 sound — one heat-then-cool cycle on the same films measures the reversal directly — by reader B
 

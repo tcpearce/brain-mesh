@@ -4934,6 +4934,8 @@ def cmd_health(m):
         pg_ = parallel_groups(m)[0]
         sec("Parallel results nobody has judged, by quantity (`mesh.py parallels`)", [f"[[{g['var']}]]: {len(g['pairs'])} pairs in {len(g['cards'])} cards" for g in sorted(pg_, key=lambda g: -len(g['pairs']))])
     except Exception as e_: print(f"\n## Parallel results: could not be counted ({type(e_).__name__})")
+    ds_ = [d for d in m.pages("D") if not d.get("retired") and not holds_of(d)]  # 2.2.0
+    sec(f"Data-set cards that state nothing of what their data hold ({len(ds_)} of {sum(1 for d in m.pages('D') if not d.get('retired'))}; `mesh.py dataset holds <D###>`, read from the deposit's documentation)", [f"{d.id} {one(plain(d.title), 90)}" for d in sorted(ds_, key=lambda d: d.id)])
     hk_ = housekeeping_needs(m)  # 2.2.0: needs that are not questions are worked here, never in a gap or discovery session
     sec("Housekeeping needs: a definition, or values in mixed units (brain-mesh-housekeeping; not gaps, never in `routes` or `gaps --ranked`)", [f"`{k_}` · {w_}" for k_, w_ in hk_], 15)
     cv_ = condition_vars(m)
@@ -14347,6 +14349,8 @@ def route_items(m, slug, scope=None, cap=None, only=None):
         rows = [r for r in fresh.get(miner, []) if (test is None or test(r[1])) and (not scope or scope & set(r[4]))]
         rows = [r for r in rows if sum(1 for t in r[4] if t in m.cards and m.level(t) == "low") * 2 < max(len(r[4]), 1)]  # a signal mostly about low-priority concepts is never raised
         mw, mcap = MINER_WEIGHT.get(miner, 1.0), (max(cap // 2, 1) if cap and miner in MINER_WEIGHT else cap)  # the miners that raise most keep fewer places
+        if slug == "scale":  # 2.2.0: only a data set that states what it holds can be asked what else it could answer
+            rows = [r for r in rows if all(holds_of(m.cards[d]) for d in re.findall(r"\bD\d{3}\b", r[1]) if d in m.cards)]
         for rank, r in enumerate(rows[:mcap] if mcap else rows):
             if only is not None and r[1] not in only: continue
             ids = [i for i in dict.fromkeys(idrx.findall(r[1] + " " + plain(r[2]) + " " + " ".join(plain(x) for x in r[3]))) if i in m.cards]
@@ -17032,6 +17036,8 @@ def exp_register(m, pos, o):
     c = exp_card(m, pos[0])
     miss = [s for s in FROZEN if not sect_body(c, s) or still_template(plain(sect_body(c, s)))]
     if miss: sys.exit("experiment register: fill " + ", ".join(f"## {s}" for s in miss) + " first, in your own words; a study is registered only when its predictions and decision rule are written")
+    owed = values_checked_needed(m, c)  # 2.2.0: never seal an analysis of values nobody has read the documentation of
+    if owed: sys.exit(f"experiment register: {c.id} analyses {', '.join(owed)}, and nothing says what one value is. Read the deposit's documentation and write on the experiment `- values_checked:: {TODAY} — <for each data set: what one value is, its units, which way it is signed, where that is documented, the range seen>`, or on each data-set card `- holds:: value = <what one value is, its units, its sign> — <where documented>` (`mesh.py dataset holds <D###>`).")
     have = registrations(m.root).get(c.id)
     if have and not sealed_as(c, have[0]) and not o("--force"): sys.exit(f"experiment register: {c.id} was sealed on {have[1]} and its plan has changed since. Put the change under '## Amendments', restore the sealed sections, and keep the original seal; `--force` re-seals and says so in the ledger.")
     if have and sealed_as(c, have[0]):
@@ -18452,6 +18458,108 @@ def cmd_challenge(m, args):
     if not DRY: print(f"{c.id}: challenged: {verdict}" + (f"; its test judged {tv}" if tv else "") + ". " + ("It may go to the owner as new." if verdict == "new" else "It does not go to the owner as new: say what the challenge found."))
 
 
+
+# ---- 2.2.0, Part E: can the test run on the data? Most proposed tests could not run on the data set they named (one
+# value per unit and no repeats, one level of a condition the test needs several of, a quantity fixed by design), and
+# no data-set card said what its data hold. A registered analysis once ran with a signal's sign the wrong way round
+# because nobody had read the deposit's README ----
+HOLDS = {  # the standard properties of what a data set holds, and what each says
+    "units": "what one row or column is, and how many",
+    "conditions": "each condition varied, and its number of levels",
+    "repeats": "trials kept per unit, or means only",
+    "matched": "whether the same units are measured at every level",
+    "value": "what one value is, its units, which way it is signed",
+    "selection": "anything fixed by design that a test might mistake for a result",
+    "access": "how the data are had (open, on request, restricted)",
+}
+NEED_PROPERTY = [("matched", r"match|same units|paired|within[- ]unit"), ("repeats", r"repeat|trial|replicat"), ("conditions", r"level|condition"),
+                 ("value", r"\bvalues?\b|sign|scale|units? of"), ("selection", r"select|fixed|by design"), ("access", r"access|download|open data"), ("units", r"\bunits?\b|rows?|columns?|how many|sample")]
+NOT_MET = re.compile(r"\b(none|no|not|means? only|averaged|single|one level|1 level|unmatched|unpaired|closed|unavailable|restricted)\b", re.I)
+
+
+def holds_of(c):
+    """{property: (what is stated, where it is documented)} from a data-set card's holds:: lines; the last line of a property stands."""
+    out = {}
+    for v in c.all("holds"):
+        mo = re.match(r"\s*([a-z_]+)\s*=\s*(.*?)(?:\s+—\s+(.*))?$", v)
+        if mo: out[mo.group(1)] = (mo.group(2).strip(), (mo.group(3) or "").strip())
+    return out
+
+
+def needs_of(m, c):
+    """[(data set id, [needs])] from a card's needs_of_data:: lines."""
+    out = []
+    for v in c.all("needs_of_data"):
+        ds = [t for t in m.ids(v)[0] if t[0] == "D"]
+        need_ = [x.strip() for x in reason(v).split(";") if x.strip()]
+        for d in ds: out.append((d, need_))
+    return out
+
+
+def need_property(text):
+    return next((p for p, rx in NEED_PROPERTY if re.search(rx, text, re.I)), None)
+
+
+def fit_verdict(prop, held):
+    """met / not met / not stated, for one need against what the card states of its property."""
+    if held is None: return "not stated"
+    v = held[0]
+    if prop == "selection": return "met" if re.match(r"\s*(none|nothing)\b", v, re.I) else "not met"
+    return "not met" if NOT_MET.search(v) else "met"
+
+
+def exp_datasets(m, c):
+    """The data sets an experiment analyses: its uses:: links and the data sets its Data section names."""
+    ds = [t for v in c.all("uses") for t in m.ids(v)[0] if t[0] == "D"]
+    ds += [t for t in m.ids(section_text(c.raw, "Data"))[0] if t[0] == "D"]
+    return [d for d in dict.fromkeys(ds) if d in m.cards]
+
+
+def cmd_dataset(m, args):
+    """`dataset holds [D###]` and `dataset fits <H###|E###|S###>`."""
+    if not args or args[0] not in ("holds", "fits"): sys.exit("dataset: holds [D###] | fits <H###|E###|S###>")
+    if args[0] == "holds" and len(args) == 1:
+        print("What a data-set card says its data hold, read from the deposit's own documentation: `- holds:: <property> = <value> — <where this is documented>`.\n")
+        for k, v in HOLDS.items(): print(f"- {k}: {v}")
+        ds = [d for d in m.pages("D") if not d.get("retired")]
+        print(f"\n{sum(1 for d in ds if holds_of(d))} of {len(ds)} data-set cards state what they hold." + (" Those that state nothing: " + ", ".join(d.id for d in ds if not holds_of(d)) if any(not holds_of(d) for d in ds) else ""))
+        return
+    if args[0] == "holds":
+        c = need(m, args[1])
+        if c.fam != "page" or c.id[0] != "D": sys.exit(f"dataset holds: {c.id} is not a data-set card")
+        h = holds_of(c)
+        print(f"{c.id} {one(plain(c.title), 120)} [{c.status}]")
+        for k in HOLDS: print(f"  {k}: " + (f"{h[k][0]}" + (f" — {h[k][1]}" if h[k][1] else " — WHERE IT IS DOCUMENTED IS NOT SAID") if k in h else "NOT STATED YET"))
+        for k in sorted(set(h) - set(HOLDS)): print(f"  {k} (not a standard property): {h[k][0]}")
+        miss = [k for k in HOLDS if k not in h]
+        if miss: print(f"\nNot stated yet: {', '.join(miss)}. Read the deposit's README or data descriptor and write `- holds:: <property> = <value> — <where>` for each.")
+        return
+    if len(args) < 2: sys.exit("dataset fits <H###|E###|S###>")
+    c = need(m, args[1])
+    if c.fam != "page" or c.id[0] not in "HES": sys.exit(f"dataset fits: {c.id} is not a hypothesis, experiment or seed")
+    nd = needs_of(m, c)
+    if not nd:
+        ds = exp_datasets(m, c) if c.id[0] == "E" else [t for _k, v in c.codes for t in m.ids(v)[0] if t[0] == "D"]
+        sys.exit(f"dataset fits: {c.id} says nothing of what its test needs of the data. Write `- needs_of_data:: [[D###]] — <repeats per unit; levels of which condition; matched units; …>`" + (f" for {', '.join(ds)}" if ds else ""))
+    print(f"{c.id} {one(plain(c.title), 120)}: what its test needs of the data, beside what the data hold (judged from the words of both lines: read them)")
+    for d, needs in nd:
+        dc = m.cards.get(d)
+        if dc is None: print(f"\n{d}: no such data-set card"); continue
+        h = holds_of(dc); print(f"\n{d} {one(plain(dc.title), 100)}")
+        for x in needs:
+            p = need_property(x)
+            v = fit_verdict(p, h.get(p)) if p else "not stated"
+            print(f"  {v.upper()}: {x}" + (f" · {p}: {h[p][0]}" if p in h else f" · the card states nothing of {p}" if p else " · no standard property names this need"))
+
+
+def values_checked_needed(m, c):
+    """The data sets an experiment analyses whose values nobody has said were read, or [] when none is owed: an
+    experiment needs a values_checked:: line, or every data set it uses a holds:: value line."""
+    ds = exp_datasets(m, c)
+    if not ds or c.all("values_checked"): return []
+    return [d for d in ds if "value" not in holds_of(m.cards[d])]
+
+
 HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
@@ -18494,6 +18602,7 @@ find <words> [--type t] [--source P###] [--limit n]   search all cards, most rel
 grep "<words or /regex/>" [--abstracts] [--sources] [--in <P###|concept>] [--limit n]   the cards' own statements (title, statement, value and when lines; no generated blocks or back-links) that match, grouped by source with the matching line; --abstracts: the abstracts on file on reference cards; --sources: the summaries of papers known and not read
 quote <card id> "<text>"      whether the text is on the card word for word (whitespace, case and link syntax ignored), else the nearest sentence
 stated "<one sentence>"       is it already stated? evidence cards sharing its key terms, the findings, gaps, hypotheses and experiments aimed at it, the abstracts on file, then `No card states this` or `Cards state this or part of it`
+dataset holds [D###] | fits <H###|E###|S###>   what a data-set card says its data hold (units, conditions, repeats, matched, value, selection, access) and what it does not state yet; a test's needs of the data set beside them: met, not met or not stated
 challenge packet <S###|H###|G###|E### ...> | packet --from <file.jsonl> | record <id> new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"] [--dry-run]
                               what a second reader gets (each proposal's statement and proposed test only), and the verdict (brain-mesh-discover, The challenge)
 answer <G###|card> by <card> ["<what>"] | outside <DOI> "<what the paper reports>" | open "<what is still open>" [--dry-run]   where a gap or question stands
@@ -18751,6 +18860,9 @@ MARKERS = {
     "promoted_to": dict(on=["seed"], form="[[<card>]] — <why>", means="The card the seed became.", reads=_LINK + ["check"], writes=["brain-mesh-discover"]),
     "answered_by": dict(on=["seed", "gap", "evidence"], types=["question"], many=True, form="[[<card>]] — <what it answers>", means="What already answers the seed, or the gap or question card (2.2.0): a card in the brain.", reads=_LINK + ["discover", "gaps", "routes", "answer"], writes=["answer", "brain-mesh-discover", "brain-mesh-gaps"]),
     "answered_outside": dict(on=["gap", "evidence"], types=["question"], many=True, form="<DOI> — <what the paper reports, in one sentence>", means="A paper outside the brain that answers the gap or question; a lead until its source is carded.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
+    "holds": dict(on=["dataset"], many=True, form="<property> = <value> — <where this is documented>", means="What the data hold, read from the deposit's own documentation: units, conditions, repeats, matched, value, selection, access.", reads=["dataset", "routes", "health", "experiment"], writes=["brain-mesh-add-paper"]),
+    "needs_of_data": dict(on=["hypothesis", "experiment", "seed"], many=True, form="[[D###]] — <repeats per unit; levels of which condition; matched units; …>", means="What the proposed test needs of the data set it names, so `dataset fits` can set it beside what the data hold.", reads=["dataset"], writes=["brain-mesh-experiment", "brain-mesh-discover"]),
+    "values_checked": dict(on=["experiment"], form="<date> — <for each data set: what one value is, its units, which way it is signed, where that is documented, the range seen>", means="That someone read what the values of the data sets the experiment analyses are, before it was registered.", reads=["experiment"], writes=["brain-mesh-experiment"]),
     "challenged": dict(on=["seed", "hypothesis", "gap", "experiment"], many=True, form="<date> new|partly|known-in-vault|known-in-literature|ill-posed — <what decides it> — by <who>[ — found <DOI or card>]", values=CHALLENGE_VERDICTS, means="A second reader's challenge of the proposal, given only its statement and proposed test; the last line stands.", reads=["routes", "report", "gaps"], writes=["challenge", "brain-mesh-discover"]),
     "test_judged": dict(on=["seed", "hypothesis", "gap", "experiment"], many=True, form="<date> sound|unsound — <why> — by <who>", means="Whether the proposed test can bear on the claim on the data named, as the challenger judged it.", reads=["routes", "report"], writes=["challenge", "brain-mesh-discover"]),
     "still_open": dict(on=["gap", "evidence"], types=["question"], form="<the part no card and no paper answers>", means="What of the gap or question is still open after what answers part of it; without it, a gap answered by a card or a paper is not listed as open.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
@@ -19088,6 +19200,14 @@ STRUCTURES = [
          documented_in=["brain-mesh-discover", "brain-mesh-experiment", "brain-mesh-gaps"], keyword="challenge packet",
          survives="a merge keeps the lines on the card kept as any Codes line; a retired card is not listed; upgrade leaves cards alone",
          tested_by="challenge packet gives a second reader only the statement and the test, and challenge record writes the verdict"),
+    dict(name="what a data set holds and what a test needs of it", weekly="reports the data-set cards that state nothing of what their data hold, with the count, from `health`", since="2.2.0", lines=["holds", "needs_of_data", "values_checked"],
+         stored="`- holds:: <property> = <value> — <where documented>` on data-set cards; `- needs_of_data:: [[D###]] — <needs>` on hypotheses, experiments and seeds; `- values_checked:: <date> — <what was read>` on experiments",
+         written_by="dataset holds lists the properties and what a card does not state (the lines themselves by hand as brain-mesh-add-paper and brain-mesh-experiment say)",
+         checked_by="experiment register refuses an analysis of a data set until values_checked or a holds value line says what one value is; dataset fits sets each need beside what the data hold",
+         reminded_by="health lists the data-set cards that state nothing; routes offers a data set for a new question only when it states what it holds", marks=["Data-set cards that state nothing of what their data hold"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-experiment"], keyword="holds::",
+         survives="a merge of data-set cards keeps the lines of the card kept, as any Codes line; upgrade leaves cards alone",
+         tested_by="a data-set card says what its data hold, and a test's needs are set beside them"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.
@@ -19366,6 +19486,7 @@ def main():
     elif c == "quote": cmd_quote(m, a)
     elif c == "stated": cmd_stated(m, a)
     elif c == "challenge": cmd_challenge(m, a)
+    elif c == "dataset": cmd_dataset(m, a)
     elif c == "discover": cmd_discover(m, a)
     elif c == "campaign": cmd_campaign(m, a)
     elif c == "obvious": cmd_obvious(m, a)

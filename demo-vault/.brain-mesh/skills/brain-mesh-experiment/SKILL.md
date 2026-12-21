@@ -168,6 +168,21 @@ registered. When a heading is empty because the brain lacks the coding, that is 
 
 The card records the sweep with `- swept:: <date> <dimensions>`.
 
+### 3.1a Can the test run on the data? (2.2.0)
+
+A test that names a data set says what it needs of it, on the hypothesis, seed or experiment:
+`- needs_of_data:: [[D003]] — <repeats per unit; levels of which condition; matched units; …>`.
+`python3 tools/mesh.py dataset fits <H###|E###|S###>` sets each need beside what the data-set card says its data hold
+(`- holds:: <property> = <value> — <where documented>`; `dataset holds D003`) and says met, not met or not stated. A
+need not met is a redesign, not a footnote: one value per unit with no repeats cannot show a within-unit effect, one
+level of a condition cannot show what the condition changes, and a quantity fixed by design is not a result. A need
+not stated sends you to the deposit's documentation before anything else.
+
+`experiment register` refuses an experiment that analyses a data set until the experiment says what its values are,
+`- values_checked:: <date> — <for each data set: what one value is, its units, which way it is signed, where that is
+documented, the range seen>`, or every data-set card it uses has a `holds:: value = …` line. A registered analysis was
+once run with a signal's sign the wrong way round because nobody had read the deposit's README.
+
 ### 3.2 The card
 
 ```markdown

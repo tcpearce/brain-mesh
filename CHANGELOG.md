@@ -42,6 +42,15 @@ named an answer; and that at most one proposal in ten survived an independent ch
   sound|unsound "<why>"]` writes the new lines `challenged::` and `test_judged::`. `routes`, `gaps --ranked` and the
   frontier report say `challenged: <verdict>` or `not yet challenged` on each proposal and list the unchallenged apart.
   `brain-mesh-discover` gains **The challenge**; the experiment and gaps skills point to it.
+- **Can the test run on the data? (Part E).** A data-set card says what its data hold, read from the deposit's own
+  documentation: `holds:: <property> = <value> — <where documented>`, for `units`, `conditions`, `repeats`, `matched`,
+  `value`, `selection` and `access`; `dataset holds` lists the properties and `dataset holds D###` what a card states
+  and what it does not state yet. A hypothesis, seed or experiment says what its test needs of a data set
+  (`needs_of_data:: [[D###]] — <needs>`), and `dataset fits <id>` says, per need, met, not met or not stated.
+  `experiment register` refuses an experiment that analyses a data set until it carries `values_checked::` or every
+  data-set card it uses has a `holds:: value = …` line. `routes` asks what else a data set could answer only of one
+  that states what it holds; `health` lists, with the count, the data-set cards that state nothing. The add-paper
+  skill tells the extractor to write the lines when it cards a data set. The demo vault gains its data set, D050.
 
 ## 2.1.0 (2026-12-20)
 

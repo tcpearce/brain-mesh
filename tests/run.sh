@@ -515,7 +515,7 @@ python3 tools/mesh.py build > build.txt; grep -q "^- cites:: \[\[R0004-[^]|]*\]\
 (python3 tools/mesh.py check || true) | grep -q "links R0097" && fail "check still warns after the redirect" || pass "after the redirect, check no longer warns (issue #140)"
 cp ../f140.bak "$f123"; rm references/R0097-*.md; python3 tools/mesh.py build > /dev/null
 # 10. claims cards, review of gaps and tensions, data sets and code, citations in cards, remove, sync, CLAUDE.md (1.6.0)
-cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py
+cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py; rm -f data-sets/D050-*  # 2.2.0: the demo's data set; this section numbers data sets from D001
 S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" build.txt && pass "the demo vault, with claims cards and review decisions, builds clean" || { cat build.txt; fail "demo 1.6.0"; }
 grep -q "^\*\*Claims\*\* (1 main, 2 sub): \[\[P001-claims|" $S1/P001-smith-*.md && pass "a source card links its claims card" || fail "source claims link"
@@ -1527,7 +1527,10 @@ mkdir -p data-sets; printf -- '---\ntype: dataset\nstatus: open\nupdated: 2026-1
 sed -i 's/^- kind:: variable$/- kind:: variable\n- affects:: [[swelling]] — proposed: heating swells the film/' concepts/temperature.md
 sed -i 's/^status: probable$/status: tentative/' findings/K001-*.md
 python3 tools/mesh.py discover unify tools mechanism recognised cornerstones bottlenecks ceilings data limits --top 3 > n.txt
-for k in "unify:driver:temperature" "tools:V001:quartz-crystal-microbalance>binding-capacity" "mechanism:swelling>binding-capacity" "recognised:acetonitrile~film-thickness" "cornerstones:K001" "bottlenecks:tech:quartz-crystal-microbalance" "ceilings:binding-capacity@assay" "data:unused:D001" "limits:P001-020"; do
+# 2.2.0: temperature is a condition variable in this vault (its cards use it mostly in when:: lines), so "one account
+# for temperature" is not put forward
+! grep -q "key unify:driver:temperature " n.txt && pass "the unify miner leaves out one account for a condition variable" || fail "unify condition variable"
+for k in "tools:V001:quartz-crystal-microbalance>binding-capacity" "mechanism:swelling>binding-capacity" "recognised:acetonitrile~film-thickness" "cornerstones:K001" "bottlenecks:tech:quartz-crystal-microbalance" "ceilings:binding-capacity@assay" "data:unused:D001" "limits:P001-020"; do
   grep -q "key $k " n.txt && pass "the ${k%%:*} miner raises $k" || { cat n.txt; fail "miner ${k%%:*}"; }
 done
 grep -q "2 independent groups state an open question or a limit on acetonitrile and film-thickness (gap G002 holds it)" n.txt && grep -q "quartz-crystal-microbalance measures binding-capacity in P002 (4 observations) and none of V001's evidence used it" n.txt && pass "the new miners read techniques, groups and gaps from the lens" || fail "miners lens"
@@ -6324,6 +6327,34 @@ grep -q "a verdict of known-in-vault names what states it with --found" d3.txt &
   && grep -q "^- challenged:: $(date +%F) new — no card or abstract states it; the test needs thickness in acetonitrile, which no data set holds — by reader B$" gaps/G002-*.md && grep -q "^- test_judged:: $(date +%F) sound — ellipsometry measures thickness directly — by reader B$" gaps/G002-*.md \
   && grep -q "fill-gap: G002 .* · challenged: new" d6.txt && grep -q "G002.*challenged: new" $R \
   && pass "challenge packet gives a second reader only the statement and the test, and challenge record writes the verdict" || { cat d1.txt d3.txt d5.txt; grep G002 d4.txt d6.txt; fail "challenge"; }
+cd "$ROOT"
+
+# 2.2.0, Part E: can the test run on the data?
+cp -r "$ROOT/demo-vault" "$T/qe"; cd "$T/qe"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py dataset holds > e1.txt; python3 tools/mesh.py dataset holds D050 > e2.txt; python3 tools/mesh.py dataset fits H001 > e3.txt
+sed -i 's/^- holds:: repeats = .*$/- holds:: repeats = means only, one per film per step — the run folder'"'"'s README/; /^- holds:: matched = /d' data-sets/D050-*.md
+python3 tools/mesh.py dataset fits H001 > e4.txt; python3 tools/mesh.py dataset holds D050 > e5.txt
+grep -q "^- repeats: trials kept per unit, or means only$" e1.txt && grep -q "^1 of 1 data-set cards state what they hold\.$" e1.txt && grep -q "^  value: binding capacity in µmol per g of film, larger is more bound — the run folder's README$" e2.txt \
+  && grep -q "^  MET: repeats per film at each step" e3.txt && grep -q "^  NOT MET: repeats per film at each step · repeats: means only" e4.txt && grep -q "^  NOT STATED: matched films at every step · the card states nothing of matched" e4.txt \
+  && grep -q "^  matched: NOT STATED YET$" e5.txt && grep -q "^Not stated yet: matched\." e5.txt \
+  && pass "a data-set card says what its data hold, and a test's needs are set beside them" || { cat e2.txt e3.txt e4.txt e5.txt; fail "dataset holds and fits"; }
+printf -- '---\ntype: dataset\nstatus: open\nupdated: 2026-11-20\n---\n# Thickness readings of the same films\n\n## Codes\n- id:: D051\n- accession:: demo-thickness-1\n- used_by:: [[P003-own-2026-heat-cool-cycle-results]] — thickness\n' > data-sets/D051-thickness-readings.md
+python3 tools/mesh.py health > e6.txt
+grep -q "^## Data-set cards that state nothing of what their data hold (1 of 2;" e6.txt && grep -A1 "^## Data-set cards that state nothing" e6.txt | grep -q "D051 Thickness readings of the same films" && pass "health lists the data-set cards that state nothing, with the count" || { grep -A2 "Data-set" e6.txt; fail "health data sets"; }
+python3 tools/mesh.py experiment new "Does thickness rise with capacity loss film by film?" > /dev/null; E=$(ls experiments/E002-*.md)
+python3 - "$E" <<'PY'
+import sys, re
+p = sys.argv[1]; t = open(p).read()
+for h, body in (("Analysis plan", "Correlate thickness change with capacity loss across films."), ("Registered predictions", "A positive correlation."), ("Decision rule", "r above 0.5 supports it.")):
+    t = re.sub(r"(?ms)^## " + h + r"\s*\n.*?(?=^## )", "## " + h + "\n" + body + "\n\n", t)
+t = re.sub(r"(?m)^## Codes\n", "## Codes\n- uses:: [[D051-thickness-readings]] — thickness per film\n", t); open(p, "w").write(t)
+PY
+python3 tools/mesh.py experiment register E002 > e7.txt 2>&1 && fail "an analysis of unread values was registered" || true
+sed -i "s/^- uses:: \[\[D051-thickness-readings\]\] — thickness per film$/&\n- values_checked:: $(date +%F) — D051: one value is a film thickness in nm, larger is thicker, as its README says; range 180 to 240/" $E
+python3 tools/mesh.py experiment register E002 > e8.txt 2>&1
+python3 tools/mesh.py routes --route scale --reach all > e9.txt; sed -i '/^- holds:: /d' data-sets/D050-*.md; python3 tools/mesh.py routes --route scale --reach all > e10.txt
+grep -q "^1\. scale: D050 (open) is used by no card in the brain: what else could it answer?" e9.txt && ! grep -q "D050" e10.txt && pass "routes asks what else a data set could answer only of one that states what it holds" || { cat e9.txt e10.txt; fail "scale route holds"; }
+grep -q "^experiment register: E002 analyses D051, and nothing says what one value is" e7.txt && grep -q "^E002 sealed " e8.txt && pass "experiment register refuses an analysis of a data set until its values are said to have been read" || { cat e7.txt e8.txt; fail "values_checked"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

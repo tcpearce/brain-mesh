@@ -161,6 +161,28 @@ Then:
 
 **Rung 3: a research gap.** A confirmed gap goes into the research-gaps document and is offered to `brain-mesh-experiment`. From then on the reading queue stars (★) every work cited where it rests: read those before designing anything, since one of them may answer it after all. When an experiment is registered against it, set status `planned`. When results answer it, `closed`.
 
+**Say where the gap stands (2.2.0).** The status says how far the search went; three lines on the card say what
+answers it, so a gap is never left "open" after its own search log names the paper that answers it:
+
+```markdown
+- answered_by:: [[P003-003-capacity-recovers-on-cooling]] — what of the gap this card answers
+- answered_outside:: 10.1000/example.2024.17 — one sentence on what the paper reports
+- still_open:: the part no card and no paper answers
+```
+
+`python3 tools/mesh.py answer <G###|question card> by <card> ["<what it answers>"] | outside <DOI> "<what the paper
+reports>" | open "<what is still open>"` writes them (`--dry-run` prints the line and writes nothing). A gap with
+`answered_by::` or `answered_outside::` and no `still_open::` is not listed as open by `gaps`, `gaps --ranked` or the
+routes; the same holds for an authors' question card. `gaps` and `gaps --ranked` print each gap's standing, and flag
+**an answer is waiting to be read** where the gap's own Search log, the outside ledger or the reading queue names a work
+as answering it: read that work before anything else is done on the gap. An answer outside is a lead until its source is
+carded: put the paper on the reading queue and set the status to `fillable`.
+
+**Before a gap is shown to the owner as open** (2.2.0): check it by the rule **Known, partly known, not known**
+(`brain-mesh-access`: `stated`, a second search with other words, the abstracts on file), run the outside check
+(`python3 tools/mesh.py outside <key>`, which works for every key `gaps --ranked` prints), and have it challenged
+(`brain-mesh-discover`, **The challenge**). A gap that fails any of the three is not open.
+
 A search goes stale: after 90 days for a high-priority gap, 180 for normal and 365 for low. Repeat it before an experiment is designed on a confirmed gap, and whenever `python3 tools/mesh.py health` reports it as stale; `check` warns about a high-priority gap whose search is stale or not yet made.
 
 ## The proposition pilot (1.39.5)

@@ -45,7 +45,25 @@ A card counts for a pair when its Codes name a concept of each space. That says 
 - **Stating what the cards show** (1.45.0). `python3 tools/mesh.py spaces relations <from> to <to>` is the worklist: pairs of concepts, one of each space or level, that three or more observation cards from two or more sources name together and no concept card relates, with the cards. Read the cards of a pair, never the count. Where they show that one depends on the other, write `- affects:: [[<the other>]] — tested: <what, and in what>, [[<card>]]` on the card of the concept that does the affecting (`— proposed, not tested, [[<card>]]` where the cards only claim it); where they only go together, `- related::`. A pair the cards do not relate gets no line on a card: most pairs named together are a method and its subject, or two things measured in one experiment. Record that reading (1.50.0) with `python3 tools/mesh.py spaces relations judge <concept> <concept> "<why>"`, in a few words that say what the two are to each other on these cards. The pair then leaves the worklist, so the list shrinks as it is worked and nothing is read twice. The judgement is of the cards there were: the pair comes back, marked "read again", when a new source names the two together or three more observation cards do, and `health` lists it. `spaces relations judged` shows what was judged, what came back and what has since been related. Judge a pair only after reading its cards; an agent may judge, and says in its report how many it judged and why in the commonest cases. Work one pair of spaces at a time and report the lines written, the pairs judged unrelated and the pairs left unread.
 - **Question against answer.** To check whether a question card has been answered inside the brain, take the cards of its cell (and of the same pair of spaces, same species) as the shortlist and read each against the question. No rule joins a question to its answer reliably: on the working vault a blind pilot of typed proposition lines recovered 25 of 95 known answers, and matching by the pair of spaces put the answer among about ten candidates for 61 of 95. The shortlist is for a reader, and a miss is not an absence.
 
-## 1. Scan for candidates
+## 1. Start from the ranked list (2.2.0)
+
+A gap session starts from `python3 tools/mesh.py gaps --ranked [n]`: one ordered list across the gap cards, the
+routes, the grid's pairs of spaces with no concept about the mapping, and `beyond`, each row phrased as a question and
+saying where it came from, with the same need merged into one row (a route that restates a gap card, a grid pair that is
+a gap card's question). Work it from the top.
+
+What the list leaves out, on purpose:
+
+- **Housekeeping.** A need that asks for a definition, a unit conversion, pooling of values in mixed units, a missing
+  parent or a missing space is not a question a measurement or analysis could answer. It goes to `health` and the
+  housekeeping skill, never to a gap or discovery session.
+- **Needs built on a condition variable.** A concept that cards use mostly to say under what condition a result holds
+  (in `when::` lines) is a condition variable, not a subject of study: above `condition_share` in MESH.json (0.6
+  unless the owner sets it), "one account for <the condition>", "define <the condition>" and "pool <the condition>
+  values" are not put forward by `routes`, `discover`, zoom's heat, `spaces grid` or `beyond`. `concept` and `facts`
+  say when a concept is one, and `python3 tools/mesh.py routes --why <key>` says why a need was left out.
+
+## 1a. The scan behind it
 
 `python3 tools/mesh.py gaps` prints signals, grouped, the first eight of each group (`gaps --all` prints every row). They are prompts for judgement, not a list of gaps. `python3 tools/mesh.py discover recognised` adds the open questions and limits that two or more independent groups state themselves, the strongest sign that the field already counts something a gap, and `routes --route fill-gap` shows each open gap with what it still lacks and whether closing it is within the research profile.
 
@@ -142,6 +160,28 @@ Then:
 - **Nothing answers it.** Set status `confirmed` and `- searched:: <date>`. Word the conclusion as what it is: "no answer found in <where> on <date>". Never "nobody has done this".
 
 **Rung 3: a research gap.** A confirmed gap goes into the research-gaps document and is offered to `brain-mesh-experiment`. From then on the reading queue stars (★) every work cited where it rests: read those before designing anything, since one of them may answer it after all. When an experiment is registered against it, set status `planned`. When results answer it, `closed`.
+
+**Say where the gap stands (2.2.0).** The status says how far the search went; three lines on the card say what
+answers it, so a gap is never left "open" after its own search log names the paper that answers it:
+
+```markdown
+- answered_by:: [[P003-003-capacity-recovers-on-cooling]] — what of the gap this card answers
+- answered_outside:: 10.1000/example.2024.17 — one sentence on what the paper reports
+- still_open:: the part no card and no paper answers
+```
+
+`python3 tools/mesh.py answer <G###|question card> by <card> ["<what it answers>"] | outside <DOI> "<what the paper
+reports>" | open "<what is still open>"` writes them (`--dry-run` prints the line and writes nothing). A gap with
+`answered_by::` or `answered_outside::` and no `still_open::` is not listed as open by `gaps`, `gaps --ranked` or the
+routes; the same holds for an authors' question card. `gaps` and `gaps --ranked` print each gap's standing, and flag
+**an answer is waiting to be read** where the gap's own Search log, the outside ledger or the reading queue names a work
+as answering it: read that work before anything else is done on the gap. An answer outside is a lead until its source is
+carded: put the paper on the reading queue and set the status to `fillable`.
+
+**Before a gap is shown to the owner as open** (2.2.0): check it by the rule **Known, partly known, not known**
+(`brain-mesh-access`: `stated`, a second search with other words, the abstracts on file), run the outside check
+(`python3 tools/mesh.py outside <key>`, which works for every key `gaps --ranked` prints), and have it challenged
+(`brain-mesh-discover`, **The challenge**). A gap that fails any of the three is not open.
 
 A search goes stale: after 90 days for a high-priority gap, 180 for normal and 365 for low. Repeat it before an experiment is designed on a confirmed gap, and whenever `python3 tools/mesh.py health` reports it as stale; `check` warns about a high-priority gap whose search is stale or not yet made.
 

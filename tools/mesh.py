@@ -56,7 +56,7 @@ REVIEW_OPEN = {"G": ("open", "fillable", "confirmed", "planned"), "X": ("open", 
 PAGES = {  # id prefix: (folder, type, allowed status, link keys in Codes)
     "K": ("findings", "finding", ["established", "probable", "tentative", "single-source", "contested"], ["support", "against"]),
     "X": ("tensions", "tension", ["open", "explained", "resolved"], ["sides", "explained_by", "resolved_by"]),
-    "G": ("gaps", "gap", ["open", "fillable", "confirmed", "planned", "closed", "dropped"], ["from", "closed_by"]),
+    "G": ("gaps", "gap", ["open", "fillable", "confirmed", "planned", "closed", "dropped"], ["from", "closed_by", "answered_by"]),
     "H": ("hypotheses", "hypothesis", ["open", "supported", "refuted", "retired"], ["explains", "rivals"]),
     "E": ("experiments", "experiment", ["proposed", "registered", "running", "done", "abandoned"], ["tests", "addresses", "uses", "results"]),
     "D": ("data-sets", "dataset", ["open", "on-request", "restricted", "unavailable", "unknown"], ["used_by", "derived_from"]),
@@ -115,7 +115,16 @@ GITATTR = "# Keep text files in LF on every system, so a build on Windows change
 def relp(p, root):
     """A path relative to the vault, always with forward slashes, so files the tooling writes are identical on Windows."""
     return os.path.relpath(p, root).replace(os.sep, "/")
+DRY = False  # 2.2.0: `--dry-run` prints what a command would write, and writes nothing
+def dry_print(p, t):
+    """What wr would write to p, for --dry-run: a new file whole, a changed one as the lines added and removed."""
+    rel = os.path.relpath(p).replace(os.sep, "/")
+    if rel.startswith("index/") or "/.scratch/" in rel: return  # generated, rebuilt at the next build: not the command's record
+    if not os.path.exists(p): print(f"--dry-run: would write {rel}:\n{t.rstrip()}"); return
+    d = [l for l in difflib.unified_diff(rd(p).replace("\r\n", "\n").splitlines(), t.splitlines(), lineterm="", n=0) if l[:1] in "+-" and not l.startswith(("+++", "---"))]
+    if d: print(f"--dry-run: would change {rel}:\n" + "\n".join(d))
 def wr(p, t):  # always LF line endings: a build on Windows must produce the same files as anywhere else
+    if DRY: return dry_print(p, t)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8", newline="\n") as f: f.write(t)
 def authored(text):
@@ -1566,7 +1575,7 @@ class Mesh:
                     ws = list(dict.fromkeys(r for a in s.anchors(c) if re.fullmatch(r"[bsc]\d{4}", a) for r in cited_at(s).get((pid, a), [])))
                     if ws: W.append(f"{i}: its passage cites {', '.join(f'{r.id} {short_cite(r)}' for r in ws[:5])}{' …' if len(ws) > 5 else ''}; add '- cites:: [[R…]] — what it supports' for each work the statement rests on, or '- cites:: none — <why>' (`mesh.py scan {pid}` shows the works cited in its own sentence)")
                 for k, _v in c.codes:
-                    if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
+                    if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited") and not (k == "answered_by" and c.type == "question"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
                     # an inverse name is what build writes under '## Linked from'; by hand in ## Codes it links nothing at all (issue #138)
                     elif k in BACK_RELS: E.append(f"{i}: '{k}::' is the generated inverse of '{BACK_RELS[k]}::', not a link: write '- {BACK_RELS[k]}:: [[{i}]] — <why>' on the other card instead")
                 bl, parts, has_block, an, dfiles = s.blocks(pid), [], False, s.anchors(c), []  # parts: the pieces of anchored material, in anchor order
@@ -4143,9 +4152,11 @@ def cmd_gaps(m, every=False):
     sec("Open tensions", [row(c) for c in m.pages("X") if c.status == "open"])
     addressed = {t for c in m.pages("E") for v in c.all("addresses") for t in m.ids(v)[0]}
     for st, label in (("open", "Gaps not yet searched"), ("fillable", "Gaps with papers waiting to be added"), ("confirmed", "Confirmed research gaps with no experiment yet")):
-        sec(label, [f"{row(c)} [priority {m.level(c.id)}]" for c in sorted(m.pages("G"), key=lambda c: (PRANK[m.level(c.id)], c.id)) if c.status == st and not (st == "confirmed" and c.id in addressed)])
+        sec(label, [f"{row(c)} [priority {m.level(c.id)}] · {standing(m, c)}" for c in sorted(m.pages("G"), key=lambda c: (PRANK[m.level(c.id)], c.id)) if c.status == st and not (st == "confirmed" and c.id in addressed) and gap_open(m, c)])
+    ans = [c for c in sorted(m.pages("G"), key=lambda c: c.id) if c.status in OPEN_STATUS["G"] and not gap_open(m, c)]
+    if ans: sec("Gaps answered, not listed as open (set the status: closed, or fillable while the paper waits to be read)", [f"{row(c)} · {standing(m, c)}" for c in ans])
     for typ, label in (("question", "Authors' open questions"), ("oddity", "Oddities"), ("assumption", "Assumptions"), ("limitation", "Limitations"), ("model", "Models")):
-        sec(f"{label} not yet taken up by any synthesis or workbench card", [row(c) for c in m.evidence() if c.type == typ and c.id not in used])
+        sec(f"{label} not yet taken up by any synthesis or workbench card", [row(c) + (f" · {standing(m, c)}" if typ == "question" and standing(m, c) != "open" else "") for c in m.evidence() if c.type == typ and c.id not in used and (typ != "question" or gap_open(m, c))])
     vals, measured = defaultdict(set), set()
     for c in m.evidence():
         if c.get("value"): measured.add(m.pair(c.get("value"))[0])
@@ -13120,6 +13131,7 @@ def cmd_related(m, pid):
     print("SOURCES sharing concepts: " + (", ".join(f"{p} ({n} cards)" for p, n in ranked(other, 10)) or "none"))
 
 def cmd_log(m, msg):
+    if DRY: print(f"--dry-run: would add to ledger/CHANGELOG.md:\n+- {TODAY} {msg}"); return
     with open(J(m.root, "ledger", "CHANGELOG.md"), "a", encoding="utf-8", newline="\n") as f: f.write(f"- {TODAY} {msg}\n")
 
 # ---------- discovery: mining the ontology for new cards (brain-mesh-discover) ----------
@@ -14290,6 +14302,7 @@ def route_items(m, slug, scope=None, cap=None, only=None):
         elif slug == "decisive-test":
             if p_.status != "open" or not p_.all("rivals"): continue
         elif p_.status not in OPEN_STATUS.get(p_.id[0], ()): continue
+        if p_.id[0] == "G" and not gap_open(m, p_): continue  # 2.2.0: answered, with nothing said to be still open
         cs = page_evidence(m, p_); Q = set(t for t in m.terms(p_) if t in of)
         if scope and not (scope & Q): continue
         items.append((OPEN_WEIGHT.get(p_.id[0], 2.0) / 3.0, p_.id, f"[{p_.type}, {p_.status}] {one(plain(p_.title), 130)}", cs, Q, [p_.id] + cs, {i[:4] for i in cs}))
@@ -14521,7 +14534,13 @@ def cmd_outside(m, args):
     if not opps and need_ in m.cards:  # any card can be checked outside, whether or not a route holds it now
         c = m.cards[need_]; cs = page_evidence(m, c) if c.fam == "page" else [c.id] if c.fam == "evidence" else []
         opps = [{"route": "-", "need": need_, "title": f"[{c.type}, {c.status}] {one(plain(c.title), 130)}", "cards": cs, "concepts": set(m.terms(c)), "sources": {i[:4] for i in cs}, "ids": [need_] + cs, "missing": [], "unknown": [], "has": []}]
-    if not opps: sys.exit(f"outside: '{need_}' is not a card, and no miner raises it now (`mesh.py routes` lists the needs)")
+    if not opps and need_ not in m.cards:  # 2.2.0: every key the ranked list prints: a grid pair, a passage beyond, a need merged into a gap's row
+        row_ = next((r for r in ranked_needs(m) if r["key"] == need_ or need_ in r["also"]), None)
+        if row_ is not None:
+            Q_ = set(row_["concepts"]) or set(key_concepts(m, need_)) or set(question_concepts(m, row_["question"])[0])
+            srcs_ = set(re.findall(r"\bP\d{3}\b", need_))
+            opps = [{"route": "-", "need": need_, "title": row_["question"], "cards": [], "concepts": Q_, "sources": srcs_, "ids": [], "missing": [], "unknown": [], "has": []}]
+    if not opps: sys.exit(f"outside: '{need_}' is not a card, and no miner raises it now (`mesh.py routes` and `mesh.py gaps --ranked` list the needs)")
     o = opps[0]; L = lens(m); kind = lambda t: m.cards[t].get("kind") if t in m.cards else None
     Q = sorted(set().union(*[x["concepts"] for x in opps]), key=lambda t: (-rarity(m)(t), t)); srcs = sorted(set().union(*[x["sources"] for x in opps]))
     title = lambda t: m.cards[t].title or t
@@ -18017,14 +18036,11 @@ def cmd_gaps_ranked(m, n=None):
     print("\nBefore a row is shown to the owner as open: check it (`stated`, `grep`, `outside <key>`) and have it challenged (brain-mesh-discover, The challenge).")
 
 
-def gap_open(m, g):
-    """Whether a gap card is still open by what is written on it (Part B fills this in)."""
-    return True
-
-
 def ranked_extra(m, r):
-    """Lines a ranked row carries beyond its question (Parts B and D fill this in)."""
-    return []
+    """Lines a ranked row carries beyond its question: a gap's standing (and whether an answer waits to be read)."""
+    out = []
+    if r["key"] in m.cards and r["key"][0] == "G": out.append("standing: " + standing(m, m.cards[r["key"]]))
+    return out
 
 
 def routes_why(m, key):
@@ -18039,6 +18055,86 @@ def routes_why(m, key):
         print(f"{key}: put forward under the route {o['route']} (score {o['score']:g}). It is not built on a condition variable and is not housekeeping.")
         for lab, xs in (("has", o["has"]), ("missing", o["missing"]), ("not coded", o["unknown"])):
             if xs: print(f"  {lab}: " + " · ".join(t for _k, t in xs))
+
+
+
+# ---- 2.2.0, Part B: a gap says where it stands. A gap card stayed "open" after its own search log named a paper that
+# answers it; three lines say what answers it, inside the brain or out, and what is still open ----
+DOI_RX = re.compile(r"\b10\.\d{4,9}/[^\s|;,)\]]+", re.I)
+
+
+def answer_lines(c):
+    """(answered_by, answered_outside, still_open) lines of a gap or question card."""
+    return c.all("answered_by"), c.all("answered_outside"), c.all("still_open")
+
+
+def gap_open(m, g):
+    """A gap or question card is open unless it has an answered_by:: or answered_outside:: line and no still_open:: line."""
+    by, out, still = answer_lines(g)
+    return bool(still) or not (by or out)
+
+
+def answer_waiting(m, c):
+    """Where a work is named as answering a gap or question and is not yet read into the brain: [reasons]. Its own Search
+    log, the outside ledger and the reading queue are read."""
+    by, out, _s = answer_lines(c)
+    if by: return []
+    got = []
+    for l in section_bullets(c.raw, "Search log"):
+        low = l.lower()
+        if re.search(r"\banswer", low) and not re.search(r"\b(no|not|nothing|none|never)\b[^.;]{0,30}\banswer", low) and (DOI_RX.search(l) or re.search(r"\[\[R\d{4}", l)):
+            got.append("its Search log names " + ", ".join(DOI_RX.findall(l)[:2] + re.findall(r"\[\[(R\d{4})", l)[:2]))
+    if getattr(m, "_outside", None) is None: m._outside = outside_log(m)
+    for d_, v, rest in m._outside.get(c.id, [])[-1:]:
+        if v in ("answered", "partly"):
+            mo = re.search(r"found: ([^|]+)", rest)
+            got.append(f"the outside ledger records it {v} on {d_}" + (f" ({one(mo.group(1).strip(), 80)})" if mo else ""))
+    done = {x for v in out for x in DOI_RX.findall(v)}
+    for r in m.cards.values():
+        if r.fam == "reference" and r.status in ("suggested", "queued") and re.search(r"\b" + c.id + r"\b", r.raw) and not (r.get("doi") and r.get("doi").lower() in {d.lower() for d in done}):
+            got.append(f"the reading queue holds {r.id} for it ({r.status})")
+    return got
+
+
+def standing(m, c):
+    """A gap's or question's standing in a few words."""
+    by, out, still = answer_lines(c)
+    if still and (by or out): s_ = "partly answered; still open: " + one(still[-1], 120)
+    elif still: s_ = "open: " + one(still[-1], 120)
+    elif by: s_ = "answered by " + ", ".join(t for v in by for t in m.ids(v)[0])
+    elif out: s_ = "answered outside the brain (" + ", ".join(x for v in out for x in DOI_RX.findall(v)) + ")"
+    else: s_ = "open"
+    w = answer_waiting(m, c)
+    return s_ + (" · AN ANSWER IS WAITING TO BE READ: " + "; ".join(w) if w else "")
+
+
+def cmd_answer(m, args):
+    """`answer <G###|card id> by <card> ["<what it answers>"] | outside <DOI> "<what the paper reports, in one sentence>"
+    | open "<the part no card and no paper answers>" [--dry-run]`: write a gap's or question's standing."""
+    if len(args) < 3 or args[1] not in ("by", "outside", "open"):
+        sys.exit('answer: give <G###|card id> by <card> ["<what it answers>"] | outside <DOI> "<what the paper reports>" | open "<what is still open>" [--dry-run]')
+    c = need(m, args[0])
+    if not ((c.fam == "page" and c.id[0] == "G") or (c.fam == "evidence" and c.type == "question")): sys.exit(f"answer: {c.id} is neither a gap card nor a question card")
+    how, rest = args[1], [x for x in args[2:]]
+    if how == "by":
+        t = m.resolve(rest[0])
+        if not t or m.cards[t].fam not in ("evidence", "page", "claims") or t == c.id: sys.exit(f"answer: '{rest[0]}' is not an evidence card or a synthesis card")
+        what = " ".join(rest[1:]).strip() or one(plain(m.cards[t].title), 140)
+        line = f"- answered_by:: [[{m.cards[t].name}]] — {what}"; key = "answered_by"
+    elif how == "outside":
+        doi = clean_doi(rest[0])
+        if not DOI_RX.fullmatch(doi): sys.exit(f"answer: '{rest[0]}' is not a DOI (10.xxxx/...)")
+        what = " ".join(rest[1:]).strip()
+        if not what: sys.exit('answer: say in one sentence what the paper reports: answer <id> outside <DOI> "<what it reports>"')
+        line = f"- answered_outside:: {doi} — {what}"; key = "answered_outside"
+    else:
+        what = " ".join(rest).strip()
+        line = f"- still_open:: {what}"; key = "still_open"
+    if line in c.raw: print(f"{c.id} already says: {line}"); return
+    wr(c.path, append_code(c.raw, key, line))
+    if not DRY:
+        c2 = Card(c.path, c.fam, c.id)
+        print(f"{c.id}: {line[2:]}\n  standing: {standing(m, c2)}" + (". Put the paper on the reading queue (`queue add`) and ask the user for its PDF: nothing from outside goes on a card until its source is carded." if how == "outside" else ""))
 
 
 
@@ -18331,7 +18427,9 @@ MARKERS = {
     "includes": dict(on=["theory"], many=True, form="[[<card>]] — <why>", means="A narrower account the theory includes.", reads=_LINK, writes=["brain-mesh-discover"]),
     "maps": dict(on=["analogy"], many=True, form="[[<base>]] = [[<target>]] — <role>", means="One correspondence of the analogy, between the base system and the target.", reads=_LINK + ["analogies"], writes=["brain-mesh-discover"]),
     "promoted_to": dict(on=["seed"], form="[[<card>]] — <why>", means="The card the seed became.", reads=_LINK + ["check"], writes=["brain-mesh-discover"]),
-    "answered_by": dict(on=["seed"], many=True, form="[[<card>]] — <why>", means="What already answers the seed.", reads=_LINK + ["discover"], writes=["brain-mesh-discover"]),
+    "answered_by": dict(on=["seed", "gap", "evidence"], types=["question"], many=True, form="[[<card>]] — <what it answers>", means="What already answers the seed, or the gap or question card (2.2.0): a card in the brain.", reads=_LINK + ["discover", "gaps", "routes", "answer"], writes=["answer", "brain-mesh-discover", "brain-mesh-gaps"]),
+    "answered_outside": dict(on=["gap", "evidence"], types=["question"], many=True, form="<DOI> — <what the paper reports, in one sentence>", means="A paper outside the brain that answers the gap or question; a lead until its source is carded.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
+    "still_open": dict(on=["gap", "evidence"], types=["question"], form="<the part no card and no paper answers>", means="What of the gap or question is still open after what answers part of it; without it, a gap answered by a card or a paper is not listed as open.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
     "graded": dict(on=["finding", "tension", "gap", "hypothesis", "theory", "analogy", "contradiction"], many=True, form="<date> <status> — <why>", means="One change of the card's status with its reason; the last line must match the status.", reads=["build", "check", "chronology", "report", "place"], writes=["build", "contradictions", "prior-art", "brain-mesh"]),
     "reviewed": dict(on=_SYN + ["experiment"], many=True, form="<date> <P### or id> — <what changes | untouched: <why>>", means="The decision recorded on an open card after a paper or a search that bears on it.", reads=["check", "place", "chronology", "report"], writes=["brain-mesh-add-paper", "brain-mesh-prior-art", "brain-mesh-experiment"]),
     "literature_checked": dict(on=_SYN, many=True, form="<date> — <n> indexed works read; agree [[R…]]; disagree [[R…]] (queued); answer [[R…]] | none", means="The card was checked against the indexed works that bear on it.", reads=["literature"], writes=["brain-mesh-citation-index"]),
@@ -18650,6 +18748,14 @@ STRUCTURES = [
          documented_in=["brain-mesh-gaps", "brain-mesh-housekeeping"], keyword="condition variable",
          survives="upgrade leaves MESH.json alone; a merge or a retirement changes the counts at the next run, as any card does",
          tested_by="a need built on a condition variable is left out of the routes and discover, and routes --why says so"),
+    dict(name="where a gap stands", weekly="reports the gaps with an answer waiting to be read, from `gaps`", since="2.2.0", lines=["answered_by", "answered_outside", "still_open"],
+         stored="`- answered_by:: [[<card>]] — <what it answers>`, `- answered_outside:: <DOI> — <what the paper reports>` and `- still_open:: <what is still open>` in the Codes of a gap card or a question card",
+         written_by="answer (otherwise by hand as brain-mesh-gaps says)",
+         checked_by="check holds answered_by to a card that exists (a link key on gaps; allowed on question cards); answer refuses a target that is not an evidence or synthesis card and a DOI that is not one",
+         reminded_by="gaps and gaps --ranked print each gap's standing and flag an answer waiting to be read, from the gap's Search log, the outside ledger and the reading queue", marks=["AN ANSWER IS WAITING TO BE READ"],
+         documented_in=["brain-mesh-gaps"], keyword="answered_outside::",
+         survives="a merge points answered_by at the card kept, as it does every link; a retired gap is not listed; upgrade leaves cards alone",
+         tested_by="a gap answered by a card or a paper is not listed as open, and still_open keeps it open"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.
@@ -18800,6 +18906,8 @@ def main():
         except (AttributeError, ValueError): pass
     a = sys.argv[1:]
     if not a or a[0] in ("help", "-h", "--help"): print(HELP); return
+    global DRY
+    if "--dry-run" in a: DRY = True; a = [x for x in a if x != "--dry-run"]
     c, a = a[0], a[1:]
     if c in ARGS_NEEDED and len([x for x in a if not x.startswith("--")]) < ARGS_NEEDED[c][0]:
         sys.exit(f"{c}: {ARGS_NEEDED[c][1]}, as in `python3 tools/mesh.py {ARGS_NEEDED[c][2]}`.")
@@ -18921,6 +19029,7 @@ def main():
         cmd_gaps_ranked(m, int(nums[0]) if nums else 25)
     elif c == "gaps": cmd_gaps(m, "--all" in a)
     elif c == "gapsdoc": cmd_gapsdoc(m)
+    elif c == "answer": cmd_answer(m, a)
     elif c == "discover": cmd_discover(m, a)
     elif c == "campaign": cmd_campaign(m, a)
     elif c == "obvious": cmd_obvious(m, a)

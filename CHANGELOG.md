@@ -17,6 +17,13 @@ named an answer; and that at most one proposal in ten survived an independent ch
   one ordered list across gap cards, routes, the grid's unmapped pairs and `beyond`, each row a question saying where
   it came from, with the same need merged into one row. `beyond terms` takes an acronym that is the initials or an alias
   of a concept as that concept; `beyond pointers` leaves out a paragraph that already has cards and reference-list lines.
+- **A gap says where it stands (Part B).** New lines on gap and question cards: `answered_by:: [[card]] — what it
+  answers`, `answered_outside:: <DOI> — what the paper reports`, `still_open:: <what no card and no paper answers>`,
+  written by `answer <G###|card> by <card> | outside <DOI> "<sentence>" | open "<text>"` (`--dry-run` prints the line).
+  A gap answered by a card or a paper with nothing still open is not listed as open by `gaps`, `gaps --ranked` or the
+  routes. `gaps` and `gaps --ranked` show each gap's standing and flag **an answer is waiting to be read** where the
+  gap's own Search log, the outside ledger or the reading queue names a work as answering it. `outside <key>` works for
+  every key the ranked list prints (gap cards, route needs, grid pairs, passages beyond).
 
 ## 2.1.0 (2026-12-20)
 

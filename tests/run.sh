@@ -1219,9 +1219,10 @@ printf -- '---\ntype: definition\nstatus: reported\nupdated: 2026-11-22\n---\n# 
 printf -- '---\ntype: definition\nstatus: reported\nupdated: 2026-11-22\n---\n# Binding capacity is defined as analyte removed from solution per gram of film\n\n[[binding-capacity|Binding capacity]] is taken as the amount removed from solution per gram. **Source:** Smith & Jones 2021, p. 1.\n\n## Codes\n- id:: P001-012\n- concepts:: [[binding-capacity]]\n- anchor:: [[P001_text#^b0003]]\n' > $S1/P001-012-capacity-defined-per-gram.md
 for c in film-swelling-ratio:"The fractional increase in film thickness on taking up solvent." swelling-degree:"The fractional increase in film thickness when solvent is taken up."; do n=${c%%:*}; printf -- '---\ntype: concept\naliases: ["%s"]\nupdated: 2026-11-22\n---\n# %s\n\n**Definition.** %s\n\n## Where it appears\n<!--AUTO:START-->\n<!--AUTO:END-->\n\n## Codes\n- id:: %s\n- kind:: variable\n- unit:: 1\n' "$n" "$n" "${c#*:}" "$n" > concepts/$n.md; done
 sed -i 's/^\(- concepts:: .*\)$/\1, [[film-swelling-ratio]]/' $S1/P001-005-*.md; sed -i 's/^\(- concepts:: .*\)$/\1, [[swelling-degree]]/' $S2/P002-007-*.md
-python3 tools/mesh.py discover definitions > d.txt
-grep -q "binding-capacity is defined or operationalised in its own way by 2 sources (P001, P002): do they mean the same thing" d.txt && pass "it finds one term defined differently by two sources" || { cat d.txt; fail "definitions term"; }
-grep -q "film-swelling-ratio (used only by P001) and swelling-degree (used only by P002) may be two names for one thing" d.txt && pass "it finds two names that may be one thing" || { cat d.txt; fail "definitions names"; }
+python3 tools/mesh.py discover definitions > d.txt; python3 tools/mesh.py health > dh.txt
+# 2.2.0: a term defined differently, and two names for one thing, are housekeeping: health lists them, discovery does not
+! grep -q "definitions:term:" d.txt && grep -q "\`definitions:term:binding-capacity\` · asks for a definition" dh.txt && pass "it finds one term defined differently by two sources" || { cat dh.txt; fail "definitions term"; }
+! grep -q "definitions:names:" d.txt && grep -q "\`definitions:names:film-swelling-ratio~swelling-degree\` · asks for a definition" dh.txt && pass "it finds two names that may be one thing" || { cat dh.txt; fail "definitions names"; }
 python3 tools/mesh.py table binding-capacity definitions | grep -q "| P002-009: Binding capacity is defined as mass uptake per unit area of film | " && pass "the definitions table lists each source's definition cards" || fail "definitions table defs"
 cat > $S1/P001_refs.md <<'TXT'
 # P001 references
@@ -6262,6 +6263,34 @@ python3 tools/mesh.py beyond pointers > a14.txt
 mkdir -p references; printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Cited (2020) A method\n\n## Codes\n- id:: R0001\n- cited_by:: [[P001]] ref 1 — b0003\n' > references/R0001-cited-2020-method.md
 python3 tools/mesh.py beyond pointers > a15.txt
 grep -q "P001 ^b0003" a14.txt && ! grep -q "P001 ^b0003" a15.txt && pass "beyond pointers leaves out a paragraph that has cards and reference-list lines" || { cat a14.txt a15.txt; fail "pointers carded"; }
+cd "$ROOT"
+
+# 2.2.0, Part B: a gap says where it stands
+cp -r "$ROOT/demo-vault" "$T/qb"; cd "$T/qb"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py answer G002 outside 10.1000/demo.2025.1 "Reports film thickness in acetonitrile unchanged from 25 to 45 °C." --dry-run > b1.txt
+grep -q "^--dry-run: would change gaps/G002-no-thickness-data-in-acetonitrile.md:$" b1.txt && grep -q "^+- answered_outside:: 10.1000/demo.2025.1 — Reports film thickness" b1.txt && ! grep -q "answered_outside" gaps/G002-*.md \
+  && pass "answer --dry-run prints the line it would write and writes nothing" || { cat b1.txt; fail "answer dry run"; }
+python3 tools/mesh.py answer G002 outside 10.1000/demo.2025.1 "Reports film thickness in acetonitrile unchanged from 25 to 45 °C." > b2.txt
+python3 tools/mesh.py gaps --ranked 40 > b3.txt; python3 tools/mesh.py gaps > b4.txt; python3 tools/mesh.py routes --route fill-gap > b5.txt
+grep -q "^- answered_outside:: 10.1000/demo.2025.1 — Reports film thickness" gaps/G002-*.md && ! grep -q "key G002" b3.txt && grep -A2 "^## Gaps answered, not listed as open" b4.txt | grep -q "G002 .* answered outside the brain (10.1000/demo.2025.1)" && ! grep -q "fill-gap: G002" b5.txt \
+  && python3 tools/mesh.py answer G002 open "Whether the film swells above 45 °C in acetonitrile" > /dev/null && python3 tools/mesh.py gaps --ranked 40 > b6.txt && grep -A2 "key G002" b6.txt | grep -q "standing: partly answered; still open: Whether the film swells above 45 °C" \
+  && pass "a gap answered by a card or a paper is not listed as open, and still_open keeps it open" || { cat b2.txt b3.txt; grep -A3 "answered" b4.txt; fail "gap standing"; }
+python3 tools/mesh.py answer P001-011 by P003-003 "capacity recovers on cooling" > b7.txt; python3 tools/mesh.py build > b7b.txt 2>&1 || true; python3 tools/mesh.py gaps --all > b8.txt
+grep -q "^- answered_by:: \[\[P003-003-capacity-recovers-on-cooling\]\] — capacity recovers on cooling" sources/P001-*/P001-011-*.md && ! grep -q "answered_by" index/check.txt && ! sed -n "/^## Authors' open questions/,/^## /p" b8.txt | grep -q "P001-011" \
+  && pass "a question card takes answered_by, and an answered question leaves the authors' open questions" || { cat b7.txt; grep answered index/check.txt; fail "question answered"; }
+printf -- '- 2026-12-01 literature: 10.1000/demo.2026.9 answers it: ellipsometry in acetonitrile at 25 and 45 °C\n' > sl.txt
+python3 - <<'PY'
+import glob, re
+p = glob.glob("gaps/G002-*.md")[0]; t = open(p).read(); t = re.sub(r"^- answered_outside::.*\n|^- still_open::.*\n", "", t, flags=re.M)
+t = t.replace("## What would close it", open("sl.txt").read() + "\n## What would close it"); open(p, "w").write(t)
+PY
+python3 tools/mesh.py gaps > b9.txt; python3 tools/mesh.py gaps --ranked 40 > b10.txt
+grep "G002" b9.txt | grep -q "AN ANSWER IS WAITING TO BE READ: its Search log names 10.1000/demo.2026.9" && grep -A3 "key G002" b10.txt | grep -q "AN ANSWER IS WAITING TO BE READ" \
+  && pass "gaps flags an answer waiting to be read where the gap's own search log names one" || { grep G002 b9.txt; fail "answer waiting"; }
+printf 'Extra Future work could be addressed by ellipsometry, by analogy to vision. ^b0099\n' >> sources/P001-smith-2021-temperature-binding-water/P001_text.md
+python3 tools/mesh.py gaps --ranked 60 | grep -o "· key [^ ]*" | sed 's/^· key //' > keys.txt
+ok=1; for k in $(cat keys.txt); do python3 tools/mesh.py outside "$k" > o.txt 2>&1 || { ok=0; echo "$k"; cat o.txt; }; done
+grep -q "^beyond:P001-b0099$" keys.txt && grep -q "^G00" keys.txt && grep -q "^bridges:" keys.txt && [ $ok = 1 ] && pass "outside works for every key the ranked list prints" || { cat keys.txt; fail "outside every key"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

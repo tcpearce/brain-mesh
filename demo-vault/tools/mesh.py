@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.1.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.2.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -56,7 +56,7 @@ REVIEW_OPEN = {"G": ("open", "fillable", "confirmed", "planned"), "X": ("open", 
 PAGES = {  # id prefix: (folder, type, allowed status, link keys in Codes)
     "K": ("findings", "finding", ["established", "probable", "tentative", "single-source", "contested"], ["support", "against"]),
     "X": ("tensions", "tension", ["open", "explained", "resolved"], ["sides", "explained_by", "resolved_by"]),
-    "G": ("gaps", "gap", ["open", "fillable", "confirmed", "planned", "closed", "dropped"], ["from", "closed_by"]),
+    "G": ("gaps", "gap", ["open", "fillable", "confirmed", "planned", "closed", "dropped"], ["from", "closed_by", "answered_by"]),
     "H": ("hypotheses", "hypothesis", ["open", "supported", "refuted", "retired"], ["explains", "rivals"]),
     "E": ("experiments", "experiment", ["proposed", "registered", "running", "done", "abandoned"], ["tests", "addresses", "uses", "results"]),
     "D": ("data-sets", "dataset", ["open", "on-request", "restricted", "unavailable", "unknown"], ["used_by", "derived_from"]),
@@ -115,7 +115,16 @@ GITATTR = "# Keep text files in LF on every system, so a build on Windows change
 def relp(p, root):
     """A path relative to the vault, always with forward slashes, so files the tooling writes are identical on Windows."""
     return os.path.relpath(p, root).replace(os.sep, "/")
+DRY = False  # 2.2.0: `--dry-run` prints what a command would write, and writes nothing
+def dry_print(p, t):
+    """What wr would write to p, for --dry-run: a new file whole, a changed one as the lines added and removed."""
+    rel = os.path.relpath(p).replace(os.sep, "/")
+    if rel.startswith("index/") or "/.scratch/" in rel: return  # generated, rebuilt at the next build: not the command's record
+    if not os.path.exists(p): print(f"--dry-run: would write {rel}:\n{t.rstrip()}"); return
+    d = [l for l in difflib.unified_diff(rd(p).replace("\r\n", "\n").splitlines(), t.splitlines(), lineterm="", n=0) if l[:1] in "+-" and not l.startswith(("+++", "---"))]
+    if d: print(f"--dry-run: would change {rel}:\n" + "\n".join(d))
 def wr(p, t):  # always LF line endings: a build on Windows must produce the same files as anywhere else
+    if DRY: return dry_print(p, t)
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8", newline="\n") as f: f.write(t)
 def authored(text):
@@ -1339,6 +1348,10 @@ class Mesh:
             s._blocks[pid] = d
         return s._blocks[pid]
     def si_state(s, pid):
+        if not hasattr(s, "_sist"): s._sist = {}
+        if pid not in s._sist: s._sist[pid] = s.si_state_(pid)
+        return s._sist[pid]
+    def si_state_(s, pid):
         """'anchored' (supplementary files are in the vault), 'missing' (exists but was not supplied), 'none' (the
         source has none), 'read' (read but not stored) or 'unstated' (no coverage line says)."""
         if os.path.exists(J(SRC(s.root, pid), pid + "_SI_text.md")) or glob.glob(J(SRC(s.root, pid), pid + "_SI-*")): return "anchored"
@@ -1562,7 +1575,7 @@ class Mesh:
                     ws = list(dict.fromkeys(r for a in s.anchors(c) if re.fullmatch(r"[bsc]\d{4}", a) for r in cited_at(s).get((pid, a), [])))
                     if ws: W.append(f"{i}: its passage cites {', '.join(f'{r.id} {short_cite(r)}' for r in ws[:5])}{' …' if len(ws) > 5 else ''}; add '- cites:: [[R…]] — what it supports' for each work the statement rests on, or '- cites:: none — <why>' (`mesh.py scan {pid}` shows the works cited in its own sentence)")
                 for k, _v in c.codes:
-                    if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
+                    if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited") and not (k == "answered_by" and c.type == "question"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
                     # an inverse name is what build writes under '## Linked from'; by hand in ## Codes it links nothing at all (issue #138)
                     elif k in BACK_RELS: E.append(f"{i}: '{k}::' is the generated inverse of '{BACK_RELS[k]}::', not a link: write '- {BACK_RELS[k]}:: [[{i}]] — <why>' on the other card instead")
                 bl, parts, has_block, an, dfiles = s.blocks(pid), [], False, s.anchors(c), []  # parts: the pieces of anchored material, in anchor order
@@ -4139,9 +4152,11 @@ def cmd_gaps(m, every=False):
     sec("Open tensions", [row(c) for c in m.pages("X") if c.status == "open"])
     addressed = {t for c in m.pages("E") for v in c.all("addresses") for t in m.ids(v)[0]}
     for st, label in (("open", "Gaps not yet searched"), ("fillable", "Gaps with papers waiting to be added"), ("confirmed", "Confirmed research gaps with no experiment yet")):
-        sec(label, [f"{row(c)} [priority {m.level(c.id)}]" for c in sorted(m.pages("G"), key=lambda c: (PRANK[m.level(c.id)], c.id)) if c.status == st and not (st == "confirmed" and c.id in addressed)])
+        sec(label, [f"{row(c)} [priority {m.level(c.id)}] · {standing(m, c)}" for c in sorted(m.pages("G"), key=lambda c: (PRANK[m.level(c.id)], c.id)) if c.status == st and not (st == "confirmed" and c.id in addressed) and gap_open(m, c)])
+    ans = [c for c in sorted(m.pages("G"), key=lambda c: c.id) if c.status in OPEN_STATUS["G"] and not gap_open(m, c)]
+    if ans: sec("Gaps answered, not listed as open (set the status: closed, or fillable while the paper waits to be read)", [f"{row(c)} · {standing(m, c)}" for c in ans])
     for typ, label in (("question", "Authors' open questions"), ("oddity", "Oddities"), ("assumption", "Assumptions"), ("limitation", "Limitations"), ("model", "Models")):
-        sec(f"{label} not yet taken up by any synthesis or workbench card", [row(c) for c in m.evidence() if c.type == typ and c.id not in used])
+        sec(f"{label} not yet taken up by any synthesis or workbench card", [row(c) + (f" · {standing(m, c)}" if typ == "question" and standing(m, c) != "open" else "") for c in m.evidence() if c.type == typ and c.id not in used and (typ != "question" or gap_open(m, c))])
     vals, measured = defaultdict(set), set()
     for c in m.evidence():
         if c.get("value"): measured.add(m.pair(c.get("value"))[0])
@@ -4802,7 +4817,9 @@ def cmd_concept(m, name):
     words = {w.rstrip("s") for w in k.split() if len(w) > 3}
     c = [a for a in m.alias if (len(a) > 3 and (k in a or a in k)) or a == k or words & {w.rstrip("s") for w in a.split() if len(w) > 3}] + difflib.get_close_matches(k, list(m.alias), n=6, cutoff=0.75)
     ids = list(dict.fromkeys(m.alias[a] for a in c))
-    for i in ids: x = m.cards[i]; print(f"[[{i}]]\t{x.get('kind')}\t{x.title}\taliases={x.fm.get('aliases', [])}\tunit={x.get('unit') or '-'}")
+    for i in ids:
+        x = m.cards[i]; print(f"[[{i}]]\t{x.get('kind')}\t{x.title}\taliases={x.fm.get('aliases', [])}\tunit={x.get('unit') or '-'}")
+        if condition_note(m, i): print("  " + condition_note(m, i))
     found = []
     for nm, props in sorted(staged_blocks(m).items()):
         names = [nm.replace("-", " ")] + [" ".join(t.lower().split()) for _p, _f, _b, t, _a in props] + [" ".join(a.lower().split()) for _p, _f, _b, _t, al in props for a in al]
@@ -4894,6 +4911,10 @@ def cmd_health(m):
         pg_ = parallel_groups(m)[0]
         sec("Parallel results nobody has judged, by quantity (`mesh.py parallels`)", [f"[[{g['var']}]]: {len(g['pairs'])} pairs in {len(g['cards'])} cards" for g in sorted(pg_, key=lambda g: -len(g['pairs']))])
     except Exception as e_: print(f"\n## Parallel results: could not be counted ({type(e_).__name__})")
+    hk_ = housekeeping_needs(m)  # 2.2.0: needs that are not questions are worked here, never in a gap or discovery session
+    sec("Housekeeping needs: a definition, or values in mixed units (brain-mesh-housekeeping; not gaps, never in `routes` or `gaps --ranked`)", [f"`{k_}` · {w_}" for k_, w_ in hk_], 15)
+    cv_ = condition_vars(m)
+    if cv_: print(f"  Condition variables ({len(cv_)}, condition_share {condition_limit(m):g}): " + ", ".join(sorted(cv_)[:12]) + (" …" if len(cv_) > 12 else "") + ". Needs built on them are not put forward (`mesh.py routes --why <key>`).")
     fl_ = forward_log(m).get("works") or {}; fa_ = forward_abstracts(m)
     sec("Citing works with a DOI whose abstract no service has been asked for (`mesh.py forward abstracts`)", [f"{len([k_ for k_, w_ in fl_.items() if w_.get('doi') and k_ not in fa_ and not w_.get('abstract_tried')])} of {len(fl_)} citing works"] if any(w_.get("doi") and k_ not in fa_ and not w_.get("abstract_tried") for k_, w_ in fl_.items()) else [])
     if os.path.exists(J(m.root, "ledger", PILOTS_LEDGER)):  # 2.0.0: only where a pilot was ever sealed, so a vault with none prints as before
@@ -6875,12 +6896,7 @@ def cmd_spaces_grid(m, args, sp, sm):
             print(f"- {x} -> {y}: {len(rs)} (" + ", ".join(f"{k.replace('_', ' ')} {n_[k]}" for k in SPACE_ARROWS if n_[k]) + "): " + "; ".join(f"`{a_}` {k.replace('_', ' ')} `{b_}`" for a_, k, b_ in rs[:4]) + (f"; and {len(rs) - 4} more" if len(rs) > 4 else ""))
         back = [(a_, b_) for (x, y), rs in by.items() if order.index(x) > order.index(y) for a_, k, b_ in rs if k == "affects"]
         if back: print("\nRunning back along the sequence (feedback, or a link to check): " + "; ".join(f"`{a_}` affects `{b_}`" for a_, b_ in back[:12]) + (f"; and {len(back) - 12} more" if len(back) > 12 else ""))
-    ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}; have = {frozenset(x.split("/")[0] for x in ft) for ft in maps}; nm = list(sp); rows = []
-    for x in range(len(nm)):
-        for y in range(x + 1, len(nm)):
-            if frozenset((nm[x], nm[y])) not in have:
-                cs = [i for i, d in per.items() if nm[x] in d and nm[y] in d]
-                if cs: rows.append((len(cs), len({i[:4] for i in cs}), nm[x], nm[y]))
+    rows = grid_pairs(m, sp, sm)  # 2.2.0: a card naming only a condition variable of a space does not count for it
     if rows:
         print("\n## Pairs of spaces with cards and no concept about the mapping between them\n\nCards name a concept of each, and nothing in the brain is marked as being about how one maps to the other: a relationship the field studies without a name the brain holds, or one nobody has framed.")
         for n, s_, x, y in sorted(rows, reverse=True): print(f"- {x} + {y}: {num(n)} cards in {s_} sources")
@@ -9643,6 +9659,7 @@ def cmd_facts(m, args):
     S = set(cids)
     for cid in cids:
         con = m.cards[cid]
+        if condition_note(m, cid): print(condition_note(m, cid))
         dfn = re.sub(r".*?\*\*Definition\.\*\*\s*", "", con.prose(), count=1, flags=re.S).split("\n")[0]
         print(f"[[{cid}]] {con.title}: {one(dfn, 200)}")
         sect = None
@@ -10834,7 +10851,9 @@ def fresh_signals(m, miners=None):
     # 2.0.1: rows are dropped as they are mined, not after, and the links miner is not run: every one of its signals is
     # housekeeping. In a large brain they were most of the memory routes took.
     want = [mn for mn in (miners or MINERS) if mn != "links"]
-    keep = {mn: Kept(None, lambda r: (-r[0], r[1]), lambda r: not settled(r) and not any(r[1].startswith(h) for h in HOUSEKEEPING)) for mn in want}
+    # 2.2.0: a need built on a condition variable, or one that asks for a definition or pools values in mixed units, is
+    # not a question; it is left out here, and so out of the routes, zoom's heat and the ranked gaps (`routes --why`)
+    keep = {mn: Kept(None, lambda r: (-r[0], r[1]), lambda r: not settled(r) and not any(r[1].startswith(h) for h in HOUSEKEEPING) and set_aside(m, r[1]) is None) for mn in want}
     return dict(mine(m, want, keep)[0])
 
 
@@ -13112,6 +13131,7 @@ def cmd_related(m, pid):
     print("SOURCES sharing concepts: " + (", ".join(f"{p} ({n} cards)" for p, n in ranked(other, 10)) or "none"))
 
 def cmd_log(m, msg):
+    if DRY: print(f"--dry-run: would add to ledger/CHANGELOG.md:\n+- {TODAY} {msg}"); return
     with open(J(m.root, "ledger", "CHANGELOG.md"), "a", encoding="utf-8", newline="\n") as f: f.write(f"- {TODAY} {msg}\n")
 
 # ---------- discovery: mining the ontology for new cards (brain-mesh-discover) ----------
@@ -14282,6 +14302,7 @@ def route_items(m, slug, scope=None, cap=None, only=None):
         elif slug == "decisive-test":
             if p_.status != "open" or not p_.all("rivals"): continue
         elif p_.status not in OPEN_STATUS.get(p_.id[0], ()): continue
+        if p_.id[0] == "G" and not gap_open(m, p_): continue  # 2.2.0: answered, with nothing said to be still open
         cs = page_evidence(m, p_); Q = set(t for t in m.terms(p_) if t in of)
         if scope and not (scope & Q): continue
         items.append((OPEN_WEIGHT.get(p_.id[0], 2.0) / 3.0, p_.id, f"[{p_.type}, {p_.status}] {one(plain(p_.title), 130)}", cs, Q, [p_.id] + cs, {i[:4] for i in cs}))
@@ -14314,7 +14335,7 @@ def make_opp(m, route, item):
     L = lens(m); T, of, _j = topics(m); H, _opn, _sig, fresh = heat(m); P = research_profile(m)
     wgt, need_, title, cs, Q, ids, srcs = item
     o = {"route": slug, "family": family, "does": does, "proof": proof, "need": need_, "title": title, "cards": cs, "concepts": Q, "ids": ids, "sources": srcs,
-         "defs": {r[1] for r in fresh.get("definitions", [])}}
+         "defs": {r[1] for r in fresh.get("definitions", [])} | {k for k, _w in housekeeping_needs(m) if k.startswith("definitions:")}}
     has, missing, unknown = [], [], []
     for ck in [c for c in checks if c != "read"] + ["outside"] + (["read"] if "read" in checks else []):  # every route asks whether it was checked outside the brain
         res = ingredient(m, L, o, ck)
@@ -14513,7 +14534,13 @@ def cmd_outside(m, args):
     if not opps and need_ in m.cards:  # any card can be checked outside, whether or not a route holds it now
         c = m.cards[need_]; cs = page_evidence(m, c) if c.fam == "page" else [c.id] if c.fam == "evidence" else []
         opps = [{"route": "-", "need": need_, "title": f"[{c.type}, {c.status}] {one(plain(c.title), 130)}", "cards": cs, "concepts": set(m.terms(c)), "sources": {i[:4] for i in cs}, "ids": [need_] + cs, "missing": [], "unknown": [], "has": []}]
-    if not opps: sys.exit(f"outside: '{need_}' is not a card, and no miner raises it now (`mesh.py routes` lists the needs)")
+    if not opps and need_ not in m.cards:  # 2.2.0: every key the ranked list prints: a grid pair, a passage beyond, a need merged into a gap's row
+        row_ = next((r for r in ranked_needs(m) if r["key"] == need_ or need_ in r["also"]), None)
+        if row_ is not None:
+            Q_ = set(row_["concepts"]) or set(key_concepts(m, need_)) or set(question_concepts(m, row_["question"])[0])
+            srcs_ = set(re.findall(r"\bP\d{3}\b", need_))
+            opps = [{"route": "-", "need": need_, "title": row_["question"], "cards": [], "concepts": Q_, "sources": srcs_, "ids": [], "missing": [], "unknown": [], "has": []}]
+    if not opps: sys.exit(f"outside: '{need_}' is not a card, and no miner raises it now (`mesh.py routes` and `mesh.py gaps --ranked` list the needs)")
     o = opps[0]; L = lens(m); kind = lambda t: m.cards[t].get("kind") if t in m.cards else None
     Q = sorted(set().union(*[x["concepts"] for x in opps]), key=lambda t: (-rarity(m)(t), t)); srcs = sorted(set().union(*[x["sources"] for x in opps]))
     title = lambda t: m.cards[t].title or t
@@ -14999,6 +15026,10 @@ def cmd_routes(m, args):
     now, and `routes --changes` says what has moved since, for use after new sources are integrated."""
     opt, rest, it = {"--route": None, "--reach": None, "--top": None, "--budget": "1500"}, [], iter(args)
     flags = {a for a in args if a in ("--list", "--readiness", "--record", "--changes")}
+    if "--why" in args:
+        k_ = args[args.index("--why") + 1] if args.index("--why") + 1 < len(args) else ""
+        if not k_: sys.exit("routes --why <key>: give a need's key, as `routes`, `discover` or `gaps --ranked` print it")
+        return routes_why(m, k_)
     for a in it:
         if a in flags: continue
         if a in opt: opt[a] = next(it, None)
@@ -15371,10 +15402,24 @@ def shared_terms(m, scope=None):
         ext = [cid for cid, rx in crx if rx.search(k)]
         out.append(((groups(where[k]) * 2 + math.log(n)) * (0.5 if ext else 1.0) + (0.5 if len(k.split()) == 3 else 0), k, "phrase", dict(where[k]), ext, first[k]))
     for x, n in acr.items():
-        if n < (15 if len(x) <= 2 else 2 if scope else 4) or (many and not scope and groups(awhere[x]) < 2 and n < 12) or nrm(x) in judged_ or nrm(x) in stop or concept_named(m, x) or any(rx.fullmatch(x) for _cid, rx in crx): continue
+        if n < (15 if len(x) <= 2 else 2 if scope else 4) or (many and not scope and groups(awhere[x]) < 2 and n < 12) or nrm(x) in judged_ or nrm(x) in stop or concept_named(m, x) or acronym_of(m, x) or any(rx.fullmatch(x) for _cid, rx in crx): continue
         ext = sorted({cid for nm, cid in m._nalias.items() if " " in nm and x.lower() in nm.split()})
         out.append(((groups(awhere[x]) * 2 + math.log(n) + 0.5) * (0.7 if ext else 1.0), x, "acronym", dict(awhere[x]), ext, first[x]))
     return sorted(out, key=lambda r: (-r[0], r[1]))
+
+
+def acronym_of(m, x):
+    """The concept an acronym stands for (2.2.0): one of its aliases, or the initials of its name or of an alias
+    (QCM for quartz crystal microbalance); None otherwise."""
+    if getattr(m, "_initials", None) is None:
+        m._initials = {}
+        for con in sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: c.id):
+            for al in [con.id.replace("-", " "), con.title] + [str(a) for a in aliases(con)]:
+                ws = [w for w in re.split(r"[\s\-]+", re.sub(r"\([^)]*\)", " ", al)) if w and w.lower() not in ("of", "and", "the", "in", "to", "a", "an", "for")]
+                if len(ws) >= 2: m._initials.setdefault("".join(w[0] for w in ws).upper(), con.id)
+                if is_acronym(al.strip()): m._initials.setdefault(al.strip().upper(), con.id)
+    y = x[:-1] if x.endswith("s") and len(x) > 2 and x[-2].isupper() else x
+    return concept_named(m, y) or m._initials.get(y.upper())
 
 
 def cited_terms(m):
@@ -15408,6 +15453,7 @@ def outside_pointers(m, every=False):
                 if not mo: continue
                 cards = at.get((s_, a), [])
                 if cards and kind_ != "another field" and not every: break
+                if cards and cited_at(m).get((s_, a)) and not every: break  # 2.2.0: carded, and its citations on the reference list: nothing outside is left to point at
                 lo = max(0, mo.start() - 110); snip = " ".join((("…" if lo else "") + t[lo:mo.end() + 170].strip() + ("…" if mo.end() + 170 < len(t) else "")).split())
                 if (s_, nrm(snip)[:120]) in seen: break
                 seen.add((s_, nrm(snip)[:120])); out.append(((2 if kind_ == "another field" else 1) + (0 if cards else 1), s_, a, kind_, snip, cards)); break
@@ -15834,9 +15880,10 @@ def cmd_discover(m, args):
         if not rj and closed.get(r[1]) and not carded.get(r[1]):  # a card made from it was closed: treat as judged
             cl = closed[r[1]]; rj = ("", 0, set().union(*[x[2] for x in cl]), "card " + ", ".join(f"{i} {st}" for i, st, _s in cl))
         return rj
-    hidden = Counter()
+    hidden, aside = Counter(), Counter()
     def counts(r):
         if focus and not fset & set(r[4]): return False
+        if set_aside(m, r[1]): aside[0] += 1; return False  # 2.2.0
         rj = judged_as(r)
         if rj and not set(r[5]) - rj[2] and "--all" not in flags: hidden[0] += 1; return False
         return True
@@ -15862,6 +15909,7 @@ def cmd_discover(m, args):
         if n_all > top: print(f"  … {n_all - top} more (" + (f"`mesh.py discover {miner}`" if brief else "--top N") + ")")
         total += n_all
     if brief: print("\nThis is the overview: the head of every miner, without its detail lines. Name a miner for its cards, tags and stamp lines (`mesh.py discover moderators`), or `--full` for all of them at once; `mesh.py routes` is the agenda that draws on them all.")
+    if aside[0]: print(f"\n{aside[0]} signals left out: built on a condition variable, or housekeeping (a definition, values in mixed units), which `health` lists. `mesh.py routes --why <key>` says why for one.")
     print(f"\n{total} signals" + (f"; {hidden} hidden because they were rejected and nothing new bears on them (--all shows them)" if hidden else "") +
           ". These are prompts, not findings. Judge each against its cards and the PDF, and against every fact and piece of evidence on its concepts (`mesh.py facts`): a proposal may go against evidence only where a logged contradiction frees it. Then propose the worthwhile ones to the user as cards (brain-mesh-discover). Paste the stamp into each accepted card; record each rejection with `mesh.py dismiss <key> <reason>`.")
 
@@ -17786,6 +17834,310 @@ def cmd_migrate(m, args):
     sys.exit("migrate: status | start | propose <P###> | accept <P###> <numbers|all> [--except n,n] | done <P###> 2 --lens <L###> | audit --sample [--share f] [--min n] | audit record --checked n --correct k [--mark f]")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# 2.2.0, Part A: the tool puts forward questions, not housekeeping. Blind trials on a working vault found a third of
+# the "gaps" the tool put forward were not questions a measurement or analysis could answer: define a variable, pool
+# values in mixed units, give one account of a condition such as dose or preparation. A concept that cards use mostly
+# to say under what condition a result holds is a condition variable, not a subject of study; a need built on one is
+# not put forward, and a need that asks for a definition or a unit conversion is housekeeping, listed by `health`.
+CONDITION_SHARE = 0.6      # MESH.json `condition_share`, the owner's to change
+CONDITION_MIN_USES = 3     # a concept used fewer times than this is never called a condition variable
+ASIDE_MINERS = ("unify", "constraints", "definitions", "bridges")   # the miners whose needs name a concept to account for, define or pool
+
+
+def condition_limit(m):
+    try: return float(m.cfg.get("condition_share", CONDITION_SHARE))
+    except (TypeError, ValueError): return CONDITION_SHARE
+
+
+def concept_uses(m):
+    """{concept: [uses in when:: lines, other uses]} over the live evidence cards and findings: a when:: line names a
+    condition the result holds under (its variable counts; a concept given as its value is a level of it); a value::, concepts::,
+    input::, output::, parameter:: or maps:: line names something the card is about."""
+    if getattr(m, "_cuses", None) is None:
+        u = defaultdict(lambda: [0, 0])
+        for c in m.cards.values():
+            if c.get("retired") or not (c.fam == "evidence" or (c.fam == "page" and c.id[0] == "K")): continue
+            for k, v in c.codes:
+                if k not in ("when", "concepts", "value", "input", "output", "parameter", "maps") or "[[" not in v: continue
+                if k == "when":  # the variable of a condition; a concept given as its value (solvent = water) is a level of it, not a use
+                    t = m.pair(v)[0]
+                    if t in m.cards and m.cards[t].fam == "concept": u[t][0] += 1
+                    continue
+                for t in set(m.ids(v)[0]):
+                    if m.cards[t].fam == "concept": u[t][1] += 1
+        m._cuses = dict(u)
+    return m._cuses
+
+
+def condition_vars(m):
+    """{concept: (share, uses in when:: lines, all uses)} for every concept whose share of when:: uses is above
+    condition_share (and which is used at least CONDITION_MIN_USES times)."""
+    if getattr(m, "_cvars", None) is None:
+        lim = condition_limit(m)
+        m._cvars = {t: (w / (w + o), w, w + o) for t, (w, o) in concept_uses(m).items() if w + o >= CONDITION_MIN_USES and w / (w + o) > lim}
+    return m._cvars
+
+
+def condition_note(m, cid):
+    """The line `concept` and `facts` print for a condition variable, '' for any other concept."""
+    cv = condition_vars(m).get(cid)
+    if not cv: return ""
+    return (f"{cid} is a condition variable: {cv[1]} of its {cv[2]} uses ({cv[0]:.0%}) are `when::` conditions, above condition_share "
+            f"{condition_limit(m):g} (MESH.json). Needs built on it (one account for it, a definition of it, pooling its values) are not put forward.")
+
+
+def key_concepts(m, key):
+    """The concepts a signal or need key names, in order."""
+    body = key.split(":", 1)[1] if ":" in key else key
+    return [t for t in dict.fromkeys(re.split(r"[:~@+>|,/ ]+", body)) if t in m.cards and m.cards[t].fam == "concept"]
+
+
+def mixed_units(m):
+    """{variable: [its units]} for each variable whose value lines give it in units that cannot be compared: more than one
+    unit, or (in a format-2 vault) units the vault does not declare convertible to one base."""
+    if getattr(m, "_mixed", None) is None:
+        us = defaultdict(set)
+        for c in m.evidence():
+            for v in c.all("value"):
+                y, rest = m.pair(v)
+                if y and y in m.cards and m.cards[y].get("unit") != "categorical":
+                    u = value_parts(rest)["unit"]
+                    if u: us[y].add(u)
+        base = (lambda u: unit_base(m, u)[0]) if format2(m) else unit_key
+        m._mixed = {y: sorted(s) for y, s in us.items() if len({base(u) for u in s}) > 1}
+    return m._mixed
+
+
+def set_aside(m, key):
+    """Why a need is not put forward, or None: ("condition", why) when it is built on a condition variable, ("housekeeping",
+    why) when it asks for a definition or pools values in mixed units."""
+    mn = key.split(":", 1)[0]
+    if mn not in ASIDE_MINERS: return None
+    ks, cv = key_concepts(m, key), condition_vars(m)
+    hit = [t for t in ks if t in cv]
+    if hit:
+        t = hit[0]; s_, w, n = cv[t]
+        return "condition", f"built on {t}, a condition variable: {w} of its {n} uses ({s_:.0%}) are `when::` conditions, above condition_share {condition_limit(m):g} (MESH.json). One account for a condition, its definition or its pooled values is not a question a measurement answers."
+    sub = key.split(":")[1] if key.count(":") >= 2 else ""
+    if mn == "definitions" and sub in ("term", "names"): return "housekeeping", "asks for a definition: settle it on the concept card (housekeeping; `health` lists it)"
+    if mn == "constraints" and ks and ks[0] in mixed_units(m): return "housekeeping", f"pools values of {ks[0]} given in mixed units ({', '.join(mixed_units(m)[ks[0]][:4])}): declare the conversions with `units set` first (housekeeping; `health` lists it)"
+    return None
+
+
+def housekeeping_needs(m):
+    """The needs that are housekeeping, for `health`: [(key, why)]. Definitions and pooling in mixed units, read from the
+    two miners that raise them, and the variables with no definition on their card."""
+    if getattr(m, "_hkneeds", None) is None:
+        rows, _n = mine(m, ["definitions", "constraints"])
+        out = [(r[1], set_aside(m, r[1])[1]) for mn in ("definitions", "constraints") for r in rows.get(mn, []) if (set_aside(m, r[1]) or ("", ""))[0] == "housekeeping"]
+        m._hkneeds = sorted(set(out))
+    return m._hkneeds
+
+
+GRID_KEY = "grid:"
+BEYOND_KEY = "beyond:"
+
+
+def grid_pairs(m, sp=None, sm=None):
+    """Pairs of spaces that evidence cards name together while no concept is about the mapping between them:
+    [(cards, sources, space, space)], most cards first. A concept that is a condition variable does not put its card
+    in a space here: a card that names a condition of one space is not about how that space maps to another."""
+    sp = spaces_declared(m) if sp is None else sp
+    if not sp: return []
+    sm = space_map(m)[0] if sm is None else sm
+    cv = condition_vars(m)
+    maps = {frozenset(x.split("/")[0] for x in k[1]) for k in space_grid(m, sm) if k[0] == "map"}
+    per = {}
+    for c in m.evidence():
+        d = card_spaces(m, c, sm)
+        per[c.id] = {s_ for s_, cs in d.items() if cs - set(cv)}
+    nm, rows = list(sp), []
+    for x in range(len(nm)):
+        for y in range(x + 1, len(nm)):
+            if frozenset((nm[x], nm[y])) in maps: continue
+            cs = [i for i, d in per.items() if nm[x] in d and nm[y] in d]
+            if cs: rows.append((len(cs), len({i[:4] for i in cs}), nm[x], nm[y]))
+    return sorted(rows, reverse=True)
+
+
+def as_question(text):
+    """A need's text phrased as a question."""
+    t = " ".join(plain(text).split()).rstrip(". ")
+    if "?" in t: return t
+    mo = re.match(r"(?i)(?:\*{0,2}unknown\.?\*{0,2}\s*)?(whether|how|what|why|when|which|does|do|is|are|can)\s+(.*)", t)
+    if mo: return mo.group(1)[:1].upper() + mo.group(1)[1:] + " " + mo.group(2) + "?"
+    return f"What measurement or analysis would settle this: {t[:1].lower() + t[1:]}?"
+
+
+def gap_question(c):
+    """A gap card's question: its title when that is a question, else the sentence after **Unknown.**, else its title."""
+    if c.title.strip().endswith("?"): return c.title.strip()
+    mo = re.search(r"\*\*Unknown\.\*\*\s*(.+?)(?:\n|$)", c.prose())
+    return as_question(mo.group(1)) if mo else as_question(c.title)
+
+
+def ranked_needs(m):
+    """One list across gap cards, the routes, the grid's unmapped pairs and `beyond`, the same need merged into one row,
+    each phrased as a question: [dict(key, question, score, came=[where it came from], also=[merged keys], concepts)]."""
+    if getattr(m, "_ranked", None) is not None: return m._ranked
+    rows, gaps_ = [], {}
+    W = {"high": 3.0, "elevated": 2.5, "normal": 2.0, "low": 1.0}
+    for g in sorted(m.pages("G"), key=lambda c: c.id):
+        if g.get("retired") or g.status not in OPEN_STATUS["G"] or not gap_open(m, g): continue
+        r = dict(key=g.id, question=gap_question(g), score=W.get(m.level(g.id), 2.0), came=[f"gap card {g.id} [{g.status}, priority {m.level(g.id)}]"], also=[], concepts=set(m.terms(g)))
+        rows.append(r); gaps_[g.id] = r
+    def gap_for(ids, Q):
+        hit = [gaps_[i] for i in ids if i in gaps_]
+        if hit: return hit[0]
+        if any(i in m.cards and m.cards[i].fam == "page" for i in ids): return None  # a need about another synthesis card is its own row
+        return next((r for r in gaps_.values() if len(Q) >= 2 and Q <= r["concepts"]), None)
+    best, byneed = max([o["score"] for o in opportunities(m)] or [1.0]), {}
+    for o in opportunities(m):
+        g = gap_for(set(o["ids"]) | {o["need"]}, set(o["concepts"]))
+        if g is not None:
+            tag = f"route {o['route']}"
+            if tag not in g["came"]: g["came"].append(tag)
+            if o["need"] != g["key"] and o["need"] not in g["also"]: g["also"].append(o["need"])
+            continue
+        r = byneed.get(o["need"])
+        if r is None:
+            title = o["title"] if o["need"] not in m.cards else m.cards[o["need"]].title
+            r = byneed[o["need"]] = dict(key=o["need"], question=as_question(re.sub(r"^\[[^\]]*\]\s*", "", title)), score=2.0 * o["score"] / (best or 1.0), came=[], also=[], concepts=set(o["concepts"]))
+            rows.append(r)
+        r["came"].append(f"route {o['route']}")
+    sp = spaces_declared(m)
+    if sp:
+        sm = space_map(m)[0]; gr = grid_pairs(m, sp, sm); top = max([n for n, *_r in gr] or [1])
+        for n, s_, x, y in gr:
+            g = next((r for r in gaps_.values() if {sm[t][1][0] for t in r["concepts"] if t in sm and sm[t][0] == "in"} >= {x, y}), None)
+            k = f"{GRID_KEY}{x}+{y}"
+            if g is not None: g["came"].append(f"grid pair {x} + {y}"); g["also"].append(k); continue
+            rows.append(dict(key=k, question=f"How does {x} map onto {y}? {n} evidence cards in {s_} sources name both, and no concept is about the mapping.", score=1.5 * math.log1p(n) / math.log1p(top), came=[f"grid: {x} + {y}"], also=[], concepts=set()))
+    ptr = outside_pointers(m)[:15]; topb = max([p[0] for p in ptr] or [1])
+    for sc, s_, a, kind_, snip, cards in ptr:
+        rows.append(dict(key=f"{BEYOND_KEY}{s_}-{a}", question=f"What does the work this passage of {s_} points to ({kind_}) hold? “{one(snip, 200)}”", score=1.0 * sc / topb, came=[f"beyond: {s_} {a} points outside the brain ({kind_})"], also=[], concepts=set()))
+    rows.sort(key=lambda r: (-r["score"], r["key"]))
+    m._ranked = rows
+    return rows
+
+
+def cmd_gaps_ranked(m, n=None):
+    """`gaps --ranked [n]`: the one ordered list a gap session starts from."""
+    rows = ranked_needs(m)
+    n = len(rows) if n is None else n
+    print(f"# Open questions, ranked ({len(rows)}): gap cards, routes, the grid's unmapped pairs and beyond, the same need once\n")
+    print("Each row is a question a measurement or analysis could answer. Housekeeping (a definition, a unit conversion, a missing parent or space) is in `health`, and needs built on a condition variable are left out (`routes --why <key>` says why).\n")
+    for i, r in enumerate(rows[:n], 1):
+        print(f"{i}. {r['question']}")
+        print(f"   from: {'; '.join(r['came'])} · key {r['key']}" + (f" · also {', '.join(r['also'][:4])}" if r["also"] else ""))
+        for l in ranked_extra(m, r): print("   " + l)
+    if n < len(rows): print(f"\n… {len(rows) - n} more (`gaps --ranked {len(rows)}`)")
+    print("\nBefore a row is shown to the owner as open: check it (`stated`, `grep`, `outside <key>`) and have it challenged (brain-mesh-discover, The challenge).")
+
+
+def ranked_extra(m, r):
+    """Lines a ranked row carries beyond its question: a gap's standing (and whether an answer waits to be read)."""
+    out = []
+    if r["key"] in m.cards and r["key"][0] == "G": out.append("standing: " + standing(m, m.cards[r["key"]]))
+    return out
+
+
+def routes_why(m, key):
+    """`routes --why <key>`: why a need is, or is not, among the routes."""
+    sa = set_aside(m, key)
+    if sa:
+        print(f"{key}: left out of the routes, the ranked gaps, zoom's heat and discover ({'housekeeping' if sa[0] == 'housekeeping' else 'a condition variable'}): {sa[1]}"); return
+    opps = [o for o in opportunities(m) if o["need"] == key]
+    if not opps:
+        print(f"{key}: no route holds it now. It may be settled by a card, dismissed, or below the cut each miner keeps (`discover <miner> --all`)."); return
+    for o in opps:
+        print(f"{key}: put forward under the route {o['route']} (score {o['score']:g}). It is not built on a condition variable and is not housekeeping.")
+        for lab, xs in (("has", o["has"]), ("missing", o["missing"]), ("not coded", o["unknown"])):
+            if xs: print(f"  {lab}: " + " · ".join(t for _k, t in xs))
+
+
+
+# ---- 2.2.0, Part B: a gap says where it stands. A gap card stayed "open" after its own search log named a paper that
+# answers it; three lines say what answers it, inside the brain or out, and what is still open ----
+DOI_RX = re.compile(r"\b10\.\d{4,9}/[^\s|;,)\]]+", re.I)
+
+
+def answer_lines(c):
+    """(answered_by, answered_outside, still_open) lines of a gap or question card."""
+    return c.all("answered_by"), c.all("answered_outside"), c.all("still_open")
+
+
+def gap_open(m, g):
+    """A gap or question card is open unless it has an answered_by:: or answered_outside:: line and no still_open:: line."""
+    by, out, still = answer_lines(g)
+    return bool(still) or not (by or out)
+
+
+def answer_waiting(m, c):
+    """Where a work is named as answering a gap or question and is not yet read into the brain: [reasons]. Its own Search
+    log, the outside ledger and the reading queue are read."""
+    by, out, _s = answer_lines(c)
+    if by: return []
+    got = []
+    for l in section_bullets(c.raw, "Search log"):
+        low = l.lower()
+        if re.search(r"\banswer", low) and not re.search(r"\b(no|not|nothing|none|never)\b[^.;]{0,30}\banswer", low) and (DOI_RX.search(l) or re.search(r"\[\[R\d{4}", l)):
+            got.append("its Search log names " + ", ".join(DOI_RX.findall(l)[:2] + re.findall(r"\[\[(R\d{4})", l)[:2]))
+    if getattr(m, "_outside", None) is None: m._outside = outside_log(m)
+    for d_, v, rest in m._outside.get(c.id, [])[-1:]:
+        if v in ("answered", "partly"):
+            mo = re.search(r"found: ([^|]+)", rest)
+            got.append(f"the outside ledger records it {v} on {d_}" + (f" ({one(mo.group(1).strip(), 80)})" if mo else ""))
+    done = {x for v in out for x in DOI_RX.findall(v)}
+    for r in m.cards.values():
+        if r.fam == "reference" and r.status in ("suggested", "queued") and re.search(r"\b" + c.id + r"\b", r.raw) and not (r.get("doi") and r.get("doi").lower() in {d.lower() for d in done}):
+            got.append(f"the reading queue holds {r.id} for it ({r.status})")
+    return got
+
+
+def standing(m, c):
+    """A gap's or question's standing in a few words."""
+    by, out, still = answer_lines(c)
+    if still and (by or out): s_ = "partly answered; still open: " + one(still[-1], 120)
+    elif still: s_ = "open: " + one(still[-1], 120)
+    elif by: s_ = "answered by " + ", ".join(t for v in by for t in m.ids(v)[0])
+    elif out: s_ = "answered outside the brain (" + ", ".join(x for v in out for x in DOI_RX.findall(v)) + ")"
+    else: s_ = "open"
+    w = answer_waiting(m, c)
+    return s_ + (" · AN ANSWER IS WAITING TO BE READ: " + "; ".join(w) if w else "")
+
+
+def cmd_answer(m, args):
+    """`answer <G###|card id> by <card> ["<what it answers>"] | outside <DOI> "<what the paper reports, in one sentence>"
+    | open "<the part no card and no paper answers>" [--dry-run]`: write a gap's or question's standing."""
+    if len(args) < 3 or args[1] not in ("by", "outside", "open"):
+        sys.exit('answer: give <G###|card id> by <card> ["<what it answers>"] | outside <DOI> "<what the paper reports>" | open "<what is still open>" [--dry-run]')
+    c = need(m, args[0])
+    if not ((c.fam == "page" and c.id[0] == "G") or (c.fam == "evidence" and c.type == "question")): sys.exit(f"answer: {c.id} is neither a gap card nor a question card")
+    how, rest = args[1], [x for x in args[2:]]
+    if how == "by":
+        t = m.resolve(rest[0])
+        if not t or m.cards[t].fam not in ("evidence", "page", "claims") or t == c.id: sys.exit(f"answer: '{rest[0]}' is not an evidence card or a synthesis card")
+        what = " ".join(rest[1:]).strip() or one(plain(m.cards[t].title), 140)
+        line = f"- answered_by:: [[{m.cards[t].name}]] — {what}"; key = "answered_by"
+    elif how == "outside":
+        doi = clean_doi(rest[0])
+        if not DOI_RX.fullmatch(doi): sys.exit(f"answer: '{rest[0]}' is not a DOI (10.xxxx/...)")
+        what = " ".join(rest[1:]).strip()
+        if not what: sys.exit('answer: say in one sentence what the paper reports: answer <id> outside <DOI> "<what it reports>"')
+        line = f"- answered_outside:: {doi} — {what}"; key = "answered_outside"
+    else:
+        what = " ".join(rest).strip()
+        line = f"- still_open:: {what}"; key = "still_open"
+    if line in c.raw: print(f"{c.id} already says: {line}"); return
+    wr(c.path, append_code(c.raw, key, line))
+    if not DRY:
+        c2 = Card(c.path, c.fam, c.id)
+        print(f"{c.id}: {line[2:]}\n  standing: {standing(m, c2)}" + (". Put the paper on the reading queue (`queue add`) and ask the user for its PDF: nothing from outside goes on a card until its source is carded." if how == "outside" else ""))
+
+
+
 HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
@@ -18075,7 +18427,9 @@ MARKERS = {
     "includes": dict(on=["theory"], many=True, form="[[<card>]] — <why>", means="A narrower account the theory includes.", reads=_LINK, writes=["brain-mesh-discover"]),
     "maps": dict(on=["analogy"], many=True, form="[[<base>]] = [[<target>]] — <role>", means="One correspondence of the analogy, between the base system and the target.", reads=_LINK + ["analogies"], writes=["brain-mesh-discover"]),
     "promoted_to": dict(on=["seed"], form="[[<card>]] — <why>", means="The card the seed became.", reads=_LINK + ["check"], writes=["brain-mesh-discover"]),
-    "answered_by": dict(on=["seed"], many=True, form="[[<card>]] — <why>", means="What already answers the seed.", reads=_LINK + ["discover"], writes=["brain-mesh-discover"]),
+    "answered_by": dict(on=["seed", "gap", "evidence"], types=["question"], many=True, form="[[<card>]] — <what it answers>", means="What already answers the seed, or the gap or question card (2.2.0): a card in the brain.", reads=_LINK + ["discover", "gaps", "routes", "answer"], writes=["answer", "brain-mesh-discover", "brain-mesh-gaps"]),
+    "answered_outside": dict(on=["gap", "evidence"], types=["question"], many=True, form="<DOI> — <what the paper reports, in one sentence>", means="A paper outside the brain that answers the gap or question; a lead until its source is carded.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
+    "still_open": dict(on=["gap", "evidence"], types=["question"], form="<the part no card and no paper answers>", means="What of the gap or question is still open after what answers part of it; without it, a gap answered by a card or a paper is not listed as open.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
     "graded": dict(on=["finding", "tension", "gap", "hypothesis", "theory", "analogy", "contradiction"], many=True, form="<date> <status> — <why>", means="One change of the card's status with its reason; the last line must match the status.", reads=["build", "check", "chronology", "report", "place"], writes=["build", "contradictions", "prior-art", "brain-mesh"]),
     "reviewed": dict(on=_SYN + ["experiment"], many=True, form="<date> <P### or id> — <what changes | untouched: <why>>", means="The decision recorded on an open card after a paper or a search that bears on it.", reads=["check", "place", "chronology", "report"], writes=["brain-mesh-add-paper", "brain-mesh-prior-art", "brain-mesh-experiment"]),
     "literature_checked": dict(on=_SYN, many=True, form="<date> — <n> indexed works read; agree [[R…]]; disagree [[R…]] (queued); answer [[R…]] | none", means="The card was checked against the indexed works that bear on it.", reads=["literature"], writes=["brain-mesh-citation-index"]),
@@ -18386,6 +18740,22 @@ STRUCTURES = [
          documented_in=["brain-mesh-gaps"], keyword="relations judge",
          survives="a merge moves the judgement to the concept kept; a retired concept's pairs are shown as gone and counted nowhere; a relation stated later overrides the judgement",
          tested_by="a pair judged unrelated leaves the worklist and is listed as left out"),
+    dict(name="condition variables and housekeeping needs", weekly="reports the housekeeping needs and the condition variables, from `health`", since="2.2.0", settings=["condition_share"],
+         stored="MESH.json \"condition_share\" (0.6 unless set): above this share of when:: uses a concept is a condition variable; nothing else is stored, the share is counted from the cards at each run",
+         written_by="health reads it; nothing in the tooling writes it (the vault owner sets it in MESH.json by hand)",
+         checked_by="none needed: a value that is missing or not a number is read as 0.6",
+         reminded_by="health lists the housekeeping needs (a definition, values in mixed units) and names the condition variables; routes --why says why one need was left out", marks=["Housekeeping needs: a definition, or values in mixed units"],
+         documented_in=["brain-mesh-gaps", "brain-mesh-housekeeping"], keyword="condition variable",
+         survives="upgrade leaves MESH.json alone; a merge or a retirement changes the counts at the next run, as any card does",
+         tested_by="a need built on a condition variable is left out of the routes and discover, and routes --why says so"),
+    dict(name="where a gap stands", weekly="reports the gaps with an answer waiting to be read, from `gaps`", since="2.2.0", lines=["answered_by", "answered_outside", "still_open"],
+         stored="`- answered_by:: [[<card>]] — <what it answers>`, `- answered_outside:: <DOI> — <what the paper reports>` and `- still_open:: <what is still open>` in the Codes of a gap card or a question card",
+         written_by="answer (otherwise by hand as brain-mesh-gaps says)",
+         checked_by="check holds answered_by to a card that exists (a link key on gaps; allowed on question cards); answer refuses a target that is not an evidence or synthesis card and a DOI that is not one",
+         reminded_by="gaps and gaps --ranked print each gap's standing and flag an answer waiting to be read, from the gap's Search log, the outside ledger and the reading queue", marks=["AN ANSWER IS WAITING TO BE READ"],
+         documented_in=["brain-mesh-gaps"], keyword="answered_outside::",
+         survives="a merge points answered_by at the card kept, as it does every link; a retired gap is not listed; upgrade leaves cards alone",
+         tested_by="a gap answered by a card or a paper is not listed as open, and still_open keeps it open"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.
@@ -18536,6 +18906,8 @@ def main():
         except (AttributeError, ValueError): pass
     a = sys.argv[1:]
     if not a or a[0] in ("help", "-h", "--help"): print(HELP); return
+    global DRY
+    if "--dry-run" in a: DRY = True; a = [x for x in a if x != "--dry-run"]
     c, a = a[0], a[1:]
     if c in ARGS_NEEDED and len([x for x in a if not x.startswith("--")]) < ARGS_NEEDED[c][0]:
         sys.exit(f"{c}: {ARGS_NEEDED[c][1]}, as in `python3 tools/mesh.py {ARGS_NEEDED[c][2]}`.")
@@ -18652,8 +19024,12 @@ def main():
         for s_ in [x for x in m.cards.values() if x.fam == "source" and (not a or x.id == a[0])]:
             for f in source_files(root, s_.id):
                 if os.path.basename(f) not in m.sums(): seal(root, f); print("sealed", os.path.basename(f))
+    elif c == "gaps" and "--ranked" in a:
+        nums = [x for x in a if x.isdigit()]
+        cmd_gaps_ranked(m, int(nums[0]) if nums else 25)
     elif c == "gaps": cmd_gaps(m, "--all" in a)
     elif c == "gapsdoc": cmd_gapsdoc(m)
+    elif c == "answer": cmd_answer(m, a)
     elif c == "discover": cmd_discover(m, a)
     elif c == "campaign": cmd_campaign(m, a)
     elif c == "obvious": cmd_obvious(m, a)

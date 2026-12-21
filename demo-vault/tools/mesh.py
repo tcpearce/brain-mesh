@@ -103,7 +103,9 @@ IDLINK = re.compile(r"\[\[(P\d{3}-claims|P\d{3}-\d{3}|P\d{3}|[" + PG + r"]\d{3}|
 J = os.path.join
 TODAY = datetime.date.today().isoformat()
 
+_DRYFS = {}  # 2.2.0: under --dry-run, what a command would have written, so its later steps read it back
 def rd(p):
+    if _DRYFS and p in _DRYFS: return _DRYFS[p]
     with open(p, encoding="utf-8") as f: return f.read()
 def ranked(counter, n=None):
     """Most frequent first, ties in name order. Unlike Counter.most_common the order never depends on the machine or
@@ -119,12 +121,16 @@ DRY = False  # 2.2.0: `--dry-run` prints what a command would write, and writes 
 def dry_print(p, t):
     """What wr would write to p, for --dry-run: a new file whole, a changed one as the lines added and removed."""
     rel = os.path.relpath(p).replace(os.sep, "/")
-    if rel.startswith("index/") or "/.scratch/" in rel: return  # generated, rebuilt at the next build: not the command's record
-    if not os.path.exists(p): print(f"--dry-run: would write {rel}:\n{t.rstrip()}"); return
+    if rel.startswith("index/") or "/.scratch/" in rel: _DRYFS[p] = t; return  # generated, rebuilt at the next build: not the command's record
+    if p not in _DRYFS and not os.path.exists(p): print(f"--dry-run: would write {rel}:\n{t.rstrip()}"); _DRYFS[p] = t; return
     d = [l for l in difflib.unified_diff(rd(p).replace("\r\n", "\n").splitlines(), t.splitlines(), lineterm="", n=0) if l[:1] in "+-" and not l.startswith(("+++", "---"))]
+    _DRYFS[p] = t
     if d: print(f"--dry-run: would change {rel}:\n" + "\n".join(d))
+def read_only(): return os.environ.get("BRAIN_MESH_READ_ONLY", "") in ("1", "true", "yes")
 def wr(p, t):  # always LF line endings: a build on Windows must produce the same files as anywhere else
     if DRY: return dry_print(p, t)
+    if read_only() and not re.search(r"(^|[\\/])index[\\/]", os.path.relpath(p)):  # 2.2.0: a reading command never changes the vault in a read-only session
+        print(f"read-only: {os.path.relpath(p)} not written", file=sys.stderr); return
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8", newline="\n") as f: f.write(t)
 def authored(text):
@@ -13164,6 +13170,7 @@ def cmd_related(m, pid):
 
 def cmd_log(m, msg):
     if DRY: print(f"--dry-run: would add to ledger/CHANGELOG.md:\n+- {TODAY} {msg}"); return
+    if read_only(): return
     with open(J(m.root, "ledger", "CHANGELOG.md"), "a", encoding="utf-8", newline="\n") as f: f.write(f"- {TODAY} {msg}\n")
 
 # ---------- discovery: mining the ontology for new cards (brain-mesh-discover) ----------
@@ -18590,6 +18597,64 @@ def values_checked_needed(m, c):
     return [d for d in ds if "value" not in holds_of(m.cards[d])]
 
 
+
+# ---- 2.2.0, Part G: read-only sessions. BRAIN_MESH_READ_ONLY=1 makes every writing command refuse with one line that
+# names its --dry-run where it has one; `help` marks each command as reading or writing ----
+WRITES_ALWAYS = {"init", "upgrade", "build", "sync", "anchor", "figure", "refs", "claims", "remove", "cite", "split", "adopt", "propose", "reject",
+                 "under", "merge", "mark", "seal", "gapsdoc", "dismiss", "tidy", "log", "answer", "forward", "report"}
+WRITES_WHEN = {  # command: the subcommands or options that write; any other use reads
+    "priority": "args", "relevance": ("--apply",), "staged": ("parent", "accept"), "pilot": ("prepare", "seal", "score"), "parallels": ("dismiss",),
+    "units": ("set",), "migrate": ("start", "propose", "accept", "done", "audit"), "spaces": ("define", "set", "clear", "role", "level", "colours", "keep", "judge"),
+    "parents": ("suggest", "top", "accept"), "contradictions": ("propose", "add", "confirm", "complete", "pass", "dismiss"), "table": ("--out",), "draft": ("--out",),
+    "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
+    "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
+    "queue": ("add", "mark"), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
+    "obvious": ("--write",), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",),
+}
+DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
+           "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry"}
+
+
+def writes(c, a):
+    """Whether this use of a command writes to the vault."""
+    if c in WRITES_ALWAYS: return True
+    w = WRITES_WHEN.get(c)
+    if w is None: return False
+    if w == "always": return True
+    if w == "args": return any(not x.startswith("--") for x in a)
+    if w == "unless --dry": return "--dry" not in a
+    return any(x in w for x in a)
+
+
+def read_only_refusal(c, a):
+    """The one line a writing command gives in a read-only session, or None."""
+    if not read_only() or DRY or not writes(c, a): return None
+    sub = next((x for x in a if not x.startswith("--")), "")
+    name = f"{c} {sub}" if sub and c in WRITES_WHEN and isinstance(WRITES_WHEN[c], tuple) and sub in WRITES_WHEN[c] else c
+    d = DRY_RUN.get(c, "")
+    alts = d.split(" ", 1)[1].split("|") if " " in d else []
+    if c == "resolve": tail = " `mesh.py resolve --dry` prints what it would make."
+    elif d and (not alts or sub in alts): tail = f" `mesh.py {name} ... --dry-run` prints exactly what it would write."
+    else: tail = " It has no --dry-run."
+    return f"{name}: refused: this session is read-only (BRAIN_MESH_READ_ONLY=1), and this command writes to the vault." + tail
+
+
+def help_marks():
+    """The last part of `help`: each command marked as reading or writing."""
+    src = rd(os.path.abspath(__file__)); body = src[src.index("\ndef main():"):]
+    cmds = sorted(set(re.findall(r'\bc == "([a-z-]+)"', body)) | {x for grp in re.findall(r'\bc in \(([^)]*)\)', body) for x in re.findall(r'"([a-z-]+)"', grp)} | {"help"})
+    rd_, wr_, both = [], [], []
+    for c in cmds:
+        if c in WRITES_ALWAYS: wr_.append(c)
+        elif c in WRITES_WHEN:
+            w = WRITES_WHEN[c]
+            both.append(f"{c} ({'always' if w == 'always' else 'with arguments' if w == 'args' else 'unless --dry' if w == 'unless --dry' else ', '.join(w)} write{'s' if w in ('always',) else ''})")
+        else: rd_.append(c)
+    return ("\n\nReading and writing (2.2.0; BRAIN_MESH_READ_ONLY=1 refuses every writing use, and `--dry-run` prints what a command would write):\n"
+            "  reads:  " + ", ".join(rd_) + "\n  writes: " + ", ".join(wr_) + "\n  reads, and writes only so: " + "; ".join(both) +
+            "\n  --dry-run: " + ", ".join(DRY_RUN.values()) + " (and any command that writes cards or ledgers)")
+
+
 HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
@@ -19387,10 +19452,12 @@ def main():
             if (st.encoding or "").lower().replace("-", "").replace("_", "") not in ("utf8", "utf8sig"): st.reconfigure(errors="replace")
         except (AttributeError, ValueError): pass
     a = sys.argv[1:]
-    if not a or a[0] in ("help", "-h", "--help"): print(HELP); return
+    if not a or a[0] in ("help", "-h", "--help"): print(HELP + help_marks()); return
     global DRY
     if "--dry-run" in a: DRY = True; a = [x for x in a if x != "--dry-run"]
     c, a = a[0], a[1:]
+    ro = read_only_refusal(c, a)  # 2.2.0: a read-only session
+    if ro: sys.exit(ro)
     if c in ARGS_NEEDED and len([x for x in a if not x.startswith("--")]) < ARGS_NEEDED[c][0]:
         sys.exit(f"{c}: {ARGS_NEEDED[c][1]}, as in `python3 tools/mesh.py {ARGS_NEEDED[c][2]}`.")
     if c == "init": return cmd_init(a[0], a[1], a[2])
@@ -19530,7 +19597,9 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main(); sys.stdout.flush()
+        main()
+        if DRY: print("--dry-run: nothing was written.")
+        sys.stdout.flush()
     except BrokenPipeError:  # the reader closed the pipe early (`... | head`, `... | grep -q`): it has what it wanted, so this is not a failure
         try: os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # so the flush at exit has somewhere to go
         except Exception: pass

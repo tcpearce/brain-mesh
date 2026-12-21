@@ -515,7 +515,7 @@ python3 tools/mesh.py build > build.txt; grep -q "^- cites:: \[\[R0004-[^]|]*\]\
 (python3 tools/mesh.py check || true) | grep -q "links R0097" && fail "check still warns after the redirect" || pass "after the redirect, check no longer warns (issue #140)"
 cp ../f140.bak "$f123"; rm references/R0097-*.md; python3 tools/mesh.py build > /dev/null
 # 10. claims cards, review of gaps and tensions, data sets and code, citations in cards, remove, sync, CLAUDE.md (1.6.0)
-cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py; rm -f data-sets/D050-*  # 2.2.0: the demo's data set; this section numbers data sets from D001
+cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py; rm -f data-sets/D050-*; sed -i "/^- needs_of_data::/d" hypotheses/H001-*.md  # 2.2.0: the demo's data set; this section numbers data sets from D001
 S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" build.txt && pass "the demo vault, with claims cards and review decisions, builds clean" || { cat build.txt; fail "demo 1.6.0"; }
 grep -q "^\*\*Claims\*\* (1 main, 2 sub): \[\[P001-claims|" $S1/P001-smith-*.md && pass "a source card links its claims card" || fail "source claims link"
@@ -6368,6 +6368,31 @@ n=$(sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep -c '^  ')
 python3 tools/mesh.py outside add transfer:film-thickness@solvent=acetonitrile nothing --where "an index" --query "film thickness acetonitrile" > /dev/null
 python3 tools/mesh.py outside G002 > f3.txt
 grep -q "^Checked before under transfer:film-thickness@solvent=acetonitrile (the same need): $(date +%F) nothing" f3.txt && pass "outside says when the same need was checked under another key" || { cat f3.txt; fail "outside checked before"; }
+cd "$ROOT"
+
+# 2.2.0, Part G: read-only sessions, and --dry-run on every recording command
+cp -r "$ROOT/demo-vault" "$T/qg"; cd "$T/qg"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm start
+python3 tools/mesh.py contradictions propose P001-004 P002-003 --grade conflict "1.3 against 3.7 at 45 degC" --by "reader A" > /dev/null; echo "items" > sample.txt; python3 tools/mesh.py pilot seal demo --mark "new >= 3" --sample sample.txt > /dev/null
+git add -A && git -c user.email=t@t -c user.name=t commit -qm setup; printf 'new = 4\n' > results.txt
+ok=1
+for cmd in "outside add G002 nothing --where an-index" "queue add 10.1000/demo.9 --why fills-G002 --from gaps:G002 --title A-paper --authors Lee,K. --year 2024" "propose cure-temperature The-temperature-of-curing --from P001 --broader temperature" \
+           "answer G002 open still-open" "challenge record G002 new nothing-states-it --by reader-B" "contradictions propose P001-003 P002-002 --grade conflict 4.2-against-3.9 --by reader-A" \
+           "contradictions confirm V001 conflict same-assay --by reader-B" "experiment new Does-thickness-rise?" "pilot score demo --from results.txt"; do
+  python3 tools/mesh.py $(echo "$cmd" | sed 's/_/ /g') --dry-run > g.txt 2>&1 || { ok=0; echo "$cmd"; cat g.txt; }
+  grep -q "^--dry-run: would \(write\|change\|add\)" g.txt || { ok=0; echo "nothing printed: $cmd"; cat g.txt; }
+  [ -z "$(git status --porcelain | grep -v 'results.txt\|g.txt')" ] || { ok=0; echo "wrote: $cmd"; git status --porcelain; git checkout -q .; git clean -fdq -e results.txt; }
+done
+[ $ok = 1 ] && pass "every recording command takes --dry-run, prints what it would write and writes nothing" || fail "dry runs"
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py outside add G002 nothing --where x > g1.txt 2>&1 && fail "a read-only session wrote" || true
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py build > g2.txt 2>&1 && fail "a read-only session built" || true
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py gaps --ranked 3 > g3.txt 2>&1; BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py answer G002 open "x" --dry-run > g4.txt 2>&1; BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py staged > g5.txt 2>&1
+[ "$(cat g1.txt)" = "outside add: refused: this session is read-only (BRAIN_MESH_READ_ONLY=1), and this command writes to the vault. \`mesh.py outside add ... --dry-run\` prints exactly what it would write." ] \
+  && grep -q "^build: refused: this session is read-only (BRAIN_MESH_READ_ONLY=1), and this command writes to the vault. It has no --dry-run.$" g2.txt && grep -q "^# Open questions, ranked" g3.txt && grep -q "^+- still_open:: x$" g4.txt \
+  && [ -z "$(git status --porcelain | grep -v 'results.txt\|g[0-9]*.txt')" ] && pass "a read-only session refuses every writing command with one line naming its --dry-run, and reads as usual" || { cat g1.txt g2.txt; git status --porcelain; fail "read only"; }
+python3 tools/mesh.py help > g6.txt
+grep -q "^  reads:  .*\bask\b.*\bgrep\b" g6.txt && grep -q "^  writes: .*\bbuild\b" g6.txt && grep -q "^  reads, and writes only so: .*outside (add write)" g6.txt && grep -q "^  --dry-run: outside add, queue add, propose, answer, challenge record, contradictions propose|confirm, experiment new, pilot seal|score" g6.txt \
+  && pass "help marks each command as reading or writing" || { tail -6 g6.txt; fail "help marks"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

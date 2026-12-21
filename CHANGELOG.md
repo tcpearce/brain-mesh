@@ -57,6 +57,13 @@ named an answer; and that at most one proposal in ten survived an independent ch
   need was checked before under another key. `brain-mesh` SKILL.md gains **Checking outside the brain: read the
   abstract**: abstracts on file, then works the brain cites, then the literature online; read the abstract before
   relying on a paper; each outside statement marked `found: <DOI>` or `from memory, not verified`.
+- **Read-only sessions (Part G).** `BRAIN_MESH_READ_ONLY=1` makes every writing command refuse with one line that names
+  its `--dry-run` where it has one; a reading command that would refresh a ledger leaves it alone and says so. `help`
+  ends with each command marked as reading, writing, or writing only with a given subcommand. Every recording command
+  (`outside add`, `queue add`, `propose`, `answer`, `challenge record`, `contradictions propose|confirm`, `experiment
+  new`, `pilot seal|score`) takes `--dry-run` and prints exactly the line or card it would write: the tool's one writer
+  prints instead of writing, and a later step of the same command reads back what it would have written. The access
+  skill says how a read-only session works.
 
 ## 2.1.0 (2026-12-20)
 

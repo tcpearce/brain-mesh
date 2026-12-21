@@ -223,6 +223,21 @@ Removing a source (`remove P012`) deletes its whole folder: the PDF, its evidenc
 - **Several agents at once.** Only one session writes a given card at a time. Parallel extraction follows `brain-mesh-batch`: each agent writes only inside its own source folder, and shared files (concepts, findings, data-set and code cards, reference cards) are written by the orchestrating session. Other parallel work follows the same rule: an agent drafts or judges into a folder outside the vault that the session names, or writes only the cards it was given by id; and no agent starts agents of its own. `sync` rebases on whatever was pushed in the meantime.
 - **Scheduled runs** report; they do not commit, push or edit unless their instructions say so. The exception is a scheduled maintenance run (`brain-mesh-housekeeping`, **Running it on a schedule**): it runs `sync`, which commits the connections `build` makes by itself and nothing else.
 
+### A read-only session (2.2.0)
+
+A session that must not change the vault (a challenger, a reviewer, a trial reader, a scheduled report) runs with
+`BRAIN_MESH_READ_ONLY=1` in its environment. Every command that writes then refuses with one line naming its `--dry-run`
+where it has one, and every reading command works as usual; `help` ends with the list of commands that read, that
+write, and that write only with a given subcommand. A reading command that would refresh a ledger as it goes (the
+review list of `staged`, say) leaves it as it was and says so on stderr; only `index/`, which `build` regenerates, is
+written. Such a session does not `sync`.
+
+To show what it would record, a read-only session uses `--dry-run`: `outside add`, `queue add`, `propose`, `answer`,
+`challenge record`, `contradictions propose|confirm`, `experiment new` and `pilot seal|score` (and any other command
+that writes cards or ledgers) print exactly the line or card they would write and write nothing. Hand that output to
+the session that may write, or to the user. `challenge packet --from <file.jsonl>` takes proposals kept in a file, so a
+challenger needs no card written.
+
 ## 8. Tooling bugs
 
 When the tooling or these instructions go wrong (a wrong result, a crash, a step that contradicts the documents, a gap that forces a workaround), record it before working around it, so the method can be fixed:

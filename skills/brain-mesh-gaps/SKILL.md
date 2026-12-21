@@ -56,6 +56,13 @@ confirmed conflicts between sources ("Which holds: … or …?"); assumptions se
 its standing and its challenge state, and `outside <key>` works for every row. A question or oddity that another card
 answers (`answered_by::`, or an `answers::`, `explains::` or `resolves::` link to it) is left out.
 
+The stated questions and oddities are ranked by how likely they are still open: those two or more independent groups
+state first; then single questions before compound ones and before titles that are not questions; then the newest
+stating source; then the most evidence around them; and no more than two rows of one source among the first twenty.
+Each says what later work in the vault there is on it: `later in the vault: <n> cards from <n> later sources, nearest
+…: read them before calling this open`, or `nothing later in the vault touches this`, and the later abstracts on file.
+Read what it names before showing a row to the owner as open.
+
 The routes, the grid's pairs of spaces with no concept about the mapping, and beyond's pointers and terms are **not
 gaps**: they are prompts for a discovery session (`routes`, `discover`), the map (`spaces grid`) and reading leads
 (`beyond`). The list ends with one line saying how many there are and where; never show one to the owner as a gap.

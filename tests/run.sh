@@ -6468,4 +6468,22 @@ q=$(sed -n '/^Ready queries/,/^Abstracts/p' j2.txt | grep '^  ' | grep -v '^  Sm
   && pass "outside builds its queries from the need's own words, two or three plain words each, with the first author for later work" || { cat j2.txt; fail "outside queries from words"; }
 cd "$ROOT"
 
+# 2.2.0, Part K: the stated questions ranked by how likely they are still open, with what later work says
+cp -r "$ROOT/demo-vault" "$T/qk"; cd "$T/qk"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
+q() { printf -- '---\ntype: question\nstatus: reported\nupdated: 2026-12-01\n---\n# %s\n\n%s\n\n## Codes\n- id:: %s\n- concepts:: %s\n- anchor:: [[%s_text#^b0002]]\n' "$3" "$3" "$2" "$4" "$2" > "$1"; sed -i "s/\[\[$(echo $2 | cut -c1-4)-[0-9]*_text/[[$(echo $2 | cut -c1-4)_text/" "$1"; }
+q $S1/P001-031-q-a.md P001-031 "Does the cure time change the cavity density?" "[[imprinted-polymer-film]]"
+q $S1/P001-032-q-b.md P001-032 "Does the porogen change the rebinding rate?" "[[imprinted-polymer-film]]"
+q $S2/P002-031-q-c.md P002-031 "Does film thickness change the uptake of analyte X in acetonitrile?" "[[film-thickness]], [[analyte-x]]"
+printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-12-01\n---\n# Own films: the porogen leaves the rebinding rate unchanged\n\nThe porogen did not change the rebinding rate.\n\n## Codes\n- id:: P003-031\n- concepts:: [[imprinted-polymer-film]], [[batch-rebinding-assay]]\n- anchor:: [[P003_text#^b0002]]\n' > sources/P003-own-2026-heat-cool-cycle-results/P003-031-porogen-rate-unchanged.md
+python3 tools/mesh.py build > k0.txt 2>&1 || true; python3 tools/mesh.py gaps --ranked > k1.txt
+sed -i 's/^- year:: 2023$/- year:: 2019/' $S2/P002-garcia-*.md; python3 tools/mesh.py gaps --ranked > k2.txt
+pos() { grep -n "key $1\b" ${2:-k1.txt} | head -1 | cut -d: -f1; }
+p1=$(grep -n "key P001-0" k2.txt | sed -n 2p | cut -d: -f1); p3=$(grep -n "key P001-0" k2.txt | sed -n 3p | cut -d: -f1)
+[ "$(pos P002-031)" -lt "$(pos P001-031)" ] && [ "$(pos P002-031)" -lt "$(pos P001-032)" ] \
+  && [ "$p1" -lt "$(pos P002-031 k2.txt)" ] && [ "$(pos P002-031 k2.txt)" -lt "$p3" ] \
+  && grep -A4 "key P001-032" k1.txt | grep -q "later in the vault: [0-9]* cards from 1 later sources, nearest P003-031" && grep -A4 "key P002-031" k1.txt | grep -q "nothing later in the vault touches this\|later in the vault" \
+  && pass "the stated questions rank newest source first, no more than two of one source at the top, each with what later work says" || { cat k1.txt; fail "ranked questions order"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

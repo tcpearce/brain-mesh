@@ -4953,6 +4953,7 @@ def cmd_health(m):
     except Exception as e_: print(f"\n## Parallel results: could not be counted ({type(e_).__name__})")
     ds_ = [d for d in m.pages("D") if not d.get("retired") and not holds_of(d)]  # 2.2.0
     sec(f"Data-set cards that state nothing of what their data hold ({len(ds_)} of {sum(1 for d in m.pages('D') if not d.get('retired'))}; `mesh.py dataset holds <D###>`, read from the deposit's documentation)", [f"{d.id} {one(plain(d.title), 90)}" for d in sorted(ds_, key=lambda d: d.id)])
+    sec("Question cards that hold several questions (split each into one question a card, so the ranked list can rank them)", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if c.type == "question" and compound_question(c.title)])
     hk_ = housekeeping_needs(m)  # 2.2.0: needs that are not questions are worked here, never in a gap or discovery session
     sec("Housekeeping needs: a definition, or values in mixed units (brain-mesh-housekeeping; not gaps, never in `routes` or `gaps --ranked`)", [f"`{k_}` · {w_}" for k_, w_ in hk_], 15)
     cv_ = condition_vars(m)
@@ -18114,6 +18115,59 @@ def answered_card(m, c, inbound):
     return not gap_open(m, c) or bool(inbound.get(c.id))
 
 
+def source_year(m, pid):
+    """A source's year as a number, 0 when unknown."""
+    c = m.cards.get(pid); mo = re.match(r"\s*(\d{4})", str(c.get("year") if c is not None else ""))
+    return int(mo.group(1)) if mo else 0
+
+
+def concept_postings(m):
+    """{concept: [evidence cards that name it]}, worked out once."""
+    if getattr(m, "_cpost", None) is None:
+        m._cpost = defaultdict(list)
+        for c in m.evidence():
+            for t in m.terms(c): m._cpost[t].append(c)
+    return m._cpost
+
+
+def compound_question(t):
+    """A title that holds several questions."""
+    return t.count("?") >= 2 or bool(re.search(r"(?i)\b(two|three|four|five|several|multiple)\s+(open\s+)?questions\b", t))
+
+
+def question_words(title):
+    """(the card's words as a question, whether they are one as they stand or by a simple rule)."""
+    q = as_question(title)
+    if q.rstrip().endswith("?"): return q, True
+    mo = re.match(r"(?i)^the authors (?:propose|suggest|recommend|call for)\s+(.+?)(?:\s+as\s+.*)?$", q)
+    if mo: return f"Has {mo.group(1).rstrip('. ')} been done?", True
+    return q, False
+
+
+def later_work(m, c):
+    """What later work in the vault says about a stated question or oddity (2.2.0, Part K): ([(score, card)] of the
+    evidence from sources published after the stating source that share its rare terms or concepts by the Part J rule,
+    best first, the number of those sources, [later abstracts on file that bear on it])."""
+    if getattr(m, "_later", None) is None: m._later = {}
+    if c.id in m._later: return m._later[c.id]
+    y = source_year(m, c.id[:4]); Q = set(m.terms(c)); kw = key_terms(m, plain(c.title))[1]
+    if getattr(m, "_spost", None) is None:
+        m._spost = defaultdict(list)
+        for e in m.evidence():
+            for w in card_stems(m, e): m._spost[w].append(e)
+    cand = {e.id: e for w in kw for e in m._spost.get(w, ())}
+    if kw: cand.update({e.id: e for t in Q for e in concept_postings(m).get(t, ())})
+    hits = []
+    for e in cand.values():
+        if e.id[:4] == c.id[:4] or not y or source_year(m, e.id[:4]) <= y: continue
+        ok, sc = term_match(m, card_stems(m, e), m.terms(e), Q, kw)
+        if ok: hits.append((sc, e))
+    hits.sort(key=lambda r: (-r[0], r[1].id))
+    ab = [r for _sc, r, _b in abstracts_on(m, Q, kw) if y and (lambda yy: yy and int(yy) > y)((re.match(r"\d{4}", str(r.get("year") or "")) or [None])[0])] if kw or len(Q) >= 2 else []
+    m._later[c.id] = (hits, len({e.id[:4] for _s, e in hits}), ab)
+    return m._later[c.id]
+
+
 def ranked_needs(m):
     """The ranked list of gaps (2.2.0, Part I): only the questions the vault's own cards state or directly imply, in this
     order: gap cards; open questions papers state (those two or more independent groups state first, near-duplicates
@@ -18137,13 +18191,28 @@ def ranked_needs(m):
         tk = toks(c.title)
         g = next((g for g in groups_ if any(jac(tk, toks(x.title)) >= 0.5 for x in g)), None)
         (g.append(c) if g is not None else groups_.append([c]))
+    # 2.2.0, Part K: the stated questions and oddities in the order they are likeliest still open: those two or more
+    # independent groups state; then single questions before compound ones and before titles that are not questions;
+    # then the newest stating source; then the most evidence around them. No more than two rows of one source among
+    # the first twenty.
+    block, cpost = [], concept_postings(m)
     for g in groups_:
         srcs = sorted({c.id[:4] for c in g}); ng = len(independent_groups(m, srcs)) if len(srcs) > 1 else 1
-        lead = g[0]
-        add(1 if ng >= 2 else 2, lead, as_question(lead.title), f"open question stated by {' '.join(c.id for c in g)} ({', '.join(short_cite(m.cards[s_]) for s_ in srcs if s_ in m.cards)}" + (f"; {ng} independent groups" if ng >= 2 else "") + ")", [c.id for c in g[1:]], extra=-len(srcs))
+        lead = max(g, key=lambda c: (source_year(m, c.id[:4]), c.id))
+        q, plainq = question_words(lead.title)
+        block.append(dict(c=lead, q=q, rec=ng >= 2, shape=0 if plainq and not compound_question(lead.title) else 1 if plainq else 2,
+                          came=f"open question stated by {' '.join(c.id for c in g)} ({', '.join(short_cite(m.cards[s_]) for s_ in srcs if s_ in m.cards)}" + (f"; {ng} independent groups" if ng >= 2 else "") + ")", also=[c.id for c in g if c is not lead]))
     for c in sorted((c for c in m.evidence() if c.type == "oddity" and not answered_card(m, c, inbound)), key=lambda c: c.id):
         t = " ".join(plain(c.title).split()).rstrip(".")
-        add(3, c, t if t.endswith("?") else "Why: " + t[:1].lower() + t[1:] + "?", f"oddity {c.id} ({short_cite(m.cards[c.id[:4]]) if c.id[:4] in m.cards else c.id[:4]}): a result its authors could not explain")
+        block.append(dict(c=c, q=t if t.endswith("?") else "Why: " + t[:1].lower() + t[1:] + "?", rec=False, shape=0, came=f"oddity {c.id} ({short_cite(m.cards[c.id[:4]]) if c.id[:4] in m.cards else c.id[:4]}): a result its authors could not explain", also=[]))
+    for b in block: b["ev"] = sum(len(cpost.get(t, ())) for t in m.terms(b["c"]))
+    block.sort(key=lambda b: (not b["rec"], b["shape"], -source_year(m, b["c"].id[:4]), -b["ev"], b["c"].id))
+    head, later_, per = [], [], Counter()
+    for b in block:
+        if len(head) < 20 and (per[b["c"].id[:4]] < 2 or b["rec"]): head.append(b); per[b["c"].id[:4]] += 1
+        else: later_.append(b)
+    for n_, b in enumerate(head + later_):
+        rows.append(dict(key=b["c"].id, question=b["q"], score=89.9 - n_ * 1e-4, came=[b["came"]], also=b["also"], concepts=set(m.terms(b["c"])), kind=1))
     for v in sorted(m.pages("V"), key=lambda c: c.id):
         if v.get("retired") or v.vstate != "conflict" or v.status != "open": continue
         sd = [m.cards[i] for i in vsides(m, v) if i in m.cards][:2]
@@ -18183,6 +18252,10 @@ def ranked_extra(m, r):
     out = []
     c = m.cards.get(r["key"])
     if c is not None and (r["key"][0] == "G" or (c.fam == "evidence" and c.type == "question")): out.append("standing: " + standing(m, c))
+    if c is not None and c.fam == "evidence" and c.type in ("question", "oddity"):  # 2.2.0, Part K
+        hits, ns, ab = later_work(m, c)
+        out.append(f"later in the vault: {len(hits)} cards from {ns} later sources, nearest {', '.join(e.id for _s, e in hits[:2])}: read them before calling this open" if hits else "nothing later in the vault touches this")
+        if ab: out.append(f"later abstracts on file: {len(ab)} ({', '.join(r.id for r in ab[:4])})")
     if challenge_label(m, r["key"]): out.append(challenge_label(m, r["key"]))
     return out
 
@@ -19426,11 +19499,11 @@ STRUCTURES = [
          documented_in=["brain-mesh-gaps", "brain-mesh-housekeeping"], keyword="condition variable",
          survives="upgrade leaves MESH.json alone; a merge or a retirement changes the counts at the next run, as any card does",
          tested_by="a need built on a condition variable is left out of the routes and discover, and routes --why says so"),
-    dict(name="where a gap stands", weekly="reports the gaps with an answer waiting to be read, from `gaps`", since="2.2.0", lines=["answered_by", "answered_outside", "still_open"],
+    dict(name="where a gap stands", weekly="reports the gaps with an answer waiting to be read, from `gaps`, and the question cards that hold several questions, from `health`", since="2.2.0", lines=["answered_by", "answered_outside", "still_open"],
          stored="`- answered_by:: [[<card>]] — <what it answers>`, `- answered_outside:: <DOI> — <what the paper reports>` and `- still_open:: <what is still open>` in the Codes of a gap card or a question card",
          written_by="answer (otherwise by hand as brain-mesh-gaps says)",
          checked_by="check holds answered_by to a card that exists (a link key on gaps; allowed on question cards); answer refuses a target that is not an evidence or synthesis card and a DOI that is not one",
-         reminded_by="gaps and gaps --ranked print each gap's standing and flag an answer waiting to be read, from the gap's Search log, the outside ledger and the reading queue", marks=["AN ANSWER IS WAITING TO BE READ"],
+         reminded_by="gaps and gaps --ranked print each gap's standing and flag an answer waiting to be read, from the gap's Search log, the outside ledger and the reading queue; health names the question cards that hold several questions", marks=["AN ANSWER IS WAITING TO BE READ", "Question cards that hold several questions"],
          documented_in=["brain-mesh-gaps"], keyword="answered_outside::",
          survives="a merge points answered_by at the card kept, as it does every link; a retired gap is not listed; upgrade leaves cards alone",
          tested_by="a gap answered by a card or a paper is not listed as open, and still_open keeps it open"),

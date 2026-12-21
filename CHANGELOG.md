@@ -86,6 +86,13 @@ named an answer; and that at most one proposal in ten survived an independent ch
   of those above that threshold, the best six shown. `ask` drops the same generic words. `outside <key>` builds its
   ready queries from the need's own words (rarest terms and named things, unquoted unless a phrase is an alias the
   vault records), plus the first author with one key term where the need has a source.
+- **The stated questions ranked by how likely they are still open (Part K).** In `gaps --ranked` the question and
+  oddity rows come after the gap cards in this order: those two or more independent groups state; single questions
+  before compound ones and before titles that are not questions (a simple "The authors propose …" becomes "Has … been
+  done?"); the newest stating source first; the most evidence around them; and no more than two rows of one source
+  among the first twenty. Each row says what later work in the vault there is on it (`later in the vault: n cards from
+  n later sources, nearest …`, or `nothing later in the vault touches this`) and the later abstracts on file. `health`
+  names the question cards that hold several questions, for splitting.
 - **Tests changed on purpose.** Older tests that expected the miners to put forward a definition, a pool in mixed
   units or one account of a condition variable now look for them in `health` or check they are left out; two passes
   over a source with no claims card no longer name claims; the misreport test reads the outcome after the reader's

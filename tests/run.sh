@@ -5388,10 +5388,21 @@ t = re.sub(r"(?ms)^## (?:Possible contradictions not on the register|Contradicti
 t = re.sub(r"(?m)^(## (?:contradictions|moderators): ).*( \(\d+\))$", r"\1\2", t)
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
-for cmd in "health" "check" "parallels" "gaps" "routes --readiness" "spaces" "discover --full"; do  # `contradictions` itself changed on purpose in 2.1.0
+cat > "$T/no220.py" <<'PY'
+import re, sys
+t = open(sys.argv[1], encoding="utf-8").read()
+t = re.sub(r"(?ms)\n## (?:Housekeeping needs|Data-set cards that state nothing|Question cards that hold several questions|Reporting inconsistencies the reader caught)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)
+t = re.sub(r"(?m)^  Condition variables \(.*\n", "", t)
+open(sys.argv[1], "w", encoding="utf-8").write(t)
+PY
+find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\):: /d' {} +  # the demo's 2.2.0 lines, which the older release does not know
+# 2.2.0 changed, on purpose, what gaps, routes and discover put forward (condition variables and housekeeping are left
+# out, each tested in its own section) and added health sections of its own; those are taken out before comparing
+for cmd in "health" "check" "parallels" "spaces"; do  # `contradictions` itself changed on purpose in 2.1.0
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true
   python3 tools/mesh.py $cmd > new.txt 2>&1 || true
   python3 "$T/no210.py" old.txt; python3 "$T/no210.py" new.txt
+  python3 "$T/no220.py" new.txt
   # routes --readiness gained a second block in 1.52.0, "What theory work needs:", which is not about format 2 and is
   # tested on its own above: only the first block, everything before the blank line ahead of that heading, must not change
   if [ "$cmd" = "routes --readiness" ] && grep -q "^What theory work needs:" new.txt; then head -n "$(( $(grep -n "^What theory work needs:" new.txt | cut -d: -f1) - 2 ))" new.txt > new1.txt; mv new1.txt new.txt; fi
@@ -5472,7 +5483,8 @@ open(nf, "w", encoding="utf-8").write(t.replace("- null:: true\n", "- null:: tru
 if "schema2" in sys.argv[1:]:
     import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
 PY
-f2vault() { rm -rf "$T/$1"; cp -r "$ROOT/demo-vault" "$T/$1"; cd "$T/$1"; cp "$MESH" tools/mesh.py; python3 "$T/f2fix.py" $2 > /dev/null; }
+f2vault() { rm -rf "$T/$1"; cp -r "$ROOT/demo-vault" "$T/$1"; cd "$T/$1"; cp "$MESH" tools/mesh.py; python3 "$T/f2fix.py" $2 > /dev/null
+  find . -name "*.md" -not -path "./tools/*" -not -path "./.brain-mesh/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\):: /d' {} +; }  # 2.2.0: the demo's own new lines, which the older release compared against does not know
 f2edit() { python3 - "$@" <<'PY'
 import glob, sys
 f = glob.glob(sys.argv[1])[0]; t = open(f, encoding="utf-8").read()
@@ -5502,6 +5514,7 @@ same=1
 for cmd in "check" "health" "independence" "independence K001"; do
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; python3 tools/mesh.py $cmd > new.txt 2>&1 || true
   python3 "$T/no210.py" old.txt; python3 "$T/no210.py" new.txt  # health's contradiction sections changed on purpose in 2.1.0
+  python3 "$T/no220.py" new.txt  # and 2.2.0 added sections of its own
   cmp -s old.txt new.txt || { echo "differs: $cmd"; diff old.txt new.txt | head -20; same=0; }
 done
 python3 tools/mesh.py routes --readiness > rd.txt 2>&1
@@ -5810,6 +5823,7 @@ python3 tools/mesh.py routes --readiness > r.txt 2>&1; ! grep -q "migrated to le
 cd "$ROOT"
 git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
 rm -rf "$T/migA" "$T/migB"; cp -r "$ROOT/demo-vault" "$T/migA"; cp -r "$ROOT/demo-vault" "$T/migB"; cp "$T/old_mesh.py" "$T/migA/tools/mesh.py"; cp "$MESH" "$T/migB/tools/mesh.py"
+for v in migA migB; do find "$T/$v" -name "*.md" -not -path "*/tools/*" -not -path "*/.brain-mesh/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\):: /d' {} +; done  # 2.2.0: the demo's new lines, which the older release does not know
 for v in migA migB; do (cd "$T/$v" && python3 tools/mesh.py build > "$T/$v.build" 2>&1; python3 tools/mesh.py check > "$T/$v.check" 2>&1; python3 tools/mesh.py migrate status > /dev/null 2>&1 || true); done
 cmp -s "$T/migA.build" "$T/migB.build" && cmp -s "$T/migA.check" "$T/migB.check" && diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB" > /dev/null \
   && pass "a format-1 vault's build and check are unchanged by the migrate code" || { diff "$T/migA.build" "$T/migB.build"; diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB"; fail "a format-1 vault's build and check are unchanged by the migrate code"; }
@@ -5975,6 +5989,7 @@ setsec("Registered predictions", "- Under [[H001]]: at least 3.5 after cooling.\
 setsec("Decision rule", "Supports at 3.5 or more, refutes below 2, otherwise inconclusive.")
 open(p, "w", encoding="utf-8").write(t)
 PY
+sed -i "s/^## Codes$/## Codes\n- values_checked:: $(date +%F) — each data set: one value is a binding capacity, larger is more bound, as its README says; range 1 to 5/" experiments/$EID-*.md  # 2.2.0: register asks that the values were read
 python3 tools/mesh.py experiment register $EID > r1.txt 2>&1 || { cat r1.txt; fail "scenario 9: register"; }
 mkdir -p "$T/sc9run"; printf 'print("capacity after cooling: 3.8 mg/g")\n' > "$T/sc9run/run.py"; (cd "$T/sc9run" && python3 run.py > output.txt && printf -- '- outcome:: supported\n\n3.8 after cooling.\n\n## Amendments\n\nNone.\n' > result.md && printf 'From the cards of P001.\n' > DATA.md && printf 'python 3\n' > environment.txt)
 python3 tools/mesh.py experiment run $EID --from "$T/sc9run" > out.txt 2>&1 || { cat out.txt; fail "scenario 9: run"; }
@@ -6031,7 +6046,8 @@ python3 tools/mesh.py contradictions review > r9.txt
 grep -q "Every side is in P001: it is listed apart as a source against itself" c9.txt && grep -q "It counts once a second reader" c9.txt && grep -A4 "^## A source against itself (1)" ledger/contradictions.md | grep -q "V005.*awaiting" && ! grep -A4 "^## Confirmed conflicts" ledger/contradictions.md | grep -q "V005" \
   && grep -A2 "^Sources against themselves: every side is in one source" r9.txt | grep -q "^V005, for a second reader$" && [ "$(grep -n "^V005, for" r9.txt | cut -d: -f1)" -gt "$(grep -n "^V004, for" r9.txt | cut -d: -f1)" ] && pass "a contradiction whose sides are all one source's gets a second reading, in its own group of review, and is listed apart as a source against itself" || { cat c9.txt r9.txt ledger/contradictions.md; fail "one source"; }
 python3 tools/mesh.py contradictions confirm V005 conflict "the table and the text give different numbers for one measurement" --by "reader B" > c9b.txt; python3 tools/mesh.py build > /dev/null
-grep -q "^V005 confirmed as a conflict (two readings agree). It now counts as a source against itself, listed apart" c9b.txt && grep -A4 "^## A source against itself (1)" ledger/contradictions.md | grep -q "V005.*confirmed" && ! grep -A6 "^## Confirmed conflicts" ledger/contradictions.md | grep -q "V005" && pass "once confirmed it stays apart, as a source against itself" || { cat c9b.txt; fail "one source confirmed"; }
+grep -q "^V005: recorded\. 1 more await your reading (V004)" c9b.txt &&  # 2.2.0: the outcome is shown once the reader has nothing left
+ grep -A4 "^## A source against itself (1)" ledger/contradictions.md | grep -q "V005.*confirmed" && ! grep -A6 "^## Confirmed conflicts" ledger/contradictions.md | grep -q "V005" && pass "once confirmed it stays apart, as a source against itself" || { cat c9b.txt; fail "one source confirmed"; }
 python3 tools/mesh.py contradictions propose P002-003 P001-004 --grade scope --condition "[[solvent]] — water against acetonitrile" "Capacity at 45 degC holds in acetonitrile and falls in water" --by "reader A" > /dev/null
 python3 tools/mesh.py contradictions confirm V006 scope "the solvents differ" --condition "solvent — water against acetonitrile" --by "reader B" > /dev/null
 python3 tools/mesh.py contradictions propose P003-002 P002-003 --grade scope --condition "heating time — ten minutes against an hour" "Own films lose capacity where the other study's do not" --by "reader A" > /dev/null
@@ -6097,7 +6113,7 @@ grep -q "the condition 'heat exposure time' is kept in your words, as it should 
 python3 tools/mesh.py contradictions confirm V001 scope "the films differ in temperature history" --condition "temperature — heated for different times" --by "reader B" > g4.txt
 python3 tools/mesh.py contradictions confirm V002 scope "the times differ" --condition "soaking time — minutes against an hour" --by "reader B" > /dev/null
 python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py contradictions scope > g5.txt
-grep -q "^- condition_proposed:: \[\[solvent\]\] — water against acetonitrile$" contradictions/V001-*.md && grep -q "^- condition:: \[\[temperature\]\] — heated for different times$" contradictions/V001-*.md && grep -q "^The readers named different conditions\. Both are kept" g4.txt && ! grep -q "solvent" g4.txt \
+grep -q "^- condition_proposed:: \[\[solvent\]\] — water against acetonitrile$" contradictions/V001-*.md && grep -q "^- condition:: \[\[temperature\]\] — heated for different times$" contradictions/V001-*.md && grep -q "^V001: recorded\." g4.txt && ! grep -q "solvent" g4.txt \
   && grep -A1 "^solvent (1; " g5.txt | grep -q "V001: .*(the readers named different conditions)" && grep -A1 "^temperature (1; " g5.txt | grep -q "V001: " \
   && grep -A6 "^Conditions the vault has no concept for (2)" g5.txt | grep -q "^  V002: soaking time — minutes against an hour" && grep -A6 "^Conditions the vault has no concept for (2)" g5.txt | grep -q "^  V002: heat exposure time — minutes against an hour" \
   && pass "where two readers name different conditions both are kept and the card is listed under each; conditions with no concept are listed apart in their own words" || { cat g4.txt g5.txt contradictions/V001-*.md; fail "two conditions"; }
@@ -6439,7 +6455,7 @@ sed -i 's/^- kind:: variable$/- kind:: variable\n- affects:: [[swelling]] — pr
 python3 tools/mesh.py build > /dev/null 2>&1 || true
 python3 tools/mesh.py gaps --ranked > i1.txt; python3 tools/mesh.py spaces grid > i2.txt; python3 tools/mesh.py discover unify --top 10 > i3.txt
 grep -q "^[0-9]*\. Whether the capacity loss reverses on cooling?$" i1.txt && grep -q "from: open question stated by P001-011" i1.txt \
-  && grep -q "^[0-9]*\. Why: one film at 35 °C showed an unexplained transient rise in capacity?$" i1.txt \
+  && grep -q "^[0-9]*\. What explains this: one film at 35 °C showed an unexplained transient rise in capacity?$" i1.txt \
   && grep -q "^[0-9]*\. Does it hold that the assay assumes binding reaches equilibrium within 60 minutes?$" i1.txt \
   && grep -q "^[0-9]*\. Does it hold in an independent group that capacity in acetonitrile is unchanged between 25 and 45 °C?$" i1.txt \
   && grep -q "material + response" i2.txt && grep -q "key unify:" i3.txt && ! grep -q "key grid:\|key unify:\|key bridges:\|key beyond:\|bears on\|What measurement" i1.txt \
@@ -6484,6 +6500,14 @@ p1=$(grep -n "key P001-0" k2.txt | sed -n 2p | cut -d: -f1); p3=$(grep -n "key P
   && [ "$p1" -lt "$(pos P002-031 k2.txt)" ] && [ "$(pos P002-031 k2.txt)" -lt "$p3" ] \
   && grep -A4 "key P001-032" k1.txt | grep -q "later in the vault: [0-9]* cards from 1 later sources, nearest P003-031" && grep -A4 "key P002-031" k1.txt | grep -q "nothing later in the vault touches this\|later in the vault" \
   && pass "the stated questions rank newest source first, no more than two of one source at the top, each with what later work says" || { cat k1.txt; fail "ranked questions order"; }
+cd "$ROOT"
+
+# 2.2.0, Part L: an oddity the reader caught in the reporting is a check on the paper, not a gap
+cp -r "$ROOT/demo-vault" "$T/ql"; cd "$T/ql"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+printf -- '---\ntype: oddity\nstatus: reported\nupdated: 2026-12-01\n---\n# The number of films is given as three in the methods and four in the table\n\nThe methods say three films per condition; the table lists four.\n\n## Codes\n- id:: P001-040\n- origin:: claude\n- concepts:: [[imprinted-polymer-film]]\n- anchor:: [[P001_text#^b0003]]\n' > sources/P001-smith-2021-temperature-binding-water/P001-040-film-count-differs.md
+python3 tools/mesh.py build > /dev/null 2>&1 || true; python3 tools/mesh.py gaps --ranked > l1.txt; python3 tools/mesh.py health > l2.txt
+! grep -q "key P001-040" l1.txt && grep -q "^[0-9]*\. What explains this: one film at 35 °C showed an unexplained transient rise in capacity?$" l1.txt && grep -q "^1 reporting inconsistencies the reader caught" l1.txt \
+  && grep -A1 "^## Reporting inconsistencies the reader caught" l2.txt | grep -q "P001-040" && pass "an oddity the reader caught in the reporting leaves the ranked list, is counted, and health lists it" || { cat l1.txt; fail "reporting oddity"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

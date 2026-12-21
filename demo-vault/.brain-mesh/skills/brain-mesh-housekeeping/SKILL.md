@@ -36,6 +36,11 @@ the owner's word). The same section names each **condition variable**: a concept
 lines, above `condition_share` in MESH.json (0.6 unless the owner sets it). Needs built on one are left out of the
 question lists; `routes --why <key>` says why for one.
 
+**Reporting inconsistencies the reader caught (2.2.0).** `health` lists the oddity cards with `origin:: claude` or a
+`flag::` line: a count, a number or a claim the paper gives differently in two places. Raise each with the paper's
+cards (correct a card that took the wrong one; say on the card which the paper means where it can be told); never
+present one as a gap.
+
 **Question cards that hold several questions (2.2.0).** `health` names each question card whose title holds several
 questions ("poses three questions: …"). Such a card ranks below single questions in `gaps --ranked`; split it into one
 question a card (`brain-mesh-add-paper`), keeping the anchor, and retire the compound card as a pointer.

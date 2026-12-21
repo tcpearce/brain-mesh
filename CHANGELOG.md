@@ -93,10 +93,16 @@ named an answer; and that at most one proposal in ten survived an independent ch
   among the first twenty. Each row says what later work in the vault there is on it (`later in the vault: n cards from
   n later sources, nearest …`, or `nothing later in the vault touches this`) and the later abstracts on file. `health`
   names the question cards that hold several questions, for splitting.
+- **An oddity the reader caught in the reporting is a check on the paper, not a gap (Part L).** An oddity card with
+  `origin:: claude` or a `flag::` line is left out of `gaps --ranked`, counted in its closing line, and listed by
+  `health` under **Reporting inconsistencies the reader caught**. The oddity rows that remain read "What explains this:
+  …?".
 - **Tests changed on purpose.** Older tests that expected the miners to put forward a definition, a pool in mixed
   units or one account of a condition variable now look for them in `health` or check they are left out; two passes
   over a source with no claims card no longer name claims; the misreport test reads the outcome after the reader's
-  last reading.
+  last reading. The comparisons of a format-1 vault with older releases strip the demo's 2.2.0 lines and health
+  sections first; scenario 9 records that its values were read before registering; in a format-2 vault the
+  constraints miner, which keeps unconvertible units apart, still raises its pools.
 
 ## 2.1.0 (2026-12-20)
 

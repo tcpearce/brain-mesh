@@ -50,7 +50,9 @@ A card counts for a pair when its Codes name a concept of each space. That says 
 A gap session works from `python3 tools/mesh.py gaps --ranked [n]`. A gap is a specific question that the vault's own
 cards state or directly imply, and the list holds only those, each in its card's own words, in this order: gap cards
 (the owner's); open questions the papers state (question cards; those two or more independent groups state first,
-near-duplicates across sources merged into one row); oddities, results their authors could not explain ("Why: …");
+near-duplicates across sources merged into one row); oddities, results their authors could not explain ("What explains
+this: …?"; an oddity card with `origin:: claude` or a `flag::` line is the reader's own catch of a reporting
+inconsistency in one paper, a check on that paper and not a gap: it is left out, counted, and listed by `health`);
 confirmed conflicts between sources ("Which holds: … or …?"); assumptions several cards rest on that no card tests
 ("Does it hold that …?"); and findings resting on one independent group. Each row keeps its key, where it came from,
 its standing and its challenge state, and `outside <key>` works for every row. A question or oddity that another card

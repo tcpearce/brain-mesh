@@ -4953,6 +4953,7 @@ def cmd_health(m):
     except Exception as e_: print(f"\n## Parallel results: could not be counted ({type(e_).__name__})")
     ds_ = [d for d in m.pages("D") if not d.get("retired") and not holds_of(d)]  # 2.2.0
     sec(f"Data-set cards that state nothing of what their data hold ({len(ds_)} of {sum(1 for d in m.pages('D') if not d.get('retired'))}; `mesh.py dataset holds <D###>`, read from the deposit's documentation)", [f"{d.id} {one(plain(d.title), 90)}" for d in sorted(ds_, key=lambda d: d.id)])
+    sec("Reporting inconsistencies the reader caught (oddity cards with origin:: claude or a flag:: line): raise each with the paper's cards, never as a gap", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if reporting_check(c)])
     sec("Question cards that hold several questions (split each into one question a card, so the ranked list can rank them)", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if c.type == "question" and compound_question(c.title)])
     hk_ = housekeeping_needs(m)  # 2.2.0: needs that are not questions are worked here, never in a gap or discovery session
     sec("Housekeeping needs: a definition, or values in mixed units (brain-mesh-housekeeping; not gaps, never in `routes` or `gaps --ranked`)", [f"`{k_}` · {w_}" for k_, w_ in hk_], 15)
@@ -18022,7 +18023,9 @@ def key_concepts(m, key):
 
 def mixed_units(m):
     """{variable: [its units]} for each variable whose value lines give it in units that cannot be compared: more than one
-    unit, or (in a format-2 vault) units the vault does not declare convertible to one base."""
+    unit, or (in a format-2 vault) units the vault does not declare convertible to one base. A format-2 vault's own
+    constraints miner pools by base unit and keeps the units it cannot convert apart, so there such a pool stays a
+    discovery signal and `units` lists what is not declared."""
     if getattr(m, "_mixed", None) is None:
         us = defaultdict(set)
         for c in m.evidence():
@@ -18048,7 +18051,7 @@ def set_aside(m, key):
         return "condition", f"built on {t}, a condition variable: {w} of its {n} uses ({s_:.0%}) are `when::` conditions, above condition_share {condition_limit(m):g} (MESH.json). One account for a condition, its definition or its pooled values is not a question a measurement answers."
     sub = key.split(":")[1] if key.count(":") >= 2 else ""
     if mn == "definitions" and sub in ("term", "names"): return "housekeeping", "asks for a definition: settle it on the concept card (housekeeping; `health` lists it)"
-    if mn == "constraints" and ks and ks[0] in mixed_units(m): return "housekeeping", f"pools values of {ks[0]} given in mixed units ({', '.join(mixed_units(m)[ks[0]][:4])}): declare the conversions with `units set` first (housekeeping; `health` lists it)"
+    if mn == "constraints" and ks and not format2(m) and ks[0] in mixed_units(m): return "housekeeping", f"pools values of {ks[0]} given in mixed units ({', '.join(mixed_units(m)[ks[0]][:4])}): declare the conversions with `units set` first (housekeeping; `health` lists it)"
     return None
 
 
@@ -18113,6 +18116,12 @@ def answered_card(m, c, inbound):
     """Whether a question or oddity card is answered: its own answered_by:: or answered_outside:: (with nothing still
     open), or another card's answering link to it."""
     return not gap_open(m, c) or bool(inbound.get(c.id))
+
+
+def reporting_check(c):
+    """An oddity card that is the reader's own catch of a reporting inconsistency inside one paper, not a result its
+    authors could not explain: it carries `origin:: claude` or a `flag::` line (2.2.0, Part L)."""
+    return c.type == "oddity" and (c.get("origin") == "claude" or bool(c.all("flag")))
 
 
 def source_year(m, pid):
@@ -18202,9 +18211,11 @@ def ranked_needs(m):
         q, plainq = question_words(lead.title)
         block.append(dict(c=lead, q=q, rec=ng >= 2, shape=0 if plainq and not compound_question(lead.title) else 1 if plainq else 2,
                           came=f"open question stated by {' '.join(c.id for c in g)} ({', '.join(short_cite(m.cards[s_]) for s_ in srcs if s_ in m.cards)}" + (f"; {ng} independent groups" if ng >= 2 else "") + ")", also=[c.id for c in g if c is not lead]))
+    m._caught = []
     for c in sorted((c for c in m.evidence() if c.type == "oddity" and not answered_card(m, c, inbound)), key=lambda c: c.id):
+        if reporting_check(c): m._caught.append(c); continue  # 2.2.0, Part L: the reader's catch in the reporting, a check on the paper
         t = " ".join(plain(c.title).split()).rstrip(".")
-        block.append(dict(c=c, q=t if t.endswith("?") else "Why: " + t[:1].lower() + t[1:] + "?", rec=False, shape=0, came=f"oddity {c.id} ({short_cite(m.cards[c.id[:4]]) if c.id[:4] in m.cards else c.id[:4]}): a result its authors could not explain", also=[]))
+        block.append(dict(c=c, q=t if t.endswith("?") else "What explains this: " + t[:1].lower() + t[1:] + "?", rec=False, shape=0, came=f"oddity {c.id} ({short_cite(m.cards[c.id[:4]]) if c.id[:4] in m.cards else c.id[:4]}): a result its authors could not explain", also=[]))
     for b in block: b["ev"] = sum(len(cpost.get(t, ())) for t in m.terms(b["c"]))
     block.sort(key=lambda b: (not b["rec"], b["shape"], -source_year(m, b["c"].id[:4]), -b["ev"], b["c"].id))
     head, later_, per = [], [], Counter()
@@ -18243,6 +18254,7 @@ def cmd_gaps_ranked(m, n=None):
     sp = spaces_declared(m)
     nr, ng, nb = len({o["need"] for o in opportunities(m)}), len(grid_pairs(m, sp)) if sp else 0, len(outside_pointers(m))
     print(f"\nNot gaps, and not listed here: {nr + ng + nb} prompts for a discovery session or for reading ({nr} needs in `routes` and `discover`, {ng} pairs of spaces in `spaces grid`, {nb} passages in `beyond pointers`, and the terms of `beyond terms`). One counts only once it is turned into a specific statement.")
+    if getattr(m, "_caught", None): print(f"{len(m._caught)} reporting inconsistencies the reader caught (oddity cards with `origin:: claude` or a `flag::` line): checks on their papers, not gaps; `health` lists them.")
     print("Before a row is shown to the owner as open: check it (`stated`, `grep`, `outside <key>`) and have it challenged (brain-mesh-discover, The challenge).")
 
 

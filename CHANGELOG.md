@@ -64,6 +64,18 @@ named an answer; and that at most one proposal in ten survived an independent ch
   new`, `pilot seal|score`) takes `--dry-run` and prints exactly the line or card it would write: the tool's one writer
   prints instead of writing, and a later step of the same command reads back what it would have written. The access
   skill says how a read-only session works.
+- **Small repairs to finding contradictions (Part H).** `contradictions cited P###` prints each "beside" list once,
+  not once per citing card, and shows the abstract on file of a cited work the vault does not hold. `contradictions
+  propose` checks for a duplicate per claim (the same two cards, or the same card and work), takes `--found <DOI>` for
+  an outside source read (the new line `found_outside::`) and warns when a side is the vault's own reading. `contradictions
+  review [V### …]` takes the proposals to show; `contradictions confirm` says only "recorded" until the reader has
+  nothing left to grade, then shows where every reading of theirs stands. `contradictions pass start` refuses a
+  "claims" pass over a source with no claims card. `show <card> --plain` prints the card's own statement and Codes;
+  `facts <concept> --limit n`.
+- **Tests changed on purpose.** Older tests that expected the miners to put forward a definition, a pool in mixed
+  units or one account of a condition variable now look for them in `health` or check they are left out; two passes
+  over a source with no claims card no longer name claims; the misreport test reads the outcome after the reader's
+  last reading.
 
 ## 2.1.0 (2026-12-20)
 

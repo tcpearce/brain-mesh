@@ -2,6 +2,22 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.2.0 (2026-12-21)
+
+Discovery that names questions and checks what is known. Blind trials of 2.1.0 on a working vault found that a third of
+the "gaps" the tool put forward were housekeeping, not questions; that gap cards stayed open after their own search log
+named an answer; and that at most one proposal in ten survived an independent challenge as new.
+
+- **Questions, not housekeeping (Part A).** A concept that cards use mostly as the variable of a `when::` condition is a
+  condition variable: above `condition_share` in MESH.json (0.6 unless the owner sets it), needs built on it ("one
+  account for <condition>", its definition, pooling its values) are left out of `routes`, `discover`, zoom's heat,
+  the grid's unmapped pairs and the ranked list; `concept` and `facts` say a concept is one, and `routes --why <key>`
+  says why a need was left out. A need that asks for a definition or pools values in mixed units is housekeeping:
+  `health` lists it under **Housekeeping needs**, and no gap or discovery list carries it. `gaps --ranked [n]` prints
+  one ordered list across gap cards, routes, the grid's unmapped pairs and `beyond`, each row a question saying where
+  it came from, with the same need merged into one row. `beyond terms` takes an acronym that is the initials or an alias
+  of a concept as that concept; `beyond pointers` leaves out a paragraph that already has cards and reference-list lines.
+
 ## 2.1.0 (2026-12-20)
 
 How conflicts between sources are found, graded, confirmed and counted. A trial on a working vault of about a hundred papers showed the register could not be trusted as it stood: a strict reader upheld only about a third of its contradictions, four in ten differed only by a condition and a quarter did not disagree at all, because readers had no shared definition. With one definition and a second, blind reader, a third reader upheld nine in ten of what two readers agreed. Two independent passes over the same papers found mostly different conflicts (about a quarter in common), so the register is far from complete. Comparing coded numbers raised several hundred candidates of which about one was real; conflicts were found where one paper sets out to test, correct or criticise another.

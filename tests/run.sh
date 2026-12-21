@@ -739,7 +739,8 @@ grep -q "acetonitrile and water related" disc.txt && fail "bridges proposed two 
 sed -n '/^## moderators/,/^## transfer/p' disc.txt | grep -q "solvent = water on one side, acetonitrile on the other" && sed -n '/^## moderators/,/^## transfer/p' disc.txt | grep -q "methods differ: batch-rebinding-assay against quartz-crystal-microbalance" && pass "moderators names the condition and the method that differ between the sides of a tension" || fail "moderators"
 grep -q "Does finding K001 hold with solvent = acetonitrile" disc.txt && grep -q "quartz-crystal-microbalance has been used with solvent = acetonitrile (3), never with solvent = water (method transfer)" disc.txt && pass "transfer finds an untried value for a finding and a method" || fail "transfer"
 grep -q "binding-capacity: 8 values from 3 sources under 5 sets of conditions" disc.txt && ! grep -q "0.41 P002-004" disc.txt && pass "constraints pools numeric values by conditions and skips word outcomes" || fail "constraints"
-grep -q "spans ×11.1: check that every value is in the concept's unit (nm)" disc.txt && pass "constraints flags a spread that suggests mixed units" || fail "constraint units"
+# 2.2.0: a pool of values in mixed units is housekeeping: health lists it, and discovery leaves it out
+! grep -q "spans ×11.1" disc.txt && python3 tools/mesh.py health | grep -q "\`constraints:film-thickness\` · pools values of film-thickness given in mixed units" && pass "constraints flags a spread that suggests mixed units" || fail "constraint units"
 grep -q "P001-009 The assay assumes binding reaches equilibrium within 60 minutes: 12 cards rest on it; nothing tests it" disc.txt && pass "assumptions ranks a load-bearing untested assumption" || fail "assumptions"
 grep -q "observations show solvent changing binding-capacity" disc.txt && grep -A2 "observations show solvent" disc.txt | grep -q "housekeeping" && pass "implied finds an effect in the data that no concept card records, marked as housekeeping" || fail "implied data"
 grep -q "No theory cards yet" disc.txt && pass "theories explains what it needs when there are no theory cards" || fail "theories note"
@@ -6220,6 +6221,47 @@ python3 tools/mesh.py contradictions complete V003 P004-001 > i18.txt; python3 t
 grep -q "V003 · side P002-006 · waits on P004 · its cards now exist: \`mesh.py contradictions complete V003 <card>\`" i15.txt && grep -q "Waiting proposals whose other work now has evidence cards (1)" i16.txt && grep -q "give a card of P004, the work V003 waits on" i17.txt \
   && grep -q "^V003: P004-001 is now its other side\. It is an ordinary proposal awaiting a second reader" i18.txt && grep -q "^V003, for a second reader$" i19.txt \
   && pass "once the work has cards, health and review prompt for the card, and complete makes it an ordinary proposal for a second reader" || { cat i15.txt i16.txt i17.txt i18.txt; fail "complete"; }
+cd "$ROOT"
+
+# 2.2.0, Part A: the tool puts forward questions, not housekeeping. A concept used mostly in when:: lines is a
+# condition variable; a need built on one, or one that asks for a definition or pools values in mixed units, is not put forward
+cp -r "$ROOT/demo-vault" "$T/qa"; cd "$T/qa"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py facts temperature > a1.txt; python3 tools/mesh.py concept temperature > a2.txt; python3 tools/mesh.py facts binding-capacity > a3.txt
+grep -q "^temperature is a condition variable: 12 of its 18 uses (67%) are \`when::\` conditions, above condition_share 0.6" a1.txt && grep -q "temperature is a condition variable" a2.txt && ! grep -q "condition variable" a3.txt \
+  && pass "a concept used mostly in when:: lines is a condition variable, and facts and concept say so" || { cat a1.txt a2.txt; fail "condition variable named"; }
+python3 tools/mesh.py discover --full --top 50 > a4.txt; python3 tools/mesh.py routes --reach all --budget 20000 > a5.txt; python3 tools/mesh.py routes --why unify:driver:temperature > a6.txt; python3 tools/mesh.py routes --why bridges:analyte-x~film-thickness > a7.txt
+! grep -q "key bridges:[a-z-]*~temperature\|key bridges:temperature~\|key unify:driver:temperature" a4.txt && ! grep -q "(\`bridges:equilibration-time~temperature\`)\|unify:driver:temperature" a5.txt && grep -q "signals left out: built on a condition variable, or housekeeping" a4.txt \
+  && grep -q "^unify:driver:temperature: left out of the routes, the ranked gaps, zoom's heat and discover (a condition variable): built on temperature" a6.txt && grep -q "^bridges:analyte-x~film-thickness: put forward under the route joining-literatures" a7.txt \
+  && pass "a need built on a condition variable is left out of the routes and discover, and routes --why says so" || { cat a6.txt a7.txt; grep "left out\|temperature" a4.txt | head; fail "condition variable left out"; }
+python3 tools/mesh.py health > a8.txt; python3 tools/mesh.py routes --why constraints:film-thickness > a9.txt
+grep -A1 "^## Housekeeping needs: a definition, or values in mixed units" a8.txt | grep -q "\`constraints:film-thickness\` · pools values of film-thickness given in mixed units (%, nm)" && grep -q "Condition variables (2, condition_share 0.6): solvent, temperature" a8.txt \
+  && grep -q "(housekeeping): pools values of film-thickness" a9.txt && ! grep -q "constraints:film-thickness" a5.txt \
+  && pass "housekeeping is listed apart in health, never among the routes" || { grep -A3 Housekeeping a8.txt; fail "housekeeping apart"; }
+python3 - <<'PY'
+import json; d = json.load(open("MESH.json")); d["condition_share"] = 0.7; json.dump(d, open("MESH.json", "w"), indent=1)
+PY
+python3 tools/mesh.py facts temperature > a10.txt; python3 tools/mesh.py facts solvent > a11.txt
+! grep -q "condition variable" a10.txt && grep -q "^solvent is a condition variable: 12 of its 13 uses" a11.txt && pass "condition_share in MESH.json is the owner's threshold" || { head -2 a10.txt a11.txt; fail "condition_share"; }
+git checkout -q MESH.json 2>/dev/null || python3 - <<'PY'
+import json; d = json.load(open("MESH.json")); d.pop("condition_share", None); json.dump(d, open("MESH.json", "w"), indent=1)
+PY
+python3 tools/mesh.py gaps --ranked 40 > a12.txt
+grep -q "^# Open questions, ranked" a12.txt && grep -q "^1\. Whether the film swells at all in acetonitrile between 25 and 45 °C?" a12.txt && grep -q "from: gap card G002 \[confirmed, priority normal\]; route .*fill-gap.* · key G002" a12.txt \
+  && ! grep -q "^[0-9]*\. .*· key fill-gap" a12.txt && [ "$(grep -c "key G002" a12.txt)" = "1" ] && ! grep -q "temperature\b.*key unify\|key constraints:film-thickness" a12.txt \
+  && [ "$(grep -c '^[0-9]*\. ' a12.txt)" = "$(grep -c '^[0-9]*\. .*?' a12.txt)" ] \
+  && pass "gaps --ranked prints one list, each row a question saying where it came from, a route that restates a gap card merged into its row" || { cat a12.txt; fail "gaps --ranked"; }
+printf 'Extra The QCM readings by analogy to vision, QCM and QCM again with QCM. ^b0099\n' >> sources/P001-smith-2021-temperature-binding-water/P001_text.md
+printf 'Extra The QCM readings, QCM and QCM again with QCM. ^b0099\n' >> sources/P002-garcia-2023-binding-retained-acetonitrile/P002_text.md
+python3 tools/mesh.py beyond terms > a13.txt
+! grep -q "QCM" a13.txt && python3 -c "
+import sys; sys.argv = ['mesh.py']; sys.path.insert(0, 'tools'); import mesh
+m = mesh.Mesh('.'); print(mesh.acronym_of(m, 'QCM'), mesh.acronym_of(m, 'QCMs'), mesh.acronym_of(m, 'XYZ'))" | grep -q "^quartz-crystal-microbalance quartz-crystal-microbalance None$" \
+  && pass "beyond terms takes an acronym that is the initials or an alias of a concept as that concept" || { cat a13.txt; fail "acronym as concept"; }
+sed -i 's/^Methods Films were prepared/Methods By analogy to vision, films were prepared/' sources/P001-smith-2021-temperature-binding-water/P001_text.md
+python3 tools/mesh.py beyond pointers > a14.txt
+mkdir -p references; printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Cited (2020) A method\n\n## Codes\n- id:: R0001\n- cited_by:: [[P001]] ref 1 — b0003\n' > references/R0001-cited-2020-method.md
+python3 tools/mesh.py beyond pointers > a15.txt
+grep -q "P001 ^b0003" a14.txt && ! grep -q "P001 ^b0003" a15.txt && pass "beyond pointers leaves out a paragraph that has cards and reference-list lines" || { cat a14.txt a15.txt; fail "pointers carded"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

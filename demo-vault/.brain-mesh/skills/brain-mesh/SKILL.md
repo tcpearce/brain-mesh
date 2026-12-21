@@ -177,8 +177,10 @@ Without code execution the same route works by reading `MAP.md`, then the concep
 The outside check is the default step for any need before it is called open or new, not a last resort.
 `python3 tools/mesh.py outside <key>` works for every key `routes` and `gaps --ranked` print. It gives:
 
-- **Ready queries**, three to five, most specific first, each two or three key terms: a literature index joins its
-  terms with AND, so a sentence finds nothing. Paste them as they are.
+- **Ready queries**, three to five, most specific first, each two or three plain words taken from the need's own text
+  (its rarest terms and named things: a compound, gene, species, method), never the vault's own concept names, which a
+  literature index will not match; and, where the need has a source, its first author with one key term, for the work
+  that follows it up. A literature index joins its terms with AND, so a sentence finds nothing. Paste them as they are.
 - **The abstracts on file that bear on the need**, and how many more there are (`--more` prints them all).
 - **Whether the same need was checked before**, under whichever key or topic it was met (the outside ledger).
 

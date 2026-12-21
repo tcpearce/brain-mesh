@@ -80,6 +80,12 @@ named an answer; and that at most one proposal in ten survived an independent ch
   grid's unmapped pairs and beyond's pointers and terms are prompts and reading leads, not gaps: the list ends with one
   line counting them and naming the commands that list them. The "What measurement or analysis would settle this"
   wrapper is gone. The gaps and beyond skills say so.
+- **Relevance (Part J).** `stated` weights each key word by its rarity across the vault's cards (words of method and
+  reporting never count) and a named concept as a strong term; a card, an "already aimed at it" card or an abstract is
+  listed only when it shares two rare words, or one and a concept, ranked by the summed weight; the abstract count is
+  of those above that threshold, the best six shown. `ask` drops the same generic words. `outside <key>` builds its
+  ready queries from the need's own words (rarest terms and named things, unquoted unless a phrase is an alias the
+  vault records), plus the first author with one key term where the need has a source.
 - **Tests changed on purpose.** Older tests that expected the miners to put forward a definition, a pool in mixed
   units or one account of a condition variable now look for them in `health` or check they are left out; two passes
   over a source with no claims card no longer name claims; the misreport test reads the outcome after the reader's

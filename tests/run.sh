@@ -5188,7 +5188,8 @@ mkv P001 P001-092 thickness-c "300 nm" "80 degC" acetonitrile
 mkv P003 P003-092 thickness-c "40 layers" "80 degC" acetonitrile
 git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
 same=1
-for cmd in "parallels" "discover constraints --full" "parallels 1"; do  # `contradictions` and its miner changed on purpose in 2.1.0: values pairs are no longer raised there
+python3 tools/mesh.py health | grep -q "\`constraints:film-thickness\` · pools values of film-thickness given in mixed units" || { echo "health does not list the pool in mixed units"; same=0; }  # 2.2.0: such a pool is housekeeping, no longer a discovery signal
+for cmd in "parallels" "parallels 1"; do  # `contradictions` and its miner changed on purpose in 2.1.0: values pairs are no longer raised there; `discover constraints` in 2.2.0
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; cp ledger/parallels.md old_par.md 2>/dev/null || true
   python3 tools/mesh.py $cmd > new.txt 2>&1 || true
   cmp -s old.txt new.txt || { echo "differs: $cmd"; diff old.txt new.txt | head -20; same=0; }
@@ -6364,7 +6365,7 @@ cp -r "$ROOT/demo-vault" "$T/qf"; cd "$T/qf"; cp "$MESH" tools/mesh.py; python3 
 mkdir -p references; for n in 1 2 3 4; do printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Lee (202%s) Film thickness in acetonitrile, study %s\n\n## Abstract\nWe report film thickness of imprinted films in acetonitrile at 25 and 45 °C, study %s. Swelling was small.\n\n## Codes\n- id:: R000%s\n- title:: Film thickness in acetonitrile, study %s\n- year:: 202%s\n- cited_by:: [[P001]] ref %s\n' $n $n $n $n $n $n $n > references/R000$n-lee-202$n-thickness.md; done
 python3 tools/mesh.py outside G002 > f1.txt; python3 tools/mesh.py outside G002 --more > f2.txt
 n=$(sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep -c '^  ')
-[ "$n" -ge 3 ] && [ "$n" -le 5 ] && ! sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep '^  ' | awk '{ if (NF > 6) exit 1 }' | grep -q . && sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep -q '^  "Film thickness" Acetonitrile' \
+[ "$n" -ge 3 ] && [ "$n" -le 5 ] && ! sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep '^  ' | awk '{ if (NF > 6) exit 1 }' | grep -q . && sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep -q '^  swells acetonitrile' \
   && grep -q "^Abstracts on file that bear on it (4; read these first" f1.txt && [ "$(grep -c '^  R000[1-4] \[not-held\]' f1.txt)" = 3 ] && grep -q "^  … 1 more (\`mesh.py outside G002 --more\`)" f1.txt && [ "$(grep -c '^  R000[1-4] \[not-held\]' f2.txt)" = 4 ] \
   && pass "outside prints three to five ready queries of two or three terms, most specific first, and the abstracts on file with --more" || { cat f1.txt; fail "outside queries and abstracts"; }
 python3 tools/mesh.py outside add recognised:acetonitrile~film-thickness nothing --where "an index" --query "film thickness acetonitrile" > /dev/null
@@ -6446,6 +6447,25 @@ grep -q "^[0-9]*\. Whether the capacity loss reverses on cooling?$" i1.txt && gr
   && pass "the ranked list holds the questions the cards state, in their words, and no route, unify signal or grid pair" || { cat i1.txt; grep "+" i2.txt; grep key i3.txt; fail "ranked list of questions"; }
 python3 tools/mesh.py answer P001-011 by P003-003 "capacity recovers on cooling" > /dev/null; python3 tools/mesh.py gaps --ranked > i4.txt
 ! grep -q "key P001-011" i4.txt && grep -q "key P001-006" i4.txt && pass "a question card another card answers leaves the ranked list" || { cat i4.txt; fail "answered question"; }
+cd "$ROOT"
+
+# 2.2.0, Part J: relevance. stated ranks by rare shared terms; outside's queries come from the need's own words
+cp -r "$ROOT/demo-vault" "$T/qj"; cd "$T/qj"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+S2=$(ls -d sources/P002*)
+printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-12-01\n---\n# Cavity relaxation lags the cooling ramp by about ten minutes\n\nAfter the film is cooled, cavity relaxation lags the cooling ramp by about ten minutes, as the microbalance trace shows.\n\n## Codes\n- id:: P002-030\n- concepts:: [[imprinted-polymer-film]], [[quartz-crystal-microbalance]]\n- anchor:: [[P002_text#^b0002]]\n' > $S2/P002-030-cavity-relaxation-lags-cooling.md
+printf -- '---\ntype: gap\nstatus: open\nupdated: 2026-12-01\n---\n# The number of responses in each study is not reported as a value\n\n**Unknown.** The number of responses reported in each study, as a value.\n\n## Why it matters\nA test.\n\n## What is known\nNothing.\n\n## Search log\n- Not yet searched.\n\n## What would close it\nA count.\n\n## Codes\n- id:: G009\n- kind:: open-question\n- concepts:: [[imprinted-polymer-film]]\n' > gaps/G009-number-of-responses.md
+mkdir -p references; for n in 1 2 3 4 5 6 7 8; do printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Roe (201%s) Study %s of a response\n\n## Abstract\nWe report the number of responses and the effect in study %s, with data and a model of the result.\n\n## Codes\n- id:: R000%s\n- title:: Study %s of a response\n' $n $n $n $n $n > references/R000$n-roe-201$n-study.md; done
+printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Kay (2020) Relaxation of imprinted cavities\n\n## Abstract\nCavity relaxation lags the cooling ramp in imprinted films.\n\n## Codes\n- id:: R0009\n- title:: Relaxation of imprinted cavities\n' > references/R0009-kay-2020-relaxation.md
+python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py stated "cavity relaxation lags the cooling ramp in the response of the study" > j1.txt
+sed -n '/^Evidence cards/,/^$/p' j1.txt | sed -n 2p | grep -q "^  P002-030 " && ! grep -q "G009" j1.txt && grep -q "^Abstracts on file that bear on it (1 share its rare terms" j1.txt && grep -q "^  R0009 " j1.txt && ! grep -q "R000[1-8]" j1.txt \
+  && grep -q "^Key terms: .*relaxation" j1.txt && ! grep -q "^Key terms: .*\bresponse\b\|^Key terms: .*\bstudy\b" j1.txt \
+  && pass "stated ranks by rare shared terms: the card that states it first, no card or abstract that shares only generic words" || { cat j1.txt; fail "stated relevance"; }
+python3 tools/mesh.py outside G002 > j2.txt
+q=$(sed -n '/^Ready queries/,/^Abstracts/p' j2.txt | grep '^  ' | grep -v '^  Smith ')
+[ -n "$q" ] && ! echo "$q" | grep -q '"' && ! echo "$q" | awk '{ if (NF < 2 || NF > 3) bad = 1 } END { exit !bad }' && echo "$q" | grep -q "acetonitrile" && echo "$q" | grep -q "swells" && ! echo "$q" | grep -qi "imprinted polymer film\|film-thickness" \
+  && sed -n '/^Ready queries/,/^Abstracts/p' j2.txt | grep -q "^  Smith " \
+  && pass "outside builds its queries from the need's own words, two or three plain words each, with the first author for later work" || { cat j2.txt; fail "outside queries from words"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

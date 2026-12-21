@@ -4350,7 +4350,7 @@ def cmd_ask(m, args):
     named = [m.resolve(t) for t in named]
     if named and not order: Q = set().union(*(m.terms(m.cards[t]) for t in named))  # a question about a card is about its concepts
     covered = "".join(" " if any(a <= i < b for a, b, _c in spans) else ch for i, ch in enumerate(q))
-    cand = {x for x in text_words(covered) if x not in STOPWORDS and not re.fullmatch(r"[a-z]\d+|\d.*", x)}
+    cand = {x for x in text_words(covered) if x not in STOPWORDS and x not in GENERIC_TERMS and not re.fullmatch(r"[a-z]\d+|\d.*", x)}  # 2.2.0: generic words of method and reporting never rank a card
     kw = {x: v for x, v in sorted(word_weights(m, cand).items(), key=lambda r: -r[1])[:6] if v >= 0.7}
     if not Q and not kw and not named: sys.exit("ask: nothing in the brain matches this question. `find <word>` searches every card; `concept <name>` finds a concept by any of its names.")
     rx = m.retracted()
@@ -4410,11 +4410,11 @@ def cmd_ask(m, args):
     out += ["", f"## Evidence, most relevant first: one statement each, from one source ({len(kept)} of {len(ev)})"] + (kept or ["(the budget is spent; raise --budget)"] if ev else ["None holds these concepts or words."])
     if covl: out += ["", "## Not read in full, in sources holding these concepts (not in the brain is not not in the paper)"] + covl
     if named and not Q and not ev: out += ["", "Nothing found beyond the cards named."]
-    out += ask_tail(m, order, Q, kw, cand, ev)  # 2.2.0: what the brain does not name, knows of without holding, and where to look outside
+    out += ask_tail(m, order, Q, kw, cand, ev, q)  # 2.2.0: what the brain does not name, knows of without holding, and where to look outside
     print("\n".join(out + [""] + foot))
 
 
-def ask_tail(m, order, Q, kw, cand, ev):
+def ask_tail(m, order, Q, kw, cand, ev, q_text=""):
     """The explicit lines `ask` ends with (2.2.0): the terms no evidence card names; the works cited and not read whose
     abstract on file bears on the question; the summaries of papers known and not read; and where the brain does not
     hold the answer, queries ready for a literature index. An abstract or a summary is what the brain knows of, never
@@ -4432,7 +4432,7 @@ def ask_tail(m, order, Q, kw, cand, ev):
     if known: out += ["", "Known, not read (the source card's summary; not in the brain until read):"] + [f"  {c.id} {short_cite(c)}: {one(plain(c.title), 100)} — {one(source_summary(c), 160)}" for c in sorted(known, key=lambda c: c.id)[:4]]
     if Q or kw:
         held = [c for _s, c in ev if Q and Q <= m.terms(c)] if Q else [c for _s, c in ev]
-        if not held or none_c or none_w: out += ["", "Look outside: " + "; ".join(ready_queries(m, Q, {**kw, **{w: 1.0 for w in none_w}}))]
+        if not held or none_c or none_w: out += ["", "Look outside: " + "; ".join(text_queries(m, q_text))]
     return out
 
 
@@ -14657,10 +14657,13 @@ def cmd_outside(m, args):
     print("Search terms: " + "; ".join(title(t) + (" (" + ", ".join(str(a) for a in aliases(m.cards[t])[:3]) + ")" if aliases(m.cards[t]) else "") for t in Q[:5]))
     # 2.2.0: queries a literature index takes as they are (it joins terms with AND, so a sentence finds nothing)
     kw_ = key_terms(m, o["title"])[1] if not Q else {}
-    ctx_ = [t for t, _n in Counter(t for i in o["cards"] if i in m.cards for t in m.terms(m.cards[i]) if m.cards[t].get("kind") == "entity" and t not in Q[:4]).most_common(2)]
-    rq = ready_queries(m, set(Q[:4]), kw_, extra=ctx_ + list(Q[4:6]))
+    nc_ = m.cards.get(need_)  # 2.2.0, Part J: queries from the need's own words, and its first author for the works that follow it up
+    txt_ = (gap_question(nc_) if nc_ is not None and nc_.fam == "page" and need_[0] == "G" else plain(nc_.title) if nc_ is not None else re.sub(r"^\[[^\]]*\]\s*", "", plain(o["title"])))
+    src0 = next((m.cards[p_] for p_ in sorted(srcs) if p_ in m.cards and m.cards[p_].fam == "source" and m.cards[p_].get("authors")), None)
+    rq = text_queries(m, txt_, author=(first_surname(src0.get("authors")) or None) if src0 is not None else None)
+    kw_ = key_terms(m, txt_)[1] or kw_
     if rq: print("Ready queries, most specific first (paste each as it is; the index joins the terms with AND):\n" + "\n".join(f"  {q}" for q in rq))
-    ab_ = abstracts_on(m, set(Q[:4]), kw_)
+    ab_ = abstracts_on(m, set(Q[:4]), kw_, concepts_alone=True)
     if ab_:
         print(f"Abstracts on file that bear on it ({len(ab_)}; read these first, before any search; the brain knows of these works, it does not hold them):")
         for _sc, r, best in (ab_ if more else ab_[:3]): print(f"  {r.id} [{r.status}] {one(plain(r.title), 100)}: {one(best, 240)}")
@@ -18417,65 +18420,136 @@ def cmd_quote(m, args):
     sys.exit(1)
 
 
+GENERIC_TERMS = set("""number numbers response responses result results show shows shown effect effects study studies level levels value
+values data model models test tests tested measure measured measurement measurements change changes changed increase increases
+increased decrease decreases decreased high higher low lower large small use used using method methods analysis analyses
+sample samples significant difference differences different same compared comparison case cases time times type types
+condition conditions found report reported present presented observed observation evidence role factor factors rate rates
+across within between among total mean average function
+after before all also only both each such then there their while during whether unknown known still yet more less most least
+much many some any one two three first second new other another same whole part parts way ways able made make makes""".split())  # 2.2.0, Part J: words of method and reporting, never rare terms
+
+
+def stem(w):
+    """A word without its commonest endings, so cooled, cooling and cools match (2.2.0, Part J)."""
+    if w.endswith(("ss", "us", "is")): return w
+    for suf in ("ing", "ed", "es", "s"):
+        if w.endswith(suf) and len(w) - len(suf) >= 4: return w[:-len(suf)]
+    return w
+
+
+def card_stems(m, c):
+    if getattr(m, "_cst", None) is None: m._cst = {}
+    if c.id not in m._cst: m._cst[c.id] = {stem(w) for w in card_words(m, c)}
+    return m._cst[c.id]
+
+
+def stem_df(m):
+    """{stem: the number of live cards whose title or prose holds it}, worked out once."""
+    if getattr(m, "_sdf", None) is None:
+        m._sdf = Counter(w for c in m.cards.values() if not c.get("retired") for w in card_stems(m, c))
+        m._sdn = sum(1 for c in m.cards.values() if not c.get("retired"))
+    return m._sdf
+
+
 def key_terms(m, text):
-    """(concepts named, {content word: weight}) of a statement."""
+    """(concepts named, {rare word: its weight}) of a statement. A word counts only when it is not a generic word of
+    method or reporting and is rare across the vault's cards (in at most 5% of them, or eight); its weight is its
+    inverse document frequency."""
     order, spans = question_concepts(m, text)
     covered = "".join(" " if any(a <= i < b for a, b, _c in spans) else ch for i, ch in enumerate(text))
-    cand = {x for x in text_words(covered) if x not in STOPWORDS and not re.fullmatch(r"[a-z]\d+|\d.*", x)}
-    return order, {x: v for x, v in sorted(word_weights(m, cand).items(), key=lambda r: -r[1])[:8] if v >= 0.5}
+    cand = {stem(x) for x in text_words(covered) if x not in STOPWORDS and x not in GENERIC_TERMS and stem(x) not in GENERIC_TERMS and not re.fullmatch(r"[a-z]\d+|\d.*", x)}
+    df = stem_df(m); n = m._sdn
+    ws = {x: math.log((n + 1) / (1 + df[x])) for x in cand if df[x] and df[x] <= max(8, 0.05 * n)}
+    return order, dict(sorted(ws.items(), key=lambda r: -r[1])[:8])
 
 
-def abstracts_on(m, Q, kw, words=()):
-    """Reference cards with an abstract on file that bear on the concepts Q and words kw: [(score, card, best sentence)]."""
+def term_match(m, words, terms, Q, rare):
+    """(listed, score) of a card or abstract against a statement: listed when it shares two of the statement's rare
+    words, or one and a concept it names; scored by the summed weight of what it shares."""
+    if getattr(m, "_rar", None) is None: m._rar = rarity(m)
+    w0 = m._rar; rw = [w for w in rare if w in words]; cs = terms & Q
+    return (len(rw) >= 2 or (len(rw) >= 1 and bool(cs))), sum(rare[w] for w in rw) + sum(1.5 * w0(t) for t in cs)
+
+
+def abstracts_on(m, Q, kw, words=(), concepts_alone=False):
+    """Reference cards with an abstract on file that bear on the concepts Q and the rare words kw, by the same rule
+    as `stated`: [(score, card, best sentence)], best first, only those above the threshold."""
     if getattr(m, "_absw", None) is None:
-        m._absw = [(r, text_words(r.title + " " + ref_abstract(r)), ref_abstract(r)) for r in m.cards.values() if r.fam == "reference" and not r.get("retired") and ref_abstract(r)]
-    names = {t: {w for a in [t.replace("-", " "), m.cards[t].title] + [str(x) for x in aliases(m.cards[t])] for w in text_words(a)} for t in Q}
+        m._absw = [(r, {stem(w) for w in text_words(r.title + " " + ref_abstract(r))}, ref_abstract(r)) for r in m.cards.values() if r.fam == "reference" and not r.get("retired") and ref_abstract(r)]
+    names = {t: [ns for ns in ({stem(w) for w in text_words(a)} for a in [t.replace("-", " "), m.cards[t].title] + [str(x) for x in aliases(m.cards[t])]) if ns] for t in Q}  # a concept is named when any one of its names is
+    rare = dict(kw); rare.update({w: 1.0 for w in words if w not in rare})
     out = []
     for r, ws, ab in m._absw:
-        hitc = [t for t in Q if names[t] and names[t] <= ws]
-        hitw = [w for w in list(kw) + list(words) if w in ws]
-        if not hitc and len(hitw) < 2: continue
-        sc = 2 * len(hitc) + sum(kw.get(w, 0.5) for w in hitw)
-        need_ = set().union(*[names[t] for t in hitc]) | set(hitw)
-        best = max(sents(ab) or [ab], key=lambda x: len(text_words(x) & need_))
+        hitc = {t for t in Q if any(ns <= ws for ns in names[t])}
+        ok, sc = term_match(m, ws, hitc, Q, rare)
+        if not ok and not (concepts_alone and len(hitc) >= 2): continue  # a need's own linked concepts are strong terms
+        need_ = set().union(*[ns for t in hitc for ns in names[t] if ns <= ws]) | {w for w in rare if w in ws}
+        best = max(sents(ab) or [ab], key=lambda x: len({stem(w) for w in text_words(x)} & need_))
         out.append((sc, r, best))
     return sorted(out, key=lambda x: (-x[0], x[1].id))
 
 
 def cmd_stated(m, args):
-    """`stated "<a statement in one sentence>"`: is it already stated? Evidence cards sharing its key terms; findings,
-    tensions, hypotheses, gaps and experiments already aimed at it; abstracts on file that bear on it; one plain line."""
+    """`stated "<a statement in one sentence>"`: is it already stated? Evidence cards sharing its rare terms; findings,
+    tensions, hypotheses, gaps and experiments already aimed at it; abstracts on file that bear on it; one plain line.
+    A card is listed only when it shares two of the statement's rare words, or one and a concept it names (2.2.0, Part J)."""
     o, rest = opts_any(args, ("--limit",), (), "stated")
     text = " ".join(rest).strip()
     if not text: sys.exit('stated: give the statement in one sentence, in quotes: stated "capacity recovers on cooling in water"')
     lim = int(o.get("limit") or 8)
-    Q_, kw = key_terms(m, text); Q = set(Q_); w0 = rarity(m)
-    if not Q and not kw: print("Key terms: none the brain knows (no concept named, no word on any card).\n\nNo card states this."); return
-    print(f"Statement: {text}\nKey terms: " + ", ".join([f"[[{t}]]" for t in Q_] + list(kw)))
-    def cover(c):
-        cs = m.terms(c) & Q; ws = {x for x in kw if x in card_words(m, c)}
-        return cs, ws
-    ev = sorted(((card_score(m, c, Q, w0, kw), c) for c in m.evidence()), key=lambda r: (-r[0], r[1].id))
-    ev = [(sc, c) for sc, c in ev if sc > 0][:lim]
-    strong = []
-    for sc, c in ev:
-        cs, ws = cover(c)
-        if (Q and len(cs) >= min(2, len(Q))) or (kw and len(ws) * 2 >= len(kw)): strong.append(c.id)
-    print(f"\nEvidence cards sharing its key terms, most relevant first ({len(ev)} shown):")
-    for sc, c in ev: print(f"  {c.id} [{c.type}, {c.status}] {one(plain(c.title), 160)}")
+    Q_, kw = key_terms(m, text); Q = set(Q_)
+    if not Q and not kw: print("Key terms: none the brain knows (no concept named, no rare word on any card).\n\nNo card states this."); return
+    print(f"Statement: {text}\nKey terms: " + ", ".join([f"[[{t}]]" for t in Q_] + list(kw)) + " (concepts, then the rare words, rarest first)")
+    ev = [(term_match(m, card_stems(m, c), m.terms(c), Q, kw), c) for c in m.evidence()]
+    ev = sorted([(r[1], c) for r, c in ev if r[0]], key=lambda r: (-r[0], r[1].id))
+    print(f"\nEvidence cards sharing its rare terms, most relevant first ({min(lim, len(ev))} of {len(ev)} shown):")
+    for sc, c in ev[:lim]: print(f"  {c.id} [{c.type}, {c.status}] {one(plain(c.title), 160)}")
     if not ev: print("  none")
     aims = {"K": "already concludes this or part of it", "X": "already sets sides against each other on it", "H": "already proposes this", "G": "already asks this", "E": "already tests this", "S": "already holds this as a seed", "V": "already logs a contradiction on it", "T": "already accounts for it"}
-    pg = sorted(((card_score(m, p, Q, w0, kw), p) for p in m.pages("KXHGESVT") if not p.get("retired")), key=lambda r: (-r[0], r[1].id))
-    pg = [(sc, p) for sc, p in pg if sc > 0 and ((Q and len(m.terms(p) & Q) >= min(2, len(Q))) or (kw and len({x for x in kw if x in card_words(m, p)}) * 2 >= len(kw)))]
+    pg = [(term_match(m, card_stems(m, p), m.terms(p), Q, kw), p) for p in m.pages("KXHGESVT") if not p.get("retired")]
+    pg = sorted([(r[1], p) for r, p in pg if r[0]], key=lambda r: (-r[0], r[1].id))
     print("\nAlready aimed at it:")
-    for _sc, p in pg[:lim]: print(f"  {p.id} {aims[p.id[0]]} [{p.status}]: {one(plain(p.title), 150)}"); strong.append(p.id)
+    for _sc, p in pg[:lim]: print(f"  {p.id} {aims[p.id[0]]} [{p.status}]: {one(plain(p.title), 150)}")
     if not pg: print("  none")
     ab = abstracts_on(m, Q, kw)
-    print(f"\nAbstracts on file that bear on it ({len(ab)}; the brain knows of these works, it does not hold them):")
-    for _sc, r, best in ab[:5]: print(f"  {r.id} {one(plain(r.title), 100)}\n    {one(best, 260)}")
+    print(f"\nAbstracts on file that bear on it ({len(ab)} share its rare terms; the best {min(6, len(ab))} shown; the brain knows of these works, it does not hold them):")
+    for _sc, r, best in ab[:6]: print(f"  {r.id} {one(plain(r.title), 100)}\n    {one(best, 260)}")
     if not ab: print("  none")
-    print("\n" + ("Cards state this or part of it: read them before calling it new" if strong else "No card states this") + (" (an abstract on file bears on it: read it before calling it new)" if ab and not strong else "") + ".")
+    print("\n" + ("Cards state this or part of it: read them before calling it new" if ev or pg else "No card states this") + (" (an abstract on file bears on it: read it before calling it new)" if ab and not (ev or pg) else "") + ".")
 
+
+def text_queries(m, text, n=5, author=None):
+    """Ready queries for a literature index from a statement's own words (2.2.0, Part J): two or three plain content
+    words each, its rarest terms and named entities first (a compound, gene, receptor, species, method as written),
+    unquoted unless a phrase is an alias the vault records as a name the field uses; never the vault's own concept
+    titles or slugs alone; three to five, most specific first; and, where the row has a source, its first author
+    with one key term."""
+    t = plain(str(text)); low = ascii_fold(t).lower()
+    al = {}
+    for con in m.cards.values():
+        if con.fam == "concept" and not con.get("retired"):
+            for a in aliases(con):
+                a = str(a).strip()
+                if " " in a and len(a) > 5 and a.lower() in low: al[a.lower()] = a
+    ents = [w for w in dict.fromkeys(re.findall(r"\b(?:[A-Z][A-Za-z]*\d[A-Za-z0-9-]*|[A-Za-z]*\d+[A-Za-z][A-Za-z0-9-]*|[A-Z]{2,}[a-z]?\d*|[A-Z][a-z]+-[a-z0-9-]+)\b", t))]
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", t)]
+    seen, cont = set(), []
+    for w in words:
+        lw = ascii_fold(w).lower()
+        k = lw[:-1] if len(lw) > 4 and lw.endswith("s") else lw
+        if k in seen or lw in STOPWORDS or k in STOPWORDS or lw in GENERIC_TERMS or k in GENERIC_TERMS or stem(lw) in GENERIC_TERMS: continue
+        seen.add(k); cont.append(w if w in ents else lw)
+    ww = word_weights(m, {text_words(x).pop() if text_words(x) else x.lower() for x in cont})
+    def wt(x):
+        tw = text_words(x)
+        return (x in ents, ww.get(next(iter(tw)), 9.0) if tw else 0.0)
+    terms = [f'"{a}"' for a in al.values()] + sorted(cont, key=lambda x: (-wt(x)[0], -wt(x)[1], cont.index(x)))
+    terms = [x for x in dict.fromkeys(terms) if not any(x.strip('"').lower() in a.lower() and x.strip('"') != a for a in al.values()) or x.startswith('"')][:5]
+    out = [" ".join(c) for c in itertools.combinations(terms, 3)][:2] + [" ".join(c) for c in itertools.combinations(terms, 2)]
+    out = [q for q in dict.fromkeys(out)][:n - (1 if author else 0)] or terms[:1]
+    if author and terms: out.append(f"{author} {terms[0].strip(chr(34))}")
+    return out
 
 
 # ---- 2.2.0, Part D: nothing reaches the owner as new without a challenge. At most one proposal in ten survived an

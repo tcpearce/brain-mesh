@@ -108,6 +108,11 @@ Three answers, each with its own proof. Give one of them, never a guess between 
   alias, a synonym, the variable's name; and `stated "<the claim in one sentence>"`) and a look at the abstracts on
   file (`grep ... --abstracts`, and the end of `ask`).
 
+`stated` and the abstracts it shows rank by rare shared terms: a key word counts only when it is rare across the
+vault's cards and is not a generic word of method or reporting (number, response, result, effect, study, level, value,
+data, model, test and the like), and a card or abstract is listed only when it shares two such words, or one and a
+concept the statement names. A long list of hits on common words is not evidence that something is known.
+
 An abstract on a reference card, or the summary on the source card of a paper the vault has not read, is "the brain
 knows of it", never "the brain holds it": say so, and read the paper before relying on it. `ask` ends with the lines
 that say where it stops: `No evidence card names <terms>`, `Cited but not read: R####, … (abstract on file)`, and

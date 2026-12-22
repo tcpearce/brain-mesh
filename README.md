@@ -334,8 +334,8 @@ what a value was counted over (`n::`), the paper's stimulus or sample sets (`pan
 on and how (`fitted_on::`, `tested_on::`, `test_kind::`), whether an assumption is tested (`tested::`), and, where the
 vault names spaces, which space a quantity lives in (`measured_in::`). Three more are optional and under trial, and asked
 for by nothing: how a parameter was set (`parameter::`), and what a card measured between two spaces or of one
-(`space_map::`, `space_geometry::`). Four commands read them: `tests`, `pool <variable>`, `spaces map` and
-`spaces geometry`. A missing line means "not stated". The discovery miners do not read them.
+(`space_map::`, `space_geometry::`). Five commands read them: `tests`, `pool <variable>`, `spaces map`,
+`spaces geometry` and `spaces measured` (2.3.1: what has been measured in each space, beside what only mentions it). A missing line means "not stated". The discovery miners do not read them.
 
 ## The map of a field: spaces and transformations
 

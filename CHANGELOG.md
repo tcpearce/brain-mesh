@@ -2,6 +2,19 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.1 (2026-12-22)
+
+- **`spaces measured`:** what has been measured in each space, from the cards' `measured_in::` lines, beside the cards that
+  only touch it, with the sources and the count at each level. `spaces measured <space> [<level>] [--limit N]` lists the
+  measuring cards by source, each with its quantity; `spaces measured --unmeasured` lists the levels at which no card
+  measures anything, the spaces in which none does, and the spaces that ten or more cards touch and fewer than a quarter
+  of those measure in. `spaces` gains the column "cards measuring in it" once any card carries the line, and `health`
+  gives the observation and model cards without one as information.
+- **`answer ... outside <DOI>` takes any DOI,** those with brackets, semicolons, colons or angle brackets included, and a
+  gap's standing prints it whole.
+- **`answer <card> undo by <card> | outside <DOI> | open`** takes that one line off and nothing else; it refuses where there
+  is no such line, and honours `--dry-run` and a read-only session. To reword a line, undo it, then answer again.
+
 ## 2.3.0 (2026-12-22)
 
 **Lines recorded at reading time.** Facts that come from the paper and cannot be recovered later without reading it

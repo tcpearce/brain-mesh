@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1765,7 +1765,7 @@ class Mesh:
                 if c.status not in REF_STATUS: E.append(f"{i}: status '{c.status}' not in {REF_STATUS}")
                 if not re.fullmatch(r"(1[5-9]|20)\d{2}[a-z]?", c.get("year") or "") and not c.get("url"): W.append(f"{i}: no year")
                 if not (c.get("authors") or c.get("title")): W.append(f"{i}: neither authors nor title")
-                if c.get("doi") and not re.fullmatch(r"10\.\d{4,9}/\S+", c.get("doi")): W.append(f"{i}: doi '{c.get('doi')}' does not look like a DOI")
+                if c.get("doi") and not re.fullmatch(r"10\.\d{4,9}(?:\.\d+)*/\S+", c.get("doi")): W.append(f"{i}: doi '{c.get('doi')}' does not look like a DOI")
                 if not c.all("cited_by") and c.status != "held" and not c.all("suggested_by"): W.append(f"{i}: cited by no source and suggested by no skill; retire it, add its cited_by:: line, or put it on the queue (`mesh.py queue add {i} --why ... --from ...`)")
                 for v in c.all("suggested_by"):  # the reading queue's one route in (issue #56)
                     if not re.match(r"\s*\d{4}-\d\d-\d\d\s+\S.*?\s+—\s+\S", v): W.append(f"{i}: 'suggested_by:: {one(v, 50)}' should read '<date> <who suggested it> — <what it would fill>' (`mesh.py queue add` writes it)")
@@ -7054,6 +7054,7 @@ def cmd_spaces(m, args):
         return
     if args[:1] == ["map"]: return cmd_spaces_map(m, args[1:])  # 2.3.0, Part N
     if args[:1] == ["geometry"]: return cmd_spaces_geometry(m, args[1:])
+    if args[:1] == ["measured"]: return cmd_spaces_measured(m, args[1:])  # 2.3.1
     if not sp: sys.exit('spaces: this vault names no spaces yet. A space is one representation of the field\'s subject, with its own items and its own measure of how alike two of them are. On the user\'s word: `mesh.py spaces define <name> "<what it holds>"`.')
     if args[:1] == ["clear"]:
         if len(args) != 2: sys.exit("spaces clear: give <concept>")
@@ -7221,12 +7222,14 @@ def cmd_spaces(m, args):
         return
     if args: sys.exit('spaces: (no argument) | <space> | <space> <space> | define <name> "<what it holds>" | set <concept> <space | <from> to <to> | none> ["<why>"] | clear <concept> | role <concept> <role | clear>')
     cnt = Counter(r[1][0] for r in sm.values() if r[0] == "in"); names = list(sp)
-    print(f"# Spaces: {len(sp)}, as the vault's owner names them\n\nA concept takes the space set on its card, or that of the nearest concept above it. A card touches a space when its Codes name a concept of it.\n")
+    mc_ = defaultdict(set)  # 2.3.1: the cards that measure in each space, shown once any card says so
+    for s_, _l, _q, c in measured_cards(m)[0]: mc_[s_].add(c.id)
+    print(f"# Spaces: {len(sp)}, as the vault's owner names them\n\nA concept takes the space set on its card, or that of the nearest concept above it. A card touches a space when its Codes name a concept of it." + (" It measures in a space when its own quantity lives there (measured_in::; `mesh.py spaces measured`)." if mc_ else "") + "\n")
     w_ = max(len(a) for a in names)
-    print(f"{'space'.ljust(w_)}  concepts   cards  sources  cards of this space alone")
+    print(f"{'space'.ljust(w_)}  concepts   cards  sources  cards of this space alone" + ("  cards measuring in it" if mc_ else ""))
     for a in names:
         cs = [i for i, d in per.items() if a in d]
-        print(f"{a.ljust(w_)}  {str(cnt[a]).rjust(8)}  {num(len(cs)).rjust(6)}  {str(srcs(cs)).rjust(7)}  {num(sum(1 for i in cs if len(per[i]) == 1)).rjust(8)}")
+        print(f"{a.ljust(w_)}  {str(cnt[a]).rjust(8)}  {num(len(cs)).rjust(6)}  {str(srcs(cs)).rjust(7)}  {num(sum(1 for i in cs if len(per[i]) == 1)).rjust(8)}" + (f"  {num(len(mc_.get(a, ()))).rjust(38)}" if mc_ else ""))
     print(f"\n{num(sum(1 for d in per.values() if len(d) > 1))} of the {num(len(ev))} evidence cards name concepts of two or more spaces; {num(sum(1 for d in per.values() if not d))} name none.\n\nCards naming a concept of each of two spaces, thinnest first (a card may count in several rows):")
     rows = []
     for x in range(len(names)):
@@ -12038,7 +12041,7 @@ def clean_doi(s):
     """A DOI from a link, a 'doi:' prefix or bare text: unescaped, lower-cased, trailing punctuation dropped; '' if none."""
     s = urllib.parse.unquote(re.sub(r"^\s*(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", str(s or "").strip(), flags=re.I))
     while s and (s[-1] in ".,;:" or (s[-1] == ")" and s.count("(") < s.count(")")) or (s[-1] == "]" and s.count("[") < s.count("]"))): s = s[:-1]
-    return s.lower() if re.fullmatch(r"10\.\d{4,9}/\S+", s) else ""
+    return s.lower() if re.fullmatch(r"10\.\d{4,9}(?:\.\d+)*/\S+", s) else ""
 
 
 def doi_link(doi):
@@ -18291,7 +18294,19 @@ def routes_why(m, key):
 
 # ---- 2.2.0, Part B: a gap says where it stands. A gap card stayed "open" after its own search log named a paper that
 # answers it; three lines say what answers it, inside the brain or out, and what is still open ----
-DOI_RX = re.compile(r"\b10\.\d{4,9}/[^\s|;,)\]]+", re.I)
+DOI_RX = re.compile(r"\b10\.\d{4,9}(?:\.\d+)*/\S+", re.I)   # 2.3.1: a suffix may hold brackets, semicolons, colons and angle brackets, as many old DOIs do
+
+
+def dois_in(t):
+    """The DOIs a line of text names, as written: brackets that belong to a DOI are kept, and the punctuation, closing
+    brackets and markup of the sentence round it are dropped."""
+    out = []
+    for x in DOI_RX.findall(t):
+        for d in re.split(r"\]\(|\||[,;](?=(?:doi:|https?://\S*?/)?10\.\d{4,9})", x):
+            mo = DOI_RX.search(d); d = mo.group(0) if mo else ""
+            while d and (d[-1] in ".,;:\"'`*" or any(d[-1] == b and d.count(a) < d.count(b) for a, b in ("()", "[]", "<>"))): d = d[:-1]
+            if d and d not in out: out.append(d)
+    return out
 
 
 def answer_lines(c):
@@ -18314,13 +18329,13 @@ def answer_waiting(m, c):
     for l in section_bullets(c.raw, "Search log"):
         low = l.lower()
         if re.search(r"\banswer", low) and not re.search(r"\b(no|not|nothing|none|never)\b[^.;]{0,30}\banswer", low) and (DOI_RX.search(l) or re.search(r"\[\[R\d{4}", l)):
-            got.append("its Search log names " + ", ".join(DOI_RX.findall(l)[:2] + re.findall(r"\[\[(R\d{4})", l)[:2]))
+            got.append("its Search log names " + ", ".join(dois_in(l)[:2] + re.findall(r"\[\[(R\d{4})", l)[:2]))
     if getattr(m, "_outside", None) is None: m._outside = outside_log(m)
     for d_, v, rest in m._outside.get(c.id, [])[-1:]:
         if v in ("answered", "partly"):
             mo = re.search(r"found: ([^|]+)", rest)
             got.append(f"the outside ledger records it {v} on {d_}" + (f" ({one(mo.group(1).strip(), 80)})" if mo else ""))
-    done = {x for v in out for x in DOI_RX.findall(v)}
+    done = {x for v in out for x in dois_in(v)}
     for r in m.cards.values():
         if r.fam == "reference" and r.status in ("suggested", "queued") and re.search(r"\b" + c.id + r"\b", r.raw) and not (r.get("doi") and r.get("doi").lower() in {d.lower() for d in done}):
             got.append(f"the reading queue holds {r.id} for it ({r.status})")
@@ -18333,19 +18348,46 @@ def standing(m, c):
     if still and (by or out): s_ = "partly answered; still open: " + one(still[-1], 120)
     elif still: s_ = "open: " + one(still[-1], 120)
     elif by: s_ = "answered by " + ", ".join(t for v in by for t in m.ids(v)[0])
-    elif out: s_ = "answered outside the brain (" + ", ".join(x for v in out for x in DOI_RX.findall(v)) + ")"
+    elif out: s_ = "answered outside the brain (" + ", ".join(x for v in out for x in dois_in(v.partition(" — ")[0])) + ")"
     else: s_ = "open"
     w = answer_waiting(m, c)
     return s_ + (" · AN ANSWER IS WAITING TO BE READ: " + "; ".join(w) if w else "")
 
 
+ANSWER_USAGE = ('answer: give <G###|card id> by <card> ["<what it answers>"] | outside <DOI> "<what the paper reports>" | open "<what is still open>" [--dry-run]; '
+                'or <G###|card id> undo by <card> | undo outside <DOI> | undo open, which takes that one line off. To reword a line, undo it, then answer again')
+
+
+def answer_undo(m, c, args):
+    """`answer <id> undo by <card> | outside <DOI> | open ["<its words>"]` (2.3.1): take one line of a gap's or question's
+    standing off the card, and nothing else. The words after say which, where a card has two such lines."""
+    how, rest = args[0] if args else "", list(args[1:])
+    if how not in ("by", "outside", "open") or (how != "open" and not rest): sys.exit(ANSWER_USAGE)
+    key = {"by": "answered_by", "outside": "answered_outside", "open": "still_open"}[how]; name = "" if how == "open" else rest.pop(0)
+    words = " ".join(" ".join(rest).split()); want = (m.resolve(name) or name) if how == "by" else (clean_doi(name) or name.lower())
+    lines = c.raw.splitlines(keepends=True); at, codes, there = [], False, []
+    for k, l in enumerate(lines):
+        if l.startswith("## "): codes = l.strip() == "## Codes"
+        if not codes or not l.startswith(f"- {key}::"): continue
+        v = l.split("::", 1)[1].strip(); head, _d, what = v.partition(" — "); there.append(l.strip()[2:])
+        if how == "by": ok = any((m.resolve(t) or t.strip()) == want for t, _a, _x in WIKI.findall(head))
+        elif how == "outside": ok = (clean_doi(head) or head.strip().lower()) == want
+        else: ok = True; what = v
+        if ok and (not words or " ".join(what.split()) == words): at.append(k)
+    if not at: sys.exit(f"answer undo: {c.id} has no {key}:: line" + (f" for {name}" if name else "") + (f" that reads '{words}'" if words else "") + "; nothing is taken off." + (f" It says: {'; '.join(there)}" if there else ""))
+    if len({lines[k].strip() for k in at}) > 1: sys.exit(f"answer undo: {c.id} has {len(at)} such lines; give the words of the one to take off after it: " + "; ".join(lines[k].strip()[2:] for k in at))
+    gone = lines.pop(at[0]).strip(); wr(c.path, "".join(lines))
+    if not DRY: print(f"{c.id}: taken off: {gone[2:]}\n  standing: {standing(m, Card(c.path, c.fam, c.id))}")
+
+
 def cmd_answer(m, args):
     """`answer <G###|card id> by <card> ["<what it answers>"] | outside <DOI> "<what the paper reports, in one sentence>"
-    | open "<the part no card and no paper answers>" [--dry-run]`: write a gap's or question's standing."""
-    if len(args) < 3 or args[1] not in ("by", "outside", "open"):
-        sys.exit('answer: give <G###|card id> by <card> ["<what it answers>"] | outside <DOI> "<what the paper reports>" | open "<what is still open>" [--dry-run]')
+    | open "<the part no card and no paper answers>" [--dry-run]`: write a gap's or question's standing;
+    `answer <id> undo by <card> | outside <DOI> | open` takes one such line off."""
+    if len(args) < 3 or args[1] not in ("by", "outside", "open", "undo"): sys.exit(ANSWER_USAGE)
     c = need(m, args[0])
     if not ((c.fam == "page" and c.id[0] == "G") or (c.fam == "evidence" and c.type == "question")): sys.exit(f"answer: {c.id} is neither a gap card nor a question card")
+    if args[1] == "undo": return answer_undo(m, c, args[2:])
     how, rest = args[1], [x for x in args[2:]]
     if how == "by":
         t = m.resolve(rest[0])
@@ -18354,7 +18396,7 @@ def cmd_answer(m, args):
         line = f"- answered_by:: [[{m.cards[t].name}]] — {what}"; key = "answered_by"
     elif how == "outside":
         doi = clean_doi(rest[0])
-        if not DOI_RX.fullmatch(doi): sys.exit(f"answer: '{rest[0]}' is not a DOI (10.xxxx/...)")
+        if not doi: sys.exit(f"answer: '{rest[0]}' is not a DOI (10.xxxx/...)")
         what = " ".join(rest[1:]).strip()
         if not what: sys.exit('answer: say in one sentence what the paper reports: answer <id> outside <DOI> "<what it reports>"')
         line = f"- answered_outside:: {doi} — {what}"; key = "answered_outside"
@@ -18836,7 +18878,7 @@ def values_checked_needed(m, c):
 # the space a measured quantity lives in (measured_in::). Two readers agreed on these seven, so every new paper gets
 # them. How a parameter was set (parameter::), a measured relation between two spaces (space_map::) and a measured
 # property of one (space_geometry::) are optional and still under trial (OPTIONAL_LINES): held to their forms, asked for
-# by nothing. `check`, `health` and the four commands below read them; no signal miner (routes, discover, gaps) does.
+# by nothing. `check`, `health` and the five commands below read them; no signal miner (routes, discover, gaps) does.
 TEST_KINDS = ["same data", "not tested", "cross-validated", "held-out part", "independent data"]
 OLD_TEST_KINDS = {"held out": "held-out part", "cross-validated": "cross-validated", "the fitting data": "same data"}  # what a tested_on:: line of 2.0.0 says for itself
 SPACE_MAP_KINDS = ["predicts", "similar to", "causes", "no relation found"]
@@ -19087,6 +19129,8 @@ def reading_counts(m):
     vals = [c for c in ev if c.all("value")]; meth = [c for c in ev if c.type == "method"]; info = []
     if vals: info.append(f"cards with a value:: line and no n:: line: {sum(1 for c in vals if not c.all('n'))} of {len(vals)}")
     if meth: info.append(f"method cards that describe a panel (panel::): {sum(1 for c in meth if c.all('panel'))} of {len(meth)}")
+    qty = [c for c in ev if c.type in ("observation", "model")]
+    if spaces_declared(m) and qty: info.append(f"observation and model cards with no measured_in:: line: {sum(1 for c in qty if not c.all('measured_in'))} of {len(qty)} (`mesh.py spaces measured` counts those with one, by space)")  # 2.3.1
     return owed, info
 
 
@@ -19247,6 +19291,80 @@ def cmd_spaces_geometry(m, args):
     if bad: print(f"{bad} space_geometry:: line{'s' * (bad != 1)} left out as malformed: `mesh.py check` names them.")
 
 
+MEASURED_FEW, MEASURED_MANY = 0.25, 10   # `spaces measured --unmeasured`: under this share of the cards that touch a space, where at least this many do
+
+
+def measured_cards(m):
+    """([(space, level or "", quantity, card)], lines left out) from the measured_in:: lines of observation and model
+    cards. A line is left out where it is malformed, on another kind of card, or names a space or level not declared."""
+    out, bad, sp = [], 0, spaces_declared(m)
+    for c in m.evidence():
+        for v in c.all("measured_in"):
+            pl, what, p = measured_in_parts(v)
+            if p or c.type not in READING_LINES["measured_in"][0] or place_problem(m, pl, sp): bad += 1
+            else: out.append((pl[0], pl[1], what, c))
+    return out, bad
+
+
+def cmd_spaces_measured(m, args):
+    """`spaces measured` (2.3.1): how many cards measure in each space (measured_in::), beside those that only touch it;
+    `spaces measured <space> [<level>] [--limit N]`: those cards by source, each with its quantity;
+    `spaces measured --unmeasured`: the levels and spaces where the map of spaces rests on mentions."""
+    usage = "spaces measured: (no argument) | <space> [<level>] [--limit N] | --unmeasured"; a, cap, un = list(args), None, "--unmeasured" in args
+    if un: a.remove("--unmeasured")
+    if "--limit" in a:
+        k = a.index("--limit")
+        if k + 1 >= len(a) or not a[k + 1].isdigit() or int(a[k + 1]) < 1: sys.exit("spaces measured: --limit takes a whole number of cards, 1 or more")
+        cap = int(a[k + 1]); del a[k:k + 2]
+    if any(x.startswith("--") for x in a) or len(a) > 2 or ((un or not a) and (cap or (un and a))): sys.exit(usage)
+    want = space_place(" / ".join(a)) if a else None
+    if a and not want: sys.exit(usage)
+    if want and place_problem(m, want): sys.exit(f"spaces measured: {place_problem(m, want)}")
+    rows, bad = measured_cards(m); num = lambda n: f"{n:,}"; srcs = lambda ids: len({i[:4] for i in ids}); pl_ = lambda n, w: f"{n:,} {w}{'s' * (n != 1)}"
+    left = f"{pl_(bad, 'measured_in:: line')} left out as malformed or misplaced: `mesh.py check` names {'it' if bad == 1 else 'them'}." if bad else ""
+    if not rows: print("No observation or model card says which space its quantity lives in (measured_in::), so what is measured in a space cannot be told." + (" " + left if left else "")); return
+    if want:
+        mine = sorted((r for r in rows if at_place(r, want)), key=lambda r: r[3].id); ids_ = list(dict.fromkeys(r[3].id for r in mine)); show = set(ids_[:cap] if cap else ids_)
+        print(f"# Measured in {place_text(want)}: {pl_(len(ids_), 'card')} from {pl_(srcs(ids_), 'source')}\n\n" + undeclared_note(m) + f"Cards whose own quantity lives there (measured_in::), by source." + (f" `mesh.py spaces {want[0]}` shows what mentions the space." if spaces_declared(m) else ""))
+        if not ids_: print(f"\nNo card measures anything in {place_text(want)}.")
+        n_ = {p: srcs_ for p, srcs_ in Counter(i[:4] for i in ids_).items()}; last = ""
+        for _s, l, what, c in mine:
+            if c.id not in show: continue
+            if c.id[:4] != last: last = c.id[:4]; print(f"\n## {source_label(m, c)} ({pl_(n_[last], 'card')})")
+            print(f"- {c.id} [{c.type}] {plain(what)}" + (f" (level {l})" if l and not want[1] else "") + f" · {one(plain(c.title), 130)}")
+        if len(ids_) > len(show): print(f"\n… and {len(ids_) - len(show):,} more (`--limit` sets how many are shown).")
+        if left: print("\n" + left)
+        return
+    sm = space_map(m)[0]; touch, meas, lev = defaultdict(set), defaultdict(set), defaultdict(lambda: defaultdict(set))
+    for c in m.evidence():
+        for s_ in card_spaces(m, c, sm): touch[s_].add(c.id)
+    for s_, l, _q, c in rows: meas[s_].add(c.id); lev[s_][l].add(c.id)
+    order = space_order(m, meas); lv = space_levels(m); share = lambda s_: len(touch[s_] & meas[s_]) / len(touch[s_]) if touch[s_] else None
+    if un:
+        print("# Where the map of spaces rests on mentions\n\n" + undeclared_note(m) + "A card touches a space when its Codes name a concept of it, and measures in it when its own quantity lives there (measured_in::). What is listed here is named by cards and not, or seldom, measured by them.\n\n## Levels at which no card measures anything")
+        got = False
+        for s_ in order:
+            none = [l for l in lv.get(s_, {}) if not lev[s_][l]]; got |= bool(none)
+            if none: print(f"- {s_}: {', '.join(none)}" + (f" ({pl_(len(lev[s_]['']), 'card')} measure{'s' * (len(lev[s_]['']) == 1)} in {s_} with no level said)" if lev[s_][""] else ""))
+        if not got: print("None: every level the vault declares has a card that measures at it." if any(lv.get(s_) for s_ in order) else "The vault declares no levels.")
+        never = [s_ for s_ in order if not meas[s_]]
+        print("\n## Spaces in which no card measures anything\n" + ("\n".join(f"- {s_}: {pl_(len(touch[s_]), 'card')} touch{'es' * (len(touch[s_]) == 1)} it" for s_ in never) or "None."))
+        few = [s_ for s_ in order if meas[s_] and len(touch[s_]) >= MEASURED_MANY and share(s_) < MEASURED_FEW]
+        print(f"\n## Spaces that {MEASURED_MANY} or more cards touch and fewer than a quarter of those measure in\n" + ("\n".join(f"- {s_}: {num(len(touch[s_] & meas[s_]))} of the {num(len(touch[s_]))} cards that touch it measure in it ({100 * share(s_):.0f}%)" for s_ in few) or "None."))
+        lack = [c for c in m.evidence() if c.type in READING_LINES["measured_in"][0] and not c.all("measured_in")]
+        if lack: print(f"\n{pl_(len(lack), 'observation or model card')} {'has' if len(lack) == 1 else 'have'} no measured_in:: line, so a level or space listed here may be measured by one of them.")
+        if left: print("\n" + left)
+        return
+    print("A card touches a space when its Codes name a concept of that space; it measures in a space when the quantity it measured or modelled lives there (its measured_in:: line), so touching is a mention and measuring is a result.\n\n" + undeclared_note(m) + "| space | cards that touch it | cards that measure in it | sources that measure in it | share of touching cards that measure in it |\n|---|---|---|---|---|")
+    for s_ in order: print(f"| {s_} | {num(len(touch[s_]))} | {num(len(meas[s_]))} | {srcs(meas[s_])} | " + (f"{100 * share(s_):.0f}%" if touch[s_] else "-") + " |")
+    print("\nCards that measure at each level:")
+    for s_ in order:
+        ls = [*lv.get(s_, {}), *sorted(l for l in lev[s_] if l and l not in lv.get(s_, {}))]
+        print(f"- {s_}: " + "; ".join([f"{l} {num(len(lev[s_][l]))}" for l in ls] + [f"no level said {num(len(lev[s_]['']))}"]))
+    print("\nA card may measure in a space without naming a concept of it, so the second count can be the larger. `mesh.py spaces measured <space>` lists the cards; `--unmeasured` lists what no card measures.")
+    if left: print(left)
+
+
 def relations_beside_mentions(m, sm, only=None):
     """The rows `spaces grid` prints for each pair of spaces: how many measured relations the cards report, beside how
     many cards name a concept of each. A mention is not a relation."""
@@ -19371,6 +19489,7 @@ pool <variable>               every value of a variable across sources as one ta
 challenge packet <S###|H###|G###|E### ...> | packet --from <file.jsonl> | record <id> new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"] [--dry-run]
                               what a second reader gets (each proposal's statement and proposed test only), and the verdict (brain-mesh-discover, The challenge)
 answer <G###|card> by <card> ["<what>"] | outside <DOI> "<what the paper reports>" | open "<what is still open>" [--dry-run]   where a gap or question stands
+answer <G###|card> undo by <card> | undo outside <DOI> | undo open [--dry-run]   take that one line off again; to reword a line, undo it, then answer again
 show <id|concept> [--all]     a card, its source paragraphs and what links to it; long generated lists cut to their first lines unless --all
 link <id> [<id> ...]          the full [[file name]] link for each id
 matrix <var> [<var>] [--all]  cross-tab observations by condition (also: type, source)
@@ -19421,6 +19540,7 @@ spaces relations judge <concept> <concept> "<why>"   record that the cards show 
 spaces relations <from> to <to> [--all | --limit N]   the worklist for stating what the cards show between two spaces: pairs of concepts, one of each, that observation cards of two or more sources name together and no concept card relates, with the cards to read
 spaces colours   give each space a colour in Obsidian's graph view (.obsidian/graph.json; your own colour groups are kept), by the #space/<name> tag that build writes on every concept card
 spaces map [<space> <space>]   the measured relations between spaces (the cards' space_map:: lines): each pair with its kind, strength and source; what relates two spaces, where `spaces <space> <space>` only counts the cards that name both
+spaces measured | spaces measured <space> [<level>] [--limit N] | spaces measured --unmeasured   what has been measured in each space (the cards' measured_in:: lines) beside what only mentions it; the measuring cards of one space or level by source, each with its quantity; the levels and spaces nothing, or little, is measured in
 spaces geometry [<space>]     the measured dimension, distance measure, clustering, sparseness or curvature of each space (space_geometry:: lines), in the order of the pathway
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
 spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces
@@ -19670,7 +19790,7 @@ MARKERS = {
     "n": dict(on=["evidence"], many=True, form="<number> <unit of analysis>[; <number> trials]; the older form, with [(for <the value's variable>)] or [(reader's count)] at the end, is still read", means="The independent things the card's statistic is taken over, one count, plus trials where the paper gives them. No line: the paper gives no one clear count.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
     "panel": dict(on=["evidence"], types=["method", "observation", "model", "oddity"], many=True, form="<number> <what the set is made of> — <its name or how it was chosen>[; list in [[D###]]]", means="One distinct stimulus or sample set of the paper, on the first method card that describes it; never written on a result card.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
     "tested": dict(on=["evidence"], types=["assumption"], many=True, form="in this paper by [[<card>]] | not in this paper | by [[<card of another source>]] | contested by [[<card>]] [— <what the test shows, one clause>]", means="Whether an assumption is tested, and by what.", reads=["check", "health"], writes=["split"] + _ADD),
-    "measured_in": dict(on=["evidence"], types=["observation", "model"], form="<space>[ / <level>] — <the quantity measured or modelled>", means="The one space the measured or modelled quantity lives in, of those the vault declares.", reads=["check", "health"], writes=["split"] + _ADD),
+    "measured_in": dict(on=["evidence"], types=["observation", "model"], form="<space>[ / <level>] — <the quantity measured or modelled>", means="The one space the measured or modelled quantity lives in, of those the vault declares.", reads=["check", "health", "spaces"], writes=["split"] + _ADD),
     "space_map": dict(on=["evidence"], types=["observation", "model", "oddity"], many=True, form="<space>[ / <level>] -> <space>[ / <level>] — predicts | similar to | causes | no relation found; <strength as the card gives it, with its statistic>; <what was related>", values=SPACE_MAP_KINDS, means="Optional, under trial. A relation between two spaces that the card reports as its result.", reads=["check", "spaces"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
     "space_geometry": dict(on=["evidence"], types=["observation", "model", "oddity"], many=True, form="<space>[ / <level>] — dimension | distance measure | clustering | sparseness | curvature = <value as the card gives it>; method <how it was estimated>; over <what set>", values=GEOMETRY_PROPERTIES, means="Optional, under trial. A measured property of a space, or of activity in it.", reads=["check", "spaces"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
     "commits": dict(on=["theory"], many=True, form="C<n> — <one proposition> [; rests on [[<assumption card>]], …]", means="One numbered commitment of the theory: a proposition an observation could contradict, and the assumptions it rests on.", reads=["check", "health"], writes=["brain-mesh-discover"]),
@@ -19726,13 +19846,13 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="panel::",
          survives="a merge keeps the lines of the card kept, as any Codes line; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads them: check, health and pool only",
          tested_by="n, panel, test_kind, parameter and tested lines are held to their forms and their cards"),
-    dict(name="the space a quantity lives in", weekly="reports how many cards state it, from `health`, where the vault declares spaces", since="2.3.0", lines=["measured_in"],
+    dict(name="the space a quantity lives in", weekly="reports how many cards state it, from `health`, and the spaces and levels nothing is measured in, from `spaces measured --unmeasured`, where the vault declares spaces", since="2.3.0", lines=["measured_in"],
          stored="`- measured_in::` in the Codes of observation and model cards, one a card",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
          checked_by="check, only where the vault declares spaces in MESH.json: the space and level are ones the vault declares; a malformed line is an error, a missing one is not",
-         reminded_by="health counts the cards without one under Lines recorded at reading time", marks=["Lines recorded at reading time"],
-         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="measured_in::",
-         survives="a merge keeps the lines of the card kept; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads it",
+         reminded_by="health counts the cards without one under Lines recorded at reading time and, for information, beside the counts and panels; `spaces measured --unmeasured` lists the levels and spaces nothing, or little, is measured in", marks=["Lines recorded at reading time", "Where the map of spaces rests on mentions"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping", "brain-mesh-access", "brain-mesh-gaps"], keyword="measured_in::",
+         survives="a merge keeps the lines of the card kept; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads it: check, health and the spaces commands only",
          tested_by="measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared"),
     dict(name="measured relations between spaces and measured geometry", weekly="none needed: optional and under trial, since two independent readers did not yet agree on them reliably", since="2.3.0", lines=["space_map", "space_geometry"],
          stored="`- space_map::` and `- space_geometry::` in the Codes of the result and model cards that report the relation or the property",
@@ -19987,7 +20107,7 @@ STRUCTURES = [
          tested_by="a need built on a condition variable is left out of the routes and discover, and routes --why says so"),
     dict(name="where a gap stands", weekly="reports the gaps with an answer waiting to be read, from `gaps`, and the question cards that hold several questions, from `health`", since="2.2.0", lines=["answered_by", "answered_outside", "still_open"],
          stored="`- answered_by:: [[<card>]] — <what it answers>`, `- answered_outside:: <DOI> — <what the paper reports>` and `- still_open:: <what is still open>` in the Codes of a gap card or a question card",
-         written_by="answer (otherwise by hand as brain-mesh-gaps says)",
+         written_by="answer (its undo takes one line off; otherwise by hand as brain-mesh-gaps says)",
          checked_by="check holds answered_by to a card that exists (a link key on gaps; allowed on question cards); answer refuses a target that is not an evidence or synthesis card and a DOI that is not one",
          reminded_by="gaps and gaps --ranked print each gap's standing and flag an answer waiting to be read, from the gap's Search log, the outside ledger and the reading queue; health names the question cards that hold several questions", marks=["AN ANSWER IS WAITING TO BE READ", "Question cards that hold several questions"],
          documented_in=["brain-mesh-gaps"], keyword="answered_outside::",

@@ -6676,9 +6676,49 @@ rm -rf "$T/qn4" "$T/qn5"; cp -r "$T/qn3" "$T/qn4"; cp -r "$T/qn3" "$T/qn5"
 for v in qn4 qn5; do find "$T/$v/sources" -name "P0*.md" -exec sed -i '/^- space_map:: medium -> response — leads/d' {} +; done
 find "$T/qn5/sources" -name "P0*.md" -exec sed -i '/^- \(n\|panel\|test_kind\|tested\|measured_in\|space_map\|space_geometry\|parameter\|fitted_on\|tested_on\):: /d' {} +
 sed -i 's/^- measured_in:: response \/ amount — analyte bound by the film$/- measured_in:: response — analyte bound, in [[acetonitrile]] and [[swelling]]/' "$T"/qn4/sources/P001-*/P001-004-*.md
-same=1; for cmd in "routes" "discover" "gaps" "gaps --ranked" "spaces"; do
+same=1; for cmd in "routes" "discover" "gaps" "gaps --ranked"; do   # 2.3.1: `spaces` is left out, since it now counts the cards that measure in each space
   (cd "$T/qn4"; python3 tools/mesh.py $cmd > "$T/a.txt" 2>&1 || true); (cd "$T/qn5"; python3 tools/mesh.py $cmd > "$T/b.txt" 2>&1 || true); cmp -s "$T/a.txt" "$T/b.txt" || { echo "differs: $cmd"; diff "$T/a.txt" "$T/b.txt" | head; same=0; }; done
 [ $same = 1 ] && pass "no signal miner reads a line recorded at reading time or an optional one" || fail "no signal miner reads a line recorded at reading time or an optional one"
+# 2.3.1: what is measured in a space, beside what mentions it
+cd "$T/qn4"; for i in 1 2; do python3 tools/mesh.py spaces level response $([ $i = 1 ] && echo speed || echo selectivity) "how the film binds, part $i" > /dev/null; done
+sed -i '/^- measured_in:: response \/ speed/d' sources/P001-*/P001-004-*.md
+find sources -name "P00[12]-*.md" -exec sed -i 's/^- measured_in:: response — analyte bound.*$/- measured_in:: response \/ amount — analyte bound by the film/' {} +
+python3 tools/mesh.py spaces measured > w1.txt; python3 tools/mesh.py spaces measured response > w2.txt; python3 tools/mesh.py spaces measured response amount --limit 2 > w3.txt; python3 tools/mesh.py spaces measured --unmeasured > w4.txt; python3 tools/mesh.py spaces > w5.txt; python3 tools/mesh.py health > w6.txt
+head -1 w1.txt | grep -q "^A card touches a space when .* measures in a space when" && [ "$(grep "^| m\|^| r" w1.txt | cut -d'|' -f2 | tr -d ' \n')" = "mediummaterialresponse" ] && grep -Eq "^\| response \| [0-9]+ \| 9 \| 3 \| [0-9]+% \|$" w1.txt && grep -Eq "^\| medium \| [0-9]+ \| 0 \| 0 \| 0% \|$" w1.txt \
+  && grep -q "^- response: amount 4; speed 0; selectivity 0; no level said 5$" w1.txt && grep -q "^- material: no level said 1$" w1.txt && grep -q "^1 measured_in:: line left out as malformed or misplaced" w1.txt \
+  && pass "spaces measured counts the cards that touch each space and those that measure in it, by level" || { cat w1.txt; fail "spaces measured counts"; }
+grep -q "^# Measured in response: 9 cards from 3 sources$" w2.txt && [ "$(grep -c "^## " w2.txt)" = 3 ] && grep -q "^- P001-004 \[observation\] analyte bound by the film (level amount) · " w2.txt && ! grep -q "P001-005" w2.txt \
+  && grep -q "^# Measured in response / amount: 4 cards from 2 sources$" w3.txt && [ "$(grep -c "^- P" w3.txt)" = 2 ] && grep -q "^… and 2 more" w3.txt \
+  && ! python3 tools/mesh.py spaces measured nosuch > /dev/null 2>&1 && ! python3 tools/mesh.py spaces measured response nosuch > /dev/null 2>&1 && ! python3 tools/mesh.py spaces measured response --limit none > /dev/null 2>&1 \
+  && pass "spaces measured <space> [<level>] lists the measuring cards by source with their quantity, up to the limit" || { cat w2.txt w3.txt; fail "spaces measured <space>"; }
+grep -q "^- response: speed, selectivity (5 cards measure in response with no level said)$" w4.txt && grep -A2 "^## Spaces in which no card measures anything" w4.txt | grep -Eq "^- medium: [0-9]+ cards touch it$" && grep -A1 "^## Spaces that 10 or more cards touch" w4.txt | grep -q "^None\.$" \
+  && grep -q "cards of this space alone  cards measuring in it$" w5.txt && grep -Eq "^response .* 9$" w5.txt && grep -q "^  observation and model cards with no measured_in:: line: 0 of 11 " w6.txt \
+  && pass "spaces measured --unmeasured names what no card measures; spaces and health carry the counts" || { cat w4.txt w5.txt; grep measured_in w6.txt; fail "spaces measured --unmeasured"; }
+# most measuring lines gone: a space many cards touch and few measure in; then none at all
+find sources -name "P00[12]-*.md" -exec sed -i '/^- measured_in:: /d' {} +; find sources -name "P003-00[1-3]-*.md" -exec sed -i '/^- measured_in:: /d' {} +; python3 tools/mesh.py spaces measured --unmeasured > w7.txt; python3 tools/mesh.py health > w8.txt
+(cd "$T/qn5"; python3 tools/mesh.py spaces measured; python3 tools/mesh.py spaces measured response) > w9.txt; (cd "$T/qn5"; python3 tools/mesh.py spaces) > w10.txt
+grep -A1 "^## Spaces that 10 or more cards touch" w7.txt | grep -Eq "^- response: 2 of the [0-9]+ cards that touch it measure in it \([0-9]+%\)$" && grep -q "^9 observation or model cards have no measured_in:: line" w7.txt && grep -q "^  observation and model cards with no measured_in:: line: 9 of 11 " w8.txt \
+  && [ "$(wc -l < w9.txt)" = 2 ] && [ "$(grep -c "^No observation or model card says which space" w9.txt)" = 2 ] && ! grep -q "measuring in it" w10.txt \
+  && pass "spaces measured says where few cards measure, and stops at one line where no card carries the line" || { cat w7.txt w9.txt w10.txt; fail "spaces measured, few and none"; }
+# 2.3.1: answer takes any DOI, and a line can be taken back
+rm -rf "$T/qa"; cp -r "$ROOT/demo-vault" "$T/qa"; cd "$T/qa"; cp "$MESH" tools/mesh.py; g=$(ls gaps/G002-*.md); cp "$g" "$T/g2.md"; bad=0
+D1="10.1000/0092-8674(93)90422-M"; D2="10.1000/(SICI)1097(1998)43:3<305::AID-FILM11>3.0.CO;2-J"; D3="10.1000.10/film[2].7"
+for d in "$D1" "$D2" "$D3"; do l=$(echo "$d" | tr 'A-Z' 'a-z'); python3 tools/mesh.py answer G002 outside "$d" "Reports film thickness." > u1.txt || bad=1; grep -qF -- "- answered_outside:: $l — Reports film thickness." "$g" && grep -qF "answered outside the brain ($l)" u1.txt || bad=1
+  python3 tools/mesh.py answer G002 undo outside "https://doi.org/$d" > u2.txt || bad=1; cmp -s "$g" "$T/g2.md" && grep -qF "G002: taken off: answered_outside:: $l — Reports" u2.txt && grep -q "^  standing: open" u2.txt || bad=1; done
+for d in "11.1000/x" "10.1000" "10.1000/" "10.1000/a b"; do python3 tools/mesh.py answer G002 outside "$d" "Reports." > /dev/null 2>&1 && { echo "taken: $d"; bad=1; }; done; cmp -s "$g" "$T/g2.md" || bad=1
+python3 - <<'PY' || bad=1
+import sys; sys.path.insert(0, "tools"); import mesh
+assert mesh.dois_in("found (10.1000/a(1)2), [10.1000/b](https://doi.org/10.1000/b); 10.1000/c;10.1000/d, <10.1000/e>. An answer.") == ["10.1000/a(1)2", "10.1000/b", "10.1000/c", "10.1000/d", "10.1000/e"], mesh.dois_in("found (10.1000/a(1)2), [10.1000/b](https://doi.org/10.1000/b); 10.1000/c;10.1000/d, <10.1000/e>. An answer.")
+PY
+[ $bad = 0 ] && pass "answer outside takes a DOI with brackets, colons, semicolons or angle brackets, and refuses what is not a DOI" || { cat u1.txt u2.txt; diff "$g" "$T/g2.md"; fail "answer outside with an old DOI"; }
+python3 tools/mesh.py answer G002 by P003-003 "capacity recovers" > /dev/null; python3 tools/mesh.py answer G002 outside "$D1" "Reports thickness." > /dev/null; python3 tools/mesh.py answer G002 open "above 45 degrees" > /dev/null; cp "$g" "$T/g3.md"; bad=0
+python3 tools/mesh.py answer G002 undo by P003-003 --dry-run > u3.txt; cmp -s "$g" "$T/g3.md" && grep -q "^-- answered_by:: " u3.txt || bad=1
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py answer G002 undo open > u4.txt 2>&1 && bad=1; grep -q "refused: this session is read-only" u4.txt && cmp -s "$g" "$T/g3.md" || bad=1
+for x in "by P001-003" "outside 10.1000/other" "by" "nosuch"; do python3 tools/mesh.py answer G002 undo $x > u5.txt 2>&1 && bad=1; done; python3 tools/mesh.py answer G002 undo by P001-003 > u5.txt 2>&1 || true; grep -q "G002 has no answered_by:: line for P001-003; nothing is taken off" u5.txt && cmp -s "$g" "$T/g3.md" || bad=1
+python3 tools/mesh.py answer G002 undo by P003-003 > u6.txt || bad=1; grep -v "^- answered_by:: " "$T/g3.md" | cmp -s - "$g" || bad=1
+python3 tools/mesh.py answer G002 open "another part" > /dev/null; python3 tools/mesh.py answer G002 undo open > u7.txt 2>&1 && bad=1; grep -q "has 2 such lines" u7.txt || bad=1; python3 tools/mesh.py answer G002 undo open "another part" > /dev/null || bad=1
+python3 tools/mesh.py answer G002 undo open > /dev/null || bad=1; python3 tools/mesh.py answer G002 undo open > /dev/null 2>&1 && bad=1; python3 tools/mesh.py answer G002 undo outside "$D1" > /dev/null || bad=1; cmp -s "$g" "$T/g2.md" || bad=1
+[ $bad = 0 ] && pass "answer undo takes one line off and nothing else, and refuses where there is none" || { cat u3.txt u4.txt u5.txt u6.txt u7.txt; diff "$T/g2.md" "$g"; fail "answer undo"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

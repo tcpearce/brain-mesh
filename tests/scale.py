@@ -35,6 +35,8 @@ BUDGETS = {
     "pool binding-capacity": (60, 1.5),
     "spaces map": (60, 1.5),
     "spaces geometry": (60, 1.5),
+    "spaces measured": (60, 1.5),   # 2.3.1
+    "spaces measured --unmeasured": (60, 1.5),
 }
 LIMIT_GB = 3.0  # every child runs under this address-space limit, so a runaway command fails instead of taking the machine
 

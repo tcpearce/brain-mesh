@@ -123,7 +123,7 @@ After a run, `python3 tools/mesh.py build` then:
 - `python3 tools/mesh.py literature --gaps` names the thin concepts no gap card covers; section 5a says what to do with them.
 - `ledger/reading-queue.md` and the gap cards can then be argued from evidence: a gap that a dozen indexed works bear on is a reading list, not a research gap (`brain-mesh-gaps`, rung 2).
 
-Report to the user: how many works indexed, the concepts that gained most, the concepts where reading is thinnest, any work that turned out to be already held, the gap candidates from section 5a with their verdicts, and the handful you would read next, with the reason. After a large run, go on to the synthesis pass (section 7): indexing puts each work on its hubs, but only the synthesis pass asks what the index as a whole says about the brain's conclusions and its ontology.
+Report to the user: how many works indexed, the concepts that gained most, the concepts where reading is thinnest, any work that turned out to be already held, the gap candidates from section 5a with their verdicts, and the handful you would read next, with the reason. Then go on to the synthesis pass (section 7): indexing puts each work on its hubs, but only the synthesis pass asks what the index as a whole says about the brain's conclusions and its ontology.
 
 ## 5a. Turn thin coverage into gap candidates
 
@@ -160,7 +160,7 @@ With more than about fifty works to index, split them between agents as `brain-m
 
 Indexing card by card puts each work on its hubs. It does not ask what the hundreds of abstracts, taken together, say about the brain's own conclusions, or about its vocabulary. That is this pass. Run it:
 
-- after a large indexing run (a hundred works or more);
+- each time works have been indexed: the full read of 7a, over the works indexed since the last check; 7b and 7c after a large run (a hundred works or more);
 - when `literature` reports synthesis cards with bearing works never checked, or with works indexed since their check;
 - before writing from a finding (`brain-mesh-write`), on the findings the text will rest on.
 
@@ -168,16 +168,27 @@ The rule at the top of this skill still holds: **an indexed claim is never evide
 
 ### 7a. The synthesis layer against the literature
 
-`python3 tools/mesh.py literature --against` lists every finding, tension, gap, contradiction and hypothesis with the number of indexed works that bear on it, when it was last checked, and how many were indexed since. A work bears on a card when it shares the card's concepts and at least one of them is specific (few works carry it). Work from the top of the list: never checked, most bearing works first.
+**The standard check is the full read (2.3.3).** Each time works have been indexed, every synthesis card is read against every newly indexed work:
 
-For each card, `literature --against K014` lists the bearing works, rarest shared concepts first, with the claims that name them. Judge each work as one of:
+1. `python3 tools/mesh.py literature --batch --since <date of the last check> --out <dir>` writes the works' titles and claims to `batch-01.txt`, `batch-02.txt` and on, up to 600 works each (`--size`), in a folder outside the vault. Leave `--since` out for the first check. Works whose claims say no abstract was found are left out and counted.
+2. Give each agent a block of 10 to 16 synthesis cards and one batch, so that every block meets every batch.
+3. The agent reads its cards, then the batch **whole**: every work, not only those that share a concept or a keyword with a card. It then reads the abstract of each work that could bear on a card, on the work's reference card, before judging it.
+4. It reports by the verdicts below, by card, with the work's id and what the abstract says. Agents report and write nothing.
+
+**For work on one card** (writing or revising it), `python3 tools/mesh.py literature --against K014` ranks the indexed works by the words they share with the card and by shared concepts, rare ones counting most, and shows the first 125 (`--top <n>`, `--all`, or `literature_against_top` in `MESH.json`). It is a ranked list, about four fifths complete at 125 works, and does not replace the full read.
+
+In a test in which two readers read every newly indexed work against every synthesis card, the ranked list held 0.65 of the bearing works in its top 60, 0.80 in its top 125 and 0.89 in its top 250, and the older rule of shared concepts held 0.44.
+
+`python3 tools/mesh.py literature --against`, with no card, lists every synthesis card with when it was last checked and how many indexed works share its concepts, in all and since that check. Those counts order the work; a card with a count of 0 is still checked by the full read.
+
+Judge each work against each card as one of:
 
 - **agrees**: its abstract reports the card's claim, or a result the claim rests on, from another study. Note whether it is independent: another group, other data, another species.
 - **disagrees**: its abstract reports something the claim cannot also be true with, or a limit on it (another species, concentration range or preparation).
 - **answers**: for a gap, a hypothesis or an open question, the abstract reports the measurement that is said to be missing. Date it against the card (`brain-mesh-gaps`): a 2007 gap answered in 2015 is a reading list, not a gap.
-- **does not bear**: it shares the concepts, not the question. Most works will be this. Say nothing about them.
+- **does not bear**: it shares the words or the concepts, not the question. Most works will be this. Say nothing about them.
 
-Then act on each card:
+Then the launching session acts on each card:
 
 1. **Queue what disagrees or answers**, at once and at high priority (section 4a): `python3 tools/mesh.py queue add R0222 --why "would test K014: the abstract reports that the receptor code changes with concentration" --from citation-index`. Reading it is the only way the disagreement becomes a contradiction card, a re-graded finding or a closed gap.
 2. **Queue corroboration where a finding is thin**: when a finding rests on one source or one group, and indexed works from other groups agree, queue the strongest one or two.
@@ -185,7 +196,7 @@ Then act on each card:
    ```
    - literature_checked:: 2026-11-27 — 12 indexed works read; agree [[R0730]], [[R1551]]; disagree [[R0222]] (queued); answer none
    ```
-   Name only the works that agree, disagree or answer. The date is what `literature` compares with the dates the works were indexed, so a card goes stale when new works bear on it.
+   Name only the works that agree, disagree or answer. The date is what `literature` compares with the dates the works were indexed, so a card goes stale when works that share its concepts are indexed later. Record the check on every card of the full read, those with no bearing work included (`agree none; disagree none; answer none`).
 4. **Change nothing else on the card.** If a disagreement looks decisive, say so in the report; the user decides whether to read it first.
 
 ### 7b. The ontology against the literature
@@ -209,6 +220,6 @@ A claim that recurs across three or more works, from different groups, on a ques
 
 ### 7d. Agents, and the report
 
-With many cards, give each agent a block of synthesis cards to judge (7a), or a block of concepts (7b). Agents judge and report; they write nothing in shared folders. The launching session writes the `literature_checked::` lines and the queue entries, and puts the ontology proposals to the user.
+For the full read (7a), give each agent a block of 10 to 16 synthesis cards and one batch file, to read whole; for the ontology (7b), a block of concepts. Agents judge and report; they write nothing in shared folders. The launching session writes the `literature_checked::` lines and the queue entries, and puts the ontology proposals to the user.
 
 Report: the cards checked; by card, the works that disagree or answer, now queued; the ontology decisions as a numbered list; the candidate findings from 7c.

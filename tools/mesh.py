@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.2"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.3"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -10373,49 +10373,142 @@ def literature_against(m, card, refs=None, df=None):
         sh = ts & ref_terms(m, r)
         spec = sum(1 for t in sh if df[t] <= cap)
         if sh and len(sh) >= min(2, len(ts)) and spec and (spec >= 2 or len(sh) >= 3 or len(ts) <= 2):
-            out.append((sum(math.log((n + 1) / (df[t] + 0.5)) for t in sh), r, sh))
+            out.append((sum(math.log((n + 1) / (df[t] + 0.5)) for t in sorted(sh)), r, sh))
     out.sort(key=lambda x: (-x[0], -len(x[1].all("cited_by")), x[1].id))
     return out
 
 
+LIT_STOP = set("""the and for with from into onto that this these those than then not nor but are was were been being its their
+they them our his her you your has have had does did can could may might will would shall should which who whom whose what when
+where while how why all any each both between about over under such also only very more most some same other per via""".split())
+LIT_NOT_COMPLETE = ("A ranked list, not a complete one: in a two-reader test the top 125 works held about four fifths of those a full read judged bearing;"
+                    " the full read (brain-mesh-citation-index, section 7a) is the complete check.")
+NO_ABSTRACT = re.compile(r"\bno (?:[a-z]+ ){0,2}abstract (?:(?:was|is|has been|could be) )?(?:found|available|exists?|located|retrieved)"
+                         r"|\babstract (?:(?:was|is|has|could) )?not (?:be |been )?(?:found|available|located|retrieved)|^- no abstract\b", re.I | re.M)
+
+
+def lit_words(t):
+    """The words of a text for the ranking by wording: runs of letters and digits that start with a letter, three
+    characters or more, lower case, links reduced to their words, function words left out."""
+    return [w for w in re.findall(r"(?<![a-z0-9])[a-z][a-z0-9]{2,}", ascii_fold(plain(t)).lower()) if w not in LIT_STOP]
+
+
+def card_own_text(c):
+    """A card's file up to '## Linked from', without its generated blocks and HTML comments."""
+    return re.sub(r"<!--.*?-->", "", re.sub(r"<!--AUTO:START.*?<!--AUTO:END-->", "", c.raw.split("\n## Linked from")[0], flags=re.S), flags=re.S)
+
+
+def literature_words(refs):
+    """The term statistics of the indexed works (title, claims and abstract), counted once per run: for each word the
+    works that hold it with its BM25 weight there (k1 1.4, b 0.6, inverse document frequency included)."""
+    k1, b, docs = 1.4, 0.6, [Counter(lit_words("\n".join([r.get("title") or r.title or "", section_text(r.raw, "What it claims"), section_text(r.raw, "Abstract")]))) for r in refs]
+    size = [sum(d.values()) for d in docs]; mean = sum(size) / max(len(docs), 1) or 1.0
+    post = defaultdict(list)
+    for i, d in enumerate(docs):
+        for w, f in d.items(): post[w].append((i, f * (k1 + 1) / (f + k1 * (1 - b + b * size[i] / mean))))
+    return {w: [(i, x * math.log(1 + (len(docs) - len(ps) + 0.5) / (len(ps) + 0.5))) for i, x in ps] for w, ps in post.items()}
+
+
+def literature_ranked(m, card, refs, df, words):
+    """Every indexed work ranked against one synthesis card (2.3.3): the wording score (BM25 of the card's own words
+    against the work's title, claims and abstract) and the concept score (shared concepts weighted by rarity, 0 where
+    none is shared), each divided by its largest value for the card, then added. Ties by id. Returns
+    [(score, reference, shared concepts)], best first."""
+    n, ts = max(len(refs), 1), {t for t in m.terms(card) if m.cards[t].priority != "low"}
+    text = [0.0] * len(refs)
+    for w in sorted(set(lit_words(card_own_text(card)))):
+        for i, x in words.get(w, ()): text[i] += x
+    shared = [ts & ref_terms(m, r) for r in refs]
+    conc = [sum(math.log((n + 1) / (df[t] + 0.5)) for t in sorted(sh)) for sh in shared]
+    tm, cm = max(text, default=0) or 1.0, max(conc, default=0) or 1.0
+    return sorted(((round(t / tm + k / cm, 12), r, sh) for t, k, r, sh in zip(text, conc, refs, shared)), key=lambda x: (-x[0], x[1].id))
+
+
+def whole_number(o, name, default, cmd):
+    """A count given as an option: a whole number of 1 or more, or the default."""
+    v = str(o.get(name, default))
+    if not v.isdigit() or int(v) < 1: sys.exit(f"{cmd}: --{name} takes a whole number of 1 or more, not '{v}'")
+    return int(v)
+
+
+def cmd_literature_batch(m, args):
+    """`literature --batch --out <dir> [--since <YYYY-MM-DD>] [--size <n>]`: the indexed works as text files for a full
+    read, each work its id, title and claims. It writes only into <dir>, which must lie outside the vault. A work
+    whose claims say that no abstract was found is left out and counted."""
+    use = "literature --batch"
+    o, rest = opts_any(args, ("--out", "--since", "--size"), (), use)
+    if rest: sys.exit(f"{use}: unexpected '{rest[0]}'; it takes --out <dir> [--since <YYYY-MM-DD>] [--size <n>]")
+    if not o.get("out"): sys.exit(f"{use}: name a folder outside the vault with --out <dir>")
+    size, since, real = whole_number(o, "size", 600, use), o.get("since", ""), lambda p: os.path.normcase(os.path.realpath(p))
+    if since:
+        try: ok = datetime.date.fromisoformat(since).isoformat() == since
+        except ValueError: ok = False
+        if not ok: sys.exit(f"{use}: --since takes a date as YYYY-MM-DD, not '{since}'")
+    out, root = os.path.abspath(os.path.expanduser(o["out"])), real(m.root)
+    if real(out) == root or real(out).startswith(root.rstrip(os.sep) + os.sep): sys.exit(f"{use}: {o['out']} is inside the vault; give a folder outside it")
+    if os.path.exists(out) and not os.path.isdir(out): sys.exit(f"{use}: {o['out']} is a file, not a folder")
+    refs = sorted((r for r in indexed_refs(m) if not since or indexed_on(r) >= since), key=lambda r: r.id)
+    works = [r for r in refs if not NO_ABSTRACT.search(section_text(r.raw, "What it claims"))]
+    left, files = len(refs) - len(works), []
+    for k in range(0, len(works), size):
+        files.append(f"batch-{k // size + 1:02d}.txt")
+        if DRY: continue
+        os.makedirs(out, exist_ok=True)
+        with open(J(out, files[-1]), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(f"{r.id} | {' '.join(plain(r.get('title') or r.title or '').split())}\n"
+                              + ("\n".join(l for l in plain(section_text(r.raw, "What it claims")).split("\n") if l.strip()) or "(no claims on the card: read its abstract)") + "\n" for r in works[k:k + size]))
+    print(f"{len(works)} indexed works" + (f" indexed on or after {since}" if since else "") + f" in {len(files)} batch file{'s' * (len(files) != 1)} of at most {size}, "
+          + ("not written (--dry-run)" if DRY else f"written to {out}" if files else "so nothing is written") + f"; {left} left out, whose claims say no abstract was found.")
+    old = sorted(x for x in (os.listdir(out) if os.path.isdir(out) else []) if re.fullmatch(r"batch-\d+\.txt", x) and x not in files)
+    if old: print(f"Not from this run, and still in the folder: {', '.join(old)}. Do not read them with these.")
+    if files: print("To use them: one agent for each block of 10 to 16 synthesis cards and each batch, which it reads whole (brain-mesh-citation-index, section 7a).")
+
+
 def cmd_literature_against(m, args):
     """`literature --against [K014 X001 ... | all]`: the synthesis layer read against the citation index. With ids,
-    the indexed works that bear on each card, with the claims that name the shared concepts, to judge one by one.
-    Without, every finding, tension, gap, contradiction and hypothesis: how many indexed works bear on it, when it was
-    last checked, and how many were indexed since."""
+    the indexed works ranked against each card by wording and shared concepts (literature_ranked), the first
+    `literature_against_top` of them (125 unless set; --top <n>, --all), to judge one by one. Without, every finding,
+    tension, gap, contradiction and hypothesis: how many indexed works share its concepts (literature_against), when
+    it was last checked, and how many of those were indexed since."""
+    o, args = opts_any(args, ("--top",), ("--all",), "literature --against")
+    top = whole_number(o, "top", m.cfg.get("literature_against_top", 125), "literature --against")
     refs = indexed_refs(m)
     df = Counter(t for r in refs for t in ref_terms(m, r))
-    ids = [a for a in args if not a.startswith("--") and a != "all"]
+    ids = [a for a in args if a != "all"]
     cards = [need(m, a) for a in ids] if ids else sorted((c for c in m.pages(SYNTH) if not c.get("retired")), key=lambda c: c.id)
     for c in cards:
         if c.fam != "page" or c.id[0] not in SYNTH: sys.exit(f"literature --against: {c.id} is not a finding, tension, gap, contradiction or hypothesis")
-    rows = []
+    rows, words = [], literature_words(refs) if ids else None
     for c in cards:
-        cand, last = literature_against(m, c, refs, df), checked_on(c)
+        cand, last = literature_ranked(m, c, refs, df, words) if ids else literature_against(m, c, refs, df), checked_on(c)
         new = [x for x in cand if last and indexed_on(x[1]) > last]
         rows.append((c, cand, last, new))
     if not ids:
         never = [r for r in rows if not r[2] and r[1]]; stale = [r for r in rows if r[3]]
         print(f"The synthesis layer against the citation index: {len(refs)} indexed works; {len(rows)} cards, "
-              f"{sum(1 for r in rows if r[2])} checked, {len(never)} with bearing works never checked, {len(stale)} with works indexed since their check.\n")
+              f"{sum(1 for r in rows if r[2])} checked, {len(never)} with bearing works never checked, {len(stale)} with works indexed since their check"
+              " (counts by shared concepts, which link under half of the bearing works; a full read checks every card).\n")
         print(f"{'card':8} {'bearing':>8} {'checked':>11} {'since':>6}  title")
         for c, cand, last, new in sorted(rows, key=lambda r: (bool(r[2]) and not r[3], -len(r[3]), -len(r[1]), r[0].id)):
             print(f"{c.id:8} {len(cand):8d} {last or 'never':>11} {len(new) if last else '':>6}  {one(c.title, 70)}")
-        print("\nJudge each card against its bearing works: `mesh.py literature --against <id>` (brain-mesh-citation-index, section 7)."
+        print("\nThe standard check is the full read: `mesh.py literature --batch --out <dir>` (brain-mesh-citation-index, section 7a)."
+              " For work on one card: `mesh.py literature --against <id>`, a ranked list."
               "\nRecord the check on the card: '- literature_checked:: <date> — <n> read; agree [[R…]]; disagree [[R…]] (queued); answer [[R…]]'.")
         return
-    top = 40 if "--all" not in args else 10 ** 6
+    if o.get("all"): top = len(refs)
+    print(LIT_NOT_COMPLETE + "\n")
     for c, cand, last, new in rows:
         newids = {x[1].id for x in new}
         judged = {t for v in c.all("literature_checked") for t in re.findall(r"\bR\d{4}\b", str(v))}
         print(f"{c.id} {one(c.title, 100)}\n  concepts: {', '.join(sorted(m.terms(c)))}\n  "
-              f"{len(cand)} indexed works bear on it; " + (f"last checked {last}, {len(new)} indexed since" if last else "never checked") + "\n")
+              f"{len(cand)} indexed works ranked by wording and shared concepts, {min(top, len(cand))} shown; " + (f"last checked {last}, {len(new)} indexed since" if last else "never checked") + "\n")
         for _s, r, sh in cand[:top]:
             mark = " [new since check]" if r.id in newids else (" [judged]" if r.id in judged else "")
-            print(f"  {r.id} {one(r.title, 90)} ({r.get('year') or '?'}){mark}\n      shares: {', '.join(sorted(sh))}")
-            for l in section_bullets(r.raw, "What it claims"):
-                if set(m.ids(l)[0]) & sh: print("      - " + one(re.sub(r"\s*\(\[\[.*$", "", l[2:]), 150))
-        if len(cand) > top: print(f"  … {len(cand) - top} more (--all)")
+            print(f"  {r.id} {one(r.title, 90)} ({r.get('year') or '?'}){mark}\n      shares:{' ' * bool(sh)}{', '.join(sorted(sh))}")
+            claims = section_bullets(r.raw, "What it claims")
+            for l in [l for l in claims if set(m.ids(l)[0]) & sh] or claims[:2]:  # none names a shared concept: its first two
+                print("      - " + one(re.sub(r"\s*\(\[\[.*$", "", l[2:]), 150))
+        if len(cand) > top: print(f"  … {len(cand) - top} more (--top <n>, --all)")
         print()
     print("For each work: agrees, disagrees, answers (a gap or open question), or does not bear. An abstract is never evidence:"
           "\na work that disagrees or answers goes on the reading queue (`queue add R… --why \"would test K014: …\"`), and the card is"
@@ -10452,6 +10545,7 @@ def cmd_literature(m, args):
     """Where the brain's own evidence is thin against the literature it already cites. For each concept: the sources
     read, the cited works indexed from their abstracts, and those still unindexed. A concept carried by many cited
     works and few read sources is where reading would pay most (the citation index)."""
+    if "--batch" in args: return cmd_literature_batch(m, [a for a in args if a != "--batch"])
     if "--against" in args: return cmd_literature_against(m, [a for a in args if a != "--against"])
     if "--pairs" in args: return cmd_literature_pairs(m, [a for a in args if a != "--pairs"])
     only = [a for a in args if not a.startswith("--")]
@@ -19538,7 +19632,9 @@ queue [add <doi|R id|"author year title"> --why "<what it would fill>" --from <s
 forward [P### ...] [--since YEAR] [--max N] [--all]   the works citing the sources, from OpenAlex, for the queue's Forward section; stamps each search (OPENALEX_API_KEY: the user's own free key)
 forward abstracts [--max N] [--again] | forward about <concept> ... [--since YEAR]   fetch the abstracts of those works by DOI (Crossref, Europe PMC, OpenAlex with a key) and record the concepts each names; list the works whose title or abstract names the concepts given: has a later paper taken this up?
 literature [<concept> ...] [--gaps] [--unindexed]   where the brain is thin against the literature it cites: sources read against cited works indexed from their abstracts; --gaps names the thin concepts no gap card covers
-literature --against [K001 X001 ...] [--all]   the synthesis layer read against the citation index: which indexed works bear on each finding, tension, gap, contradiction and hypothesis, and when each was last checked
+literature --against   the synthesis layer read against the citation index: for each finding, tension, gap, contradiction and hypothesis, how many indexed works share its concepts (a count that orders the work and misses over half of the bearing works) and when it was last checked
+literature --against <K001 X001 ...> [--top <n>] [--all]   for work on one card: the indexed works ranked against it by wording and shared concepts, the first 125 unless MESH.json literature_against_top or --top says otherwise; a ranked list, not a complete one
+literature --batch --out <dir> [--since <YYYY-MM-DD>] [--size <n>]   the indexed works' titles and claims as batch files (600 works each) in a folder outside the vault, for the full read of the synthesis layer: the complete check
 literature --pairs [<concept> ...] [--min n]   concept pairs the indexed abstracts claim together and no evidence card names together: candidate relationships, open questions and reading
 draft <file> [--out file]     worklist for auditing a draft against the brain: per sentence, the works cited, concepts, numbers, likeliest cards and what to check
 sample <P###> [n]             random cards beside their source text, for spot checks
@@ -20127,12 +20223,19 @@ STRUCTURES = [
          survives="every stamp is dated, so newer evidence re-opens the judgement; a priority is the user's and is never set by a session",
          tested_by="a status change without a graded:: line is flagged"),
     dict(name="the thresholds for comparing the brain with the literature", weekly="runs `literature --gaps` and reports where the brain is thinnest against what it cites", since="before 1.39",
-         settings=["literature_gap_min", "literature_gap_ratio", "literature_pair_min", "literature_specific_share"],
+         settings=["literature_gap_min", "literature_gap_ratio", "literature_pair_min", "literature_specific_share", "literature_against_top"],
          stored="MESH.json, set by the user; the tooling's defaults apply where a setting is absent",
          written_by="literature", checked_by="none needed: numbers the user chooses",
          reminded_by="none needed: settings", documented_in=["brain-mesh-gaps"], keyword="literature",
          survives="upgrade leaves MESH.json alone",
          tested_by="the novelty check finds the concepts, what already answers or asks it, and a query for the literature"),
+    dict(name="the batch files for a full read of the index", weekly="none needed: made when works have been indexed, by the session that runs the check", since="2.3.3",
+         stored="batch-01.txt and on, in the folder given with --out, which lies outside the vault; nothing is kept in the vault",
+         written_by="literature", checked_by="none needed: a copy of the reference cards' claims, made afresh for each check; the command refuses a folder inside the vault",
+         reminded_by="`literature` counts the synthesis cards never checked and those with works indexed since their check", marks=["Synthesis against the index: "],
+         documented_in=["brain-mesh-citation-index"], keyword="literature --batch",
+         survives="nothing to keep: a retired or merged work is left out of the next set, and the check itself stays on the card (literature_checked::)",
+         tested_by="literature --batch writes the works as batch files outside the vault"),
     dict(name="pairs of concepts judged unrelated", weekly="reports the judged pairs that new cards have brought back, from `health`", since="1.50.0", files=["ledger/relations-judged.md"],
          stored="ledger/relations-judged.md: one line a judgement, with the date, the two concepts, the observation cards and sources that named them together then, and the reason",
          written_by="spaces relations judge, merge", checked_by="spaces relations judge refuses a pair a concept card already relates, a concept in no space, and a judgement with no reason",

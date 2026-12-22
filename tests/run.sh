@@ -2248,7 +2248,7 @@ grep -q "^Synthesis against the index: .* have bearing works never checked .*lit
 python3 tools/mesh.py literature --against > la.txt 2>&1
 grep -qE "^K001 +1 +never" la.txt && pass "literature --against lists each synthesis card with its bearing works and when it was checked" || { cat la.txt; fail "against summary"; }
 python3 tools/mesh.py literature --against K001 > lk.txt 2>&1
-grep -q "^  R0901 " lk.txt && grep -q "shares: binding-capacity, temperature, water" lk.txt && grep -q "      - Binding capacity falls with temperature in water$" lk.txt && ! grep -q "R0902\|R0903" lk.txt && pass "literature --against K001 lists the work sharing its concepts, with its claim, and not one sharing none or a retired twin" || { cat lk.txt; fail "against one card"; }
+grep -q "^  R0901 " lk.txt && grep -q "shares: binding-capacity, temperature, water" lk.txt && grep -q "      - Binding capacity falls with temperature in water$" lk.txt && ! grep -q "R0903" lk.txt && [ "$(grep -o "^  R09[0-9]*" lk.txt | tr -d ' \n')" = R0901R0902 ] && pass "literature --against K001 lists the work sharing its concepts first, with its claim, and no retired twin" || { cat lk.txt; fail "against one card"; }
 python3 tools/mesh.py literature --against R0901 > /dev/null 2>&1 && fail "against a reference" || pass "literature --against refuses a card that is not a synthesis card"
 K=$(ls findings/K001-*.md); grep -q "^- id:: K001$" "$K" || fail "test setup: K001 has no id line"
 sed -i 's/^- id:: K001$/- id:: K001\n- literature_checked:: 2026-11-01 — 1 indexed works read; agree [[R0901-doe-2021-capacity-water]]/' "$K"
@@ -2269,6 +2269,40 @@ python3 tools/mesh.py build > b.txt 2>&1; grep -q "R0901: heading does not end w
 grep -q "R0902: heading does not end" b.txt && fail "a heading that ends with its title is flagged" || pass "a heading that matches its title is left alone"
 sed -i 's/^- id:: R0902$/- id:: R0902\n- held:: [[P001]]/; s/^status: not-held$/status: held/' references/R0902-*.md
 python3 tools/mesh.py build > b.txt 2>&1; grep -q "R0902: held as P001, which cites it" b.txt && pass "a work marked held by the very source that cites it is flagged" || { grep R0902 b.txt; fail "self-held check"; }
+
+# 2.3.3: the list for one card ranks by wording as well as concepts; the indexed works as batch files for a full read
+rm -rf "$T/lit3"; cp -r "$ROOT/demo-vault" "$T/lit3"; cd "$T/lit3"; cp "$MESH" tools/mesh.py; mkdir -p references; bad=0
+mkref R0911-doe-2021-unrelated "Storage of dry powders" "Powders were kept in closed jars." "- Powders keep for a year in closed jars ([[acetonitrile]])" "[[acetonitrile]]"
+mkref R0912-doe-2021-wording "Rebinding by heated films" "Batch rebinding to a polymer film fell threefold on heating." "- Heating an imprinted polymer from 25 to 45 degrees cuts batch rebinding threefold ([[swelling|swollen films]])" "[[swelling]]"
+mkref R0913-doe-2021-concepts "Capacity in hot water" "Capacity fell." "- Capacity falls ([[binding-capacity]], [[temperature]], [[water]])" "[[binding-capacity]], [[temperature]], [[water]]"
+mkref R0914-doe-2021-no-abstract "A note on films" "None." "- No abstract was found; the citing passage names a film ([[swelling]])" "[[swelling]]"
+sed -i 's/^- indexed:: 2026-11-23/- indexed:: 2026-12-05/' references/R0912-*.md; python3 tools/mesh.py build > b.txt 2>&1; grep -q "check: 0 errors" b.txt || { grep "^ERROR" b.txt; fail "2.3.3 build"; }
+order() { grep -o "^  R09[0-9]*" "$1" | tr -d ' ' | tr '\n' ' '; }
+python3 tools/mesh.py literature --against K001 > a1.txt; python3 tools/mesh.py literature --against K001 --all > a2.txt; python3 tools/mesh.py literature --against K001 --top 1 > a3.txt
+order a1.txt | grep -q "R0912 .*R0911 " && grep -A1 "^  R0912 " a1.txt | grep -q "^      shares:$" && grep -A2 "^  R0912 " a1.txt | grep -q "^      - Heating an imprinted polymer" && pass "a work that shares the card's words and no concept is listed, above an unrelated one" || { cat a1.txt; fail "literature --against by wording"; }
+head -1 a1.txt | grep -q "^A ranked list, not a complete one: .* top 125 works held about four fifths .*section 7a) is the complete check\.$" && [ "$(order a2.txt | wc -w)" = 4 ] && [ "$(order a3.txt | wc -w)" = 1 ] && grep -q "4 indexed works ranked by wording and shared concepts, 1 shown" a3.txt && grep -q "… 3 more" a3.txt && pass "literature --against <card> says it is not complete; --top 1 shows one work and --all shows all" || { cat a1.txt a2.txt a3.txt; fail "literature --against --top and --all"; }
+cp MESH.json "$T/mesh3.json"; sed -i 's/^ "schema": 1,/ "schema": 1,\n "literature_against_top": 2,/' MESH.json; python3 tools/mesh.py literature --against K001 > a4.txt; python3 tools/mesh.py literature --against K001 --top 3 > a5.txt; cp "$T/mesh3.json" MESH.json
+for h in 1 2 3; do PYTHONHASHSEED=$h python3 tools/mesh.py literature --against K001 | cmp -s - a1.txt || bad=1; done
+for x in 0 x -1; do python3 tools/mesh.py literature --against K001 --top $x > /dev/null 2>&1 && bad=1; done
+[ $bad = 0 ] && [ "$(order a4.txt | wc -w)" = 2 ] && [ "$(order a5.txt | wc -w)" = 3 ] && pass "literature_against_top sets how many works are shown, --top overrides it, and the order never changes between runs" || { cat a4.txt a5.txt; fail "literature_against_top"; }
+python3 tools/mesh.py literature --against > a6.txt; head -1 a6.txt | grep -qF "(counts by shared concepts, which link under half of the bearing works; a full read checks every card)" && pass "the table of synthesis cards says what its counts miss" || { cat a6.txt; fail "literature --against heading"; }
+B="$T/lit3-out"; rm -rf "$B"; bad=0; python3 tools/mesh.py literature --batch --out "$B" > b1.txt || bad=1
+python3 - "$B/batch-01.txt" <<'PY' || bad=1
+import sys
+t = open(sys.argv[1], encoding="utf-8").read()
+assert [w.split("\n")[0] for w in t.strip().split("\n\n")] == ["R0911 | Storage of dry powders", "R0912 | Rebinding by heated films", "R0913 | Capacity in hot water"], t
+assert "R0912 | Rebinding by heated films\n- Heating an imprinted polymer from 25 to 45 degrees cuts batch rebinding threefold (swollen films)\n" in t and "[[" not in t, t
+PY
+grep -q "^3 indexed works in 1 batch file of at most 600, .*; 1 left out, whose claims say no abstract was found\.$" b1.txt && grep -q "^To use them: one agent for each block of 10 to 16 synthesis cards and each batch" b1.txt || bad=1
+[ $bad = 0 ] && pass "literature --batch writes the works as batch files outside the vault" || { cat b1.txt "$B"/*; fail "literature --batch"; }
+python3 tools/mesh.py literature --batch --out "$B-2" --size 2 > b2.txt || bad=1; [ "$(grep -hc "^R09" "$B-2/batch-01.txt" "$B-2/batch-02.txt" | tr '\n' ' ')" = "2 1 " ] || bad=1
+python3 tools/mesh.py literature --batch --out "$B-2" --since 2026-12-05 > b3.txt || bad=1; [ "$(grep -h "^R09" "$B-2/batch-01.txt")" = "R0912 | Rebinding by heated films" ] && grep -q "still in the folder: batch-02.txt" b3.txt || bad=1
+[ $bad = 0 ] && pass "literature --batch keeps to --size and --since, and names files left from an earlier run" || { cat b2.txt b3.txt; fail "literature --batch --size and --since"; }
+ln -s "$PWD" "$T/lit3-link"
+for x in "--out batches" "--out ." "--out $T/lit3-link/batches" "" "--out $B-3 --since 5-12-2026" "--out $B-3 --size 0" "--out $B-3 --nosuch"; do python3 tools/mesh.py literature --batch $x > b4.txt 2>&1 && { echo "taken: $x"; bad=1; }; done
+python3 tools/mesh.py literature --batch --out batches > b5.txt 2>&1 || true; grep -q "is inside the vault; give a folder outside it" b5.txt || bad=1; [ ! -e batches ] && [ ! -e "$B-3" ] || bad=1
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py literature --batch --out "$B-4" > /dev/null && [ -s "$B-4/batch-01.txt" ] || bad=1
+[ $bad = 0 ] && pass "literature --batch refuses a folder inside the vault or a wrong option, and runs in a read-only session" || { cat b4.txt; fail "literature --batch refusals"; }
 
 # 58. every concept across every source and indexed abstract, with a record; the batch handover applied by the tooling (1.34.0, issue #66)
 cp -r "$ROOT/demo-vault" "$T/cov"; cd "$T/cov"; cp "$MESH" tools/mesh.py; mkdir -p references

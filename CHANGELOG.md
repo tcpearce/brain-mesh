@@ -102,6 +102,19 @@ named an answer; and that at most one proposal in ten survived an independent ch
   `flag::` line and no kind, is a reporting inconsistency; one with neither is "not yet sorted", counted in the closing
   line and listed by `health`. `check` warns of an oddity card without the line once any oddity card in the vault has
   it. The demo vault shows one of each (P001-006 unexplained, P002-041 reporting).
+- **Card lines under trial (Part N).** New lines, in any vault: `n::` (what a value was counted over), `panel::` (the
+  stimuli), `test_kind::` (independent data, held-out part, cross-validated, same data, not tested), `parameter::` under
+  the paper's own name (fitted, fixed or assumed), `tested::` on assumption cards, and, checked only where the vault
+  declares spaces, `measured_in::`, `space_map::` and `space_geometry::`. A malformed or misplaced line is an error; a
+  missing one means "not stated" and is only counted, by `health`. `fitted_on::` and `tested_on::` may sit on a method
+  card and may name the data in words. `check` warns "not an independent test" by `test_kind::` (same data; not tested),
+  no longer because one data set is in both lines, and counts the models that do not say how they were tested; a
+  `tested_on::` line of the older form (held out, cross-validated, the fitting data) still speaks for itself where there
+  is no `test_kind::`. `input::` and `output::` stay valid; `check`, `routes --readiness`, `migrate propose` and the
+  skills no longer ask for them, since two independent readers agreed on them less than half the time. New commands:
+  `tests [P###|concept]`, `pool <variable>`, `spaces map [A B]`, `spaces geometry [space]`; `spaces grid` sets each
+  pair's measured relations beside the cards that merely name both. No signal miner (`routes`, `discover`, `gaps`) reads
+  the new lines. The demo vault shows each, with a new model card (P003-040).
 - **Tests changed on purpose.** Older tests that expected the miners to put forward a definition, a pool in mixed
   units or one account of a condition variable now look for them in `health` or check they are left out; two passes
   over a source with no claims card no longer name claims; the misreport test reads the outcome after the reader's

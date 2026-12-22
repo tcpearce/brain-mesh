@@ -30,3 +30,4 @@ updated: 2026-11-20
 
 ## Linked from
 - needs_of_data_of:: [[H001-loss-is-reversible-swelling|The loss of binding capacity on heating in water is reversible swelling, not damage]]
+- tested_on_of:: [[P003-040-line-through-smiths-capacities|A straight line through Smith and Jones's two capacities in water predicts our own films …]]

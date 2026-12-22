@@ -327,6 +327,15 @@ Both keep a session's context small however large the brain grows. The commands 
 | `tests/run.sh` | Tests for the tooling. |
 | `VERSION`, `CHANGELOG.md` | Version of the method and tooling. |
 
+## How far a result can be trusted, and what relates two spaces
+
+Lines under trial in 2.2.0 let a card say what was counted (`n::`), the stimulus panel (`panel::`), what a model was
+fitted and tested on and how (`fitted_on::`, `tested_on::`, `test_kind::`), which parameters were assumed
+(`parameter::`), whether an assumption is tested (`tested::`), and, where the vault names spaces, which space a quantity
+lives in and what a card measured between two (`measured_in::`, `space_map::`, `space_geometry::`). Four commands read
+them: `tests`, `pool <variable>`, `spaces map` and `spaces geometry`. A missing line means "not stated". The discovery
+miners do not read them yet.
+
 ## The map of a field: spaces and transformations
 
 Optional, and the vault owner's own statement. A field's subject often passes through a chain of representations: for smell, odours in the world, molecules, what reaches the receptor, receptor responses, neural activity, percepts, words and behaviour. `mesh.py spaces define` names them, `spaces set` places each concept in one (everything under it in the hierarchy follows), and a concept about the mapping between two is marked as that. Every space has the same seven properties (its items, axes, distance, nominal and effective dimension, geometry, statistics) and every transformation the same twelve (selectivity, linearity, invariance and so on). `mesh.py spaces grid` then prints the whole frame with the cards in each cell as measured, asserted and open, and "nothing named" where the brain holds no concept: a gap with an address. `sync` and `health` say when concepts are in no space, `build` writes each concept's place on its card, and nothing is stored beyond lines on concept cards and two lists in `MESH.json`.

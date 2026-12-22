@@ -11,6 +11,8 @@ After heating to 45 °C and cooling back to 25 °C in [[water]], the [[binding-c
 
 ## Codes
 - id:: P003-003
+- n:: 4 films
+- measured_in:: response — analyte bound by the film
 - value:: [[binding-capacity]] = 3.8 ± 0.3 (± unspecified, n = 4)
 - when:: [[temperature]] = 25 degC after 45 degC
 - when:: [[solvent]] = [[water]]

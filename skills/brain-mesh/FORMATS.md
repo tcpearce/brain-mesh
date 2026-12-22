@@ -287,25 +287,25 @@ Every work cited by a source in the brain has one reference card in `references/
 
 ## Format 2: what theories need
 
-A theory can be compared with a rival, its predictions checked and models composed only where the cards say what goes into a model and what comes out, what a result was fitted and tested on, what a theory is committed to and what it predicts, what an assumption is and how far it stands, and what would close a gap (2.0.0). Nine lines record these. **They are checked only in a vault at format 2** (`MESH.json` holds `"schema": 2` or more); a format-1 vault ignores them and its `check` is unchanged. **They are owed only on sources that have been migrated**: `migrate` records each source it brings to format 2 in `ledger/migration.md`, one line a step (`- <date> | <P###> | <level> | <commit or -> | <what was done> | audit <…>`), the newest line giving its level, and a source with no line is at level 0. On a source at level 1 or more `check` warns of a model card with an equation and no `input::` or `output::`, and of an assumption card with no `assumption::`. Elsewhere the lines are welcome and checked where present, never owed. The examples use the demo vault's imprinted polymer film.
+A theory can be compared with a rival, its predictions checked and models composed only where the cards say what goes into a model and what comes out, what a result was fitted and tested on, what a theory is committed to and what it predicts, what an assumption is and how far it stands, and what would close a gap (2.0.0). Nine lines record these. **They are checked only in a vault at format 2** (`MESH.json` holds `"schema": 2` or more); a format-1 vault ignores them and its `check` is unchanged. **They are owed only on sources that have been migrated**: `migrate` records each source it brings to format 2 in `ledger/migration.md`, one line a step (`- <date> | <P###> | <level> | <commit or -> | <what was done> | audit <…>`), the newest line giving its level, and a source with no line is at level 0. On a source at level 1 or more `check` warns of an assumption card with no `assumption::`. `input::` and `output::` are valid and owed by no source (2.2.0): two independent readers agreed on them less than half the time. Elsewhere the lines are welcome and checked where present, never owed. The examples use the demo vault's imprinted polymer film.
 
 | line | on | form |
 |---|---|---|
 | `input::` | evidence, type `model` | `[[<variable concept>]] — <what it is here, with its unit>` |
 | `output::` | evidence, type `model` | the same form |
-| `parameter::` | evidence, type `model` | `[[<variable concept>]] — fitted`, `— fixed = <value>` or `— free`, optionally `; <note>` |
-| `fitted_on::` | evidence, type `model` or `observation` | `[[D###]] — <which part of it>` |
-| `tested_on::` | evidence, type `model` or `observation` | `[[D###]] — held out`, `— cross-validated` or `— the fitting data`, optionally `; <note>` |
+| `parameter::` | evidence, type `model` | `<name as the paper gives it> — fitted`, `— fixed = <value>` or `— assumed = <value>` (2.2.0); or `[[<variable concept>]] — fitted`, `— fixed = <value>`, `— assumed = <value>` or `— free`, optionally `; <note>` |
+| `fitted_on::` | evidence, type `model`, `method` or `observation` | `[[D###]] — <which part of it>`, or the data in words where no card exists |
+| `tested_on::` | evidence, type `model`, `method` or `observation` | the same form; how it was tested is the `test_kind::` line's to say (below). The older `— held out`, `— cross-validated` or `— the fitting data` is still read where there is no `test_kind::` |
 | `commits::` | theory | `C<n> — <one proposition>`, optionally `; rests on [[<assumption card>]]` (one or more) |
 | `predicts::` | theory or hypothesis | `C<n> → [[<variable>]] <direction> — when [[<variable>]] = <value>, …; needs [[<assumption card>]]; <basis>` |
 | `assumption::` | evidence, type `assumption` | `<kind>; <standing>`, optionally ` — <note>` (once a card) |
 | `closes_when::` | gap | `<the evidence that would close it>`, three words or more (once a card) |
 
-- **A model's interface.** On a model card, one line per variable that goes in, one per variable that comes out, and one per parameter. Each links a concept card of kind `variable`; the text after ` — ` says what it is in this model, with its unit.
+- **A model's interface.** On a model card, one line per parameter the paper names; `input::` and `output::` lines may name the variables that go in and come out. A link is to a concept card of kind `variable`; the text after ` — ` says what it is in this model, with its unit.
   - `- input:: [[temperature]] — the rebinding temperature, in degC`
   - `- output:: [[binding-capacity]] — analyte bound per gram of dry film, in mg g-1`
   - `- parameter:: [[temperature]] — fixed = 25 degC; T_0, the reference temperature` (and `- parameter:: [[binding-capacity]] — fitted; Q_0, the capacity at the reference temperature`)
-- **What a result was fitted and tested on.** On a model or an observation, each linking a data-set card. A result tested on the data it was fitted on, or only on data sets that are also in its `fitted_on::`, is warned of as **not an independent test of the model**.
+- **What a model was fitted and tested on.** Once, on its model card, or on a method card where the analysis is described only there. `check` warns of `test_kind:: same data` as **not an independent test of the model** and of `not tested`; naming one data set in both lines is no warning by itself, since a held-out part belongs to the same set.
   - `- fitted_on:: [[D001]] — capacities of 12 films between 25 and 45 °C`
   - `- tested_on:: [[D002]] — held out; six films from a second batch`
 - **Commitments.** On a theory card, each commitment numbered once, `C1`, `C2` …, a proposition an observation could contradict, with the assumption cards it rests on. A number is never used twice on a card.
@@ -320,7 +320,28 @@ A theory can be compared with a rival, its predictions checked and models compos
   - `- closes_when:: film thickness measured by ellipsometry in acetonitrile at 25 and 45 °C`
 - **A null result's bound.** `null:: true` may end ` — bound <effect size with unit>` or ` — no bound given`: `- null:: true — bound 0.3 mg g-1 (power 0.8, n = 4)`.
 
-In a format-2 vault the `input::`, `output::` and `parameter::` variables count among a model card's concepts, so the card appears on their hubs; and a card that is the brain's own reading (`origin:: claude`) brings no source of its own to a finding's independent groups, and `check` warns of a `probable` or `established` finding whose support is all the brain's own reading. `routes --readiness` counts the interfaces and standings on migrated sources, the predictions recorded and those with an observation of their variable under their conditions, and the gaps that say what would close them. The enumerations are in `python3 tools/mesh.py schema --markers`, under each line's `values`.
+In a format-2 vault the `input::`, `output::` and `parameter::` variables count among a model card's concepts, so the card appears on their hubs; and a card that is the brain's own reading (`origin:: claude`) brings no source of its own to a finding's independent groups, and `check` warns of a `probable` or `established` finding whose support is all the brain's own reading. `routes --readiness` counts the standings on migrated sources, the predictions recorded and those with an observation of their variable under their conditions, and the gaps that say what would close them. The enumerations are in `python3 tools/mesh.py schema --markers`, under each line's `values`.
+
+## Lines under trial (2.2.0)
+
+Read by `check`, `health` and their own commands (`tests`, `pool`, `spaces map`, `spaces geometry`, `spaces grid`), and by no signal miner (`routes`, `discover`, `gaps`) while they are on trial. A malformed or misplaced line is an error in any vault; a missing one never is: it means the source does not state the fact, and `health` only counts them. The three space lines are checked only where the vault declares spaces. How to write them, with the rules: `brain-mesh-add-paper`, **Lines under trial**.
+
+| line | on | form |
+|---|---|---|
+| `n::` | evidence with a `value::` line | `<number> <what is counted>[; <number> <what is counted>]`, optionally ` (for <the value's variable>)`, ` (reader's count)` |
+| `panel::` | `method`; a result card whose stimuli differ | `<number> <what the stimuli are> — <the set or how it was chosen>; concentration <value, range or not stated>[; list in [[D###]]]` |
+| `test_kind::` | `model`, or `method` where the analysis is described only there; once | `independent data`, `held-out part`, `cross-validated`, `same data` or `not tested`, then ` — <one clause>` |
+| `parameter::` | `model` | `<name> — fitted`, `— fixed = <value with unit>` or `— assumed = <value with unit>` |
+| `tested::` | `assumption` | `in this paper by [[card]]`, `not in this paper`, `by [[card of another source]]` or `contested by [[card]]`, then ` — <what the test shows>` |
+| `measured_in::` | `observation`, `model`; once | `<space>[ / <level>] — <the quantity>` |
+| `space_map::` | a result or `model` card that reports it | `<space>[ / <level>] -> <space>[ / <level>] — predicts`, `similar to`, `causes` or `no relation found`, then `; <strength with its statistic>; <what was related>` |
+| `space_geometry::` | a result or `model` card that reports it | `<space>[ / <level>] — dimension`, `distance measure`, `clustering`, `sparseness` or `curvature`, then ` = <value>; method <how>; over <what set>` |
+
+  - `- n:: 3 films` · `- panel:: 1 analyte — analyte X, the only molecule tested; concentration not stated`
+  - `- test_kind:: independent data — the line is drawn through one laboratory's films and compared with another's`
+  - `- parameter:: reference temperature — fixed = 25 °C` · `- tested:: not in this paper`
+  - `- measured_in:: response — analyte bound by the film` · `- space_map:: medium -> response — causes; 4.2 to 1.3 (n = 3); heating in water against analyte bound`
+  - `- space_geometry:: medium — distance measure = difference in temperature; method chosen as the model's only input; over 2 temperatures`
 
 ## Knowledge has a date
 
@@ -405,15 +426,15 @@ A vault built at format 1 is brought up to format 2 source by source with `mesh.
   - 2026-12-19 | P001 | 2 | c92d0aa | audit of the level 2 batch written at c92d0aa | audit passed 19 of 20
   ```
 
-- **The review file** of each source, `sources/P001-…/P001_migration.md`, written by `migrate propose` and completed by a reader. Each candidate is a numbered heading with its card and why it was drafted, the line to add indented four spaces, and the words of the card it rests on. The reader edits the indented line: every question in angle brackets is replaced by what the source states, `input` becomes `output` or `parameter` where that is what the variable is, and a line the source does not bear out is deleted (and the candidate left out with `--except`). `migrate accept` refuses a line that still holds a question or is not in a form format 2 takes, and marks each candidate it writes `Accepted on <date>.`; those marks are what the audit samples. A null result's candidate names the line it replaces. Speculative claims are listed under **Possible predictions the authors state**, not drafted.
+- **The review file** of each source, `sources/P001-…/P001_migration.md`, written by `migrate propose` and completed by a reader. Each candidate is a numbered heading with its card and why it was drafted, the line to add indented four spaces, and the words of the card it rests on. The reader edits the indented line: every question in angle brackets is replaced by what the source states, and a line the source does not bear out is deleted (and the candidate left out with `--except`). `migrate accept` refuses a line that still holds a question or is not in a form format 2 takes, and marks each candidate it writes `Accepted on <date>.`; those marks are what the audit samples. A null result's candidate names the line it replaces. Speculative claims are listed under **Possible predictions the authors state**, not drafted.
 
   ```
-  ### 2. P001-012 · model card: the variable its value lines report
+  ### 2. P001-012 · model card: a data set it rests on
 
-      - output:: [[binding-capacity]] — <what is it here?>
+      - fitted_on:: [[D001]] — <which part?>
 
-  Rests on: `- value:: [[binding-capacity]] = 0.145 per degC (slope)`
+  Rests on: `- uses_data:: [[D001]]`
   Card: [[P001-012-capacity-falls-linearly-with-temperature|P001-012]] · loc: "At 45 °C it decreased to 1.3"
   ```
 
-The drafting rules are fixed: every variable a model card links is a candidate (the one its value lines report as its output, the others as inputs to be confirmed), except a variable that appears only as a condition whose value is a category (`when:: [[solvent]] = [[water]]`), which says where the model holds and is never offered (2.0.2); a data set that a model card, or a result card that links a model of the same source, or the method card either was obtained by, uses is a candidate for the data it was fitted on; every assumption card is asked its kind and standing; every null result without a bound in format 2's form is asked for one. A card that already carries the line is skipped.
+The drafting rules are fixed (a model's variables are no longer drafted, 2.2.0): a data set that a model card, or a result card that links a model of the same source, or the method card either was obtained by, uses is a candidate for the data it was fitted on; every assumption card is asked its kind and standing; every null result without a bound in format 2's form is asked for one. A card that already carries the line is skipped.

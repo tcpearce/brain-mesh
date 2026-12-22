@@ -24,6 +24,9 @@ updated: 2026-11-20
 - [[P003-003-capacity-recovers-on-cooling|Own films: binding capacity recovers to 3.8 after cooling back to 25 °C in water]] · measured
 - [[P003-004-capacity-3-9-at-25c-acetonitrile|Own films: binding capacity is 3.9 at 25 °C in acetonitrile by batch rebinding]] · measured
 
+**Model (1)**
+- [[P003-040-line-through-smiths-capacities|A straight line through Smith and Jones's two capacities in water predicts our own films within error]] · derived
+
 **Data sets (1)**
 - [[D050-own-heat-cool-cycle-measurements|Heat-then-cool cycle measurements]] · open — the own result is computed from it
 

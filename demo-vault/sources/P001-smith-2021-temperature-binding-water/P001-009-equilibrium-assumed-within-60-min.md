@@ -11,6 +11,7 @@ The [[batch-rebinding-assay|rebinding assay]] assumes that binding reaches equil
 
 ## Codes
 - id:: P001-009
+- tested:: not in this paper
 - when:: [[equilibration-time]] = 60 min
 - concepts:: [[batch-rebinding-assay]], [[binding-capacity]]
 - underlies:: [[P001-003-capacity-4-2-at-25c-water]], [[P001-004-capacity-1-3-at-45c-water]]

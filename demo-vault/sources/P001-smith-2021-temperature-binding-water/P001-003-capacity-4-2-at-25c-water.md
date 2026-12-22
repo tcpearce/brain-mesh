@@ -12,6 +12,8 @@ At 25 °C in [[water]], the [[binding-capacity|binding capacity]] of the [[impri
 
 ## Codes
 - id:: P001-003
+- n:: 3 films
+- measured_in:: response — analyte bound by the film
 - value:: [[binding-capacity]] = 4.2 ± 0.3 (± unspecified, n = 3)
 - when:: [[temperature]] = 25 degC
 - when:: [[solvent]] = [[water]]
@@ -22,6 +24,7 @@ At 25 °C in [[water]], the [[binding-capacity|binding capacity]] of the [[impri
 
 ## Linked from
 - basis_for:: [[P001-007-swelling-distorts-cavities|Swelling of the polymer network distorts the cavities and lowers binding capacity]]
+- basis_for:: [[P003-040-line-through-smiths-capacities|A straight line through Smith and Jones's two capacities in water predicts our own films …]] — the two points the line is drawn through
 - in_source:: [[P001-smith-2021-temperature-binding-water|Smith & Jones (2021) Temperature dependence of analyte X binding by an imprinted polymer …]]
 - mentioned_in:: [[H001-loss-is-reversible-swelling|The loss of binding capacity on heating in water is reversible swelling, not damage]]
 - replicated_by:: [[P003-001-capacity-4-0-at-25c-water|Own films: binding capacity is 4.0 at 25 °C in water]] — same solvent, temperature and assay; values agree within error

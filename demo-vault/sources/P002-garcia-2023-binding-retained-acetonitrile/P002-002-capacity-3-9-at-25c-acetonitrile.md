@@ -12,6 +12,8 @@ At 25 °C in [[acetonitrile]], the [[binding-capacity|binding capacity]] of the 
 
 ## Codes
 - id:: P002-002
+- n:: 4 films
+- measured_in:: response — analyte bound by the film
 - value:: [[binding-capacity]] = 3.9 ± 0.4 (± unspecified, n = 4)
 - when:: [[temperature]] = 25 degC
 - when:: [[solvent]] = [[acetonitrile]]

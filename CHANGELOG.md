@@ -2,6 +2,17 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.1.1 (2026-12-22)
+
+The trend a weekly run reports, for a run that may not commit the weekly record.
+
+- **The drift it catches.** The weekly record of counts (`ledger/weekly.md`, 2.0.0) is written only where the vault's owner lets the scheduled run commit it. Many runs may commit nothing, or only the reading queue. There the record is never written, `weekly --trend` has nothing to read, and every weekly report says "first run" for every count, week after week, with nothing to say the trend is being lost. A scheduled run on a working vault this week had to export last week's commit by hand and count it to say what had moved.
+- **`weekly --since <date | commit>`** sets today's counts beside the vault's as git held them when that day began (or at a commit), and prints what moved. The committed text files are exported to a folder outside the vault and counted there by the same tooling, so the two sides are counted alike even when the vault's tooling was upgraded in between; the folder is removed and nothing in the vault is written. It takes about 20 s on a vault of 120 sources and 11,000 evidence cards. It refuses, saying why, a vault with no git history, a date before the first commit and a name that is no commit.
+- **The check's counts across an upgrade.** `check_errors` and `check_warnings` are read from the `index/check.txt` each build wrote, so they are not recounted. When the vault's own tooling differs between the two commits and those counts moved, `--since` says that some of the move may be the tooling's: on the working vault an upgrade alone would have shown as some 600 warnings fewer.
+- `weekly --trend` with no line now names `--since`. The weekly record's line in the register says the run uses `--since` where it may not commit the record, so `structures --weekly` sends such a run to it; the housekeeping skill says when and how (**Running it on a schedule**).
+- **The units line of the register names its source.** It sent the weekly run to report the units on values that are not declared, which `health` lists only in a format-2 vault; in a format-1 vault the run had nothing to read and reported nothing, while hundreds of value lines sat in undeclared units (one quantity in M, mM, µM and uM, none compared). The line now names `units`, which prints them in every vault.
+- Tests: three new checks in the weekly section.
+
 ## 2.1.0 (2026-12-20)
 
 How conflicts between sources are found, graded, confirmed and counted. A trial on a working vault of about a hundred papers showed the register could not be trusted as it stood: a strict reader upheld only about a third of its contradictions, four in ten differed only by a condition and a quarter did not disagree at all, because readers had no shared definition. With one definition and a second, blind reader, a third reader upheld nine in ten of what two readers agreed. Two independent passes over the same papers found mostly different conflicts (about a quarter in common), so the register is far from complete. Comparing coded numbers raised several hundred candidates of which about one was real; conflicts were found where one paper sets out to test, correct or criticise another.

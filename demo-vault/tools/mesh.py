@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.4"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.5"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -10679,9 +10679,31 @@ def verdict_rows(m):
     return rows, bad
 
 
+def verdict_core(t):
+    """The verdict's own words in a reader's verdict cell, lower case, without what the reader added to it (2.3.5).
+    Readers qualify: 'supports (the premise only)', 'third result: a second locus', 'answers (in part; 2003)',
+    'sides with P001-004 (weak)', 'near miss (same topic only)'. The qualifier follows a bracket, a colon, a comma, a
+    semicolon or a dash, or is 'in part'; anything else after the verdict leaves the cell as it is, to be refused."""
+    low = " ".join(str(t).lower().split()).strip(" .;:")
+    if re.fullmatch(r"(?:near miss\W+)?same topic only(?:\W+near miss)?\W*", low): return "same topic only"
+    mo = re.match(r"((?:sides|agrees) with\s+[a-z]\d{3}(?:-\d{3})?)(?=$|\s*[(:,;]|\s+[\u2014\u2013-]\s)", low)
+    if mo: return mo.group(1)
+    for ph in sorted(VERDICTS + VERDICTS_V + list(VERDICT_ALIASES), key=len, reverse=True):
+        if low == ph or re.match(re.escape(ph) + r"(?:\s*[(:,;]|\s+[\u2014\u2013-]\s|\s+in part\b|\s+partly\b)", low): return ph
+    return low
+
+
+def verdict_added(t):
+    """What the reader added to the verdict in its cell, for the note; '' when nothing."""
+    plain_ = " ".join(re.sub(r"[*`_]+", "", re.sub(r"\[\[([^\]|#]+)[^\]]*\]\]", r"\1", str(t))).split()).strip(" .;:")
+    core = verdict_core(plain_)
+    if core == "same topic only" or not plain_.lower().startswith(core): return ""
+    return plain_[len(core):].strip(" ():,;\u2014\u2013-")
+
+
 def verdict_read(m, card, text):
     """A reader's verdict in the ledger's words, or (None, why not)."""
-    t = " ".join(re.sub(r"[*`_]+", "", re.sub(r"\[\[([^\]|#]+)[^\]]*\]\]", r"\1", str(text))).split()).strip(" .;:"); low = t.lower()
+    t = " ".join(re.sub(r"[*`_]+", "", re.sub(r"\[\[([^\]|#]+)[^\]]*\]\]", r"\1", str(text))).split()).strip(" .;:"); low = verdict_core(t)
     mo = re.fullmatch(r"(?:sides|agrees) with\s+(\S+)", low)
     if mo:
         if card.id[0] != "V": return None, f"'{t}' is a verdict on a contradiction card, and {card.id} is not one"
@@ -10777,7 +10799,8 @@ def cmd_literature_judge(m, args):
             n, a, b, v_, ind, note = r
             c, e1 = verdict_card(m, a); w, e2 = verdict_work(m, b); v, e3 = verdict_read(m, c, v_) if c is not None else (None, "")
             if e1 or e2 or e3: unread.append(f"line {n}: " + "; ".join(e for e in (e1, e2, e3) if e)); continue
-            put(c, w, v, independence_word(ind), note)
+            add = verdict_added(v_)
+            put(c, w, v, independence_word(ind), (add + ": " + note) if add and add.lower() not in str(note).lower() else note)
     else:
         if len(rest) < 4: sys.exit(f'{use}: give <card> <R####|doi> <verdict> "<what the abstract reports>" --by <who>, or --from <file> --by <who>')
         ind = o.get("independent", "unknown")

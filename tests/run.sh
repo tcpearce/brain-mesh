@@ -6855,6 +6855,19 @@ grep -q ": 5 rows read; 4 recorded; 0 already recorded; 1 unreadable:$" i1.txt &
  K001 | R0931 | narrows | no | reader B | cited | same films, a smaller fall
  H001 | R0932 | supports | yes | reader B | cited | the film swells" ] || bad=1
 [ $bad = 0 ] && pass "literature judge --from reads both table shapes, maps the readers' words, keeps no quotation and records nothing twice" || { cat i1.txt i2.txt i3.txt $L; fail "literature judge --from"; }
+cat > "$T/r3.md" <<'TABLE'
+| synthesis card | its claim | work | verdict | the abstract's words | what should change |
+|---|---|---|---|---|---|
+| K001 | capacity falls | R0934 | supports (the first half only) | "QUOTED" | the fall is seen |
+| G002 | thickness unmeasured | R0933 | answers (in part; 2021) | "QUOTED" | one thickness |
+| V001 | two capacities | R0934 | third result: a capacity in between | "QUOTED" | add it |
+| V001 | two capacities | R0931 | sides with P001-004 (weak) | "QUOTED" | low again |
+| K001 | capacity falls | R0933 | near miss (same topic only) | "QUOTED" | nothing |
+| K001 | capacity falls | R0932 | supports the premise | "QUOTED" | unclear |
+TABLE
+bad=0; $J --from "$T/r3.md" --by "reader C" --dry-run > i4.txt || bad=1
+grep -q ": 6 rows read; 5 recorded; 0 already recorded; 1 unreadable:$" i4.txt && grep -q "^  line 8: 'supports the premise' is not a verdict" i4.txt || bad=1
+[ $bad = 0 ] && pass "literature judge --from reads a verdict the reader qualified (a bracket, a colon, in part) and refuses loose words after one" || { cat i4.txt; fail "literature judge --from, qualified verdicts"; }
 # the ranking: a ledger written line by line, so that each rule has its own work
 led() { printf '# Verdicts\n\n' > $L; while IFS= read -r l; do echo "- 2026-12-20 | $l" >> $L; done; }; sc() { grep -E "^[0-9.]+  (R|10)" "$1" | sed 's/^\([0-9.]*\)  \([^ ]*\) .*/\2=\1/' | tr '\n' ' '; }
 led <<'LEDGER'

@@ -5391,7 +5391,7 @@ PY
 cat > "$T/no220.py" <<'PY'
 import re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
-t = re.sub(r"(?ms)\n## (?:Housekeeping needs|Data-set cards that state nothing|Question cards that hold several questions|Reporting inconsistencies the reader caught|Oddity cards not yet sorted|Card lines under trial)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)
+t = re.sub(r"(?ms)\n## (?:Housekeeping needs|Data-set cards that state nothing|Question cards that hold several questions|Reporting inconsistencies the reader caught|Oddity cards not yet sorted|Lines recorded at reading time|What was counted, and the panels)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)
 t = re.sub(r"(?m)^  Condition variables \(.*\n", "", t)
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
@@ -6523,11 +6523,11 @@ grep -q "key P001-006" m1.txt && ! grep -q "key P001-051\|key P001-052\|key P002
   && pass "an oddity enters the ranked list only when it says it is unexplained" || { cat m1.txt m3.txt; fail "oddity kinds"; }
 cd "$ROOT"
 
-# 2.2.0, Part N: card lines under trial
+# 2.3.0, Parts N and N2: lines recorded at reading time, settled by two-reader tests, and the three kept optional
 cp -r "$ROOT/demo-vault" "$T/qn"; cd "$T/qn"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > n0.txt 2>&1 || true
 ed2() { f2edit "$@"; }; ck() { (python3 tools/mesh.py check --all || true) > "$1" 2>&1; }
 shown=1; for k in n panel fitted_on tested_on test_kind parameter tested measured_in space_map space_geometry; do grep -rqE "^- $k:: " sources/ || { echo "the demo vault shows no $k::"; shown=0; }; done
-grep -q "^check: 0 errors, 0 warnings" n0.txt && [ $shown = 1 ] && pass "the demo vault shows each line under trial and checks clean" || { cat n0.txt; fail "the demo vault shows each line under trial"; }
+grep -q "^check: 0 errors, 0 warnings" n0.txt && [ $shown = 1 ] && pass "the demo vault shows each line recorded at reading time, and each optional one, and checks clean" || { cat n0.txt; fail "the demo vault shows each line"; }
 # the forms, and the cards each line may sit on
 ed2 "sources/P001-*/P001-003-*.md" "- n:: 3 films" "- n:: several films
 - n:: 3
@@ -6536,10 +6536,11 @@ ed2 "sources/P001-*/P001-003-*.md" "- n:: 3 films" "- n:: several films
 - n:: 3 films (for film thickness)
 - tested:: not in this paper
 - parameter:: the slope — fitted"
-ed2 "sources/P001-*/P001-002-*.md" "- panel:: 1 analyte — analyte X, the only molecule tested; concentration not stated" "- panel:: analyte X — the only molecule tested; concentration not stated
+ed2 "sources/P001-*/P001-002-*.md" "- panel:: 1 analyte — analyte X, the only molecule tested" "- panel:: analyte X — the only molecule tested
 - panel:: 1 analyte — analyte X, the only molecule tested
 - panel:: 1 analyte — concentration not stated
 - panel:: 2 analytes — analyte X and a rival; concentration 1 to 5 mM; list in [[P001-003]]
+- panel:: 2 analytes — analyte X and a rival; list in [[D050]]
 - panel:: 2 analytes — analyte X and a rival; concentration 1 to 5 mM; list in [[D050]]"
 ed2 "sources/P001-*/P001-009-*.md" "- tested:: not in this paper" "- tested:: perhaps
 - tested:: by [[P001-004]] — the reading at 60 minutes
@@ -6551,6 +6552,7 @@ ed2 "sources/P001-*/P001-009-*.md" "- tested:: not in this paper" "- tested:: pe
 ed2 "sources/P003-*/P003-040-*.md" "- parameter:: slope of capacity against temperature — fitted" "- parameter:: slope of capacity against temperature — guessed
 - parameter:: offset — assumed
 - parameter:: slope of capacity against temperature — fitted" "- test_kind:: independent data —" "- test_kind:: somehow — a word outside the list
+- test_kind:: held-out part — a third
 - test_kind:: independent data —"
 ck n1.txt
 has() { grep -qF -- "$2" "$1" || { echo "missing in $1: $2"; bad=1; }; }; bad=0
@@ -6560,11 +6562,32 @@ has n1.txt "warn  P001-003: 'n:: 3 films (for film thickness)' is for 'film thic
 has n1.txt "ERROR P001-003: 'tested::' belongs on an evidence card of type assumption, not on an evidence card of type observation"
 has n1.txt "ERROR P001-003: 'parameter::' belongs on an evidence card of type model"
 has n1.txt "warn  P001-009: an 'n::' line with no value:: line"
-[ "$(grep -c "^ERROR P001-002: 'panel:: " n1.txt)" = 4 ] || bad=1; has n1.txt "it gives no concentration"; has n1.txt "it must begin with a number and what the stimuli are"; has n1.txt "'list in' links the data-set card (D###) that holds the list, not P001-003"
+[ "$(grep -c "^ERROR P001-002: 'panel:: " n1.txt)" = 3 ] || bad=1; ! grep -q "concentration'\|gives no concentration" n1.txt || bad=1; has n1.txt "after ' — ' it gives the set's name, or how it was chosen"; has n1.txt "it must begin with a number and what the set is made of"; has n1.txt "'list in' links the data-set card (D###) that holds the list, not P001-003"
 [ "$(grep -c "^ERROR P001-009: 'tested:: " n1.txt)" = 4 ] || bad=1; has n1.txt "P001-004 is a card of this paper: write 'in this paper by [[…]]'"; has n1.txt "P002-004 is a card of another source: write 'by [[…]]'"
-has n1.txt "ERROR P003-040: 'test_kind:: somehow — a word outside the list': 'somehow' is not one of independent data, held-out part, cross-validated, not tested, same data"; has n1.txt "warn  P003-040: carries 2 'test_kind::' lines; one statement per model or analysis"
+has n1.txt "ERROR P003-040: 'test_kind:: somehow — a word outside the list': 'somehow' is not one of independent data, held-out part, cross-validated, not tested, same data"; has n1.txt "warn  P003-040: carries 3 'test_kind::' lines; one statement per model or analysis, or two where it was tested in two ways"
 has n1.txt "ERROR P003-040: 'parameter:: slope of capacity against temperature — guessed': 'guessed' does not say how it was set"; has n1.txt "it is assumed but gives no value"
 [ $bad = 0 ] && pass "n, panel, test_kind, parameter and tested lines are held to their forms and their cards" || { cat n1.txt; fail "n, panel, test_kind, parameter and tested lines are held to their forms and their cards"; }
+# what the two-reader tests settled: no n:: on a value card, a panel with no concentration, two kinds of test
+rm -rf "$T/qn6"; cp -r "$ROOT/demo-vault" "$T/qn6"; cd "$T/qn6"; cp "$MESH" tools/mesh.py
+ed2 "sources/P001-*/P001-003-*.md" "- n:: 3 films
+" ""
+ed2 "sources/P003-*/P003-040-*.md" "- test_kind:: independent data —" "- test_kind:: independent data — another laboratory's films
+- test_kind:: same data —"
+ck a1.txt; python3 tools/mesh.py health > a1h.txt; python3 tools/mesh.py tests P003 > a1t.txt
+grep -q "^check: 0 errors, 0 warnings" a1.txt && grep -q "^- panel:: 1 analyte — analyte X, the only molecule tested$" sources/P001-*/P001-002-*.md && grep -q "^## Tested on independent data (1)$" a1t.txt && grep -q "^    how: independent data — another laboratory's films; same data — " a1t.txt \
+  && pass "a value card with no n::, a panel with no concentration and two test_kind lines pass check" || { cat a1.txt a1t.txt; fail "a value card with no n::, a panel with no concentration and two test_kind lines pass check"; }
+sed -i "/^- \(fitted_on\|tested_on\|test_kind\|parameter\|space_geometry\|space_map\|tested\|measured_in\):: /d" sources/P0*/P0*-*.md
+for s_ in medium material response; do python3 tools/mesh.py spaces define $s_ "A space of the demo." > /dev/null; done
+python3 tools/mesh.py health > a2h.txt; awk '/^## /{p=0} /^## (Lines recorded at reading time|What was counted, and the panels)/{p=1} p' a2h.txt > a2o.txt; bad=0
+for k in fitted_on tested_on test_kind tested measured_in; do grep -Eq "\($k::.*: 0 of [0-9]+; [0-9]+ without$" a2o.txt || { echo "$k is not owed"; bad=1; }; done
+grep -q "^## What was counted, and the panels: for information, no fault" a2o.txt && grep -Eq "^  cards with a value:: line and no n:: line: [1-9][0-9]* of [0-9]+$" a2o.txt && grep -Eq "^  method cards that describe a panel \(panel::\): 3 of [0-9]+$" a2o.txt || bad=1
+grep -q "parameter\(::\| was set\)\|space_map\|space_geometry" a2h.txt a1h.txt && bad=1
+[ $bad = 0 ] && pass "health owes the lines recorded at reading time and none of the optional ones" || { cat a2o.txt; fail "health owes the lines recorded at reading time and none of the optional ones"; }
+ADDP="$ROOT/skills/brain-mesh-add-paper/SKILL.md"; bad=0
+for k in n panel fitted_on tested_on test_kind tested measured_in; do grep -q "\`$k::\`" "$ADDP" || { echo "the add-paper skill does not name $k::"; bad=1; }; done
+for k in parameter space_map space_geometry; do grep -q "$k::" "$ADDP" && { echo "the add-paper skill asks for $k::"; bad=1; }; done
+python3 tools/mesh.py schema --markers > mk.json; python3 -c 'import json; d = json.load(open("mk.json", encoding="utf-8")); d = d.get("markers", d); assert sorted(k for k, e in d.items() if e.get("trial")) == ["parameter", "space_geometry", "space_map"]' || bad=1
+[ $bad = 0 ] && pass "the add-paper skill names the seven lines and not the three, which the registry marks as under trial" || fail "the add-paper skill names the seven lines and not the three"
 # how a model was tested: by test_kind alone, on a model or a method card, once
 rm -rf "$T/qn2"; cp -r "$ROOT/demo-vault" "$T/qn2"; cd "$T/qn2"; cp "$MESH" tools/mesh.py; sed -i 's/"schema": 1/"schema": 2/' MESH.json
 KIND="- test_kind:: independent data — the line is drawn through one laboratory's films and compared with another's"
@@ -6599,8 +6622,18 @@ ed2 "sources/P001-*/P001-004-*.md" "- n:: 3 films" "- n:: 5 films (for film thic
 - n:: 3 films; 9 readings (for binding capacity)"
 python3 tools/mesh.py pool binding-capacity > p1.txt; python3 tools/mesh.py pool "Film thickness" > p2.txt
 grep -q "^# Binding capacity \[binding-capacity\]: 9 values from 3 sources" p1.txt && grep -q "^| 1.3 ± 0.2 (± unspecified, n = 3) | - | 3 films; 9 readings | 1 analyte — analyte X, .* (from P001-002) | temperature = 45 degC; solvent = water | Smith & Jones (2021) P001 | 2021 | P001-004 |$" p1.txt \
-  && [ "$(grep -c "| n not stated |" p1.txt)" = 1 ] && grep "| P002-002 |" p1.txt | grep -q "| n not stated |" && grep -q "^8 of 9 rows say what was counted\." p1.txt && grep -q "| P001-005 |$" p2.txt && ! python3 tools/mesh.py pool nosuch > /dev/null 2>&1 \
+  && [ "$(grep -c "| n not stated |" p1.txt)" = 1 ] && grep "| P002-002 |" p1.txt | grep -q "| n not stated |" && grep -q "^8 of 9 rows say what was counted (n::)\." p1.txt && grep -q "| P001-005 |$" p2.txt && ! python3 tools/mesh.py pool nosuch > /dev/null 2>&1 \
   && pass "pool lays out every value of a variable with its count, panel, conditions, source and year" || { cat p1.txt p2.txt; fail "pool"; }
+ed2 "sources/P001-*/P001-004-*.md" "- n:: 3 films; 9 readings (for binding capacity)
+" ""
+ed2 "sources/P002-*/P002-003-*.md" "- n:: 4 films" "- n:: four films"
+ed2 "sources/P003-*/P003-004-*.md" "- id:: P003-004
+" "- id:: P003-004
+- retired:: merged elsewhere
+"
+python3 tools/mesh.py pool binding-capacity > p3.txt
+grep "| P001-004 |" p3.txt | grep -qF "| n:: is for film thickness, not this: 5 films |" && grep "| P002-003 |" p3.txt | grep -qF "| n:: cannot be read: four films |" && grep -q "^5 of 8 rows say what was counted (n::)\." p3.txt && grep -q "^Left out: the values on 1 retired card (P003-004)\.$" p3.txt \
+  && pass "pool says beside each value whether it has an n:: line, and names what it leaves out" || { cat p3.txt; fail "pool says beside each value whether it has an n:: line, and names what it leaves out"; }
 # the lines about spaces: held to the vault's own spaces, and to nothing where it declares none
 rm -rf "$T/qn3"; cp -r "$ROOT/demo-vault" "$T/qn3"; cd "$T/qn3"; cp "$MESH" tools/mesh.py
 ed2 "sources/P001-*/P001-003-*.md" "- measured_in:: response — analyte bound by the film" "- measured_in:: elsewhere — analyte bound by the film"
@@ -6621,15 +6654,15 @@ ed2 "sources/P003-*/P003-040-*.md" "- space_geometry:: medium —" "- space_geom
 - space_geometry:: response — dimension = 1; method the only output; over 2 films
 - space_geometry:: medium —"
 ck s2.txt; python3 tools/mesh.py health > s2h.txt; bad=0
-grep -q "^check: 0 errors, 0 warnings" s1.txt || bad=1; ! grep -q "measured_in::)" s1h.txt && grep -q "^  observation and model cards that say which space the quantity lives in (measured_in::): 11 of 11$" s2h.txt || bad=1
+grep -q "^check: 0 errors, 0 warnings" s1.txt || bad=1; ! grep -q "measured_in::" s1h.txt && grep -q "^  observation and model cards that say which space the quantity lives in (measured_in::): 11 of 11$" s2h.txt || bad=1
 has s2.txt "ERROR P001-003: 'measured_in:: elsewhere — analyte bound by the film': 'elsewhere' is not a space this vault names (medium, material, response)"
 has s2.txt "'speed' is not a level of the response space (amount)"; has s2.txt "warn  P001-004: carries 2 'measured_in::' lines; keep one"; has s2.txt "its kind 'leads to' is not one of predicts, similar to, causes, no relation found"
 has s2.txt "after the kind come '; <strength as the card gives it, with its statistic>; <what was related>'"; has s2.txt "it begins <space>[ / <level>] -> <space>[ / <level>]"; has s2.txt "ERROR P001-007: 'space_map::' belongs on a result or model card"
 has s2.txt "its property 'colour' is not one of dimension, distance measure, clustering, sparseness, curvature"; has s2.txt "after the value come '; method <how it was estimated>; over <what set>'"
-[ $bad = 0 ] && pass "measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared" || { cat s1.txt s2.txt; grep -A9 "under trial" s1h.txt s2h.txt; fail "measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared"; }
+[ $bad = 0 ] && pass "measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared" || { cat s1.txt s2.txt; grep -A9 "at reading time" s1h.txt s2h.txt; fail "measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared"; }
 python3 tools/mesh.py spaces map > m1.txt; python3 tools/mesh.py spaces map medium response > m2.txt; python3 tools/mesh.py spaces map material to response > m3.txt; python3 tools/mesh.py spaces geometry > m4.txt; python3 tools/mesh.py spaces geometry response > m5.txt
 [ "$(grep "^## " m1.txt | cut -d: -f1 | tr '\n' ' ')" = "## medium -> material ## medium -> response " ] && grep -q "^| medium | response / amount | causes | 4.2 ± 0.3 to 1.3 ± 0.2 (n = 3) | heating the water from 25 to 45 °C against analyte bound | Smith & Jones (2021) P001 | P001-004 |$" m1.txt \
-  && grep -q "^## medium -> response: 2 from 2 sources (causes 1, no relation found 1)$" m2.txt && ! grep -q "P001-005" m2.txt && grep -q "^No measured relation is recorded between: material + response\." m1.txt && grep -q "^4 space_map:: lines left out as malformed" m1.txt \
+  && grep -q "^## medium -> response: 2 from 2 sources (causes 1, no relation found 1)$" m2.txt && ! grep -q "P001-005" m2.txt && grep -q "^No measured relation is recorded between: material + response\." m1.txt && grep -q "^4 space_map:: lines left out as malformed" m1.txt && grep -q "The lines are optional and under trial" m1.txt && grep -q "The lines are optional and under trial" m4.txt \
   && grep -q "^No card reports a measured relation between material and response\. \`mesh.py spaces material response\` lists the cards that name a concept of each, which is not a relation\.$" m3.txt && ! python3 tools/mesh.py spaces map medium nosuch > /dev/null 2>&1 \
   && pass "spaces map lists the measured relations between spaces with kind, strength and source, never co-mentions" || { cat m1.txt m2.txt m3.txt; fail "spaces map"; }
 [ "$(grep "^## " m4.txt | tr '\n' ' ')" = "## medium ## response " ] && grep -q "^| distance measure | difference in temperature | chosen as the model's only input | 2 temperatures | not said | own (2026) P003 | P003-040 |$" m4.txt && grep -q "^No measured property is recorded of: material\.$" m4.txt && grep -q "(1)$" m5.txt && ! grep -q "^## medium" m5.txt \
@@ -6645,7 +6678,7 @@ find "$T/qn5/sources" -name "P0*.md" -exec sed -i '/^- \(n\|panel\|test_kind\|te
 sed -i 's/^- measured_in:: response \/ amount — analyte bound by the film$/- measured_in:: response — analyte bound, in [[acetonitrile]] and [[swelling]]/' "$T"/qn4/sources/P001-*/P001-004-*.md
 same=1; for cmd in "routes" "discover" "gaps" "gaps --ranked" "spaces"; do
   (cd "$T/qn4"; python3 tools/mesh.py $cmd > "$T/a.txt" 2>&1 || true); (cd "$T/qn5"; python3 tools/mesh.py $cmd > "$T/b.txt" 2>&1 || true); cmp -s "$T/a.txt" "$T/b.txt" || { echo "differs: $cmd"; diff "$T/a.txt" "$T/b.txt" | head; same=0; }; done
-[ $same = 1 ] && pass "no signal miner reads a line under trial" || fail "no signal miner reads a line under trial"
+[ $same = 1 ] && pass "no signal miner reads a line recorded at reading time or an optional one" || fail "no signal miner reads a line recorded at reading time or an optional one"
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

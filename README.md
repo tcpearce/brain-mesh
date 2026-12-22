@@ -329,12 +329,13 @@ Both keep a session's context small however large the brain grows. The commands 
 
 ## How far a result can be trusted, and what relates two spaces
 
-Lines under trial in 2.2.0 let a card say what was counted (`n::`), the stimulus panel (`panel::`), what a model was
-fitted and tested on and how (`fitted_on::`, `tested_on::`, `test_kind::`), which parameters were assumed
-(`parameter::`), whether an assumption is tested (`tested::`), and, where the vault names spaces, which space a quantity
-lives in and what a card measured between two (`measured_in::`, `space_map::`, `space_geometry::`). Four commands read
-them: `tests`, `pool <variable>`, `spaces map` and `spaces geometry`. A missing line means "not stated". The discovery
-miners do not read them yet.
+Seven lines, written while a paper is open because they cannot be recovered later without reading it again (2.3.0), say
+what a value was counted over (`n::`), the paper's stimulus or sample sets (`panel::`), what a model was fitted and tested
+on and how (`fitted_on::`, `tested_on::`, `test_kind::`), whether an assumption is tested (`tested::`), and, where the
+vault names spaces, which space a quantity lives in (`measured_in::`). Three more are optional and under trial, and asked
+for by nothing: how a parameter was set (`parameter::`), and what a card measured between two spaces or of one
+(`space_map::`, `space_geometry::`). Four commands read them: `tests`, `pool <variable>`, `spaces map` and
+`spaces geometry`. A missing line means "not stated". The discovery miners do not read them.
 
 ## The map of a field: spaces and transformations
 

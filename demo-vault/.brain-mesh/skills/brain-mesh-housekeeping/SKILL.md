@@ -45,15 +45,19 @@ present one as a gap.
 `origin:: claude` nor a `flag::` line. Read each against its page and write `- oddity_kind:: unexplained` or
 `- oddity_kind:: reporting` (`brain-mesh-add-paper`, **Oddities: say which kind**); `gaps --ranked` counts the rest.
 
-**Card lines under trial (2.2.0).** `health` counts how many cards state what was counted (`n::`), the panel
-(`panel::`), how a model was tested (`test_kind::`), its parameters, whether an assumption is tested (`tested::`), and,
-where the vault declares spaces, `measured_in::`, `space_map::` and `space_geometry::`. The counts are not debts: a
-missing line means the source does not state the fact, or nobody has looked. To bring an existing source up to date:
+**Lines recorded at reading time (2.3.0).** `health` counts how many models and analyses say what they were fitted on,
+tested on and how (`fitted_on::`, `tested_on::`, `test_kind::`), how many assumption cards say whether they are tested
+(`tested::`) and, where the vault declares spaces, how many cards say which space the quantity lives in
+(`measured_in::`). A card without one: the source does not state the fact, or nobody has looked. How many cards with a
+value have no `n::`, and how many method cards describe a `panel::`, are given for information and are no fault. The
+optional lines, `parameter::`, `space_map::` and `space_geometry::` (FORMATS.md, **Optional lines, under trial**), are not
+counted, and no card owes one. To bring an existing source up to date:
 
-1. **A1 to A5 need the paper.** Make a re-read pass: open its anchored text beside its cards and write the lines as
-   `brain-mesh-add-paper`, **Lines under trial**, says, changing nothing else on a card. One agent a source where there
-   are many (`brain-mesh-batch`), writing only in that source's folder. Never fill a number from memory or by inference.
-2. **B1 to B3 come from the cards alone,** read one by one; open the paper only where a card is unclear.
+1. **All but `measured_in::` need the paper.** Make a re-read pass: open its anchored text beside its cards and write the
+   lines as `brain-mesh-add-paper`, **Lines recorded at reading time**, says, changing nothing else on a card. One agent a
+   source where there are many (`brain-mesh-batch`), writing only in that source's folder. Never fill a number from
+   memory or by inference.
+2. **`measured_in::` comes from the cards alone,** read one by one; open the paper only where a card is unclear.
 3. `python3 tools/mesh.py check P012` at 0 errors: a malformed line is an error, a missing one never is.
 4. **A second reader checks a sample,** at least one card in ten and never fewer than twenty lines over the batch, against
    the paper, without having written any of them. A line kind on which the two often differ is not used until its rule is
@@ -214,10 +218,10 @@ Retiring a concept that carries a space line leaves everything under it in no sp
 
 ## Moving a vault to format 2 (2.0.0)
 
-Format 2 adds the card lines that theories need: on a model card how its parameters were set (`parameter::`), the data a model or result was fitted and tested on (`fitted_on::`, `tested_on::`), an assumption's kind and standing (`assumption::`), and the bound of a null result. A vault built at format 1 is brought up to them with `python3 tools/mesh.py migrate`, source by source, in three levels:
+Format 2 adds the card lines that theories need: the data a model or result was fitted and tested on (`fitted_on::`, `tested_on::`), an assumption's kind and standing (`assumption::`), and the bound of a null result (how a model's parameters were set, `parameter::`, is optional). A vault built at format 1 is brought up to them with `python3 tools/mesh.py migrate`, source by source, in three levels:
 
 - **Level 0, mechanical.** `migrate start` declares format 2 for the whole vault (`"schema": 2` in `MESH.json`) and starts `ledger/migration.md` with every source that holds evidence cards at level 0. It is the owner's decision: it refuses until the vault's git repository has the tag `format-1-final` (the restore point: `git tag format-1-final` on the last format-1 commit, pushed with `git push origin format-1-final`) and while the working tree has uncommitted changes. It also checks the cards first (2.0.2): format 2 gives nine line names a fixed meaning, and a card that already uses one of them otherwise (a free-text `assumption::` on a method card, say) would be an error the moment the format is declared, so `migrate start` lists such lines and changes nothing until each is moved into the card's prose or onto a card of the right type.
-- **Level 1, proposed from the cards.** `migrate propose P012` writes `P012_migration.md` in the source's folder: a numbered list of candidate lines drafted by fixed rules from what the cards already say (no model is asked), each with its card and the words it rests on, and the source's speculative claims listed as possible predictions. A reader completes each candidate in the file, replacing every question in angle brackets, then `migrate accept P012 all` (with `--except <numbers>` for the candidates the paper does not bear out) writes them onto the cards and records level 1. Accepting some numbers only (`migrate accept P012 1-4`) writes those lines and leaves the source at its level: it reaches level 1 when every candidate is decided, accepted or left out by name (2.0.2). The drafts ask nothing of a model's variables (2.2.0); a `fitted_on::` line is offered for a model and for a result that reports how a model of the source did, not for a plain measurement that uses a data set (2.0.2).
+- **Level 1, proposed from the cards.** `migrate propose P012` writes `P012_migration.md` in the source's folder: a numbered list of candidate lines drafted by fixed rules from what the cards already say (no model is asked), each with its card and the words it rests on, and the source's speculative claims listed as possible predictions. A reader completes each candidate in the file, replacing every question in angle brackets, then `migrate accept P012 all` (with `--except <numbers>` for the candidates the paper does not bear out) writes them onto the cards and records level 1. Accepting some numbers only (`migrate accept P012 1-4`) writes those lines and leaves the source at its level: it reaches level 1 when every candidate is decided, accepted or left out by name (2.0.2). The drafts ask nothing of a model's variables (2.3.0); a `fitted_on::` line is offered for a model and for a result that reports how a model of the source did, not for a plain measurement that uses a data set (2.0.2).
 - **Level 2, re-read.** A lens pass over the source (`brain-mesh-add-paper`, **Lens pass**) finds what the cards could not give, its cards carrying `- lens:: L007`; `migrate done P012 2 --lens L007` records it.
 
 `migrate status` shows where every source stands. The safeguards:

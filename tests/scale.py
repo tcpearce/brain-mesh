@@ -30,7 +30,7 @@ BUDGETS = {
     # 120 seconds. gaps --ranked runs the routes, the grid and beyond's pointers in one list.
     "gaps": (120, 1.5),
     "gaps --ranked": (120, 2.5),
-    # 2.2.0, Part N: reading commands over the lines under trial
+    # 2.3.0, Part N: reading commands over the lines recorded at reading time
     "tests": (60, 1.5),
     "pool binding-capacity": (60, 1.5),
     "spaces map": (60, 1.5),
@@ -218,9 +218,9 @@ def make(folder, n_src, per, k, seed):
                     if f"[[{v_}]]" not in prose: prose += f" Held at a set [[{v_}]]."
                     mo = re.search(r"= \[\[([^\]]+)\]\]", line)
                     if mo and f"[[{mo.group(1)}]]" not in prose: prose += f" In [[{mo.group(1)}]]."
-            # 2.2.0, Part N: the lines under trial, by the card's number alone, so the draws above and below are unchanged
+            # 2.3.0, Part N: the lines recorded at reading time and the optional ones, by the card's number alone, so the draws above and below are unchanged
             if any(l_.startswith("- value::") for l_ in codes) and i % 4: codes.insert(1, f"- n:: {3 + i % 4} films")
-            if ty == "method" and i % 2: codes.insert(1, f"- panel:: {1 + i % 5} analytes — chosen by size; concentration {1 + i % 3} mM")
+            if ty == "method" and i % 2: codes.insert(1, f"- panel:: {1 + i % 5} analytes — chosen by size")
             if ty == "model": codes[1:1] = ["- parameter:: slope — fitted", f"- parameter:: time to equilibrium — assumed = {30 + i % 60} min", f"- test_kind:: {('same data', 'cross-validated', 'independent data')[i % 3]} — synthetic"]
             if ty == "assumption": codes.insert(1, "- tested:: not in this paper")
             if ty == "observation": codes[1:1] = [f"- measured_in:: {('material', 'response')[i % 2]} — a synthetic quantity"] + (["- space_map:: medium -> response — causes; r = 0.5; a synthetic relation"] if i % 3 == 0 else []) + (["- space_geometry:: response — dimension = 2; method synthetic; over 12 films"] if i % 17 == 0 else [])

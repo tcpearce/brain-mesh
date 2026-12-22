@@ -161,8 +161,8 @@ Every data set and every code base or software package the study uses gets a car
 A brain can hold thousands of evidence cards and still give a theory nothing to stand on. Capture these nine things on every source, with the lines that exist today (`routes --readiness` counts most of them under **What theory work needs**, 1.52.0). The examples use the demo vault's imprinted polymer film.
 
 1. **Every stated assumption**: an `assumption` card with `underlies::` to each statement that needs it. `- underlies:: [[P012-007-capacity-4-2-at-25c-water]], [[P012-008-capacity-1-3-at-45c-water]]`. In a format-2 vault, add its kind and standing, once: `- assumption:: experimental; untested — no kinetic data are shown at either temperature` (kinds and standings in `skills/brain-mesh/FORMATS.md`, Format 2).
-2. **Every model**: a `model` card with its equation transcribed and checked with `python3 tools/mesh.py latex P012-015` (Equations, above). `- equation:: Q(T) = Q_0 - k\,(T - T_0) (eq. 2)`. Say how each parameter the paper names was set, on the same card (`parameter::`, **Lines under trial**, A4, below).
-3. **What a model was fitted on and what it was tested on**: `uses_data::` for the fitting data, and the test data named in the card's prose, saying plainly when the two are the same. `- uses_data:: [[D003]] — fitted on: capacities of 12 films between 25 and 45 °C`, with "It is tested on the same 12 films: no held-out data" in the prose. The lines `fitted_on::`, `tested_on::` and `test_kind::` say it so that `mesh.py tests` can list it (**Lines under trial**, A3, below).
+2. **Every model**: a `model` card with its equation transcribed and checked with `python3 tools/mesh.py latex P012-015` (Equations, above). `- equation:: Q(T) = Q_0 - k\,(T - T_0) (eq. 2)`.
+3. **What a model was fitted on and what it was tested on**: `uses_data::` for the fitting data, and the test data named in the card's prose, saying plainly when the two are the same. `- uses_data:: [[D003]] — fitted on: capacities of 12 films between 25 and 45 °C`, with "It is tested on the same 12 films: no held-out data" in the prose. The lines `fitted_on::`, `tested_on::` and `test_kind::` say it so that `mesh.py tests` can list it (**Lines recorded at reading time**, below).
 4. **Numbers in full**: the unit, the uncertainty with its kind (standard deviation, standard error, 95% interval, range) and n inside the `value::` text. `- value:: [[binding-capacity]] = 4.2 ± 0.3 mg/g (standard deviation, n = 4)`
 5. **The data set behind a result**: `uses_data::` on the observation. `- uses_data:: [[D003]] — the rebinding capacities this value is the mean of`
 6. **Null results with their sensitivity**: `null::`, with the detection limit or the power after ` — ` where the paper gives it. `- null:: true — a change above 0.3 mg/g would have been detected (power 0.8, n = 4)`. In a format-2 vault write the smallest effect the test could have seen as `- null:: true — bound 0.3 mg g-1 (power 0.8, n = 4)`, or `— no bound given` where the paper gives none.
@@ -174,26 +174,29 @@ A brain can hold thousands of evidence cards and still give a theory nothing to 
 
 Read each source to the end, supplementary material included, and record coverage as it is (`coverage::` lines). Where the paper does not give something on this list, say so with `missing::` (`- missing:: statistics — the paper gives no uncertainty for the fitted slope`) and do not infer it.
 
-### Lines under trial (2.2.0)
+### Lines recorded at reading time (2.3.0)
 
-These lines go in a card's `## Codes`, one per line, exactly in the forms below. They are on trial: `check` holds them to
-their forms, `tests`, `pool`, `spaces map` and `spaces geometry` read them, and no signal miner does yet. **Write only
-what the paper states.** Where it does not say, write no line: a missing line means "not stated", never "none". Never
-guess a number. The examples are the demo vault's.
+Seven lines, in a card's `## Codes`, for every new paper: `n::`, `panel::`, `fitted_on::`, `tested_on::`, `test_kind::`,
+`tested::` and `measured_in::`. **Write them while the paper is open: they come from the paper, and cannot be recovered
+later without reading it again.** `check` holds them to the forms below; `tests` and `pool` read them. **Write only what
+the paper states.** Where it does not say, write no line: a missing line means "not stated", never "none". Never guess a
+number. The examples are the demo vault's.
 
-**While the paper is open, for every new paper:**
-
-- **A1. What was counted**, on every card with a `value::` line: `- n:: 3 films`, or with two units `- n:: 4 films; 12 readings`.
-  Use the paper's own unit of analysis. **Repeated readings or trials are not subjects:** where the paper gives both,
-  give both; where it gives one, give that one. Where the card's values have different counts, one line each, ending
-  `(for <the value's variable>)`: `- n:: 6 films (for film thickness)`. A number you computed yourself takes the count of
-  the data it came from, ending `(reader's count)`. No count given for this result: no line.
-- **A2. The stimulus panel**, on each method card that describes what was presented, and on a result card only where its
-  stimuli differ: `- panel:: 1 analyte — analyte X, the only molecule tested; concentration not stated`. The form is
-  `<number> <what> — <the set's name or how it was chosen>; concentration <value or range with unit, or "not stated">`,
-  and `; list in [[D###-…]]` only where a data-set card holds the list.
-- **A3. What a model or analysis was fitted on and tested on**, once per model or analysis, on its model card, or on the
-  method card where the analysis is described only there. **One statement per model:** never repeated on result cards.
+- **What was counted, `n::`.** `- n:: <number> <unit of analysis>[; <number> trials]`, as in `- n:: 3 films`. Exactly one
+  line on a card that carries a `value::` line, and only where the paper gives one clear count.
+  - The unit of analysis is the independent thing the card's statistic is taken over (subjects, animals, cells, samples,
+    films, batches, pairs). Give that one count, plus trials where the paper gives them.
+  - No replicates, concentrations, repeats per condition or sessions; no second unit nested in the first.
+  - No line where the card's value is itself a count, a constant, a setting, or a number the vault's reader computed or
+    read off a figure; no line where the paper gives no count or only a range.
+  - `check` accepts a card with a value and no `n::`, and `health` reports how many there are as information, not as a fault.
+- **The panel, `panel::`.** `- panel:: <number> <what the set is made of> — <its name or how it was chosen>[; list in [[D###-…]]]`,
+  as in `- panel:: 1 analyte — analyte X, the only molecule tested`. One line for each distinct stimulus or sample set of
+  the paper, on the first method card that describes it, never on a result card. No concentration in the line. A subset
+  of a set already given takes no line.
+- **What a model or analysis was fitted on and tested on, `fitted_on::`, `tested_on::`, `test_kind::`.** Once per model or
+  analysis, on its model card, or on the method card where the analysis is described only there. **One statement per
+  model:** never repeated on result cards.
   - `- fitted_on:: [[D001]] — capacities of 12 films between 25 and 45 °C` (a model whose parameters were all fixed in
     advance has none), `- tested_on:: [[D002]] — six films from a second batch`. Where no data-set card exists, write the
     data in words in place of the link.
@@ -201,32 +204,24 @@ guess a number. The examples are the demo vault's.
     `independent data` (collected separately from the fitting data), `held-out part` (part of the same data set kept out
     of fitting), `cross-validated` (every part fits and tests in turn), `same data` (scored on what it was fitted to) and
     `not tested` (the paper reports no test of the fit), then one clause in the paper's terms. `check` warns of the last two.
+  - A model tested in two ways takes two `test_kind::` lines, the stronger first.
+  - A model derived from theory and never fitted is `not tested` only where it is compared with no data, and
+    `independent data` where its predictions are compared with data.
+  - A fit to one statistic of a data set scored on another statistic of the same data is `same data`.
+  - Parameters fitted on one kind of sample and tested on separately measured samples of another kind is `independent data`.
   - A card that already has `fitted_on::` or `tested_on::` keeps them and gains the `test_kind::` line.
-- **A4. Parameters**, on the model card, only those the paper names and says how they were set:
-  `- parameter:: slope of capacity against temperature — fitted`, `- parameter:: reference temperature — fixed = 25 °C`,
-  `- parameter:: time to equilibrium — assumed = 60 min`. `assumed` is taken from other work or chosen without fitting,
-  where the result depends on it.
-- **A5. Whether an assumption is tested**, on every assumption card: `- tested:: not in this paper`, or
+- **Whether an assumption is tested, `tested::`**, on every assumption card: `- tested:: not in this paper`, or
   `- tested:: in this paper by [[card]] — <what the test shows>`, `by [[card of another source]] — …`,
   `contested by [[card]] — …`. `python3 tools/mesh.py stated "<the assumption as a statement>"` looks for a test elsewhere.
-
-**As you write each result card,** where the vault declares spaces (`python3 tools/mesh.py spaces` lists them and their
-levels; the examples take `medium`, `material` and `response`):
-
-- **B1. The space the measured quantity lives in**, on every observation and model card, once:
-  `- measured_in:: response — analyte bound by the film`. One space, `<space>` or `<space> / <level>`: that of the
-  quantity measured or modelled, read from the card's statement, not of everything the card mentions. A film's thickness
-  is `material` although the solvent is `medium`. A card that relates two spaces takes the space of the quantity
-  predicted or explained, and a B2 line. A card that measures nothing in a space: no line.
-- **B2. A measured relation between two spaces**, on a result or model card that reports it as a result:
-  `- space_map:: medium -> response — causes; 4.2 to 1.3 (n = 3); heating in water against analyte bound`. The kind is
-  `predicts` (the second computed or decoded from the first), `similar to` (similarity structure of the two compared),
-  `causes` (the first manipulated, the second measured) or `no relation found`; then the strength exactly as the card
-  gives it, with its statistic; then what was related. From the quantity taken as given to the one predicted or measured;
-  for `similar to`, upstream first. A card that merely mentions two spaces takes no line.
-- **B3. A measured property of a representation**, on a result card that reports it:
-  `- space_geometry:: medium — distance measure = difference in temperature; method chosen as the model's only input; over 2 temperatures`.
-  The property is `dimension`, `distance measure`, `clustering`, `sparseness` or `curvature`.
+- **The space the measured quantity lives in, `measured_in::`**, on every observation and model card, once, where the
+  vault declares spaces (`python3 tools/mesh.py spaces` lists them and their levels; the examples take `medium`,
+  `material` and `response`): `- measured_in:: response — analyte bound by the film`.
+  - One space, `<space>` or `<space> / <level>`: that of the quantity measured or modelled, read from the card's
+    statement, not of everything the card mentions. A film's thickness is `material` although the solvent is `medium`.
+  - Where the vault's own definition of its spaces settles which of two spaces a kind of measurement belongs to, the
+    vault's definition decides and these examples do not.
+  - A card that relates two spaces takes the space of the quantity predicted or explained. A card that measures nothing
+    in a space: no line.
 
 Do not write `input::` or `output::` lines: two independent readers agreed on them less than half the time.
 

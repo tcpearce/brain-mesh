@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.2.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -20,7 +20,7 @@ MISSING = ["method", "basis", "data", "statistics", "sample-size", "definition"]
 # Format 2 (2.0.0): the vocabularies of the lines theories need. Read and checked only in a vault at format 2.
 ASSUMPTION_KINDS = ["mathematical", "structural", "mechanistic", "statistical", "biological", "experimental", "measurement", "approximation"]  # what sort of thing an assumption card assumes
 ASSUMPTION_STANDINGS = ["established", "supported", "untested", "convenient", "contested", "contradicted"]  # how far the evidence bears it out
-PARAMETER_STATES = ["fitted", "fixed", "free", "assumed"]  # a model's parameter: fitted to data, fixed at a stated value, left free, or (2.2.0) assumed: taken from other work or chosen without fitting
+PARAMETER_STATES = ["fitted", "fixed", "free", "assumed"]  # a model's parameter: fitted to data, fixed at a stated value, left free, or (2.3.0) assumed: taken from other work or chosen without fitting
 TEST_DATA_KINDS = ["held out", "cross-validated", "the fitting data"]  # what a result was tested on, measured against what it was fitted on
 PREDICTION_DIRECTIONS = ["rises", "falls", "unchanged", "equals"]  # what a prediction says of its variable (`= <value>` is equals)
 PREDICTION_BASES = ["deduced", "computed", "plausible", "speculative"]  # how a prediction was reached: proved from the commitments, computed from a model, argued, or guessed
@@ -2008,7 +2008,7 @@ class Mesh:
         for nm, ids_ in sorted(plinks.items()):
             W.append(f"[[{nm}]] is a proposed concept ({', '.join(s.staged()[nm])}), not yet a card, linked by {len(ids_)} card{'s' * (len(ids_) > 1)} ({', '.join(sorted(ids_)[:4])}{' …' if len(ids_) > 4 else ''}): the user makes it a card (`adopt {nm}`), or fold it into a concept (`adopt {nm} into <concept>`), or turn it down (`reject {nm} \"<why>\"`)")
         if format2(s): s.check_f2(E, W, only)  # 2.0.0: the lines theories need, in a format-2 vault only
-        check_trial_lines(s, E, W, notes, only)  # 2.2.0, Part N
+        check_reading_lines(s, E, W, notes, only)  # 2.3.0, Part N
         odd_ = [c for c in s.evidence() if c.type == "oddity" and (not only or c.id.startswith(only))]
         if any(c.get("oddity_kind") for c in s.evidence() if c.type == "oddity"):  # 2.2.0, Part M: once the vault has begun sorting its oddities
             for c in odd_:
@@ -2023,7 +2023,7 @@ class Mesh:
         commitment number used twice, a prediction from a commitment the theory does not have, an assumption's kind or
         standing outside the lists. Warnings where a line is weaker than it looks, and where a line is owed: on a source
         that `migrate` has brought to level 1 or more, an assumption card owes its kind and standing (a model's input and
-        output are welcome and owed by nobody since 2.2.0: two readers agreed on them less than half the time)."""
+        output are welcome and owed by nobody since 2.3.0: two readers agreed on them less than half the time)."""
         lv = migration_levels(s.root)
         concept = lambda t: t in s.cards and s.cards[t].fam == "concept"
         assumption_card = lambda t: t in s.cards and s.cards[t].fam == "evidence" and s.cards[t].type == "assumption"
@@ -2040,7 +2040,7 @@ class Mesh:
                 if not ok(k): continue
                 for v in c.all(k):
                     ts = [t.strip() for t, _a, _d in WIKI.findall(v.split(" — ")[0])]
-                    if not ts and k == "parameter": continue  # 2.2.0: a parameter under the paper's own name (check_trial_lines)
+                    if not ts and k == "parameter": continue  # 2.3.0: a parameter under the paper's own name (check_reading_lines)
                     if not ts: E.append(f"{i}: '{k}::' must begin with a [[variable]] concept link, then ' — ' and what it is here, with its unit"); continue
                     r_ = s.resolve(ts[0])
                     if not r_ and ts[0] in s.proposed(): continue
@@ -2051,7 +2051,7 @@ class Mesh:
                     if not cid_: continue
                     if st_ not in PARAMETER_STATES: W.append(f"{i}: the parameter {cid_} is '{st_ or 'not stated'}': write fitted, fixed = <value>, assumed = <value> or free after ' — '")
                     elif st_ in ("fixed", "assumed") and not val_: W.append(f"{i}: the parameter {cid_} is {st_} but gives no value: write '{st_} = <value with unit>'")
-            for k in ("fitted_on", "tested_on"):  # how it was tested, and what that is worth: check_trial_lines (2.2.0)
+            for k in ("fitted_on", "tested_on"):  # how it was tested, and what that is worth: check_reading_lines (2.3.0)
                 if not ok(k): continue
                 for v in c.all(k):
                     head = v.split(" — ")[0]; ts = [s.resolve(t) or t.strip() for t, _a, _d in WIKI.findall(head)]
@@ -4956,7 +4956,9 @@ def cmd_health(m):
     sec("Reporting inconsistencies the reader caught (oddity cards with oddity_kind:: reporting, or origin:: claude or a flag:: line): raise each with the paper's cards, never as a gap", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if reporting_check(c)])
     sec("Oddity cards not yet sorted: write '- oddity_kind:: unexplained' or '- oddity_kind:: reporting' on each (brain-mesh-add-paper)", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if c.type == "oddity" and oddity_sort(c) == "unsorted"])
     sec("Question cards that hold several questions (split each into one question a card, so the ranked list can rank them)", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if c.type == "question" and compound_question(c.title)])
-    sec("Card lines under trial: how many cards state each fact (counts, not debts: a missing line means not stated; brain-mesh-housekeeping)", trial_counts(m))
+    owed_, info_ = reading_counts(m)  # 2.3.0
+    sec("Lines recorded at reading time: how many cards state each (without one, the paper does not say or nobody has looked; brain-mesh-housekeeping)", owed_)
+    sec("What was counted, and the panels: for information, no fault (a missing line means not stated)", info_)
     hk_ = housekeeping_needs(m)  # 2.2.0: needs that are not questions are worked here, never in a gap or discovery session
     sec("Housekeeping needs: a definition, or values in mixed units (brain-mesh-housekeeping; not gaps, never in `routes` or `gaps --ranked`)", [f"`{k_}` · {w_}" for k_, w_ in hk_], 15)
     cv_ = condition_vars(m)
@@ -6701,7 +6703,7 @@ def space_grid(m, sm):
     for i, k in keys.items():
         if i not in wild: cells[k]["concepts"].add(i)
     for c in m.evidence():
-        named = {i for _k, v in c.codes if "[[" in v and _k not in TRIAL_LINES for i in m.ids(v)[0] if i in sm}
+        named = {i for _k, v in c.codes if "[[" in v and _k not in READING_LINES for i in m.ids(v)[0] if i in sm}
         stages = stages_said(sm, named)
         for i in named & set(keys):
             k = keys[i]
@@ -6783,7 +6785,7 @@ def space_doubts(m, sm=None):
         return out | {h}
     fam = {h: family(h) for h in heads}
     for c in m.evidence():
-        named = {i for _k, v in c.codes if "[[" in v and _k not in TRIAL_LINES for i in m.ids(v)[0] if i in sm}
+        named = {i for _k, v in c.codes if "[[" in v and _k not in READING_LINES for i in m.ids(v)[0] if i in sm}
         hs = {of[i] for i in named if i in of}
         for h in hs:
             s0 = sm[h][1][0]
@@ -6815,7 +6817,7 @@ def relations_together(m, sm):
     stated = {frozenset((c.id, i)) for c in m.cards.values() if c.fam == "concept" and not c.get("retired") for k in CONCEPT_RELS for v in c.all(k) for i in m.ids(v)[0]}
     meas, allc = defaultdict(list), Counter(); inn = {i for i, r in sm.items() if r[0] == "in"}
     for c in m.evidence():
-        named = sorted({i for _k, v in c.codes if "[[" in v and _k not in TRIAL_LINES for i in m.ids(v)[0]} & inn)
+        named = sorted({i for _k, v in c.codes if "[[" in v and _k not in READING_LINES for i in m.ids(v)[0]} & inn)
         for a_ in range(len(named)):
             for b_ in range(a_ + 1, len(named)):
                 pr = frozenset((named[a_], named[b_])); allc[pr] += 1
@@ -6969,7 +6971,7 @@ def card_spaces(m, c, sm):
     """{space: the concepts of it that a card's Codes name}. A concept with no space, or one about a mapping, adds none."""
     out = defaultdict(set)
     for _k, v in c.codes:
-        if "[[" not in v or _k in TRIAL_LINES: continue  # 2.2.0: a line under trial feeds no map, count or miner but its own commands
+        if "[[" not in v or _k in READING_LINES: continue  # 2.3.0: a line recorded at reading time feeds no map, count or miner but its own commands
         for i in m.ids(v)[0]:
             r = sm.get(i)
             if r and r[0] == "in": out[r[1][0]].add(i)
@@ -7050,7 +7052,7 @@ def cmd_spaces(m, args):
         wr(J(m.root, "MESH.json"), json.dumps(cfg, indent=1, ensure_ascii=False) + "\n")
         print(f"spaces: the {args[1]} space has the level {args[2].lower()} ({', '.join(d[args[1]])}). `mesh.py spaces set <concept> {args[1]}/{args[2].lower()}` places a concept and all under it.")
         return
-    if args[:1] == ["map"]: return cmd_spaces_map(m, args[1:])  # 2.2.0, Part N
+    if args[:1] == ["map"]: return cmd_spaces_map(m, args[1:])  # 2.3.0, Part N
     if args[:1] == ["geometry"]: return cmd_spaces_geometry(m, args[1:])
     if not sp: sys.exit('spaces: this vault names no spaces yet. A space is one representation of the field\'s subject, with its own items and its own measure of how alike two of them are. On the user\'s word: `mesh.py spaces define <name> "<what it holds>"`.')
     if args[:1] == ["clear"]:
@@ -7156,7 +7158,7 @@ def cmd_spaces(m, args):
         stated = {frozenset((c.id, i)) for c in m.cards.values() if c.fam == "concept" and not c.get("retired") for k in CONCEPT_RELS for v in c.all(k) for i in m.ids(v)[0]}
         meas, allc = defaultdict(list), Counter()
         for c in m.evidence():
-            named = {i for _k, v in c.codes if "[[" in v and _k not in TRIAL_LINES for i in m.ids(v)[0] if i in sm}
+            named = {i for _k, v in c.codes if "[[" in v and _k not in READING_LINES for i in m.ids(v)[0] if i in sm}
             for x in named & A:
                 for y in named & B:
                     allc[(x, y)] += 1
@@ -7193,7 +7195,7 @@ def cmd_spaces(m, args):
         if inner:
             under_ = {i: {x for x, r in sm.items() if r[0] == "link" and r[2] == i} for i in inner}; n_ = Counter()
             for c in ev:
-                got = {x for _k, v in c.codes if "[[" in v and _k not in TRIAL_LINES for x in m.ids(v)[0]}
+                got = {x for _k, v in c.codes if "[[" in v and _k not in READING_LINES for x in m.ids(v)[0]}
                 for i in inner: n_[i] += bool(got & under_[i])
             why_ = lambda i: (re.split(r"\s+[—-]\s+", m.cards[i].get("space"), maxsplit=1) + [""])[1] or space_text(sm[i])
             print("\nMappings inside this space (between two of its descriptions):\n" + "\n".join(f"- `{i}`: {why_(i)} · {num(n_[i])} cards" for i in inner))
@@ -17652,7 +17654,7 @@ def migration_blocks(text):
 def migration_drafts(m, pid):
     """The candidate lines for one source, by the fixed rules: [(card, what, line, rests on, replaces)], and the
     speculative claim cards to list. Nothing is guessed that the card does not say; what it does not say is left as a
-    question in angle brackets, for the reader. A model's variables are no longer drafted (2.2.0): two readers agreed on
+    question in angle brackets, for the reader. A model's variables are no longer drafted (2.3.0): two readers agreed on
     which were input and which output less than half the time."""
     ev = sorted(m.evidence(pid), key=lambda c: c.id)
     out, spec = [], []
@@ -17691,8 +17693,7 @@ def migration_review_text(m, pid, drafts, spec, kept, start=1):
          "Complete each candidate by editing its indented line: replace every question in angle brackets `<…?>` with the answer the source gives, "
          "and delete a candidate's line where the source does not bear it out. "
          "Write nothing the paper does not state; what the paper lacks goes on the card as a `missing::` line, by hand, and your own inference carries `origin:: claude`.", "",
-         "Forms: `parameter:: <name> — fitted | fixed = <value> | assumed = <value>` · "
-         "`fitted_on:: [[D###]] — which part` · `tested_on:: [[D###]] — which part` (how it was tested is a `test_kind::` line, written by hand) · "
+         "Forms: `fitted_on:: [[D###]] — which part` · `tested_on:: [[D###]] — which part` (how it was tested is a `test_kind::` line, written by hand) · `parameter:: <name> — fitted | fixed = <value> | assumed = <value>` (optional, under trial) · "
          "`assumption:: <kind>; <standing> — note`, kinds " + ", ".join(ASSUMPTION_KINDS) + "; standings " + ", ".join(ASSUMPTION_STANDINGS) + " · "
          "`null:: true — bound <effect size>` or `null:: true — no bound given`.", ""]
     L += [f"## Candidates ({len(drafts)})", ""]
@@ -18830,26 +18831,29 @@ def values_checked_needed(m, c):
 
 
 
-# ---- 2.2.0, Part N: card lines under trial. What was counted (n::), the stimulus panel (panel::), what a model was
-# fitted and tested on and how (fitted_on::, tested_on::, test_kind::), how a parameter was set (parameter:: with a plain
-# name), whether an assumption is tested (tested::), the space a measured quantity lives in (measured_in::), a measured
-# relation between two spaces (space_map::) and a measured property of one (space_geometry::). They are read by `check`,
-# `health` and the four commands below only: no signal miner (routes, discover, gaps) reads them while they are on trial.
+# ---- 2.3.0, Parts N and N2: lines recorded at reading time. What was counted (n::), the panel (panel::), what a model
+# was fitted and tested on and how (fitted_on::, tested_on::, test_kind::), whether an assumption is tested (tested::) and
+# the space a measured quantity lives in (measured_in::). Two readers agreed on these seven, so every new paper gets
+# them. How a parameter was set (parameter::), a measured relation between two spaces (space_map::) and a measured
+# property of one (space_geometry::) are optional and still under trial (OPTIONAL_LINES): held to their forms, asked for
+# by nothing. `check`, `health` and the four commands below read them; no signal miner (routes, discover, gaps) does.
 TEST_KINDS = ["same data", "not tested", "cross-validated", "held-out part", "independent data"]
 OLD_TEST_KINDS = {"held out": "held-out part", "cross-validated": "cross-validated", "the fitting data": "same data"}  # what a tested_on:: line of 2.0.0 says for itself
 SPACE_MAP_KINDS = ["predicts", "similar to", "causes", "no relation found"]
 GEOMETRY_PROPERTIES = ["dimension", "distance measure", "clustering", "sparseness", "curvature"]
-TRIAL_LINES = {  # the evidence types each line sits on (None: any), in words
+READING_LINES = {  # the evidence types each line sits on (None: any), in words
     "n": (None, "an evidence card with a value:: line"),
-    "panel": (("method", "observation", "model", "oddity"), "a method card, or a result card whose stimuli differ from its method card's"),
+    "panel": (("method", "observation", "model", "oddity"), "the first method card that describes the set"),
     "test_kind": (("model", "method", "observation"), "the model card, or the method card where the analysis is described only there"),
     "tested": (("assumption",), "an evidence card of type assumption"),
     "measured_in": (("observation", "model"), "an observation or model card"),
     "space_map": (("observation", "model", "oddity"), "a result or model card that reports the relation as its result"),
     "space_geometry": (("observation", "model", "oddity"), "a result or model card that reports the property as its result"),
 }
+OPTIONAL_WHY = "two independent readers of one paper did not yet agree on it reliably, so nothing asks for it"
+OPTIONAL_LINES = {k: OPTIONAL_WHY for k in ("parameter", "space_map", "space_geometry")}  # under trial: checked for form, never owed
 SPACE_LINES = ("measured_in", "space_map", "space_geometry")   # checked only where the vault declares spaces
-TRIAL_NUMBER = r"\d[\d,]*(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d[\d,]*(?:\.\d+)?)?"
+COUNT_NUMBER = r"\d[\d,]*(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d[\d,]*(?:\.\d+)?)?"
 
 
 def outer_split(t, sep=";"):
@@ -18874,7 +18878,7 @@ def count_line(v):
         t = t[:mo.start()].strip()
     items, bad = [], ""
     for x in outer_split(t):
-        mo = re.fullmatch(r"(" + TRIAL_NUMBER + r")\s+(.*[^\W\d_].*)", x)
+        mo = re.fullmatch(r"(" + COUNT_NUMBER + r")\s+(.*[^\W\d_].*)", x)
         if mo: items.append((mo.group(1), mo.group(2)))
         elif not bad: bad = f"'{one(x, 40)}' must begin with a number and say what is counted" if x else "an empty part"
     return dict(items=items, var=var, reader=reader, text=t + (" (reader's count)" if reader else ""), problem=bad)
@@ -18899,9 +18903,8 @@ def counts_for(m, c, cid):
 def panel_problem(m, v):
     head, dash, rest = v.partition(" — ")
     segs = [s_ for s_ in outer_split(rest)] if dash else []
-    if not re.fullmatch(TRIAL_NUMBER + r"\s+.*[^\W\d_].*", " ".join(plain(head).split())): return "it must begin with a number and what the stimuli are"
-    if not segs or not segs[0] or segs[0].startswith("concentration "): return "after ' — ' it says which set, or how the stimuli were chosen"
-    if not any(re.match(r"concentration\s+\S", s_) for s_ in segs[1:]): return "it gives no concentration: write '; concentration <value or range with unit>' or '; concentration not stated'"
+    if not re.fullmatch(COUNT_NUMBER + r"\s+.*[^\W\d_].*", " ".join(plain(head).split())): return "it must begin with a number and what the set is made of"
+    if not segs or not segs[0] or segs[0].startswith("concentration "): return "after ' — ' it gives the set's name, or how it was chosen"
     bad = [t.strip() for s_ in segs if s_.startswith("list in") for t, _a, _d in WIKI.findall(s_) if not (m.resolve(t) or "").startswith("D")]
     if bad or any(s_.startswith("list in") and not WIKI.search(s_) for s_ in segs): return "'list in' links the data-set card (D###) that holds the list" + (f", not {', '.join(bad)}" if bad else "")
     return ""
@@ -19005,22 +19008,22 @@ def geometry_parts(v):
 
 def tested_card(m, c):
     """Whether a card describes a model or an analysis that has a fit or a test: a model card, or one with the lines."""
-    return c.type == "model" or (c.type in TRIAL_LINES["test_kind"][0] and bool(c.all("fitted_on") or c.all("tested_on") or c.all("test_kind")))
+    return c.type == "model" or (c.type in READING_LINES["test_kind"][0] and bool(c.all("fitted_on") or c.all("tested_on") or c.all("test_kind")))
 
 
-def check_trial_lines(m, E, W, notes, only=None):
-    """The form and the place of the lines under trial. A malformed or misplaced line is an error; a missing one is
+def check_reading_lines(m, E, W, notes, only=None):
+    """The form and the place of the lines recorded at reading time, and of the optional ones. A malformed or misplaced line is an error; a missing one is
     nothing here (health counts them): it means the source does not state the fact."""
     sp = spaces_declared(m); unsaid = 0
     for c in sorted(m.cards.values(), key=lambda c: c.id):
         if only and not (c.fam == "evidence" and c.id[:4] == only): continue
         if not c.has_codes or c.get("retired"): continue
         i = c.id
-        for k, (types, where) in TRIAL_LINES.items():
+        for k, (types, where) in READING_LINES.items():
             if c.all(k) and not (k in SPACE_LINES and not sp) and not (c.fam == "evidence" and (types is None or c.type in types)):
                 E.append(f"{i}: '{k}::' belongs on {where}, not on {'an evidence card of type ' + (c.type or '?') if c.fam == 'evidence' else 'a ' + card_kind(c) + ' card'}; move it or remove it")
         if c.fam != "evidence": continue
-        ok = lambda k: c.all(k) if TRIAL_LINES[k][0] is None or c.type in TRIAL_LINES[k][0] else []
+        ok = lambda k: c.all(k) if READING_LINES[k][0] is None or c.type in READING_LINES[k][0] else []
         bad = lambda k, v, why: E.append(f"{i}: '{k}:: {one(v, 60)}': {why}")
         vs = value_vars(m, c)
         if c.all("n") and not c.all("value"): W.append(f"{i}: an 'n::' line with no value:: line: it says what a value was counted over, so it sits on the card with the value")
@@ -19030,7 +19033,7 @@ def check_trial_lines(m, E, W, notes, only=None):
             elif x["var"] and vs and not any(names_variable(m, x["var"], t) for t in vs): W.append(f"{i}: 'n:: {one(v, 60)}' is for '{x['var']}', which is no variable of this card's value:: lines ({', '.join(dict.fromkeys(vs))})")
         for v in ok("panel"):
             if panel_problem(m, v): bad("panel", v, panel_problem(m, v))
-        if len(ok("test_kind")) > 1: W.append(f"{i}: carries {len(c.all('test_kind'))} 'test_kind::' lines; one statement per model or analysis")
+        if len(ok("test_kind")) > 2: W.append(f"{i}: carries {len(c.all('test_kind'))} 'test_kind::' lines; one statement per model or analysis, or two where it was tested in two ways, the stronger first")
         for v in ok("test_kind"):
             k_, why = test_kind_of(v)
             if k_ not in TEST_KINDS: bad("test_kind", v, f"'{k_}' is not one of {', '.join(reversed(TEST_KINDS))}")
@@ -19038,7 +19041,7 @@ def check_trial_lines(m, E, W, notes, only=None):
         if ok("test_kind") and c.type == "observation":
             on = [t for k in ("obtained_by", "based_on") for v in c.all(k) for t in m.ids(v)[0] if t[:4] == i[:4] and m.cards[t].fam == "evidence" and m.cards[t].all("test_kind")]
             if on: W.append(f"{i}: repeats a 'test_kind::' line that {', '.join(dict.fromkeys(on))} carries: it is written once, on the model's or the analysis's own card")
-        if c.type in TRIAL_LINES["test_kind"][0]:
+        if c.type in READING_LINES["test_kind"][0]:
             ks = {k_ for k_, _w in test_kinds(c)}
             if ks and ks <= {"same data", "not tested"}:
                 on = sorted({d_ or one(plain(v), 40) for v in c.all("tested_on") for d_ in [(f2_links(v.split(' — ')[0]) or [''])[0]]})
@@ -19067,18 +19070,24 @@ def check_trial_lines(m, E, W, notes, only=None):
     if unsaid: notes["models or analyses of which how it was tested is not stated (`mesh.py tests` lists them)"] += unsaid
 
 
-def trial_counts(m):
-    """What `health` says of the lines under trial: how many of the cards that could state each fact do. A count, never
-    a debt: a missing line means the source does not state it, or nobody has looked yet."""
-    ev = m.evidence(); of = lambda f, k: (sum(1 for c in ev if f(c) and k(c)), sum(1 for c in ev if f(c)))
-    has = lambda k: (lambda c: bool(c.all(k)))
-    rows = [("cards with a value:: line that say what was counted (n::)", *of(has("value"), has("n"))), ("method cards that describe the stimuli (panel::)", *of(lambda c: c.type == "method", has("panel"))),
-            ("models and analyses that say how they were tested (test_kind::)", *of(lambda c: tested_card(m, c), lambda c: bool(test_kinds(c)))),
-            ("model cards that say how a parameter was set (parameter::)", *of(lambda c: c.type == "model", has("parameter"))), ("assumption cards that say whether it is tested (tested::)", *of(lambda c: c.type == "assumption", has("tested")))]
-    if spaces_declared(m): rows += [("observation and model cards that say which space the quantity lives in (measured_in::)", *of(lambda c: c.type in ("observation", "model"), has("measured_in")))]
-    out = [f"{w}: {a} of {b}" for w, a, b in rows if b]
-    if spaces_declared(m): out.append(f"measured relations between spaces (space_map::): {sum(len(c.all('space_map')) for c in ev)}; measured properties of a space (space_geometry::): {sum(len(c.all('space_geometry')) for c in ev)}")
-    return out
+def reading_counts(m):
+    """What `health` says of the lines recorded at reading time, as two lists of rows: the lines a card owes until
+    somebody has looked (fitted_on, tested_on, test_kind, tested, measured_in), and n:: and panel:: for information.
+    The optional lines (OPTIONAL_LINES) are in neither: no card lacks one."""
+    ev = m.evidence(); has = lambda k: (lambda c: bool(c.all(k)))
+    def row(words, f, k):
+        b = [c for c in ev if f(c)]; a = sum(1 for c in b if k(c))
+        return [f"{words}: {a} of {len(b)}" + (f"; {len(b) - a} without" if a < len(b) else "")] if b else []
+    model = lambda c: tested_card(m, c); untested = lambda c: {k for k, _w in test_kinds(c)} == {"not tested"}
+    owed = row("models and analyses that say what they were fitted on (fitted_on::; none where every parameter was fixed in advance)", model, has("fitted_on"))
+    owed += row("models and analyses that say what they were tested on (tested_on::; those marked not tested left out)", lambda c: model(c) and not untested(c), has("tested_on"))
+    owed += row("models and analyses that say how they were tested (test_kind::)", model, lambda c: bool(test_kinds(c)))
+    owed += row("assumption cards that say whether it is tested (tested::)", lambda c: c.type == "assumption", has("tested"))
+    if spaces_declared(m): owed += row("observation and model cards that say which space the quantity lives in (measured_in::)", lambda c: c.type in ("observation", "model"), has("measured_in"))
+    vals = [c for c in ev if c.all("value")]; meth = [c for c in ev if c.type == "method"]; info = []
+    if vals: info.append(f"cards with a value:: line and no n:: line: {sum(1 for c in vals if not c.all('n'))} of {len(vals)}")
+    if meth: info.append(f"method cards that describe a panel (panel::): {sum(1 for c in meth if c.all('panel'))} of {len(meth)}")
+    return owed, info
 
 
 def source_label(m, c): return f"{short_cite(m.cards[c.id[:4]])} {c.id[:4]}" if c.id[:4] in m.cards else c.id[:4]
@@ -19121,9 +19130,20 @@ def cmd_tests(m, args):
     if not ps: print("None is recorded. That says no card names one, not that no model assumed any.")
 
 
+def pool_count(m, c, cid):
+    """What `pool` prints in the n column, and whether the value has an `n::` line of its own that can be read: the count,
+    or why there is none, so a line that is malformed or for another variable is never passed over in silence."""
+    ls = [(v, count_line(v)) for v in c.all("n")]; got = "; ".join(counts_for(m, c, cid))
+    bad = [v for v, x in ls if x["problem"]]
+    if got: return got + (f" (another n:: line cannot be read: {'; '.join(plain(v) for v in bad)})" if bad else ""), True
+    if bad: return f"n:: cannot be read: {'; '.join(plain(v) for v in bad)}", False
+    if ls: return "n:: is for " + "; ".join(f"{x['var']}, not this: {x['text']}" for _v, x in ls), False
+    return "n not stated", False
+
+
 def cmd_pool(m, args):
-    """`pool <variable>`: every value:: of the variable across sources as one table, with what each was counted over, the
-    stimulus panel and the conditions."""
+    """`pool <variable>`: every value:: of the variable across sources as one table, with what each was counted over (or
+    that it has no n:: line), the panel and the conditions; what is left out is named below it."""
     if not args: sys.exit("pool: give a variable, as in `pool binding-capacity`")
     a = " ".join(args); cid = m.resolve(a) or m.alias.get(" ".join(a.lower().split()))
     if not cid or m.cards[cid].fam != "concept": sys.exit(f"pool: '{a}' is not a concept of this vault (`mesh.py concept \"{a}\"` finds the nearest)")
@@ -19137,16 +19157,20 @@ def cmd_pool(m, args):
             if not pan:
                 for t in (t for w in c.all("obtained_by") for t in m.ids(w)[0]):
                     if m.cards[t].fam == "evidence" and m.cards[t].all("panel"): pan, frm = m.cards[t].all("panel"), f" (from {t})"; break
-            rows.append((source_year(m, c.id[:4]), c.id, [plain(rest), p["unit"] or "-", "; ".join(counts_for(m, c, cid)) or "n not stated", ("; ".join(pan) + frm) if pan else "not stated",
-                         "; ".join(plain(w) for w in c.all("when")) or "none recorded", source_label(m, c), str(source_year(m, c.id[:4]) or "n.d."), c.id + (" (cited, not its own measurement)" if c.type == "cited" else "")]))
+            rows.append((source_year(m, c.id[:4]), c.id, [plain(rest), p["unit"] or "-", pool_count(m, c, cid)[0], ("; ".join(pan) + frm) if pan else "not stated",
+                         "; ".join(plain(w) for w in c.all("when")) or "none recorded", source_label(m, c), str(source_year(m, c.id[:4]) or "n.d."), c.id + (" (cited, not its own measurement)" if c.type == "cited" else "")], pool_count(m, c, cid)[1]))
     con = m.cards[cid]
     if not rows: print(f"pool: no value:: line has {cid} as its variable" + ("" if con.get("kind") == "variable" else f" (it is a {con.get('kind') or 'concept'}, not a variable)") + "."); return
     rows.sort(key=lambda r: r[:2]); srcs = {r[1][:4] for r in rows}
     print(f"# {plain(con.title)} [{cid}]: {len(rows)} values from {len(srcs)} source{'s' * (len(srcs) != 1)}" + (f", unit on the concept card {con.get('unit')}" if con.get("unit") else "") + "\n")
     print("| value | unit | n | panel | conditions | source | year | card |\n|---|---|---|---|---|---|---|---|")
-    for _y, _i, r in rows: print("| " + " | ".join(cell(x) for x in r) + " |")
+    for _y, _i, r, _n in rows: print("| " + " | ".join(cell(x) for x in r) + " |")
     bases = {unit_base(m, u)[0] for u, n_ in units.items() if n_}
-    print(f"\n{sum(1 for r in rows if r[2][2] != 'n not stated')} of {len(rows)} rows say what was counted." + (f" The units come down to {len(bases)} that cannot be converted into each other ({', '.join(sorted(bases))}): do not average across them." if len(bases) > 1 else "") + " Rows of one source, or of sources that share data, are not independent (`mesh.py independence`).")
+    print(f"\n{sum(1 for r in rows if r[3])} of {len(rows)} rows say what was counted (n::)." + (f" The units come down to {len(bases)} that cannot be converted into each other ({', '.join(sorted(bases))}): do not average across them." if len(bases) > 1 else "") + " Rows of one source, or of sources that share data, are not independent (`mesh.py independence`).")
+    gone = sorted(c.id for c in m.cards.values() if c.fam == "evidence" and c.get("retired") and cid in value_vars(m, c))
+    loose = sorted(c.id for c in m.evidence() if any(not m.pair(v)[0] for v in c.all("value")))
+    if gone: print(f"Left out: the values on {len(gone)} retired card{'s' * (len(gone) != 1)} ({', '.join(gone)}).")
+    if loose: print(f"Not placed: {len(loose)} card{'s' * (len(loose) != 1)} with a value:: line that links no concept of this vault, so which variable it is of cannot be told ({', '.join(loose[:20])}{' …' if len(loose) > 20 else ''}).")
 
 
 def space_order(m, seen=()):
@@ -19187,13 +19211,13 @@ def cmd_spaces_map(m, args):
     order = space_order(m, [p for r in rel for p in (r["a"][0], r["b"][0])]); by = defaultdict(list)
     for r in rel: by[(r["a"][0], r["b"][0])].append(r)
     names = " and ".join(place_text(p) for p in want)
-    print(f"# Measured relations between spaces" + (f": {names}" if want else "") + f" ({len(rel)})\n\n" + undeclared_note(m) + "From the space_map:: lines of result and model cards: each is a relation a card reports as its result. A card that only names both spaces is not here.\n")
+    print(f"# Measured relations between spaces" + (f": {names}" if want else "") + f" ({len(rel)})\n\n" + undeclared_note(m) + "From the space_map:: lines of result and model cards: each is a relation a card reports as its result. A card that only names both spaces is not here. The lines are optional and under trial: a pair without one is not a gap in the cards.\n")
     for (a, b), rs in sorted(by.items(), key=lambda kv: (order.index(kv[0][0]), order.index(kv[0][1]))):
         n = Counter(r["kind"] for r in rs); srcs = {r["card"].id[:4] for r in rs}
         print(f"## {a} -> {b}: {len(rs)} from {len(srcs)} source{'s' * (len(srcs) != 1)} (" + ", ".join(f"{k} {n[k]}" for k in SPACE_MAP_KINDS if n[k]) + ")\n\n| from | to | kind | strength | what was related | source | card |\n|---|---|---|---|---|---|---|")
         for r in sorted(rs, key=lambda r: (SPACE_MAP_KINDS.index(r["kind"]), r["card"].id)): print("| " + " | ".join(cell(x) for x in (place_text(r["a"]), place_text(r["b"]), r["kind"], r["strength"], r["what"], source_label(m, r["card"]), r["card"].id)) + " |")
         print()
-    if not rel: print(f"No card reports a measured relation between {names}." + (f" `mesh.py spaces {want[0][0]} {want[1][0]}` lists the cards that name a concept of each, which is not a relation." if want[0][0] != want[1][0] else "") if want else "No card has a space_map:: line yet (brain-mesh-add-paper, Lines under trial).")
+    if not rel: print(f"No card reports a measured relation between {names}." + (f" `mesh.py spaces {want[0][0]} {want[1][0]}` lists the cards that name a concept of each, which is not a relation." if want[0][0] != want[1][0] else "") if want else "No card has a space_map:: line yet (brain-mesh FORMATS.md, Optional lines, under trial).")
     elif not want and spaces_declared(m):
         have = {frozenset(k) for k in by}; sp = list(spaces_declared(m))
         none = [f"{x} + {y}" for k, x in enumerate(sp) for y in sp[k + 1:] if frozenset((x, y)) not in have]
@@ -19211,14 +19235,14 @@ def cmd_spaces_geometry(m, args):
             elif not want or at_place(x["place"], want[0]): rows.append(dict(x, card=c))
     order = space_order(m, [r["place"][0] for r in rows]); lv = space_levels(m)
     lk = lambda pl: (list(lv.get(pl[0], {})).index(pl[1]) + 1 if pl[1] in lv.get(pl[0], {}) else 0 if not pl[1] else 99, pl[1])
-    print("# Measured geometry of the spaces" + (f": {place_text(want[0])}" if want else "") + f" ({len(rows)})\n\n" + undeclared_note(m) + "From the space_geometry:: lines of result and model cards, in the order of the pathway.\n")
+    print("# Measured geometry of the spaces" + (f": {place_text(want[0])}" if want else "") + f" ({len(rows)})\n\n" + undeclared_note(m) + "From the space_geometry:: lines of result and model cards, in the order of the pathway. The lines are optional and under trial: a space without one is not a gap in the cards.\n")
     for s_ in order:
         mine = [r for r in rows if r["place"][0] == s_]
         if not mine: continue
         print(f"## {s_}\n\n| property | value | method | over | level | source | card |\n|---|---|---|---|---|---|---|")
         for r in sorted(mine, key=lambda r: (GEOMETRY_PROPERTIES.index(r["prop"]), lk(r["place"]), r["card"].id)): print("| " + " | ".join(cell(x) for x in (r["prop"], r["value"], r["method"], r["over"], r["place"][1] or "not said", source_label(m, r["card"]), r["card"].id)) + " |")
         print()
-    if not rows: print("No card has a space_geometry:: line" + (f" for {place_text(want[0])}" if want else "") + " yet (brain-mesh-add-paper, Lines under trial).")
+    if not rows: print("No card has a space_geometry:: line" + (f" for {place_text(want[0])}" if want else "") + " yet (brain-mesh FORMATS.md, Optional lines, under trial).")
     elif not want and sp and [s_ for s_ in sp if not any(r["place"][0] == s_ for r in rows)]: print("No measured property is recorded of: " + ", ".join(s_ for s_ in sp if not any(r["place"][0] == s_ for r in rows)) + ".")
     if bad: print(f"{bad} space_geometry:: line{'s' * (bad != 1)} left out as malformed: `mesh.py check` names them.")
 
@@ -19636,19 +19660,19 @@ MARKERS = {
     "language": dict(on=["code"], form="<programming language>", means="The language the code is written in.", reads=[], writes=["brain-mesh-add-paper"]),
     "last_push": dict(on=["code"], form="<date>", means="When the code's repository last changed.", reads=[], writes=["brain-mesh-add-paper"]),
     # format 2 (2.0.0): what theories need, checked only in a vault at format 2 and owed only on migrated sources
-    "input": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable that goes into the model. Valid and optional: owed by no source since 2.2.0.", reads=["check"], writes=["split"]),
-    "output": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable the model gives. Valid and optional: owed by no source since 2.2.0.", reads=["check"], writes=["split"]),
-    "parameter": dict(on=["evidence"], types=["model"], many=True, form="<name as the paper gives it> — fitted | fixed = <value with unit> | assumed = <value with unit>; or [[<variable concept>]] — fitted | fixed = <value> | assumed = <value> | free [; <note>]", values=PARAMETER_STATES, means="A parameter of the model, and whether it was fitted to data, fixed at a stated value, assumed (taken from other work or chosen without fitting) or left free.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
-    "fitted_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>", means="The data set, or the part of it, that the model or analysis was fitted on; written once, on its own card.", reads=["check", "tests"], writes=["split"] + _ADD),
-    "tested_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>; the form of 2.0.0, — held out | cross-validated | the fitting data [; <note>], is still read", values=TEST_DATA_KINDS, means="The data the model or analysis was tested on; how it was tested is the test_kind:: line's to say.", reads=["check", "tests"], writes=["split"] + _ADD),
-    # 2.2.0, Part N: lines under trial, read by check, health and their own commands, and by no signal miner
-    "test_kind": dict(on=["evidence"], types=["model", "method", "observation"], form="independent data | held-out part | cross-validated | same data | not tested — <one clause in the paper's terms>", values=TEST_KINDS, means="How the model or analysis was tested, once, on its own card. No line: the paper does not say.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
-    "n": dict(on=["evidence"], many=True, form="<number> <what is counted>[; <number> <what is counted>] [(for <the value's variable>)] [(reader's count)]", means="What the card's values were counted over, in the paper's own unit of analysis; trials are not subjects. No line: the paper gives no count.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
-    "panel": dict(on=["evidence"], types=["method", "observation", "model", "oddity"], many=True, form="<number> <what the stimuli are> — <the set's name or how it was chosen>; concentration <value or range with unit, or not stated>[; list in [[D###]]]", means="The stimulus panel of an experiment, on its method card, and on a result card only where its stimuli differ.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
+    "input": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable that goes into the model. Valid and optional: owed by no source since 2.3.0.", reads=["check"], writes=["split"]),
+    "output": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable the model gives. Valid and optional: owed by no source since 2.3.0.", reads=["check"], writes=["split"]),
+    "parameter": dict(on=["evidence"], types=["model"], many=True, form="<name as the paper gives it> — fitted | fixed = <value with unit> | assumed = <value with unit>; or [[<variable concept>]] — fitted | fixed = <value> | assumed = <value> | free [; <note>]", values=PARAMETER_STATES, means="Optional, under trial. A parameter of the model, and whether it was fitted to data, fixed at a stated value, assumed (taken from other work or chosen without fitting) or left free.", reads=["check", "tests"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
+    "fitted_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>", means="The data set, or the part of it, that the model or analysis was fitted on; written once, on its own card.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
+    "tested_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>; the form of 2.0.0, — held out | cross-validated | the fitting data [; <note>], is still read", values=TEST_DATA_KINDS, means="The data the model or analysis was tested on; how it was tested is the test_kind:: line's to say.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
+    # 2.3.0: lines recorded at reading time, and the optional ones (a `trial` field says why), read by check, health and their own commands, and by no signal miner
+    "test_kind": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="independent data | held-out part | cross-validated | same data | not tested — <one clause in the paper's terms>", values=TEST_KINDS, means="How the model or analysis was tested, on its own card; two lines where it was tested in two ways, the stronger first. No line: the paper does not say.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
+    "n": dict(on=["evidence"], many=True, form="<number> <unit of analysis>[; <number> trials]; the older form, with [(for <the value's variable>)] or [(reader's count)] at the end, is still read", means="The independent things the card's statistic is taken over, one count, plus trials where the paper gives them. No line: the paper gives no one clear count.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
+    "panel": dict(on=["evidence"], types=["method", "observation", "model", "oddity"], many=True, form="<number> <what the set is made of> — <its name or how it was chosen>[; list in [[D###]]]", means="One distinct stimulus or sample set of the paper, on the first method card that describes it; never written on a result card.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
     "tested": dict(on=["evidence"], types=["assumption"], many=True, form="in this paper by [[<card>]] | not in this paper | by [[<card of another source>]] | contested by [[<card>]] [— <what the test shows, one clause>]", means="Whether an assumption is tested, and by what.", reads=["check", "health"], writes=["split"] + _ADD),
     "measured_in": dict(on=["evidence"], types=["observation", "model"], form="<space>[ / <level>] — <the quantity measured or modelled>", means="The one space the measured or modelled quantity lives in, of those the vault declares.", reads=["check", "health"], writes=["split"] + _ADD),
-    "space_map": dict(on=["evidence"], types=["observation", "model", "oddity"], many=True, form="<space>[ / <level>] -> <space>[ / <level>] — predicts | similar to | causes | no relation found; <strength as the card gives it, with its statistic>; <what was related>", values=SPACE_MAP_KINDS, means="A relation between two spaces that the card reports as its result.", reads=["check", "spaces", "health"], writes=["split"] + _ADD),
-    "space_geometry": dict(on=["evidence"], types=["observation", "model", "oddity"], many=True, form="<space>[ / <level>] — dimension | distance measure | clustering | sparseness | curvature = <value as the card gives it>; method <how it was estimated>; over <what set>", values=GEOMETRY_PROPERTIES, means="A measured property of a space, or of activity in it.", reads=["check", "spaces", "health"], writes=["split"] + _ADD),
+    "space_map": dict(on=["evidence"], types=["observation", "model", "oddity"], many=True, form="<space>[ / <level>] -> <space>[ / <level>] — predicts | similar to | causes | no relation found; <strength as the card gives it, with its statistic>; <what was related>", values=SPACE_MAP_KINDS, means="Optional, under trial. A relation between two spaces that the card reports as its result.", reads=["check", "spaces"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
+    "space_geometry": dict(on=["evidence"], types=["observation", "model", "oddity"], many=True, form="<space>[ / <level>] — dimension | distance measure | clustering | sparseness | curvature = <value as the card gives it>; method <how it was estimated>; over <what set>", values=GEOMETRY_PROPERTIES, means="Optional, under trial. A measured property of a space, or of activity in it.", reads=["check", "spaces"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
     "commits": dict(on=["theory"], many=True, form="C<n> — <one proposition> [; rests on [[<assumption card>]], …]", means="One numbered commitment of the theory: a proposition an observation could contradict, and the assumptions it rests on.", reads=["check", "health"], writes=["brain-mesh-discover"]),
     "predicts": dict(on=["theory", "hypothesis"], many=True, form="[C<n> → ][[<variable>]] rises | falls | unchanged | = <value with unit> [— when [[<variable>]] = <value>, …] [; needs [[<assumption card>]]]; deduced | computed | plausible | speculative", values={"direction": PREDICTION_DIRECTIONS, "basis": PREDICTION_BASES}, means="A prediction: on a theory card from a numbered commitment, what a variable does under stated conditions, what it needs and how it was reached.", reads=["check", "routes", "health"], writes=["brain-mesh-discover", "brain-mesh-experiment"]),
     "assumption": dict(on=["evidence"], types=["assumption"], form="<kind>; <standing> [— <note>]", values={"kind": ASSUMPTION_KINDS, "standing": ASSUMPTION_STANDINGS}, means="What sort of thing the assumption is and how far the evidence bears it out.", reads=["check", "routes", "health"], writes=["split"] + _ADD),
@@ -19678,38 +19702,46 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
-    dict(name="a model's interface", weekly="none needed: input and output are optional and owed by no source, and `health` counts the parameters recorded", since="2.0.0", lines=["input", "output", "parameter"],
+    dict(name="a model's interface", weekly="none needed: input and output are optional and owed by no source, and so is parameter, under trial: two independent readers did not yet agree on it reliably", since="2.0.0", lines=["input", "output", "parameter"],
          stored="`- input::`, `- output::` and `- parameter::` lines in the Codes of an evidence card of type model, the first two linking a variable concept, a parameter named by a link or by the paper's own name for it",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
          checked_by="check: in a format-2 vault each line sits on a model card and a link names a concept card, warned where the concept is not a variable; in any vault a parameter under a plain name says fitted, fixed = <value> or assumed = <value>",
-         reminded_by="none needed: two independent readers agreed on input and output less than half the time, so nothing asks for them (2.2.0); `tests` lists the parameters assumed",
-         documented_in=["brain-mesh-add-paper"], keyword="parameter::",
+         reminded_by="none needed: two independent readers agreed on input and output less than half the time, so nothing asks for them, nor for parameter while it is under trial (2.3.0); `tests` lists the parameters assumed",
+         documented_in=["brain-mesh-housekeeping"], keyword="parameter::",
          survives="a concept merge points the links at the concept kept, as it does every link; a retired card is not checked; upgrade leaves cards alone, and a format-1 vault ignores the linked forms",
          tested_by="a model's input, output and parameter lines are read and must link concepts"),
     dict(name="what a model was fitted and tested on, and how", weekly="reports the results tested on their fitting data or not tested, from `check`, and how many models say how they were tested, from `health`", since="2.0.0", lines=["fitted_on", "tested_on", "test_kind"],
-         stored="`- fitted_on::`, `- tested_on::` and `- test_kind::` (2.2.0) lines in the Codes of the model card, or of the method card where an analysis is described only there; once per model or analysis",
+         stored="`- fitted_on::`, `- tested_on::` and `- test_kind::` (2.3.0) lines in the Codes of the model card, or of the method card where an analysis is described only there; once per model or analysis",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
          checked_by="check: in a format-2 vault a link names a data-set card (words where no card exists); in any vault test_kind is one of the five kinds, sits on a model, method or observation card, and is not repeated on a result card of the same model",
          reminded_by="check warns of a model tested on the data it was fitted on, or not tested, and counts those that do not say; `tests` lists them first", marks=["not an independent test of the model", "how it was tested is not stated"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="test_kind::",
-         survives="a data-set merge points the links at the card kept, as it does every link; upgrade leaves cards alone; on trial, so no signal miner (routes, discover, gaps) reads test_kind",
+         survives="a data-set merge points the links at the card kept, as it does every link; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads test_kind",
          tested_by="a result tested on its fitting data is marked as not an independent test"),
-    dict(name="what was counted, the stimulus panel, and whether an assumption is tested", weekly="reports how many cards state each, from `health`", since="2.2.0", lines=["n", "panel", "tested"],
-         stored="`- n::` on evidence cards with a value, `- panel::` on method cards (and a result card whose stimuli differ), `- tested::` on assumption cards, all in Codes",
+    dict(name="what was counted, the panel, and whether an assumption is tested", weekly="reports how many cards state each, from `health`", since="2.3.0", lines=["n", "panel", "tested"],
+         stored="`- n::` on evidence cards with a value, `- panel::` on the first method card that describes the set, `- tested::` on assumption cards, all in Codes",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
          checked_by="check: a malformed or misplaced line is an error; a missing one is not, since it means the source does not state the fact",
-         reminded_by="health counts the cards that state each under Card lines under trial; `pool` says 'n not stated' on a row without a count", marks=["Card lines under trial", "n not stated"],
+         reminded_by="health counts the assumption cards without tested under Lines recorded at reading time, and those without n and panel for information only; `pool` says 'n not stated' on a row without a count", marks=["Lines recorded at reading time", "n not stated"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="panel::",
-         survives="a merge keeps the lines of the card kept, as any Codes line; upgrade leaves cards alone; on trial, so no signal miner (routes, discover, gaps) reads them: check, health and pool only",
+         survives="a merge keeps the lines of the card kept, as any Codes line; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads them: check, health and pool only",
          tested_by="n, panel, test_kind, parameter and tested lines are held to their forms and their cards"),
-    dict(name="the space a quantity lives in, measured relations between spaces and measured geometry", weekly="reports how many cards state each, from `health`, where the vault declares spaces", since="2.2.0", lines=["measured_in", "space_map", "space_geometry"],
-         stored="`- measured_in::` on observation and model cards, `- space_map::` and `- space_geometry::` on the result and model cards that report the relation or the property, all in Codes",
+    dict(name="the space a quantity lives in", weekly="reports how many cards state it, from `health`, where the vault declares spaces", since="2.3.0", lines=["measured_in"],
+         stored="`- measured_in::` in the Codes of observation and model cards, one a card",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
-         checked_by="check, only where the vault declares spaces in MESH.json: every space and level is one the vault declares, a relation's kind is one of four, a property one of five; a malformed line is an error, a missing one is not",
-         reminded_by="health counts them under Card lines under trial; `spaces grid` sets the measured relations of each pair beside the cards that merely name both", marks=["Measured relations beside mentions"],
-         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="space_map::",
-         survives="a merge keeps the lines of the card kept; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone; on trial, so no signal miner (routes, discover, gaps) reads them: check, health and the spaces commands only",
+         checked_by="check, only where the vault declares spaces in MESH.json: the space and level are ones the vault declares; a malformed line is an error, a missing one is not",
+         reminded_by="health counts the cards without one under Lines recorded at reading time", marks=["Lines recorded at reading time"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="measured_in::",
+         survives="a merge keeps the lines of the card kept; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads it",
          tested_by="measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared"),
+    dict(name="measured relations between spaces and measured geometry", weekly="none needed: optional and under trial, since two independent readers did not yet agree on them reliably", since="2.3.0", lines=["space_map", "space_geometry"],
+         stored="`- space_map::` and `- space_geometry::` in the Codes of the result and model cards that report the relation or the property",
+         written_by="split (from a batch file); otherwise by hand where the vault owner wants them and in the form FORMATS.md gives",
+         checked_by="check, only where the vault declares spaces in MESH.json: every space and level is one the vault declares, a relation's kind is one of four, a property one of five; a malformed line is an error, a missing one is not",
+         reminded_by="none needed: no card owes one; `spaces grid` sets the measured relations of each pair beside the cards that merely name both", marks=["Measured relations beside mentions"],
+         documented_in=["brain-mesh-housekeeping"], keyword="space_map::",
+         survives="a merge keeps the lines of the card kept; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads them: check and the spaces commands only",
+         tested_by="health owes the lines recorded at reading time and none of the optional ones"),
     dict(name="commitments and predictions", weekly="reports the predictions recorded and how many have no checked observation, from `routes --readiness`", since="2.0.0", lines=["commits", "predicts"],
          stored="`- commits::` lines on a theory card, numbered C1, C2 …; `- predicts::` lines on a theory card (each from a commitment) or a hypothesis card",
          written_by="build (it keeps them in Codes and moves one written below Linked from back up); otherwise by hand on the vault owner's word as brain-mesh-discover and brain-mesh-experiment say",

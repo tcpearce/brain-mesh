@@ -2,6 +2,24 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.3 (2026-12-22)
+
+**The literature list for a card ranks by wording as well as concepts, and the full read becomes the standard check.** In a
+test on a working vault, two readers judged 316 pairs of a synthesis card and an indexed work as bearing. The rule of shared
+concepts held 0.44 of them; wording and concepts together held 0.80 in the top 125 works (0.65 in the top 60, 0.89 in the
+top 250).
+
+- **`literature --against <card>`** ranks every indexed work by the card's own words against the work's title, claims and
+  abstract (BM25), added to the rarity-weighted shared concepts, each divided by its largest value for that card. It shows
+  the first 125: `literature_against_top` in `MESH.json`, `--top <n>` or `--all` changes that. It opens by saying that the
+  list is ranked and not complete. A work no longer has to share a concept to be listed, and the cut at 40 works is gone.
+- **`literature --against`** with no card keeps its counts by shared concepts, and says that they link under half of the
+  bearing works.
+- **`literature --batch --out <dir> [--since <date>] [--size <n>]`** writes the indexed works' titles and claims as batch
+  files in a folder outside the vault, for a full read. Works whose claims say no abstract was found are left out and counted.
+- **Skills:** `brain-mesh-citation-index` (7a, 7d) makes the full read the check to run each time works are indexed;
+  `brain-mesh-gaps` checks a gap by the full read or the ranked list, never by the concept count alone.
+
 ## 2.3.2 (2026-12-22)
 
 **The typed form of `space_map::`.** Two readers agreed on the free form of 2.3.0 on 0.56 to 0.78 of statements, and on a

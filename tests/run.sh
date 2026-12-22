@@ -515,7 +515,7 @@ python3 tools/mesh.py build > build.txt; grep -q "^- cites:: \[\[R0004-[^]|]*\]\
 (python3 tools/mesh.py check || true) | grep -q "links R0097" && fail "check still warns after the redirect" || pass "after the redirect, check no longer warns (issue #140)"
 cp ../f140.bak "$f123"; rm references/R0097-*.md; python3 tools/mesh.py build > /dev/null
 # 10. claims cards, review of gaps and tensions, data sets and code, citations in cards, remove, sync, CLAUDE.md (1.6.0)
-cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py
+cp -r "$ROOT/demo-vault" "$T/c"; cd "$T/c"; cp "$MESH" tools/mesh.py; rm -f data-sets/D050-*; sed -i "/^- needs_of_data::/d" hypotheses/H001-*.md  # 2.2.0: the demo's data set; this section numbers data sets from D001
 S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" build.txt && pass "the demo vault, with claims cards and review decisions, builds clean" || { cat build.txt; fail "demo 1.6.0"; }
 grep -q "^\*\*Claims\*\* (1 main, 2 sub): \[\[P001-claims|" $S1/P001-smith-*.md && pass "a source card links its claims card" || fail "source claims link"
@@ -739,7 +739,8 @@ grep -q "acetonitrile and water related" disc.txt && fail "bridges proposed two 
 sed -n '/^## moderators/,/^## transfer/p' disc.txt | grep -q "solvent = water on one side, acetonitrile on the other" && sed -n '/^## moderators/,/^## transfer/p' disc.txt | grep -q "methods differ: batch-rebinding-assay against quartz-crystal-microbalance" && pass "moderators names the condition and the method that differ between the sides of a tension" || fail "moderators"
 grep -q "Does finding K001 hold with solvent = acetonitrile" disc.txt && grep -q "quartz-crystal-microbalance has been used with solvent = acetonitrile (3), never with solvent = water (method transfer)" disc.txt && pass "transfer finds an untried value for a finding and a method" || fail "transfer"
 grep -q "binding-capacity: 8 values from 3 sources under 5 sets of conditions" disc.txt && ! grep -q "0.41 P002-004" disc.txt && pass "constraints pools numeric values by conditions and skips word outcomes" || fail "constraints"
-grep -q "spans ×11.1: check that every value is in the concept's unit (nm)" disc.txt && pass "constraints flags a spread that suggests mixed units" || fail "constraint units"
+# 2.2.0: a pool of values in mixed units is housekeeping: health lists it, and discovery leaves it out
+! grep -q "spans ×11.1" disc.txt && python3 tools/mesh.py health | grep -q "\`constraints:film-thickness\` · pools values of film-thickness given in mixed units" && pass "constraints flags a spread that suggests mixed units" || fail "constraint units"
 grep -q "P001-009 The assay assumes binding reaches equilibrium within 60 minutes: 12 cards rest on it; nothing tests it" disc.txt && pass "assumptions ranks a load-bearing untested assumption" || fail "assumptions"
 grep -q "observations show solvent changing binding-capacity" disc.txt && grep -A2 "observations show solvent" disc.txt | grep -q "housekeeping" && pass "implied finds an effect in the data that no concept card records, marked as housekeeping" || fail "implied data"
 grep -q "No theory cards yet" disc.txt && pass "theories explains what it needs when there are no theory cards" || fail "theories note"
@@ -1218,9 +1219,10 @@ printf -- '---\ntype: definition\nstatus: reported\nupdated: 2026-11-22\n---\n# 
 printf -- '---\ntype: definition\nstatus: reported\nupdated: 2026-11-22\n---\n# Binding capacity is defined as analyte removed from solution per gram of film\n\n[[binding-capacity|Binding capacity]] is taken as the amount removed from solution per gram. **Source:** Smith & Jones 2021, p. 1.\n\n## Codes\n- id:: P001-012\n- concepts:: [[binding-capacity]]\n- anchor:: [[P001_text#^b0003]]\n' > $S1/P001-012-capacity-defined-per-gram.md
 for c in film-swelling-ratio:"The fractional increase in film thickness on taking up solvent." swelling-degree:"The fractional increase in film thickness when solvent is taken up."; do n=${c%%:*}; printf -- '---\ntype: concept\naliases: ["%s"]\nupdated: 2026-11-22\n---\n# %s\n\n**Definition.** %s\n\n## Where it appears\n<!--AUTO:START-->\n<!--AUTO:END-->\n\n## Codes\n- id:: %s\n- kind:: variable\n- unit:: 1\n' "$n" "$n" "${c#*:}" "$n" > concepts/$n.md; done
 sed -i 's/^\(- concepts:: .*\)$/\1, [[film-swelling-ratio]]/' $S1/P001-005-*.md; sed -i 's/^\(- concepts:: .*\)$/\1, [[swelling-degree]]/' $S2/P002-007-*.md
-python3 tools/mesh.py discover definitions > d.txt
-grep -q "binding-capacity is defined or operationalised in its own way by 2 sources (P001, P002): do they mean the same thing" d.txt && pass "it finds one term defined differently by two sources" || { cat d.txt; fail "definitions term"; }
-grep -q "film-swelling-ratio (used only by P001) and swelling-degree (used only by P002) may be two names for one thing" d.txt && pass "it finds two names that may be one thing" || { cat d.txt; fail "definitions names"; }
+python3 tools/mesh.py discover definitions > d.txt; python3 tools/mesh.py health > dh.txt
+# 2.2.0: a term defined differently, and two names for one thing, are housekeeping: health lists them, discovery does not
+! grep -q "definitions:term:" d.txt && grep -q "\`definitions:term:binding-capacity\` · asks for a definition" dh.txt && pass "it finds one term defined differently by two sources" || { cat dh.txt; fail "definitions term"; }
+! grep -q "definitions:names:" d.txt && grep -q "\`definitions:names:film-swelling-ratio~swelling-degree\` · asks for a definition" dh.txt && pass "it finds two names that may be one thing" || { cat dh.txt; fail "definitions names"; }
 python3 tools/mesh.py table binding-capacity definitions | grep -q "| P002-009: Binding capacity is defined as mass uptake per unit area of film | " && pass "the definitions table lists each source's definition cards" || fail "definitions table defs"
 cat > $S1/P001_refs.md <<'TXT'
 # P001 references
@@ -1354,7 +1356,7 @@ python3 tools/mesh.py split b-P001.md > s1.txt 2>&1 & python3 tools/mesh.py spli
 [ "$(ls $(ls -d sources/P001*)/P001-1[0-4][0-9]-parallel-card-*.md | wc -l)" = 40 ] && [ "$(ls $(ls -d sources/P002*)/P002-1[0-4][0-9]-parallel-card-*.md | wc -l)" = 40 ] && grep -q "40 cards written" s1.txt && grep -q "40 cards written" s2.txt && [ -z "$(ls index/.new* 2> /dev/null)" ] && pass "two split runs at once each write all their cards and leave no temporary file" || { cat s1.txt s2.txt; ls index/.new* 2> /dev/null; fail "parallel split"; }
 # 25. zoom: the brain as a hierarchy, disclosed on a need-to-know basis (1.19.0)
 cp -r "$ROOT/demo-vault" "$T/zm"; cd "$T/zm"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null; D=$(date +%F)
-python3 tools/mesh.py zoom > z.txt; grep -q "^The brain: .* · 12 concepts in 2 topics$" z.txt && grep -q "^1\. topic:binding-capacity — Binding capacity · " z.txt && grep -q "^   9 concepts · 22 evidence · findings K001 probable · open G002 · [0-9]* signals · heat [0-9.]* · explored never$" z.txt && grep -q "^topic:binding-capacity × topic:solvent: [0-9]* cards hold concepts of both$" z.txt && pass "zoom shows the topics, hottest first, and where they meet" || { cat z.txt; fail "zoom brain"; }
+python3 tools/mesh.py zoom > z.txt; grep -q "^The brain: .* · 12 concepts in 2 topics$" z.txt && grep -q "^1\. topic:binding-capacity — Binding capacity · " z.txt && grep -q "^   9 concepts · 23 evidence · findings K001 probable · open G002 · [0-9]* signals · heat [0-9.]* · explored never$" z.txt && grep -q "^topic:binding-capacity × topic:solvent: [0-9]* cards hold concepts of both$" z.txt && pass "zoom shows the topics, hottest first, and where they meet" || { cat z.txt; fail "zoom brain"; }
 python3 tools/mesh.py zoom topic:solvent > z.txt; grep -q "^Topic: solvent · 3 concepts · " z.txt && grep -q "^## Concepts, most need to know first" z.txt && grep -q "^water (Water) · [0-9]* evidence" z.txt && grep -q "^topic:binding-capacity: [0-9]* cards, most through " z.txt && pass "zoom into a topic ranks its concepts and shows its joins" || { cat z.txt; fail "zoom topic"; }
 python3 tools/mesh.py zoom topic:nosuch > z.txt 2>&1 && fail "zoom accepted an unknown topic" || grep -q "no topic 'nosuch'.*binding-capacity, solvent" z.txt && pass "zoom names the topics when one is unknown" || { cat z.txt; fail "zoom unknown"; }
 python3 tools/mesh.py zoom binding-capacity > z.txt; grep -q "^Concept: Binding capacity \[binding-capacity\] · topic:binding-capacity · variable" z.txt && grep -q "^temperature → binding-capacity: lowers, basis tested" z.txt && grep -q "^K001 \[finding, probable\]" z.txt && grep -q "^## Evidence, most relied on first" z.txt && pass "zoom into a concept gives its hub, relations, conclusions, signals and evidence" || { cat z.txt; fail "zoom concept"; }
@@ -1525,7 +1527,10 @@ mkdir -p data-sets; printf -- '---\ntype: dataset\nstatus: open\nupdated: 2026-1
 sed -i 's/^- kind:: variable$/- kind:: variable\n- affects:: [[swelling]] — proposed: heating swells the film/' concepts/temperature.md
 sed -i 's/^status: probable$/status: tentative/' findings/K001-*.md
 python3 tools/mesh.py discover unify tools mechanism recognised cornerstones bottlenecks ceilings data limits --top 3 > n.txt
-for k in "unify:driver:temperature" "tools:V001:quartz-crystal-microbalance>binding-capacity" "mechanism:swelling>binding-capacity" "recognised:acetonitrile~film-thickness" "cornerstones:K001" "bottlenecks:tech:quartz-crystal-microbalance" "ceilings:binding-capacity@assay" "data:unused:D001" "limits:P001-020"; do
+# 2.2.0: temperature is a condition variable in this vault (its cards use it mostly in when:: lines), so "one account
+# for temperature" is not put forward
+! grep -q "key unify:driver:temperature " n.txt && pass "the unify miner leaves out one account for a condition variable" || fail "unify condition variable"
+for k in "tools:V001:quartz-crystal-microbalance>binding-capacity" "mechanism:swelling>binding-capacity" "recognised:acetonitrile~film-thickness" "cornerstones:K001" "bottlenecks:tech:quartz-crystal-microbalance" "ceilings:binding-capacity@assay" "data:unused:D001" "limits:P001-020"; do
   grep -q "key $k " n.txt && pass "the ${k%%:*} miner raises $k" || { cat n.txt; fail "miner ${k%%:*}"; }
 done
 grep -q "2 independent groups state an open question or a limit on acetonitrile and film-thickness (gap G002 holds it)" n.txt && grep -q "quartz-crystal-microbalance measures binding-capacity in P002 (4 observations) and none of V001's evidence used it" n.txt && pass "the new miners read techniques, groups and gaps from the lens" || fail "miners lens"
@@ -5105,7 +5110,8 @@ grep -q "^What theory work needs:" out.txt && grep -q "^- hypotheses graded at l
 grep -q "^- model cards with an equation: 1 of 2 (50%) · limits:" out.txt && pass "a model card with an equation is counted, one without is not" || { cat out.txt; fail "a model card with an equation is counted, one without is not"; }
 grep -q "^- assumption cards linked to the statement they underlie: 1 of 2 (50%) · limits:" out.txt && pass "an assumption card linked to what it underlies is counted" || { cat out.txt; fail "an assumption card linked to what it underlies is counted"; }
 head -n "$(( $(grep -n "^What theory work needs:" out.txt | cut -d: -f1) - 2 ))" out.txt > first.txt
-grep -q "^- theory cards: 0 · limits: decisive-test, concept-transfer" old.txt && cmp -s old.txt first.txt \
+grep -v "^- needs the routes show that have been checked outside" old.txt > old2.txt; grep -v "^- needs the routes show that have been checked outside" first.txt > first2.txt  # 2.2.0 leaves out the needs built on a condition variable
+grep -q "^- theory cards: 0 · limits: decisive-test, concept-transfer" old.txt && cmp -s old2.txt first2.txt \
   && pass "the first block of the readiness report is unchanged" || { diff old.txt first.txt; fail "the first block of the readiness report is unchanged"; }
 # 1.52.0: format 2, a value read in parts, and the units a vault declares convertible
 rm -rf "$T/vp"; cp -r "$ROOT/demo-vault" "$T/vp"; cd "$T/vp"; cp "$MESH" tools/mesh.py
@@ -5182,7 +5188,8 @@ mkv P001 P001-092 thickness-c "300 nm" "80 degC" acetonitrile
 mkv P003 P003-092 thickness-c "40 layers" "80 degC" acetonitrile
 git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
 same=1
-for cmd in "parallels" "discover constraints --full" "parallels 1"; do  # `contradictions` and its miner changed on purpose in 2.1.0: values pairs are no longer raised there
+python3 tools/mesh.py health | grep -q "\`constraints:film-thickness\` · pools values of film-thickness given in mixed units" || { echo "health does not list the pool in mixed units"; same=0; }  # 2.2.0: such a pool is housekeeping, no longer a discovery signal
+for cmd in "parallels" "parallels 1"; do  # `contradictions` and its miner changed on purpose in 2.1.0: values pairs are no longer raised there; `discover constraints` in 2.2.0
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; cp ledger/parallels.md old_par.md 2>/dev/null || true
   python3 tools/mesh.py $cmd > new.txt 2>&1 || true
   cmp -s old.txt new.txt || { echo "differs: $cmd"; diff old.txt new.txt | head -20; same=0; }
@@ -5381,10 +5388,21 @@ t = re.sub(r"(?ms)^## (?:Possible contradictions not on the register|Contradicti
 t = re.sub(r"(?m)^(## (?:contradictions|moderators): ).*( \(\d+\))$", r"\1\2", t)
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
-for cmd in "health" "check" "parallels" "gaps" "routes --readiness" "spaces" "discover --full"; do  # `contradictions` itself changed on purpose in 2.1.0
+cat > "$T/no220.py" <<'PY'
+import re, sys
+t = open(sys.argv[1], encoding="utf-8").read()
+t = re.sub(r"(?ms)\n## (?:Housekeeping needs|Data-set cards that state nothing|Question cards that hold several questions|Reporting inconsistencies the reader caught|Oddity cards not yet sorted)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)
+t = re.sub(r"(?m)^  Condition variables \(.*\n", "", t)
+open(sys.argv[1], "w", encoding="utf-8").write(t)
+PY
+find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\):: /d' {} +  # the demo's 2.2.0 lines, which the older release does not know
+# 2.2.0 changed, on purpose, what gaps, routes and discover put forward (condition variables and housekeeping are left
+# out, each tested in its own section) and added health sections of its own; those are taken out before comparing
+for cmd in "health" "check" "parallels" "spaces"; do  # `contradictions` itself changed on purpose in 2.1.0
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true
   python3 tools/mesh.py $cmd > new.txt 2>&1 || true
   python3 "$T/no210.py" old.txt; python3 "$T/no210.py" new.txt
+  python3 "$T/no220.py" new.txt
   # routes --readiness gained a second block in 1.52.0, "What theory work needs:", which is not about format 2 and is
   # tested on its own above: only the first block, everything before the blank line ahead of that heading, must not change
   if [ "$cmd" = "routes --readiness" ] && grep -q "^What theory work needs:" new.txt; then head -n "$(( $(grep -n "^What theory work needs:" new.txt | cut -d: -f1) - 2 ))" new.txt > new1.txt; mv new1.txt new.txt; fi
@@ -5465,7 +5483,8 @@ open(nf, "w", encoding="utf-8").write(t.replace("- null:: true\n", "- null:: tru
 if "schema2" in sys.argv[1:]:
     import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
 PY
-f2vault() { rm -rf "$T/$1"; cp -r "$ROOT/demo-vault" "$T/$1"; cd "$T/$1"; cp "$MESH" tools/mesh.py; python3 "$T/f2fix.py" $2 > /dev/null; }
+f2vault() { rm -rf "$T/$1"; cp -r "$ROOT/demo-vault" "$T/$1"; cd "$T/$1"; cp "$MESH" tools/mesh.py; python3 "$T/f2fix.py" $2 > /dev/null
+  find . -name "*.md" -not -path "./tools/*" -not -path "./.brain-mesh/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\):: /d' {} +; }  # 2.2.0: the demo's own new lines, which the older release compared against does not know
 f2edit() { python3 - "$@" <<'PY'
 import glob, sys
 f = glob.glob(sys.argv[1])[0]; t = open(f, encoding="utf-8").read()
@@ -5495,6 +5514,7 @@ same=1
 for cmd in "check" "health" "independence" "independence K001"; do
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; python3 tools/mesh.py $cmd > new.txt 2>&1 || true
   python3 "$T/no210.py" old.txt; python3 "$T/no210.py" new.txt  # health's contradiction sections changed on purpose in 2.1.0
+  python3 "$T/no220.py" new.txt  # and 2.2.0 added sections of its own
   cmp -s old.txt new.txt || { echo "differs: $cmd"; diff old.txt new.txt | head -20; same=0; }
 done
 python3 tools/mesh.py routes --readiness > rd.txt 2>&1
@@ -5803,6 +5823,7 @@ python3 tools/mesh.py routes --readiness > r.txt 2>&1; ! grep -q "migrated to le
 cd "$ROOT"
 git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
 rm -rf "$T/migA" "$T/migB"; cp -r "$ROOT/demo-vault" "$T/migA"; cp -r "$ROOT/demo-vault" "$T/migB"; cp "$T/old_mesh.py" "$T/migA/tools/mesh.py"; cp "$MESH" "$T/migB/tools/mesh.py"
+for v in migA migB; do find "$T/$v" -name "*.md" -not -path "*/tools/*" -not -path "*/.brain-mesh/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\):: /d' {} +; done  # 2.2.0: the demo's new lines, which the older release does not know
 for v in migA migB; do (cd "$T/$v" && python3 tools/mesh.py build > "$T/$v.build" 2>&1; python3 tools/mesh.py check > "$T/$v.check" 2>&1; python3 tools/mesh.py migrate status > /dev/null 2>&1 || true); done
 cmp -s "$T/migA.build" "$T/migB.build" && cmp -s "$T/migA.check" "$T/migB.check" && diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB" > /dev/null \
   && pass "a format-1 vault's build and check are unchanged by the migrate code" || { diff "$T/migA.build" "$T/migB.build"; diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB"; fail "a format-1 vault's build and check are unchanged by the migrate code"; }
@@ -5968,6 +5989,7 @@ setsec("Registered predictions", "- Under [[H001]]: at least 3.5 after cooling.\
 setsec("Decision rule", "Supports at 3.5 or more, refutes below 2, otherwise inconclusive.")
 open(p, "w", encoding="utf-8").write(t)
 PY
+sed -i "s/^## Codes$/## Codes\n- values_checked:: $(date +%F) — each data set: one value is a binding capacity, larger is more bound, as its README says; range 1 to 5/" experiments/$EID-*.md  # 2.2.0: register asks that the values were read
 python3 tools/mesh.py experiment register $EID > r1.txt 2>&1 || { cat r1.txt; fail "scenario 9: register"; }
 mkdir -p "$T/sc9run"; printf 'print("capacity after cooling: 3.8 mg/g")\n' > "$T/sc9run/run.py"; (cd "$T/sc9run" && python3 run.py > output.txt && printf -- '- outcome:: supported\n\n3.8 after cooling.\n\n## Amendments\n\nNone.\n' > result.md && printf 'From the cards of P001.\n' > DATA.md && printf 'python 3\n' > environment.txt)
 python3 tools/mesh.py experiment run $EID --from "$T/sc9run" > out.txt 2>&1 || { cat out.txt; fail "scenario 9: run"; }
@@ -6024,7 +6046,8 @@ python3 tools/mesh.py contradictions review > r9.txt
 grep -q "Every side is in P001: it is listed apart as a source against itself" c9.txt && grep -q "It counts once a second reader" c9.txt && grep -A4 "^## A source against itself (1)" ledger/contradictions.md | grep -q "V005.*awaiting" && ! grep -A4 "^## Confirmed conflicts" ledger/contradictions.md | grep -q "V005" \
   && grep -A2 "^Sources against themselves: every side is in one source" r9.txt | grep -q "^V005, for a second reader$" && [ "$(grep -n "^V005, for" r9.txt | cut -d: -f1)" -gt "$(grep -n "^V004, for" r9.txt | cut -d: -f1)" ] && pass "a contradiction whose sides are all one source's gets a second reading, in its own group of review, and is listed apart as a source against itself" || { cat c9.txt r9.txt ledger/contradictions.md; fail "one source"; }
 python3 tools/mesh.py contradictions confirm V005 conflict "the table and the text give different numbers for one measurement" --by "reader B" > c9b.txt; python3 tools/mesh.py build > /dev/null
-grep -q "^V005 confirmed as a conflict (two readings agree). It now counts as a source against itself, listed apart" c9b.txt && grep -A4 "^## A source against itself (1)" ledger/contradictions.md | grep -q "V005.*confirmed" && ! grep -A6 "^## Confirmed conflicts" ledger/contradictions.md | grep -q "V005" && pass "once confirmed it stays apart, as a source against itself" || { cat c9b.txt; fail "one source confirmed"; }
+grep -q "^V005: recorded\. 1 more await your reading (V004)" c9b.txt &&  # 2.2.0: the outcome is shown once the reader has nothing left
+ grep -A4 "^## A source against itself (1)" ledger/contradictions.md | grep -q "V005.*confirmed" && ! grep -A6 "^## Confirmed conflicts" ledger/contradictions.md | grep -q "V005" && pass "once confirmed it stays apart, as a source against itself" || { cat c9b.txt; fail "one source confirmed"; }
 python3 tools/mesh.py contradictions propose P002-003 P001-004 --grade scope --condition "[[solvent]] — water against acetonitrile" "Capacity at 45 degC holds in acetonitrile and falls in water" --by "reader A" > /dev/null
 python3 tools/mesh.py contradictions confirm V006 scope "the solvents differ" --condition "solvent — water against acetonitrile" --by "reader B" > /dev/null
 python3 tools/mesh.py contradictions propose P003-002 P002-003 --grade scope --condition "heating time — ten minutes against an hour" "Own films lose capacity where the other study's do not" --by "reader A" > /dev/null
@@ -6090,7 +6113,7 @@ grep -q "the condition 'heat exposure time' is kept in your words, as it should 
 python3 tools/mesh.py contradictions confirm V001 scope "the films differ in temperature history" --condition "temperature — heated for different times" --by "reader B" > g4.txt
 python3 tools/mesh.py contradictions confirm V002 scope "the times differ" --condition "soaking time — minutes against an hour" --by "reader B" > /dev/null
 python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py contradictions scope > g5.txt
-grep -q "^- condition_proposed:: \[\[solvent\]\] — water against acetonitrile$" contradictions/V001-*.md && grep -q "^- condition:: \[\[temperature\]\] — heated for different times$" contradictions/V001-*.md && grep -q "^The readers named different conditions\. Both are kept" g4.txt && ! grep -q "solvent" g4.txt \
+grep -q "^- condition_proposed:: \[\[solvent\]\] — water against acetonitrile$" contradictions/V001-*.md && grep -q "^- condition:: \[\[temperature\]\] — heated for different times$" contradictions/V001-*.md && grep -q "^V001: recorded\." g4.txt && ! grep -q "solvent" g4.txt \
   && grep -A1 "^solvent (1; " g5.txt | grep -q "V001: .*(the readers named different conditions)" && grep -A1 "^temperature (1; " g5.txt | grep -q "V001: " \
   && grep -A6 "^Conditions the vault has no concept for (2)" g5.txt | grep -q "^  V002: soaking time — minutes against an hour" && grep -A6 "^Conditions the vault has no concept for (2)" g5.txt | grep -q "^  V002: heat exposure time — minutes against an hour" \
   && pass "where two readers name different conditions both are kept and the card is listed under each; conditions with no concept are listed apart in their own words" || { cat g4.txt g5.txt contradictions/V001-*.md; fail "two conditions"; }
@@ -6136,7 +6159,7 @@ S2=$(ls -d sources/P002*)
 sed -i 's/^\(- concepts:: \[\[swelling\]\].*\)$/\1\n- cites:: [[P001-smith-2021-temperature-binding-water]] — reports what Smith and Jones found in water/' $S2/P002-006-*.md
 python3 tools/mesh.py build > /dev/null
 python3 tools/mesh.py contradictions cited P002 > h1.txt; python3 tools/mesh.py contradictions cited P001 > h2.txt; python3 tools/mesh.py contradictions P002 > h3.txt
-grep -q "^P002 Garcia & Chen (2023): 1 cited work the vault holds as a source, 0 sources in the vault citing it\.$" h1.txt && grep -q "^  P001 Smith & Jones (2021)$" h1.txt && grep -q "^    its claims: P001-claims " h1.txt && grep -q "^    P002-006 \[claim\]: " h1.txt && grep -q "^      beside: P001-" h1.txt \
+grep -q "^P002 Garcia & Chen (2023): 1 cited work the vault holds as a source, 0 sources in the vault citing it\.$" h1.txt && grep -q "^  P001 Smith & Jones (2021)$" h1.txt && grep -q "^    its claims: P001-claims " h1.txt && grep -q "^    P002-006 \[claim\]: " h1.txt && grep -q "^      beside it: P001-" h1.txt \
   && grep -A2 "^(b) Sources in the vault that cite it" h2.txt | grep -q "^  P002 Garcia & Chen (2023)$" && grep -q "^    P002-006 \[claim\]: " h2.txt && grep -q "^To read beside P002: 1 cited work the vault holds and 0 sources citing it (\`mesh.py contradictions cited P002\`)\.$" h3.txt \
   && pass "contradictions cited lists the works a source cites that the vault holds, with the cards to set beside them, and the sources citing it; contradictions P### points at it" || { cat h1.txt h2.txt h3.txt; fail "cited"; }
 mkdir -p sources/P004-lee-2024-registered-only; printf -- '---\ntype: source\nstatus: registered\nupdated: 2026-12-01\n---\n# Lee (2024) A registered study\n\n## Codes\n- id:: P004\n- kind:: paper\n- authors:: Lee, A.\n- year:: 2024\n' > sources/P004-lee-2024-registered-only/P004-lee-2024-registered-only.md
@@ -6144,7 +6167,7 @@ sed -i 's/^\(- concepts:: \[\[swelling\]\].*\)$/\1\n- cites:: [[P004-lee-2024-re
 python3 tools/mesh.py contradictions cited P002 > h4.txt 2>&1
 grep -q "^  P004 Lee (2024) · NO EVIDENCE CARDS YET: a conflict with it is recorded with \`contradictions propose <card> --against P004 --says" h4.txt && pass "a cited work the vault holds with no evidence cards is flagged" || { cat h4.txt; fail "no cards flagged"; }
 rm -rf sources/P004-lee-2024-registered-only; sed -i '/P004-lee-2024-registered-only/d' $S2/P002-006-*.md; python3 tools/mesh.py build > /dev/null
-python3 tools/mesh.py contradictions pass start --by "reader A" --how "claims and citations" P002 P003 > /dev/null
+python3 tools/mesh.py contradictions pass start --by "reader A" --how "cited works and citations" P002 P003 > /dev/null  # 2.2.0: P003 has no claims card, so no claims pass over it
 python3 tools/mesh.py contradictions propose P002-006 P001-007 --grade conflict "One study does not give the cause the other gives" --by "reader A" --pass C001 > h5.txt
 grep -q "^proposed V001 (conflict): contradictions/V001-one-study-not-give-cause-other\.md\." h5.txt && ! grep -q "mesh.py build" h5.txt && grep -q "Build (or sync) once the pass is closed\.$" h5.txt && pass "a proposal's file name keeps its negation, and propose asks for a build only once the pass is closed" || { cat h5.txt; ls contradictions; fail "propose name and build"; }
 python3 tools/mesh.py contradictions propose P002-003 P003-002 --grade scope --condition "Binding capacity — the numbers differ" "Capacity at 45 degC is 3.7 against 1.4" --by "reader A" --pass C001 > h6.txt 2>&1 && fail "a condition that is the quantity measured was taken" || { grep -q "\[\[binding-capacity\]\] is the quantity the sides measure, not a condition\. The condition is what differs between the studies" h6.txt && pass "propose refuses a condition that is the quantity the sides measure" || { cat h6.txt; fail "quantity as condition"; }; }
@@ -6191,7 +6214,7 @@ grep -q "values of one quantity that cannot both be right, where the cards give 
 ! grep -rq "concept or words> — \|\[\[<concept>\]\] — <what differs between the studies>\|--how \"claims and citations\"\|--how \"full text\"" "$ROOT/skills" "$ROOT/tools/mesh.py" && grep -q '"claims, cited works, arguments, numbers" for all four' "$ROOT/skills/brain-mesh-add-paper/SKILL.md" && grep -q "If the source has no claims card, skip this step and say so in \`--how\`" "$ROOT/skills/brain-mesh-add-paper/SKILL.md" \
   && pass "the --how labels name the reading steps, a source with no claims card is said, and the condition is written one way everywhere" || fail "labels and condition form"
 python3 tools/mesh.py contradictions propose K001 P002-003 --grade conflict "A finding against a result" --by "reader A" > i4.txt 2>&1 && fail "a synthesis card was taken as a side" || { grep -q "K001 is the brain's own synthesis, not a source's statement; propose against the evidence it rests on" i4.txt && pass "propose refuses a finding as a side and points at its evidence" || { cat i4.txt; fail "synthesis side"; }; }
-python3 tools/mesh.py contradictions pass start --by "reader A" --how "claims, cited works, arguments, numbers" P002 P003 > /dev/null
+python3 tools/mesh.py contradictions pass start --by "reader A" --how "cited works, arguments, numbers" P002 P003 > /dev/null  # 2.2.0: P003 has no claims card
 python3 tools/mesh.py contradictions propose P002-006 P001-007 --grade conflict "The reporting paper gives a cause for the loss in water that the reported paper does not give, as far as the two cards say" --title "A reported cause the reported paper does not give" --why "The report names water uptake as the reported paper's cause; the reported paper names swelling." --ways "A loose reading in the reporting paper." --misreport --by "reader A" --pass C001 > i5.txt
 V=$(ls contradictions/V001-*.md)
 [ "$V" = "contradictions/V001-reported-cause-reported-paper-not-give.md" ] && grep -q "^# A reported cause the reported paper does not give$" $V && grep -q "^\*\*Why both cannot hold\.\*\* The report names water uptake" $V && grep -q "^\*\*Ways out\.\*\* A loose reading" $V && grep -q "^- misreport:: $D — reader A$" $V && grep -q "^- proposed:: $D conflict — reader A; pass C001; reading P002$" $V && ! grep -q "Write on the card" i5.txt \
@@ -6204,9 +6227,9 @@ grep -q "Pairs read recorded: P002 10, P003 5 (15 in all)\." i7.txt && pass "pas
 python3 tools/mesh.py contradictions review > i8.txt; python3 tools/mesh.py contradictions confirm V003 conflict "x" --by "reader B" > i9.txt 2>&1 || true
 ! grep -q "^V003, for" i8.txt && grep -q "^V001, for a second reader$" i8.txt && grep -q "V003 waits for P004 to be read" i9.txt && pass "a proposal waiting for another work to be read goes to no second reader" || { cat i8.txt i9.txt; fail "waiting not in review"; }
 python3 tools/mesh.py contradictions confirm V001 conflict "the report misstates the cause" --misreport --by "reader B" > i10.txt
-python3 tools/mesh.py contradictions confirm V002 conflict "same assay, same temperature, far apart" --by "reader B" > /dev/null
+python3 tools/mesh.py contradictions confirm V002 conflict "same assay, same temperature, far apart" --by "reader B" > i10b.txt
 python3 tools/mesh.py build > /dev/null 2>&1 || true; python3 tools/mesh.py health > i11.txt; python3 tools/mesh.py routes --route resolve-contradiction > i12.txt; python3 tools/mesh.py queue > i13.txt; python3 tools/mesh.py contradictions coverage > i14.txt
-grep -q "^V001 confirmed as a conflict (two readings agree)\. It now counts as one source misreporting another, listed apart and not among the open contradictions\." i10.txt && grep -A4 "^## One source misreporting another (1)" ledger/contradictions.md | grep -q "V001" && ! grep -A8 "^## Confirmed conflicts" ledger/contradictions.md | grep -q "V001" \
+grep -q "^V001: recorded\. 1 more await your reading (V002)" i10.txt && grep -q "^V002 confirmed as a conflict" i10b.txt && grep -q "^Your other readings now stand as: V001 misreport\.$" i10b.txt && grep -A4 "^## One source misreporting another (1)" ledger/contradictions.md | grep -q "V001" && ! grep -A8 "^## Confirmed conflicts" ledger/contradictions.md | grep -q "V001" \
   && ! grep -q "resolve-contradiction: V001" i12.txt && grep -q "resolve-contradiction: V002" i12.txt && grep -q "^  Settled by the readings: 1 confirmed conflicts, 0 scope differences, 1 sources against themselves or misreporting another" i11.txt \
   && pass "a conflict a confirming reader marks a misreport is listed apart and not counted among the open contradictions about the field" || { cat i10.txt i12.txt; grep -A6 "What waits" i11.txt; fail "misreport"; }
 grep -q "^  Waiting for another work to be read: 1$" i11.txt && grep -A2 "^## Contradictions waiting for another work to be read" i11.txt | grep -q "^  V003 · side P002-006 · waits on P004$" && grep -A5 "^## Waiting for the other work to be read (1)" ledger/contradictions.md | grep -q "V003.* against \[\[P004-lee-2024-registered-only|P004\]\]" \
@@ -6220,6 +6243,285 @@ python3 tools/mesh.py contradictions complete V003 P004-001 > i18.txt; python3 t
 grep -q "V003 · side P002-006 · waits on P004 · its cards now exist: \`mesh.py contradictions complete V003 <card>\`" i15.txt && grep -q "Waiting proposals whose other work now has evidence cards (1)" i16.txt && grep -q "give a card of P004, the work V003 waits on" i17.txt \
   && grep -q "^V003: P004-001 is now its other side\. It is an ordinary proposal awaiting a second reader" i18.txt && grep -q "^V003, for a second reader$" i19.txt \
   && pass "once the work has cards, health and review prompt for the card, and complete makes it an ordinary proposal for a second reader" || { cat i15.txt i16.txt i17.txt i18.txt; fail "complete"; }
+cd "$ROOT"
+
+# 2.2.0, Part A: the tool puts forward questions, not housekeeping. A concept used mostly in when:: lines is a
+# condition variable; a need built on one, or one that asks for a definition or pools values in mixed units, is not put forward
+cp -r "$ROOT/demo-vault" "$T/qa"; cd "$T/qa"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py facts temperature > a1.txt; python3 tools/mesh.py concept temperature > a2.txt; python3 tools/mesh.py facts binding-capacity > a3.txt
+grep -q "^temperature is a condition variable: 12 of its 18 uses (67%) are \`when::\` conditions, above condition_share 0.6" a1.txt && grep -q "temperature is a condition variable" a2.txt && ! grep -q "condition variable" a3.txt \
+  && pass "a concept used mostly in when:: lines is a condition variable, and facts and concept say so" || { cat a1.txt a2.txt; fail "condition variable named"; }
+python3 tools/mesh.py discover --full --top 50 > a4.txt; python3 tools/mesh.py routes --reach all --budget 20000 > a5.txt; python3 tools/mesh.py routes --why unify:driver:temperature > a6.txt; python3 tools/mesh.py routes --why bridges:analyte-x~film-thickness > a7.txt
+! grep -q "key bridges:[a-z-]*~temperature\|key bridges:temperature~\|key unify:driver:temperature" a4.txt && ! grep -q "(\`bridges:equilibration-time~temperature\`)\|unify:driver:temperature" a5.txt && grep -q "signals left out: built on a condition variable, or housekeeping" a4.txt \
+  && grep -q "^unify:driver:temperature: left out of the routes, the ranked gaps, zoom's heat and discover (a condition variable): built on temperature" a6.txt && grep -q "^bridges:analyte-x~film-thickness: put forward under the route joining-literatures" a7.txt \
+  && pass "a need built on a condition variable is left out of the routes and discover, and routes --why says so" || { cat a6.txt a7.txt; grep "left out\|temperature" a4.txt | head; fail "condition variable left out"; }
+python3 tools/mesh.py health > a8.txt; python3 tools/mesh.py routes --why constraints:film-thickness > a9.txt
+grep -A1 "^## Housekeeping needs: a definition, or values in mixed units" a8.txt | grep -q "\`constraints:film-thickness\` · pools values of film-thickness given in mixed units (%, nm)" && grep -q "Condition variables (2, condition_share 0.6): solvent, temperature" a8.txt \
+  && grep -q "(housekeeping): pools values of film-thickness" a9.txt && ! grep -q "constraints:film-thickness" a5.txt \
+  && pass "housekeeping is listed apart in health, never among the routes" || { grep -A3 Housekeeping a8.txt; fail "housekeeping apart"; }
+python3 - <<'PY'
+import json; d = json.load(open("MESH.json")); d["condition_share"] = 0.7; json.dump(d, open("MESH.json", "w"), indent=1)
+PY
+python3 tools/mesh.py facts temperature > a10.txt; python3 tools/mesh.py facts solvent > a11.txt
+! grep -q "condition variable" a10.txt && grep -q "^solvent is a condition variable: 12 of its 13 uses" a11.txt && pass "condition_share in MESH.json is the owner's threshold" || { head -2 a10.txt a11.txt; fail "condition_share"; }
+git checkout -q MESH.json 2>/dev/null || python3 - <<'PY'
+import json; d = json.load(open("MESH.json")); d.pop("condition_share", None); json.dump(d, open("MESH.json", "w"), indent=1)
+PY
+python3 tools/mesh.py gaps --ranked 40 > a12.txt
+grep -q "^# Open questions, ranked" a12.txt && grep -q "^1\. Whether the film swells at all in acetonitrile between 25 and 45 °C?" a12.txt && grep -q "from: gap card G002 \[confirmed, priority normal\] · key G002" a12.txt \
+  && [ "$(grep -c "key G002" a12.txt)" = "1" ] && ! grep -q "key unify\|key constraints:\|key bridges:\|What measurement or analysis" a12.txt \
+  && [ "$(grep -c '^[0-9]*\. ' a12.txt)" = "$(grep -c '^[0-9]*\. .*?' a12.txt)" ] \
+  && pass "gaps --ranked prints one list, each row a question saying where it came from, a route that restates a gap card merged into its row" || { cat a12.txt; fail "gaps --ranked"; }
+printf 'Extra The QCM readings by analogy to vision, QCM and QCM again with QCM. ^b0099\n' >> sources/P001-smith-2021-temperature-binding-water/P001_text.md
+printf 'Extra The QCM readings, QCM and QCM again with QCM. ^b0099\n' >> sources/P002-garcia-2023-binding-retained-acetonitrile/P002_text.md
+python3 tools/mesh.py beyond terms > a13.txt
+! grep -q "QCM" a13.txt && python3 -c "
+import sys; sys.argv = ['mesh.py']; sys.path.insert(0, 'tools'); import mesh
+m = mesh.Mesh('.'); print(mesh.acronym_of(m, 'QCM'), mesh.acronym_of(m, 'QCMs'), mesh.acronym_of(m, 'XYZ'))" | grep -q "^quartz-crystal-microbalance quartz-crystal-microbalance None$" \
+  && pass "beyond terms takes an acronym that is the initials or an alias of a concept as that concept" || { cat a13.txt; fail "acronym as concept"; }
+sed -i 's/^Methods Films were prepared/Methods By analogy to vision, films were prepared/' sources/P001-smith-2021-temperature-binding-water/P001_text.md
+python3 tools/mesh.py beyond pointers > a14.txt
+mkdir -p references; printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Cited (2020) A method\n\n## Codes\n- id:: R0001\n- cited_by:: [[P001]] ref 1 — b0003\n' > references/R0001-cited-2020-method.md
+python3 tools/mesh.py beyond pointers > a15.txt
+grep -q "P001 ^b0003" a14.txt && ! grep -q "P001 ^b0003" a15.txt && pass "beyond pointers leaves out a paragraph that has cards and reference-list lines" || { cat a14.txt a15.txt; fail "pointers carded"; }
+cd "$ROOT"
+
+# 2.2.0, Part B: a gap says where it stands
+cp -r "$ROOT/demo-vault" "$T/qb"; cd "$T/qb"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py answer G002 outside 10.1000/demo.2025.1 "Reports film thickness in acetonitrile unchanged from 25 to 45 °C." --dry-run > b1.txt
+grep -q "^--dry-run: would change gaps/G002-no-thickness-data-in-acetonitrile.md:$" b1.txt && grep -q "^+- answered_outside:: 10.1000/demo.2025.1 — Reports film thickness" b1.txt && ! grep -q "answered_outside" gaps/G002-*.md \
+  && pass "answer --dry-run prints the line it would write and writes nothing" || { cat b1.txt; fail "answer dry run"; }
+python3 tools/mesh.py answer G002 outside 10.1000/demo.2025.1 "Reports film thickness in acetonitrile unchanged from 25 to 45 °C." > b2.txt
+python3 tools/mesh.py gaps --ranked 40 > b3.txt; python3 tools/mesh.py gaps > b4.txt; python3 tools/mesh.py routes --route fill-gap > b5.txt
+grep -q "^- answered_outside:: 10.1000/demo.2025.1 — Reports film thickness" gaps/G002-*.md && ! grep -q "key G002" b3.txt && grep -A2 "^## Gaps answered, not listed as open" b4.txt | grep -q "G002 .* answered outside the brain (10.1000/demo.2025.1)" && ! grep -q "fill-gap: G002" b5.txt \
+  && python3 tools/mesh.py answer G002 open "Whether the film swells above 45 °C in acetonitrile" > /dev/null && python3 tools/mesh.py gaps --ranked 40 > b6.txt && grep -A2 "key G002" b6.txt | grep -q "standing: partly answered; still open: Whether the film swells above 45 °C" \
+  && pass "a gap answered by a card or a paper is not listed as open, and still_open keeps it open" || { cat b2.txt b3.txt; grep -A3 "answered" b4.txt; fail "gap standing"; }
+python3 tools/mesh.py answer P001-011 by P003-003 "capacity recovers on cooling" > b7.txt; python3 tools/mesh.py build > b7b.txt 2>&1 || true; python3 tools/mesh.py gaps --all > b8.txt
+grep -q "^- answered_by:: \[\[P003-003-capacity-recovers-on-cooling\]\] — capacity recovers on cooling" sources/P001-*/P001-011-*.md && ! grep -q "answered_by" index/check.txt && ! sed -n "/^## Authors' open questions/,/^## /p" b8.txt | grep -q "P001-011" \
+  && pass "a question card takes answered_by, and an answered question leaves the authors' open questions" || { cat b7.txt; grep answered index/check.txt; fail "question answered"; }
+printf -- '- 2026-12-01 literature: 10.1000/demo.2026.9 answers it: ellipsometry in acetonitrile at 25 and 45 °C\n' > sl.txt
+python3 - <<'PY'
+import glob, re
+p = glob.glob("gaps/G002-*.md")[0]; t = open(p).read(); t = re.sub(r"^- answered_outside::.*\n|^- still_open::.*\n", "", t, flags=re.M)
+t = t.replace("## What would close it", open("sl.txt").read() + "\n## What would close it"); open(p, "w").write(t)
+PY
+python3 tools/mesh.py gaps > b9.txt; python3 tools/mesh.py gaps --ranked 40 > b10.txt
+grep "G002" b9.txt | grep -q "AN ANSWER IS WAITING TO BE READ: its Search log names 10.1000/demo.2026.9" && grep -A3 "key G002" b10.txt | grep -q "AN ANSWER IS WAITING TO BE READ" \
+  && pass "gaps flags an answer waiting to be read where the gap's own search log names one" || { grep G002 b9.txt; fail "answer waiting"; }
+printf 'Extra Future work could be addressed by ellipsometry, by analogy to vision. ^b0099\n' >> sources/P001-smith-2021-temperature-binding-water/P001_text.md
+python3 tools/mesh.py gaps --ranked 60 | grep -o "· key [^ ]*" | sed 's/^· key //' > keys.txt
+ok=1; for k in $(cat keys.txt); do python3 tools/mesh.py outside "$k" > o.txt 2>&1 || { ok=0; echo "$k"; cat o.txt; }; done
+! grep -q "^beyond:\|^bridges:" keys.txt && grep -q "^G00" keys.txt && grep -q "^P001-009$" keys.txt && [ $ok = 1 ] && pass "outside works for every key the ranked list prints" || { cat keys.txt; fail "outside every key"; }
+cd "$ROOT"
+
+# 2.2.0, Part C: known, partly known, not known: grep, quote, stated, and the lines ask ends with
+cp -r "$ROOT/demo-vault" "$T/qc"; cd "$T/qc"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+mkdir -p references; printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Novak (2024) Swelling of imprinted films in ethanol\n\n## Abstract\nWe measured film thickness of imprinted films in ethanol between 20 and 50 °C. The films swelled by 9% and binding capacity recovered on cooling.\n\n## Codes\n- id:: R0001\n- title:: Swelling of imprinted films in ethanol\n- year:: 2024\n- cited_by:: [[P001]] ref 1\n' > references/R0001-novak-2024-swelling-ethanol.md
+python3 tools/mesh.py grep "capacity recovers" > c1.txt; python3 tools/mesh.py grep "/thick\w+/" --in P001 > c2.txt; python3 tools/mesh.py grep "ethanol" --abstracts > c3.txt; python3 tools/mesh.py grep "cooling" --in swelling > c4.txt
+grep -q "^P003 " c1.txt && grep -q "^  P003-003 \[observation\]: Own films: binding capacity recovers to 3.8 after cooling back to 25 °C in water$" c1.txt && ! grep -q "bears:" c1.txt \
+  && grep -qF 'grep "/thick\w+/": 4 cards in P001' c2.txt && ! grep -q "P002-" c2.txt && grep -q "^R0001 Novak (2024) Swelling of imprinted films in ethanol" c3.txt && grep -q "We measured film thickness of imprinted films in ethanol" c3.txt \
+  && pass "grep searches the cards' own statements by source, a /regex/, --in a source or a concept, and the abstracts on file as their own class" || { cat c1.txt c2.txt c3.txt; fail "grep"; }
+python3 tools/mesh.py quote P001-004 "At 45 °C it  decreased to [[binding-capacity|1.3]]" > c5.txt; python3 tools/mesh.py quote P003-003 "capacity recovers on cooling" > c6.txt && fail "quote took words not on the card" || true
+grep -q "^P001-004: on the card word for word\.$" c5.txt && grep -q "^P003-003: NOT on the card word for word\. Nearest sentence" c6.txt && pass "quote says whether text is on a card word for word, and the nearest sentence when not" || { cat c5.txt c6.txt; fail "quote"; }
+python3 tools/mesh.py stated "binding capacity recovers when the film is cooled after heating in water" > c7.txt; python3 tools/mesh.py stated "the dielectric spectrum of the cross-linker" > c8.txt
+grep -q "^  P003-003 \[observation, measured\]" c7.txt && grep -q "^  E001 already tests this \[done\]" c7.txt && grep -q "^  G001 already asks this" c7.txt && [ "$(tail -1 c7.txt)" = "Cards state this or part of it: read them before calling it new." ] \
+  && [ "$(tail -1 c8.txt)" = "No card states this." ] && pass "stated finds the cards that state a claim and what already tests it, and ends with one plain line" || { cat c7.txt c8.txt; fail "stated"; }
+python3 tools/mesh.py ask "does the film swell in ethanol on cooling?" > c9.txt
+grep -q "^No evidence card names ethanol" c9.txt && grep -q "^Cited but not read: R0001 (abstract on file; the brain knows of these works, it does not hold them)" c9.txt && grep -q "^  R0001 .*binding capacity recovered on cooling\|^  R0001 .*ethanol" c9.txt && grep -q "^Look outside: .*ethanol" c9.txt \
+  && pass "ask ends with what no card names, the works cited and not read with an abstract that bears on it, and queries to look outside" || { cat c9.txt; fail "ask lines"; }
+cd "$ROOT"
+
+# 2.2.0, Part D: nothing reaches the owner as new without a challenge
+cp -r "$ROOT/demo-vault" "$T/qd"; cd "$T/qd"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py challenge packet H001 G002 > d1.txt
+printf '{"statement": "Capacity recovers on cooling in ethanol", "proof": "one heat-then-cool cycle in ethanol"}\n' > props.jsonl; python3 tools/mesh.py challenge packet --from props.jsonl > d2.txt
+grep -q "^1\. Statement: The loss of binding capacity on heating in water is reversible swelling, not damage$" d1.txt && grep -q "^   Proposed test: Predictions: - If true: capacity after a 25 → 45 → 25 °C cycle" d1.txt && grep -q "^2\. Statement: Whether the film swells at all in acetonitrile between 25 and 45 °C?$" d1.txt \
+  && ! grep -qi "rationale\|rival\|P001-\|from::\|concepts::" d1.txt && grep -q "^1\. Statement: Capacity recovers on cooling in ethanol$" d2.txt && grep -q "^   Proposed test: one heat-then-cool cycle in ethanol$" d2.txt \
+  && python3 tools/mesh.py challenge record H001 known-in-vault "P003-003 states the recovery" --by "reader B" > d3.txt 2>&1 && fail "a known verdict with nothing found was taken" || true
+python3 tools/mesh.py routes --reach all --budget 20000 > d4.txt
+python3 tools/mesh.py challenge record G002 new "no card or abstract states it; the test needs thickness in acetonitrile, which no data set holds" --by "reader B" --test sound "ellipsometry measures thickness directly" > d5.txt
+python3 tools/mesh.py routes --reach all --budget 20000 > d6.txt; python3 tools/mesh.py report frontier > /dev/null; R=$(ls reports/*frontier*.md | head -1)
+grep -q "a verdict of known-in-vault names what states it with --found" d3.txt && grep -q "fill-gap: G002 .* · not yet challenged" d4.txt && grep -q "^Not yet challenged (.*G002" d4.txt \
+  && grep -q "^- challenged:: $(date +%F) new — no card or abstract states it; the test needs thickness in acetonitrile, which no data set holds — by reader B$" gaps/G002-*.md && grep -q "^- test_judged:: $(date +%F) sound — ellipsometry measures thickness directly — by reader B$" gaps/G002-*.md \
+  && grep -q "fill-gap: G002 .* · challenged: new" d6.txt && grep -q "G002.*challenged: new" $R \
+  && pass "challenge packet gives a second reader only the statement and the test, and challenge record writes the verdict" || { cat d1.txt d3.txt d5.txt; grep G002 d4.txt d6.txt; fail "challenge"; }
+cd "$ROOT"
+
+# 2.2.0, Part E: can the test run on the data?
+cp -r "$ROOT/demo-vault" "$T/qe"; cd "$T/qe"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py dataset holds > e1.txt; python3 tools/mesh.py dataset holds D050 > e2.txt; python3 tools/mesh.py dataset fits H001 > e3.txt
+sed -i 's/^- holds:: repeats = .*$/- holds:: repeats = means only, one per film per step — the run folder'"'"'s README/; /^- holds:: matched = /d' data-sets/D050-*.md
+python3 tools/mesh.py dataset fits H001 > e4.txt; python3 tools/mesh.py dataset holds D050 > e5.txt
+grep -q "^- repeats: trials kept per unit, or means only$" e1.txt && grep -q "^1 of 1 data-set cards state what they hold\.$" e1.txt && grep -q "^  value: binding capacity in µmol per g of film, larger is more bound — the run folder's README$" e2.txt \
+  && grep -q "^  MET: repeats per film at each step" e3.txt && grep -q "^  NOT MET: repeats per film at each step · repeats: means only" e4.txt && grep -q "^  NOT STATED: matched films at every step · the card states nothing of matched" e4.txt \
+  && grep -q "^  matched: NOT STATED YET$" e5.txt && grep -q "^Not stated yet: matched\." e5.txt \
+  && pass "a data-set card says what its data hold, and a test's needs are set beside them" || { cat e2.txt e3.txt e4.txt e5.txt; fail "dataset holds and fits"; }
+printf -- '---\ntype: dataset\nstatus: open\nupdated: 2026-11-20\n---\n# Thickness readings of the same films\n\n## Codes\n- id:: D051\n- accession:: demo-thickness-1\n- used_by:: [[P003-own-2026-heat-cool-cycle-results]] — thickness\n' > data-sets/D051-thickness-readings.md
+python3 tools/mesh.py health > e6.txt
+grep -q "^## Data-set cards that state nothing of what their data hold (1 of 2;" e6.txt && grep -A1 "^## Data-set cards that state nothing" e6.txt | grep -q "D051 Thickness readings of the same films" && pass "health lists the data-set cards that state nothing, with the count" || { grep -A2 "Data-set" e6.txt; fail "health data sets"; }
+python3 tools/mesh.py experiment new "Does thickness rise with capacity loss film by film?" > /dev/null; E=$(ls experiments/E002-*.md)
+python3 - "$E" <<'PY'
+import sys, re
+p = sys.argv[1]; t = open(p).read()
+for h, body in (("Analysis plan", "Correlate thickness change with capacity loss across films."), ("Registered predictions", "A positive correlation."), ("Decision rule", "r above 0.5 supports it.")):
+    t = re.sub(r"(?ms)^## " + h + r"\s*\n.*?(?=^## )", "## " + h + "\n" + body + "\n\n", t)
+t = re.sub(r"(?m)^## Codes\n", "## Codes\n- uses:: [[D051-thickness-readings]] — thickness per film\n", t); open(p, "w").write(t)
+PY
+python3 tools/mesh.py experiment register E002 > e7.txt 2>&1 && fail "an analysis of unread values was registered" || true
+sed -i "s/^- uses:: \[\[D051-thickness-readings\]\] — thickness per film$/&\n- values_checked:: $(date +%F) — D051: one value is a film thickness in nm, larger is thicker, as its README says; range 180 to 240/" $E
+python3 tools/mesh.py experiment register E002 > e8.txt 2>&1
+sed -i 's/^- concepts:: .*/- concepts:: [[binding-capacity]], [[temperature]], [[solvent]]/' data-sets/D050-*.md
+python3 tools/mesh.py routes --route scale --reach all > e9.txt; sed -i '/^- holds:: /d' data-sets/D050-*.md; python3 tools/mesh.py routes --route scale --reach all > e10.txt
+grep -q "^1\. scale: D050 (open) is used by no card in the brain: what else could it answer?" e9.txt && ! grep -q "D050" e10.txt && pass "routes asks what else a data set could answer only of one that states what it holds" || { cat e9.txt e10.txt; fail "scale route holds"; }
+grep -q "^experiment register: E002 analyses D051, and nothing says what one value is" e7.txt && grep -q "^E002 sealed " e8.txt && pass "experiment register refuses an analysis of a data set until its values are said to have been read" || { cat e7.txt e8.txt; fail "values_checked"; }
+cd "$ROOT"
+
+# 2.2.0, Part F: the outside check is the default step
+cp -r "$ROOT/demo-vault" "$T/qf"; cd "$T/qf"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+mkdir -p references; for n in 1 2 3 4; do printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Lee (202%s) Film thickness in acetonitrile, study %s\n\n## Abstract\nWe report film thickness of imprinted films in acetonitrile at 25 and 45 °C, study %s. Swelling was small.\n\n## Codes\n- id:: R000%s\n- title:: Film thickness in acetonitrile, study %s\n- year:: 202%s\n- cited_by:: [[P001]] ref %s\n' $n $n $n $n $n $n $n > references/R000$n-lee-202$n-thickness.md; done
+python3 tools/mesh.py outside G002 > f1.txt; python3 tools/mesh.py outside G002 --more > f2.txt
+n=$(sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep -c '^  ')
+[ "$n" -ge 3 ] && [ "$n" -le 5 ] && ! sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep '^  ' | awk '{ if (NF > 6) exit 1 }' | grep -q . && sed -n '/^Ready queries/,/^Abstracts/p' f1.txt | grep -q '^  swells acetonitrile' \
+  && grep -q "^Abstracts on file that bear on it (4; read these first" f1.txt && [ "$(grep -c '^  R000[1-4] \[not-held\]' f1.txt)" = 3 ] && grep -q "^  … 1 more (\`mesh.py outside G002 --more\`)" f1.txt && [ "$(grep -c '^  R000[1-4] \[not-held\]' f2.txt)" = 4 ] \
+  && pass "outside prints three to five ready queries of two or three terms, most specific first, and the abstracts on file with --more" || { cat f1.txt; fail "outside queries and abstracts"; }
+python3 tools/mesh.py outside add recognised:acetonitrile~film-thickness nothing --where "an index" --query "film thickness acetonitrile" > /dev/null
+python3 tools/mesh.py outside G002 > f3.txt
+grep -q "^Checked before under recognised:acetonitrile~film-thickness (the same need): $(date +%F) nothing" f3.txt && pass "outside says when the same need was checked under another key" || { cat f3.txt; fail "outside checked before"; }
+cd "$ROOT"
+
+# 2.2.0, Part G: read-only sessions, and --dry-run on every recording command
+cp -r "$ROOT/demo-vault" "$T/qg"; cd "$T/qg"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm start
+python3 tools/mesh.py contradictions propose P001-004 P002-003 --grade conflict "1.3 against 3.7 at 45 degC" --by "reader A" > /dev/null; echo "items" > sample.txt; python3 tools/mesh.py pilot seal demo --mark "new >= 3" --sample sample.txt > /dev/null
+git add -A && git -c user.email=t@t -c user.name=t commit -qm setup; printf 'new = 4\n' > results.txt
+ok=1
+for cmd in "outside add G002 nothing --where an-index" "queue add 10.1000/demo.9 --why fills-G002 --from gaps:G002 --title A-paper --authors Lee,K. --year 2024" "propose cure-temperature The-temperature-of-curing --from P001 --broader temperature" \
+           "answer G002 open still-open" "challenge record G002 new nothing-states-it --by reader-B" "contradictions propose P001-003 P002-002 --grade conflict 4.2-against-3.9 --by reader-A" \
+           "contradictions confirm V001 conflict same-assay --by reader-B" "experiment new Does-thickness-rise?" "pilot score demo --from results.txt"; do
+  python3 tools/mesh.py $(echo "$cmd" | sed 's/_/ /g') --dry-run > g.txt 2>&1 || { ok=0; echo "$cmd"; cat g.txt; }
+  grep -q "^--dry-run: would \(write\|change\|add\)" g.txt || { ok=0; echo "nothing printed: $cmd"; cat g.txt; }
+  [ -z "$(git status --porcelain | grep -v 'results.txt\|g.txt')" ] || { ok=0; echo "wrote: $cmd"; git status --porcelain; git checkout -q .; git clean -fdq -e results.txt; }
+done
+[ $ok = 1 ] && pass "every recording command takes --dry-run, prints what it would write and writes nothing" || fail "dry runs"
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py outside add G002 nothing --where x > g1.txt 2>&1 && fail "a read-only session wrote" || true
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py build > g2.txt 2>&1 && fail "a read-only session built" || true
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py gaps --ranked 3 > g3.txt 2>&1; BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py answer G002 open "x" --dry-run > g4.txt 2>&1; BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py staged > g5.txt 2>&1
+[ "$(cat g1.txt)" = "outside add: refused: this session is read-only (BRAIN_MESH_READ_ONLY=1), and this command writes to the vault. \`mesh.py outside add ... --dry-run\` prints exactly what it would write." ] \
+  && grep -q "^build: refused: this session is read-only (BRAIN_MESH_READ_ONLY=1), and this command writes to the vault. It has no --dry-run.$" g2.txt && grep -q "^# Open questions, ranked" g3.txt && grep -q "^+- still_open:: x$" g4.txt \
+  && [ -z "$(git status --porcelain | grep -v 'results.txt\|g[0-9]*.txt')" ] && pass "a read-only session refuses every writing command with one line naming its --dry-run, and reads as usual" || { cat g1.txt g2.txt; git status --porcelain; fail "read only"; }
+python3 tools/mesh.py help > g6.txt
+grep -q "^  reads:  .*\bask\b.*\bgrep\b" g6.txt && grep -q "^  writes: .*\bbuild\b" g6.txt && grep -q "^  reads, and writes only so: .*outside (add write)" g6.txt && grep -q "^  --dry-run: outside add, queue add, propose, answer, challenge record, contradictions propose|confirm, experiment new, pilot seal|score" g6.txt \
+  && pass "help marks each command as reading or writing" || { tail -6 g6.txt; fail "help marks"; }
+cd "$ROOT"
+
+# 2.2.0, Part H: small repairs to finding contradictions
+cp -r "$ROOT/demo-vault" "$T/qh"; cd "$T/qh"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
+for f in $S1/P001-003-*.md $S1/P001-004-*.md; do sed -i "s/^- id:: \(P001-00[34]\)$/- id:: \1\n- cites:: [[P002-garcia-2023-binding-retained-acetonitrile]] — the acetonitrile result it sets itself beside/" $f; done
+mkdir -p references; printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Novak (2024) Swelling of imprinted films in ethanol\n\n## Abstract\nFilm thickness rose by 9 percent in ethanol between 20 and 50 °C.\n\n## Codes\n- id:: R0001\n- title:: Swelling of imprinted films in ethanol\n- year:: 2024\n- cited_by:: [[P001]] ref 1\n' > references/R0001-novak-2024-swelling-ethanol.md
+python3 tools/mesh.py build > /dev/null 2>&1 || true; python3 tools/mesh.py contradictions cited P001 > h1.txt
+[ "$(grep -c "^      beside" h1.txt)" = "1" ] && grep -q "^      beside these: " h1.txt && grep -q "^    P001-003 \[observation\]" h1.txt && grep -q "^    P001-004 \[observation\]" h1.txt \
+  && grep -q "^(c) Works it cites that the vault does not hold, with an abstract on file (1;" h1.txt && grep -q "^    abstract: Film thickness rose by 9 percent in ethanol" h1.txt \
+  && pass "contradictions cited prints each beside list once and the abstract on file of a cited work the vault does not hold" || { cat h1.txt; fail "cited"; }
+python3 tools/mesh.py contradictions propose P001-004 P002-003 --grade conflict "1.3 against 3.7 at 45 degC" --by "reader A" > /dev/null
+python3 tools/mesh.py contradictions propose P001-003 P002-002 --grade conflict "4.2 against 3.9 at 25 degC" --by "reader A" > h2.txt 2>&1
+python3 tools/mesh.py contradictions propose P001-005 --against R0001 --says "thickness rises in ethanol too" --grade conflict "Thickening in water only, or in any solvent" --by "reader A" --found 10.1000/demo.2024.7 > h3.txt 2>&1
+python3 tools/mesh.py contradictions propose P001-005 --against R0001 --says "thickness rises in ethanol" --grade conflict "The same clash again" --by "reader A" > h4.txt 2>&1 && fail "the same card against the same work was proposed twice" || true
+grep -q "^proposed V002 (conflict)" h2.txt && grep -q "^proposed V003 (conflict)" h3.txt && grep -q "^- found_outside:: 10.1000/demo.2024.7 — read outside the vault by reader A$" contradictions/V003-*.md && grep -q "P001-005 is already set against R0001 on V003: the same claim is not proposed twice" h4.txt \
+  && pass "propose checks for a duplicate per claim, not per pair of sources, and records an outside source read" || { cat h2.txt h3.txt h4.txt; fail "propose per claim"; }
+sed -i 's/^- id:: P002-002$/- id:: P002-002\n- origin:: claude/' $S2/P002-002-*.md
+python3 tools/mesh.py contradictions propose P001-006 P002-002 --grade conflict "A transient rise against a steady value" --by "reader A" > h5.txt 2>&1
+grep -q "^Note: P002-002 is the vault's own reading (\`origin:: claude\`), not the authors' statement: a clash with such a card is first a possible card error" h5.txt && pass "propose warns when a side is the vault's own reading" || { cat h5.txt; fail "origin claude"; }
+python3 tools/mesh.py contradictions review V002 > h6.txt
+grep -q "^V002, for a second reader$" h6.txt && ! grep -q "^V001, for\|^V004, for" h6.txt && ! grep -q "reader A\|4.2 against 3.9" h6.txt && grep -q "^      value: binding-capacity = 4.2" h6.txt && pass "review takes the proposals to show, without the first reader's grade or reason" || { cat h6.txt; fail "review ids"; }
+python3 tools/mesh.py contradictions confirm V001 conflict "same assay, far apart" --by "reader B" > h7.txt; python3 tools/mesh.py contradictions confirm V002 conflict "x" --by "reader B" > h8.txt; python3 tools/mesh.py contradictions confirm V004 scope "y" --condition "solvent — x" --by "reader B" > h9.txt
+grep -q "^V001: recorded\. 2 more await your reading (V002, V004)" h7.txt && grep -q "^V002: recorded\. 1 more" h8.txt && grep -q "^Your other readings now stand as: V001 conflict; V002 conflict\.$" h9.txt && pass "confirm says only recorded until the reader has nothing left to grade" || { cat h7.txt h8.txt h9.txt; fail "confirm recorded"; }
+python3 tools/mesh.py contradictions pass start --by "reader A" --how "claims, cited works" P001 P003 > h10.txt 2>&1 && fail "a claims pass over a source with no claims card was opened" || true
+grep -q "P003 has no claims card, so no pass reads its claims" h10.txt && python3 tools/mesh.py contradictions pass start --by "reader A" --how "claims, cited works" P001 P002 > /dev/null && pass "pass start checks --how against what each source has" || { cat h10.txt; fail "pass how"; }
+python3 tools/mesh.py show H001 --plain > h11.txt; python3 tools/mesh.py facts binding-capacity --limit 2 > h12.txt
+grep -q "^# The loss of binding capacity on heating in water is reversible swelling, not damage$" h11.txt && grep -q "^- id:: H001$" h11.txt && ! grep -q "Linked from\|tested_by::\|AUTO:START\|## Connections" h11.txt \
+  && [ "$(grep -c '^evidence: P' h12.txt)" = 2 ] && grep -q "^evidence: … [0-9]* more, ranked lower (\`--limit" h12.txt && pass "show --plain prints a card's own statement and Codes, and facts takes --limit" || { cat h11.txt; tail -3 h12.txt; fail "show plain"; }
+cd "$ROOT"
+
+# 2.2.0, Part I: the ranked list of gaps holds only questions the vault itself states
+cp -r "$ROOT/demo-vault" "$T/qi"; cd "$T/qi"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+printf -- '---\ntype: finding\nstatus: single-source\nupdated: 2026-12-01\n---\n# Capacity in acetonitrile is unchanged between 25 and 45 °C\n\n**In brief.** One study measured the film at both temperatures in acetonitrile and found the capacity within error ([[P002-004-no-change-on-heating-in-acetonitrile|Garcia and Chen 2023]]).\n\n## Evidence\nOnly P002 reports it.\n\n## Codes\n- id:: K002\n- support:: [[P002-004-no-change-on-heating-in-acetonitrile]]\n- concepts:: [[binding-capacity]], [[acetonitrile]]\n- when:: [[solvent]] = [[acetonitrile]]\n' > findings/K002-capacity-unchanged-in-acetonitrile.md
+python3 tools/mesh.py spaces define material "the film itself" > /dev/null; python3 tools/mesh.py spaces define response "what the film does" > /dev/null
+python3 tools/mesh.py spaces set imprinted-polymer-film material > /dev/null; python3 tools/mesh.py spaces set binding-capacity response > /dev/null
+python3 - <<'PY'
+import json; d = json.load(open("MESH.json")); d["condition_share"] = 0.95; json.dump(d, open("MESH.json", "w"), indent=1)
+PY
+sed -i 's/^- kind:: variable$/- kind:: variable\n- affects:: [[swelling]] — proposed: heating swells the film/' concepts/temperature.md  # so the unify miner raises one account for temperature
+python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py gaps --ranked > i1.txt; python3 tools/mesh.py spaces grid > i2.txt; python3 tools/mesh.py discover unify --top 10 > i3.txt
+grep -q "^[0-9]*\. Whether the capacity loss reverses on cooling?$" i1.txt && grep -q "from: open question stated by P001-011" i1.txt \
+  && grep -q "^[0-9]*\. What explains this: one film at 35 °C showed an unexplained transient rise in capacity?$" i1.txt \
+  && grep -q "^[0-9]*\. Does it hold that the assay assumes binding reaches equilibrium within 60 minutes?$" i1.txt \
+  && grep -q "^[0-9]*\. Does it hold in an independent group that capacity in acetonitrile is unchanged between 25 and 45 °C?$" i1.txt \
+  && grep -q "material + response" i2.txt && grep -q "key unify:" i3.txt && ! grep -q "key grid:\|key unify:\|key bridges:\|key beyond:\|bears on\|What measurement" i1.txt \
+  && grep -q "^Not gaps, and not listed here: [0-9]* prompts for a discovery session or for reading ([0-9]* needs in \`routes\` and \`discover\`, [1-9][0-9]* pairs of spaces in \`spaces grid\`" i1.txt \
+  && pass "the ranked list holds the questions the cards state, in their words, and no route, unify signal or grid pair" || { cat i1.txt; grep "+" i2.txt; grep key i3.txt; fail "ranked list of questions"; }
+python3 tools/mesh.py answer P001-011 by P003-003 "capacity recovers on cooling" > /dev/null; python3 tools/mesh.py gaps --ranked > i4.txt
+! grep -q "key P001-011" i4.txt && grep -q "key P001-006" i4.txt && pass "a question card another card answers leaves the ranked list" || { cat i4.txt; fail "answered question"; }
+cd "$ROOT"
+
+# 2.2.0, Part J: relevance. stated ranks by rare shared terms; outside's queries come from the need's own words
+cp -r "$ROOT/demo-vault" "$T/qj"; cd "$T/qj"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+S2=$(ls -d sources/P002*)
+printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-12-01\n---\n# Cavity relaxation lags the cooling ramp by about ten minutes\n\nAfter the film is cooled, cavity relaxation lags the cooling ramp by about ten minutes, as the microbalance trace shows.\n\n## Codes\n- id:: P002-030\n- concepts:: [[imprinted-polymer-film]], [[quartz-crystal-microbalance]]\n- anchor:: [[P002_text#^b0002]]\n' > $S2/P002-030-cavity-relaxation-lags-cooling.md
+printf -- '---\ntype: gap\nstatus: open\nupdated: 2026-12-01\n---\n# The number of responses in each study is not reported as a value\n\n**Unknown.** The number of responses reported in each study, as a value.\n\n## Why it matters\nA test.\n\n## What is known\nNothing.\n\n## Search log\n- Not yet searched.\n\n## What would close it\nA count.\n\n## Codes\n- id:: G009\n- kind:: open-question\n- concepts:: [[imprinted-polymer-film]]\n' > gaps/G009-number-of-responses.md
+mkdir -p references; for n in 1 2 3 4 5 6 7 8; do printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Roe (201%s) Study %s of a response\n\n## Abstract\nWe report the number of responses and the effect in study %s, with data and a model of the result.\n\n## Codes\n- id:: R000%s\n- title:: Study %s of a response\n' $n $n $n $n $n > references/R000$n-roe-201$n-study.md; done
+printf -- '---\ntype: reference\nstatus: not-held\nupdated: 2026-12-01\n---\n# Kay (2020) Relaxation of imprinted cavities\n\n## Abstract\nCavity relaxation lags the cooling ramp in imprinted films.\n\n## Codes\n- id:: R0009\n- title:: Relaxation of imprinted cavities\n' > references/R0009-kay-2020-relaxation.md
+python3 tools/mesh.py build > /dev/null 2>&1 || true
+python3 tools/mesh.py stated "cavity relaxation lags the cooling ramp in the response of the study" > j1.txt
+sed -n '/^Evidence cards/,/^$/p' j1.txt | sed -n 2p | grep -q "^  P002-030 " && ! grep -q "G009" j1.txt && grep -q "^Abstracts on file that bear on it (1 share its rare terms" j1.txt && grep -q "^  R0009 " j1.txt && ! grep -q "R000[1-8]" j1.txt \
+  && grep -q "^Key terms: .*relaxation" j1.txt && ! grep -q "^Key terms: .*\bresponse\b\|^Key terms: .*\bstudy\b" j1.txt \
+  && pass "stated ranks by rare shared terms: the card that states it first, no card or abstract that shares only generic words" || { cat j1.txt; fail "stated relevance"; }
+python3 tools/mesh.py outside G002 > j2.txt
+q=$(sed -n '/^Ready queries/,/^Abstracts/p' j2.txt | grep '^  ' | grep -v '^  Smith ')
+[ -n "$q" ] && ! echo "$q" | grep -q '"' && ! echo "$q" | awk '{ if (NF < 2 || NF > 3) bad = 1 } END { exit !bad }' && echo "$q" | grep -q "acetonitrile" && echo "$q" | grep -q "swells" && ! echo "$q" | grep -qi "imprinted polymer film\|film-thickness" \
+  && sed -n '/^Ready queries/,/^Abstracts/p' j2.txt | grep -q "^  Smith " \
+  && pass "outside builds its queries from the need's own words, two or three plain words each, with the first author for later work" || { cat j2.txt; fail "outside queries from words"; }
+cd "$ROOT"
+
+# 2.2.0, Part K: the stated questions ranked by how likely they are still open, with what later work says
+cp -r "$ROOT/demo-vault" "$T/qk"; cd "$T/qk"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*)
+q() { printf -- '---\ntype: question\nstatus: reported\nupdated: 2026-12-01\n---\n# %s\n\n%s\n\n## Codes\n- id:: %s\n- concepts:: %s\n- anchor:: [[%s_text#^b0002]]\n' "$3" "$3" "$2" "$4" "$2" > "$1"; sed -i "s/\[\[$(echo $2 | cut -c1-4)-[0-9]*_text/[[$(echo $2 | cut -c1-4)_text/" "$1"; }
+q $S1/P001-031-q-a.md P001-031 "Does the cure time change the cavity density?" "[[imprinted-polymer-film]]"
+q $S1/P001-032-q-b.md P001-032 "Does the porogen change the rebinding rate?" "[[imprinted-polymer-film]]"
+q $S2/P002-031-q-c.md P002-031 "Does film thickness change the uptake of analyte X in acetonitrile?" "[[film-thickness]], [[analyte-x]]"
+printf -- '---\ntype: observation\nstatus: measured\nupdated: 2026-12-01\n---\n# Own films: the porogen leaves the rebinding rate unchanged\n\nThe porogen did not change the rebinding rate.\n\n## Codes\n- id:: P003-031\n- concepts:: [[imprinted-polymer-film]], [[batch-rebinding-assay]]\n- anchor:: [[P003_text#^b0002]]\n' > sources/P003-own-2026-heat-cool-cycle-results/P003-031-porogen-rate-unchanged.md
+python3 tools/mesh.py build > k0.txt 2>&1 || true; python3 tools/mesh.py gaps --ranked > k1.txt
+sed -i 's/^- year:: 2023$/- year:: 2019/' $S2/P002-garcia-*.md; python3 tools/mesh.py gaps --ranked > k2.txt
+pos() { grep -n "key $1\b" ${2:-k1.txt} | head -1 | cut -d: -f1; }
+p1=$(grep -n "key P001-0" k2.txt | sed -n 2p | cut -d: -f1); p3=$(grep -n "key P001-0" k2.txt | sed -n 3p | cut -d: -f1)
+[ "$(pos P002-031)" -lt "$(pos P001-031)" ] && [ "$(pos P002-031)" -lt "$(pos P001-032)" ] \
+  && [ "$p1" -lt "$(pos P002-031 k2.txt)" ] && [ "$(pos P002-031 k2.txt)" -lt "$p3" ] \
+  && grep -A4 "key P001-032" k1.txt | grep -q "later in the vault: [0-9]* cards from 1 later sources, nearest P003-031" && grep -A4 "key P002-031" k1.txt | grep -q "nothing later in the vault touches this\|later in the vault" \
+  && pass "the stated questions rank newest source first, no more than two of one source at the top, each with what later work says" || { cat k1.txt; fail "ranked questions order"; }
+cd "$ROOT"
+
+# 2.2.0, Part L: an oddity the reader caught in the reporting is a check on the paper, not a gap
+cp -r "$ROOT/demo-vault" "$T/ql"; cd "$T/ql"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null 2>&1 || true
+printf -- '---\ntype: oddity\nstatus: reported\nupdated: 2026-12-01\n---\n# The number of films is given as three in the methods and four in the table\n\nThe methods say three films per condition; the table lists four.\n\n## Codes\n- id:: P001-040\n- origin:: claude\n- concepts:: [[imprinted-polymer-film]]\n- anchor:: [[P001_text#^b0003]]\n' > sources/P001-smith-2021-temperature-binding-water/P001-040-film-count-differs.md
+python3 tools/mesh.py build > /dev/null 2>&1 || true; python3 tools/mesh.py gaps --ranked > l1.txt; python3 tools/mesh.py health > l2.txt
+! grep -q "key P001-040" l1.txt && grep -q "^[0-9]*\. What explains this: one film at 35 °C showed an unexplained transient rise in capacity?$" l1.txt && grep -q "^2 reporting inconsistencies the reader caught" l1.txt \
+  && grep -A1 "^## Reporting inconsistencies the reader caught" l2.txt | grep -q "P001-040" && pass "an oddity the reader caught in the reporting leaves the ranked list, is counted, and health lists it" || { cat l1.txt; fail "reporting oddity"; }
+cd "$ROOT"
+
+# 2.2.0, Part M: an oddity card says which kind it is
+cp -r "$ROOT/demo-vault" "$T/qm"; cd "$T/qm"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > m0.txt 2>&1 || true
+od() { printf -- '---\ntype: oddity\nstatus: reported\nupdated: 2026-12-01\n---\n# %s\n\n%s\n\n## Codes\n- id:: %s\n%s- concepts:: [[imprinted-polymer-film]]\n- anchor:: [[P001_text#^b0004]]\n' "$2" "$2" "$3" "$4" > sources/P001-smith-2021-temperature-binding-water/$1; }
+od P001-051-x.md "One film lost its capacity overnight at room temperature" P001-051 ""
+od P001-052-y.md "The legend gives 45 °C where the text gives 40 °C" P001-052 "- flag:: the two temperatures disagree\n"
+python3 tools/mesh.py gaps --ranked > m1.txt; python3 tools/mesh.py health > m2.txt; python3 tools/mesh.py check > m3.txt 2>&1 || true
+grep -q "key P001-006" m1.txt && ! grep -q "key P001-051\|key P001-052\|key P002-041" m1.txt \
+  && grep -q "^2 reporting inconsistencies the reader caught" m1.txt && grep -q "^1 oddity cards not yet sorted into unexplained result or reporting inconsistency: \`health\` lists them\.$" m1.txt \
+  && grep -A1 "^## Oddity cards not yet sorted" m2.txt | grep -q "P001-051" && grep -A2 "^## Reporting inconsistencies the reader caught" m2.txt | grep -q "P001-052\|P002-041" \
+  && grep -q "P001-051: an oddity card says which kind it is" m3.txt && grep -q "P001-052: an oddity card says which kind it is" m3.txt && ! grep -q "P001-006: an oddity card says" m3.txt \
+  && grep -q "^check: 0 errors, 0 warnings" m0.txt \
+  && pass "an oddity enters the ranked list only when it says it is unexplained" || { cat m1.txt m3.txt; fail "oddity kinds"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

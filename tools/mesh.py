@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.1.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.2.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -56,7 +56,7 @@ REVIEW_OPEN = {"G": ("open", "fillable", "confirmed", "planned"), "X": ("open", 
 PAGES = {  # id prefix: (folder, type, allowed status, link keys in Codes)
     "K": ("findings", "finding", ["established", "probable", "tentative", "single-source", "contested"], ["support", "against"]),
     "X": ("tensions", "tension", ["open", "explained", "resolved"], ["sides", "explained_by", "resolved_by"]),
-    "G": ("gaps", "gap", ["open", "fillable", "confirmed", "planned", "closed", "dropped"], ["from", "closed_by"]),
+    "G": ("gaps", "gap", ["open", "fillable", "confirmed", "planned", "closed", "dropped"], ["from", "closed_by", "answered_by"]),
     "H": ("hypotheses", "hypothesis", ["open", "supported", "refuted", "retired"], ["explains", "rivals"]),
     "E": ("experiments", "experiment", ["proposed", "registered", "running", "done", "abandoned"], ["tests", "addresses", "uses", "results"]),
     "D": ("data-sets", "dataset", ["open", "on-request", "restricted", "unavailable", "unknown"], ["used_by", "derived_from"]),
@@ -103,7 +103,9 @@ IDLINK = re.compile(r"\[\[(P\d{3}-claims|P\d{3}-\d{3}|P\d{3}|[" + PG + r"]\d{3}|
 J = os.path.join
 TODAY = datetime.date.today().isoformat()
 
+_DRYFS = {}  # 2.2.0: under --dry-run, what a command would have written, so its later steps read it back
 def rd(p):
+    if _DRYFS and p in _DRYFS: return _DRYFS[p]
     with open(p, encoding="utf-8") as f: return f.read()
 def ranked(counter, n=None):
     """Most frequent first, ties in name order. Unlike Counter.most_common the order never depends on the machine or
@@ -115,7 +117,20 @@ GITATTR = "# Keep text files in LF on every system, so a build on Windows change
 def relp(p, root):
     """A path relative to the vault, always with forward slashes, so files the tooling writes are identical on Windows."""
     return os.path.relpath(p, root).replace(os.sep, "/")
+DRY = False  # 2.2.0: `--dry-run` prints what a command would write, and writes nothing
+def dry_print(p, t):
+    """What wr would write to p, for --dry-run: a new file whole, a changed one as the lines added and removed."""
+    rel = os.path.relpath(p).replace(os.sep, "/")
+    if rel.startswith("index/") or "/.scratch/" in rel: _DRYFS[p] = t; return  # generated, rebuilt at the next build: not the command's record
+    if p not in _DRYFS and not os.path.exists(p): print(f"--dry-run: would write {rel}:\n{t.rstrip()}"); _DRYFS[p] = t; return
+    d = [l for l in difflib.unified_diff(rd(p).replace("\r\n", "\n").splitlines(), t.splitlines(), lineterm="", n=0) if l[:1] in "+-" and not l.startswith(("+++", "---"))]
+    _DRYFS[p] = t
+    if d: print(f"--dry-run: would change {rel}:\n" + "\n".join(d))
+def read_only(): return os.environ.get("BRAIN_MESH_READ_ONLY", "") in ("1", "true", "yes")
 def wr(p, t):  # always LF line endings: a build on Windows must produce the same files as anywhere else
+    if DRY: return dry_print(p, t)
+    if read_only() and not re.search(r"(^|[\\/])index[\\/]", os.path.relpath(p)):  # 2.2.0: a reading command never changes the vault in a read-only session
+        print(f"read-only: {os.path.relpath(p)} not written", file=sys.stderr); return
     os.makedirs(os.path.dirname(p), exist_ok=True)
     with open(p, "w", encoding="utf-8", newline="\n") as f: f.write(t)
 def authored(text):
@@ -1339,6 +1354,10 @@ class Mesh:
             s._blocks[pid] = d
         return s._blocks[pid]
     def si_state(s, pid):
+        if not hasattr(s, "_sist"): s._sist = {}
+        if pid not in s._sist: s._sist[pid] = s.si_state_(pid)
+        return s._sist[pid]
+    def si_state_(s, pid):
         """'anchored' (supplementary files are in the vault), 'missing' (exists but was not supplied), 'none' (the
         source has none), 'read' (read but not stored) or 'unstated' (no coverage line says)."""
         if os.path.exists(J(SRC(s.root, pid), pid + "_SI_text.md")) or glob.glob(J(SRC(s.root, pid), pid + "_SI-*")): return "anchored"
@@ -1562,7 +1581,7 @@ class Mesh:
                     ws = list(dict.fromkeys(r for a in s.anchors(c) if re.fullmatch(r"[bsc]\d{4}", a) for r in cited_at(s).get((pid, a), [])))
                     if ws: W.append(f"{i}: its passage cites {', '.join(f'{r.id} {short_cite(r)}' for r in ws[:5])}{' …' if len(ws) > 5 else ''}; add '- cites:: [[R…]] — what it supports' for each work the statement rests on, or '- cites:: none — <why>' (`mesh.py scan {pid}` shows the works cited in its own sentence)")
                 for k, _v in c.codes:
-                    if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
+                    if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited") and not (k == "answered_by" and c.type == "question"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
                     # an inverse name is what build writes under '## Linked from'; by hand in ## Codes it links nothing at all (issue #138)
                     elif k in BACK_RELS: E.append(f"{i}: '{k}::' is the generated inverse of '{BACK_RELS[k]}::', not a link: write '- {BACK_RELS[k]}:: [[{i}]] — <why>' on the other card instead")
                 bl, parts, has_block, an, dfiles = s.blocks(pid), [], False, s.anchors(c), []  # parts: the pieces of anchored material, in anchor order
@@ -1989,6 +2008,12 @@ class Mesh:
         for nm, ids_ in sorted(plinks.items()):
             W.append(f"[[{nm}]] is a proposed concept ({', '.join(s.staged()[nm])}), not yet a card, linked by {len(ids_)} card{'s' * (len(ids_) > 1)} ({', '.join(sorted(ids_)[:4])}{' …' if len(ids_) > 4 else ''}): the user makes it a card (`adopt {nm}`), or fold it into a concept (`adopt {nm} into <concept>`), or turn it down (`reject {nm} \"<why>\"`)")
         if format2(s): s.check_f2(E, W, only)  # 2.0.0: the lines theories need, in a format-2 vault only
+        odd_ = [c for c in s.evidence() if c.type == "oddity" and (not only or c.id.startswith(only))]
+        if any(c.get("oddity_kind") for c in s.evidence() if c.type == "oddity"):  # 2.2.0, Part M: once the vault has begun sorting its oddities
+            for c in odd_:
+                k_ = c.get("oddity_kind")
+                if not k_: W.append(f"{c.id}: an oddity card says which kind it is: '- oddity_kind:: unexplained' (a result nobody accounts for) or '- oddity_kind:: reporting' (an inconsistency in how the paper reports)")
+                elif k_ not in ODDITY_KINDS: W.append(f"{c.id}: oddity_kind is unexplained or reporting, not '{k_}'")
         return notes
 
     def check_f2(s, E, W, only=None):
@@ -4139,9 +4164,11 @@ def cmd_gaps(m, every=False):
     sec("Open tensions", [row(c) for c in m.pages("X") if c.status == "open"])
     addressed = {t for c in m.pages("E") for v in c.all("addresses") for t in m.ids(v)[0]}
     for st, label in (("open", "Gaps not yet searched"), ("fillable", "Gaps with papers waiting to be added"), ("confirmed", "Confirmed research gaps with no experiment yet")):
-        sec(label, [f"{row(c)} [priority {m.level(c.id)}]" for c in sorted(m.pages("G"), key=lambda c: (PRANK[m.level(c.id)], c.id)) if c.status == st and not (st == "confirmed" and c.id in addressed)])
+        sec(label, [f"{row(c)} [priority {m.level(c.id)}] · {standing(m, c)}" for c in sorted(m.pages("G"), key=lambda c: (PRANK[m.level(c.id)], c.id)) if c.status == st and not (st == "confirmed" and c.id in addressed) and gap_open(m, c)])
+    ans = [c for c in sorted(m.pages("G"), key=lambda c: c.id) if c.status in OPEN_STATUS["G"] and not gap_open(m, c)]
+    if ans: sec("Gaps answered, not listed as open (set the status: closed, or fillable while the paper waits to be read)", [f"{row(c)} · {standing(m, c)}" for c in ans])
     for typ, label in (("question", "Authors' open questions"), ("oddity", "Oddities"), ("assumption", "Assumptions"), ("limitation", "Limitations"), ("model", "Models")):
-        sec(f"{label} not yet taken up by any synthesis or workbench card", [row(c) for c in m.evidence() if c.type == typ and c.id not in used])
+        sec(f"{label} not yet taken up by any synthesis or workbench card", [row(c) + (f" · {standing(m, c)}" if typ == "question" and standing(m, c) != "open" else "") for c in m.evidence() if c.type == typ and c.id not in used and (typ != "question" or gap_open(m, c))])
     vals, measured = defaultdict(set), set()
     for c in m.evidence():
         if c.get("value"): measured.add(m.pair(c.get("value"))[0])
@@ -4329,7 +4356,7 @@ def cmd_ask(m, args):
     named = [m.resolve(t) for t in named]
     if named and not order: Q = set().union(*(m.terms(m.cards[t]) for t in named))  # a question about a card is about its concepts
     covered = "".join(" " if any(a <= i < b for a, b, _c in spans) else ch for i, ch in enumerate(q))
-    cand = {x for x in text_words(covered) if x not in STOPWORDS and not re.fullmatch(r"[a-z]\d+|\d.*", x)}
+    cand = {x for x in text_words(covered) if x not in STOPWORDS and x not in GENERIC_TERMS and not re.fullmatch(r"[a-z]\d+|\d.*", x)}  # 2.2.0: generic words of method and reporting never rank a card
     kw = {x: v for x, v in sorted(word_weights(m, cand).items(), key=lambda r: -r[1])[:6] if v >= 0.7}
     if not Q and not kw and not named: sys.exit("ask: nothing in the brain matches this question. `find <word>` searches every card; `concept <name>` finds a concept by any of its names.")
     rx = m.retracted()
@@ -4389,7 +4416,30 @@ def cmd_ask(m, args):
     out += ["", f"## Evidence, most relevant first: one statement each, from one source ({len(kept)} of {len(ev)})"] + (kept or ["(the budget is spent; raise --budget)"] if ev else ["None holds these concepts or words."])
     if covl: out += ["", "## Not read in full, in sources holding these concepts (not in the brain is not not in the paper)"] + covl
     if named and not Q and not ev: out += ["", "Nothing found beyond the cards named."]
+    out += ask_tail(m, order, Q, kw, cand, ev, q)  # 2.2.0: what the brain does not name, knows of without holding, and where to look outside
     print("\n".join(out + [""] + foot))
+
+
+def ask_tail(m, order, Q, kw, cand, ev, q_text=""):
+    """The explicit lines `ask` ends with (2.2.0): the terms no evidence card names; the works cited and not read whose
+    abstract on file bears on the question; the summaries of papers known and not read; and where the brain does not
+    hold the answer, queries ready for a literature index. An abstract or a summary is what the brain knows of, never
+    what it holds."""
+    evs = m.evidence(); out = []
+    none_c = [m.cards[t].title or t for t in order if not any(t in m.terms(c) for c in evs)]
+    none_w = sorted(x for x in cand if not any(x in card_words(m, c) for c in evs))
+    if none_c or none_w: out += ["", "No evidence card names " + ", ".join(none_c + none_w)]
+    ab = [(sc, r, b) for sc, r, b in abstracts_on(m, Q, kw) if r.status in ("not-held", "suggested", "queued")]
+    if ab:
+        out += ["", "Cited but not read: " + ", ".join(r.id for _s, r, _b in ab[:8]) + " (abstract on file; the brain knows of these works, it does not hold them)"]
+        out += [f"  {r.id} {one(plain(r.title), 90)}: {one(b, 220)}" for _s, r, b in ab[:4]]
+    words = set(kw) | {w for t in Q for w in text_words(m.cards[t].title or t)}
+    known = [c for c in m.cards.values() if source_summary(c) and len(words & text_words(c.title + " " + source_summary(c))) >= min(2, len(words))]
+    if known: out += ["", "Known, not read (the source card's summary; not in the brain until read):"] + [f"  {c.id} {short_cite(c)}: {one(plain(c.title), 100)} — {one(source_summary(c), 160)}" for c in sorted(known, key=lambda c: c.id)[:4]]
+    if Q or kw:
+        held = [c for _s, c in ev if Q and Q <= m.terms(c)] if Q else [c for _s, c in ev]
+        if not held or none_c or none_w: out += ["", "Look outside: " + "; ".join(text_queries(m, q_text))]
+    return out
 
 
 def condense(text, cid, n_auto=10, n_lf=12, concept=False):
@@ -4771,6 +4821,17 @@ def cmd_show(m, i, every=False):
         cut = inbound if every or len(inbound) <= 20 else inbound[:20]
         print("LINKED FROM: " + "; ".join(f"{s_} ({r})" for s_, r in cut) + (f"; … {len(inbound) - len(cut)} more (`--all`)" if len(cut) < len(inbound) else ""))
 
+def cmd_show_plain(m, i):
+    """`show <card> --plain` (2.2.0): the card's statement and its Codes, without the generated blocks and back-links,
+    for a reader who must see what the card itself says."""
+    c = need(m, i)
+    body = re.sub(r"<!--AUTO:START.*?<!--AUTO:END-->\n?", "", c.human, flags=re.S).strip()
+    body = re.sub(r"(?ms)^## Connections\s*$.*?(?=^## |\Z)", "", body).strip()  # written by `hypothesis deepen`: generated
+    print(f"{c.id} [{c.fam if c.fam != 'evidence' else c.type}{', ' + c.status if c.status else ''}]")
+    print(re.sub(r"\n{3,}", "\n\n", body))
+    print("\n## Codes\n" + "\n".join(f"- {k}:: {v}" for k, v in c.codes if not is_backlabel(k)))
+
+
 def cmd_link(m, ids): print(" ".join(f"[[{need(m, i).name}]]" for i in ids))
 
 def cmd_find(m, args):
@@ -4802,7 +4863,9 @@ def cmd_concept(m, name):
     words = {w.rstrip("s") for w in k.split() if len(w) > 3}
     c = [a for a in m.alias if (len(a) > 3 and (k in a or a in k)) or a == k or words & {w.rstrip("s") for w in a.split() if len(w) > 3}] + difflib.get_close_matches(k, list(m.alias), n=6, cutoff=0.75)
     ids = list(dict.fromkeys(m.alias[a] for a in c))
-    for i in ids: x = m.cards[i]; print(f"[[{i}]]\t{x.get('kind')}\t{x.title}\taliases={x.fm.get('aliases', [])}\tunit={x.get('unit') or '-'}")
+    for i in ids:
+        x = m.cards[i]; print(f"[[{i}]]\t{x.get('kind')}\t{x.title}\taliases={x.fm.get('aliases', [])}\tunit={x.get('unit') or '-'}")
+        if condition_note(m, i): print("  " + condition_note(m, i))
     found = []
     for nm, props in sorted(staged_blocks(m).items()):
         names = [nm.replace("-", " ")] + [" ".join(t.lower().split()) for _p, _f, _b, t, _a in props] + [" ".join(a.lower().split()) for _p, _f, _b, _t, al in props for a in al]
@@ -4894,6 +4957,15 @@ def cmd_health(m):
         pg_ = parallel_groups(m)[0]
         sec("Parallel results nobody has judged, by quantity (`mesh.py parallels`)", [f"[[{g['var']}]]: {len(g['pairs'])} pairs in {len(g['cards'])} cards" for g in sorted(pg_, key=lambda g: -len(g['pairs']))])
     except Exception as e_: print(f"\n## Parallel results: could not be counted ({type(e_).__name__})")
+    ds_ = [d for d in m.pages("D") if not d.get("retired") and not holds_of(d)]  # 2.2.0
+    sec(f"Data-set cards that state nothing of what their data hold ({len(ds_)} of {sum(1 for d in m.pages('D') if not d.get('retired'))}; `mesh.py dataset holds <D###>`, read from the deposit's documentation)", [f"{d.id} {one(plain(d.title), 90)}" for d in sorted(ds_, key=lambda d: d.id)])
+    sec("Reporting inconsistencies the reader caught (oddity cards with oddity_kind:: reporting, or origin:: claude or a flag:: line): raise each with the paper's cards, never as a gap", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if reporting_check(c)])
+    sec("Oddity cards not yet sorted: write '- oddity_kind:: unexplained' or '- oddity_kind:: reporting' on each (brain-mesh-add-paper)", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if c.type == "oddity" and oddity_sort(c) == "unsorted"])
+    sec("Question cards that hold several questions (split each into one question a card, so the ranked list can rank them)", [f"{c.id} {one(plain(c.title), 100)}" for c in sorted(m.evidence(), key=lambda c: c.id) if c.type == "question" and compound_question(c.title)])
+    hk_ = housekeeping_needs(m)  # 2.2.0: needs that are not questions are worked here, never in a gap or discovery session
+    sec("Housekeeping needs: a definition, or values in mixed units (brain-mesh-housekeeping; not gaps, never in `routes` or `gaps --ranked`)", [f"`{k_}` · {w_}" for k_, w_ in hk_], 15)
+    cv_ = condition_vars(m)
+    if cv_: print(f"  Condition variables ({len(cv_)}, condition_share {condition_limit(m):g}): " + ", ".join(sorted(cv_)[:12]) + (" …" if len(cv_) > 12 else "") + ". Needs built on them are not put forward (`mesh.py routes --why <key>`).")
     fl_ = forward_log(m).get("works") or {}; fa_ = forward_abstracts(m)
     sec("Citing works with a DOI whose abstract no service has been asked for (`mesh.py forward abstracts`)", [f"{len([k_ for k_, w_ in fl_.items() if w_.get('doi') and k_ not in fa_ and not w_.get('abstract_tried')])} of {len(fl_)} citing works"] if any(w_.get("doi") and k_ not in fa_ and not w_.get("abstract_tried") for k_, w_ in fl_.items()) else [])
     if os.path.exists(J(m.root, "ledger", PILOTS_LEDGER)):  # 2.0.0: only where a pilot was ever sealed, so a vault with none prints as before
@@ -6875,12 +6947,7 @@ def cmd_spaces_grid(m, args, sp, sm):
             print(f"- {x} -> {y}: {len(rs)} (" + ", ".join(f"{k.replace('_', ' ')} {n_[k]}" for k in SPACE_ARROWS if n_[k]) + "): " + "; ".join(f"`{a_}` {k.replace('_', ' ')} `{b_}`" for a_, k, b_ in rs[:4]) + (f"; and {len(rs) - 4} more" if len(rs) > 4 else ""))
         back = [(a_, b_) for (x, y), rs in by.items() if order.index(x) > order.index(y) for a_, k, b_ in rs if k == "affects"]
         if back: print("\nRunning back along the sequence (feedback, or a link to check): " + "; ".join(f"`{a_}` affects `{b_}`" for a_, b_ in back[:12]) + (f"; and {len(back) - 12} more" if len(back) > 12 else ""))
-    ev = m.evidence(); per = {c.id: card_spaces(m, c, sm) for c in ev}; have = {frozenset(x.split("/")[0] for x in ft) for ft in maps}; nm = list(sp); rows = []
-    for x in range(len(nm)):
-        for y in range(x + 1, len(nm)):
-            if frozenset((nm[x], nm[y])) not in have:
-                cs = [i for i, d in per.items() if nm[x] in d and nm[y] in d]
-                if cs: rows.append((len(cs), len({i[:4] for i in cs}), nm[x], nm[y]))
+    rows = grid_pairs(m, sp, sm)  # 2.2.0: a card naming only a condition variable of a space does not count for it
     if rows:
         print("\n## Pairs of spaces with cards and no concept about the mapping between them\n\nCards name a concept of each, and nothing in the brain is marked as being about how one maps to the other: a relationship the field studies without a name the brain holds, or one nobody has framed.")
         for n, s_, x, y in sorted(rows, reverse=True): print(f"- {x} + {y}: {num(n)} cards in {s_} sources")
@@ -9134,7 +9201,8 @@ def contradiction_add(m, args, need_grade=False, quiet=False):
     one side only, waiting for the other work to be read. --misreport marks a report of another work as misstating it;
     --title gives a short title; --why, --ways and --suggests write those parts of the card; --reading names the source
     of the pass that was being read when a pair of two other sources was found."""
-    o, rest = opts(args, ("--by", "--kind", "--grade", "--condition", "--pass", "--title", "--why", "--ways", "--suggests", "--against", "--says", "--reading"), ("--misreport",))
+    o, rest = opts(args, ("--by", "--kind", "--grade", "--condition", "--pass", "--title", "--why", "--ways", "--suggests", "--against", "--says", "--reading", "--found"), ("--misreport",))
+    if o.get("found") and not DOI_RX.search(o["found"]): sys.exit(f"contradictions propose: --found takes the DOI of the outside source read; '{o['found']}' is not one")
     by, kind, grade, cond, pas = o.get("by", "manual"), o.get("kind"), o.get("grade"), o.get("condition"), o.get("pass")
     cmd = "propose" if need_grade else "add"
     if need_grade and not grade: sys.exit("contradictions propose: give --grade conflict or --grade scope (a pair graded none is not proposed)")
@@ -9156,6 +9224,9 @@ def contradiction_add(m, args, need_grade=False, quiet=False):
         if not o.get("says"): sys.exit(f'contradictions {cmd}: --against needs --says "<what that work claims, as this source reports it>"')
         hs = held_as(m, work)
         if hs and m.evidence(hs): sys.exit(f"contradictions {cmd}: {work} has evidence cards ({hs}): propose against the card that carries the claim")
+        side0 = m.resolve(rest[0]) if rest else None  # 2.2.0: a duplicate is the same claim (the same card against the same work), never the same pair of sources
+        dup = [p_.id for p_ in m.pages("V") if not p_.get("retired") and side0 in vsides(m, p_) and any(work in m.ids(v)[0] for v in p_.all("against_work"))]
+        if dup: sys.exit(f"contradictions {cmd}: {side0} is already set against {work} on {', '.join(dup)}: the same claim is not proposed twice")
     cand = {r[0]: r for r in contradiction_candidates(m)}
     if len(rest) == 1 and rest[0] in cand and not work:
         key, kind0, A, B, text, cs = cand[rest[0]]; clash = plain(text); kind = kind or kind0
@@ -9190,6 +9261,8 @@ def contradiction_add(m, args, need_grade=False, quiet=False):
         sys.exit(f"contradictions {cmd}: {', '.join(A)} and {', '.join(B)} are already on opposite sides of {', '.join(hold)}" + (f" (in a pass, give --pass C### and the find is recorded on {v0})" if v0 else ""))
     cs = sorted(set(cs) | {i for i in A + B if m.cards[i].fam == "concept"})
     if not cs: sys.exit(f"contradictions {cmd}: the sides link no concept; give sides that do")
+    own_ = [i for i in A + B if m.cards[i].fam == "evidence" and m.cards[i].get("origin") == "claude"]
+    if own_ and not quiet: print(f"Note: {', '.join(own_)} {'is' if len(own_) == 1 else 'are'} the vault's own reading (`origin:: claude`), not the authors' statement: a clash with such a card is first a possible card error. Check it against its page before the clash goes further.")
     if cond: not_quantity(m, cond, A + B, cmd)
     used = [int(p.id[1:]) for p in m.pages("V")] + [int(g[1:]) for g in removed_ids(m.root) if re.fullmatch(r"V\d{3}", g)]
     vid = "V%03d" % (max(used + [0]) + 1)
@@ -9232,7 +9305,7 @@ updated: {TODAY}
 - id:: {vid}
 """ + "\n".join(f"- sides:: [[{m.cards[i].name}]] — {one(m.cards[i].title, 100)}" for i in A + B) + f"""
 - concepts:: {', '.join(f'[[{c}]]' for c in cs)}
-""" + (f"- against_work:: [[{m.cards[work].name}]] — {' '.join(o['says'].split())}\n" if work else "") + (f"- kind:: {kind}\n" if kind else "") + f"""- grade:: {grade}
+""" + (f"- against_work:: [[{m.cards[work].name}]] — {' '.join(o['says'].split())}\n" if work else "") + (f"- found_outside:: {clean_doi(o['found'])} — read outside the vault by {by}\n" if o.get("found") else "") + (f"- kind:: {kind}\n" if kind else "") + f"""- grade:: {grade}
 """ + (f"- condition:: {cond}\n" if cond else "") + (f"- misreport:: {TODAY} — {by}\n" if o.get("misreport") else "") + f"""- logged_by:: {by}
 - proposed:: {TODAY} {grade} — {pw}
 - graded:: {TODAY} open — logged from {by}{' (' + key + ')' if key else ''}
@@ -9293,6 +9366,8 @@ def contradiction_review(m, args):
     """The second reader's worklist: every proposal not yet confirmed (a source against itself too, in its own group
     after the others), oldest first, each side whole, and nothing of the first reader's grade, reasoning or title."""
     o, rest = opts(args, ("--top",))
+    vids = [x for x in rest if re.fullmatch(r"V\d{3}", x)]  # 2.2.0: review named proposals only
+    rest = [x for x in rest if x not in vids]
     src, cid = scope_arg(m, rest[0] if rest else None, "review")
     top = int(o["top"]) if o.get("top", "").isdigit() else None
     ins = lambda ids, cs: not rest or (cid in cs if cid else any(i.startswith(src) for i in ids))
@@ -9302,6 +9377,10 @@ def contradiction_review(m, args):
     items = [(p.id, vsides(m, p), who(p), False) for p in allp if not one_source(m, vsides(m, p))]
     items += [(k, A + B, "a second reader (a contradicts:: link with no card yet)", False) for k, _kind, A, B, _t, cs in link_proposals(m) if ins(A + B, cs)]
     items += [(p.id, vsides(m, p), who(p), True) for p in allp if one_source(m, vsides(m, p))]
+    if vids:
+        bad = [v for v in vids if v not in {i[0] for i in items}]
+        if bad: sys.exit(f"contradictions review: {', '.join(bad)} {'is' if len(bad) == 1 else 'are'} not awaiting a reader")
+        items = [i for i in items if i[0] in vids]
     print(f"Awaiting a reader{' touching ' + rest[0] if rest else ''}: {len(items)}. Read the sides as they stand and grade by the definition, without opening the proposal's card. "
           "`confirm` records your reading, whatever its grade; if you cannot decide between two grades, record nothing and leave the card for another reader.\n")
     for d in CONTRA_DEFINITION: print(f"  {plain(d).replace('**', '')}")
@@ -9341,12 +9420,12 @@ def contradiction_help():
   contradictions pass start --by <who> --how "<steps read>" P### [...]   open a pass; returns C###
   contradictions propose <card> <card> --grade conflict|scope "<the clash>" --by <who> [--pass C###] [--reading P###]
         [--condition "<what differs between the studies> — <how it differs>"] [--misreport] [--title "<short title>"]
-        [--why "..."] [--ways "..."] [--suggests "..."]
+        [--why "..."] [--ways "..."] [--suggests "..."] [--found <DOI of an outside source read>]
   contradictions propose <card> --against <P###|R####> --says "<what that work claims>" --grade conflict|scope "<the clash>" --by <who>
                                            a conflict with a work not yet carded: it waits for that work to be read
   contradictions complete <V###> <card>    name the card that carries the claim once the work it waits on has cards
   contradictions pass close C### [--read <n> | --read P###=<n> ...]   close a pass with the pairs read
-  contradictions review [P###|<concept>] [--top n]   the second reader's worklist
+  contradictions review [P###|<concept>|V### ...] [--top n]   the second reader's worklist (named proposals only, where given)
   contradictions confirm <V###> conflict|scope|none "<what decides it>" --by <who> [--condition "..."] [--misreport]
   contradictions scope [<concept>]         the confirmed scope differences, by condition
   contradictions coverage [P###]           what the passes found, the estimate of what is unfound, which way of reading pays
@@ -9389,16 +9468,23 @@ def contradiction_cited(m, args):
             print(f"    its claims: {s}-claims {one(plain(cl.get('main_claim') or cl.title), 140)}")
             for v in cl.all("sub_claim")[:5]: print(f"      sub-claim: {one(plain(v), 140)}")
         else: print(f"    it has no claims card")
+        groups_ = {}  # 2.2.0: citing cards that would be set beside the same cards are listed together, the "beside" list once
         for ci in sorted(cites[s], key=lambda i: (TYPE_ORDER.get(m.cards[i].type, 9), i)):
             c = m.cards[ci]; tc = m.terms(c)
             near = sorted(held_ev, key=lambda e: (-len(tc & m.terms(e)), TYPE_ORDER.get(e.type, 9), not e.get("value"), e.id))[:3]
-            near = [e for e in near if tc & m.terms(e)]
-            print(f"    {ci} [{c.type}]: {one(plain(c.title), 110)}" + ("\n      beside: " + "; ".join(f"{e.id} {one(plain(e.title), 70)}" for e in near) if near else ""))
+            groups_.setdefault(tuple(e.id for e in near if tc & m.terms(e)), []).append(ci)
+        for near, cis in groups_.items():
+            for ci in cis: print(f"    {ci} [{m.cards[ci].type}]: {one(plain(m.cards[ci].title), 110)}")
+            if near: print("      beside " + ("these" if len(cis) > 1 else "it") + ": " + "; ".join(f"{e} {one(plain(m.cards[e].title), 70)}" for e in near))
     if by: print("\n(b) Sources in the vault that cite it")
     for s in sorted(by):
         print(f"\n  {s} {short_cite(m.cards[s])}")
         for ci in sorted(by[s], key=lambda i: (TYPE_ORDER.get(m.cards[i].type, 9), i)): print(f"    {ci} [{m.cards[ci].type}]: {one(plain(m.cards[ci].title), 110)}")
-    if not cites and not by: print("\nNo cited work the vault holds and no source in the vault citing it: read its claims and the passages where it argues with others, and its numbers against `facts <concept>`.")
+    unheld = sorted({r for c in ev for r in works_cited(m, c) if r.fam == "reference" and r.status != "held" and ref_abstract(r)} | {r for r in m.cards.values() if r.fam == "reference" and r.status != "held" and ref_abstract(r) and any(p_ == pid for p_, _n, _b in ref_cites(r))}, key=lambda r: r.id)
+    if unheld:  # 2.2.0: a cited work the vault does not hold, with its abstract on file: what the source sets itself against, as far as the brain knows of it
+        print(f"\n(c) Works it cites that the vault does not hold, with an abstract on file ({len(unheld)}; the brain knows of these works, it does not hold them)")
+        for r in unheld: print(f"\n  {r.id} {one(plain(r.title), 110)} [{r.status}]\n    abstract: {one(ref_abstract(r), 400)}")
+    if not cites and not by and not unheld: print("\nNo cited work the vault holds and no source in the vault citing it: read its claims and the passages where it argues with others, and its numbers against `facts <concept>`.")
 
 
 def set_code(raw, key, line):
@@ -9408,6 +9494,24 @@ def set_code(raw, key, line):
 
 
 def contradiction_confirm(m, args):
+    """2.2.0: a reading is recorded and its outcome is not shown while the reader has more to grade, so what one reading
+    settled cannot steer the next. The outcome of every reading the reader recorded is shown once nothing is left."""
+    import io, contextlib
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf): contradiction_confirm_(m, args)
+    o, rest = opts(args, ("--by", "--condition"), ("--misreport",))
+    by = reader_name(o.get("by", "")); vid = rest[0] if rest else ""
+    if DRY: print(buf.getvalue().rstrip()); return
+    m2 = Mesh(m.root); aw, dp = awaiting_second(m2)
+    left = [p for p in aw + dp if by and not any(reader_name(r[2]) == by for r in contra_readings(p))]
+    if by and left:
+        print(f"{vid}: recorded. {len(left)} more await your reading ({', '.join(p.id for p in left[:8])}); what the readings settle is shown once you have none left (`mesh.py contradictions review`)."); return
+    print(buf.getvalue().rstrip())
+    mine_ = [p for p in m2.pages("V") if p.id != vid and by and any(reader_name(r[2]) == by for r in contra_readings(p)[1:])]
+    if mine_: print("Your other readings now stand as: " + "; ".join(f"{p.id} {p.vstate or p.status}" for p in sorted(mine_, key=lambda p: p.id)) + ".")
+
+
+def contradiction_confirm_(m, args):
     """A second (or third) reading of a proposal: same grade confirms; none retires the card and keeps the pair off the
     register; conflict against scope marks it disputed, and a third reading settles it by majority."""
     o, rest = opts(args, ("--by", "--condition"), ("--misreport",))
@@ -9505,6 +9609,8 @@ def contradiction_pass(m, args):
         if not o.get("by") or not o.get("how") or not rest: sys.exit('contradictions pass start: give --by "<who>" --how "<the way of reading: claims and citations, full text, ...>" P### [P### ...]')
         bad = [s for s in rest if not re.fullmatch(r"P\d{3}", s) or s not in m.cards]
         if bad: sys.exit(f"contradictions pass start: no source {', '.join(bad)}")
+        noc = [s for s in rest if f"{s}-claims" not in m.cards]  # 2.2.0: a way of reading the source does not have is not a way it was read
+        if re.search(r"\bclaims?\b", o["how"], re.I) and noc: sys.exit(f"contradictions pass start: {', '.join(noc)} {'has' if len(noc) == 1 else 'have'} no claims card, so no pass reads {'its' if len(noc) == 1 else 'their'} claims: leave 'claims' out of --how for {'it' if len(noc) == 1 else 'them'} (open a separate pass), or write the claims card first (`mesh.py claims <P###>`)")
         ps = read_passes(m.root); cid_ = "C%03d" % (max([int(r["id"][1:]) for r in ps] + [0]) + 1)
         r = dict(id=cid_, opened=TODAY, by=" ".join(o["by"].replace("|", "/").split()), how=" ".join(o["how"].replace("|", "/").split()), sources=sorted(set(rest)), closed=None, read=None)
         t = rd(p) if os.path.exists(p) else PASS_HEAD
@@ -9635,6 +9741,9 @@ def cmd_facts(m, args):
     """What a proposal about these concepts must respect: each concept's hub facts and relations, the effects and null
     results among them, the findings and evidence that hold them, and the logged contradictions that free a side."""
     if not args: sys.exit("facts: give one or more concepts")
+    lim = 30
+    if "--limit" in args:  # 2.2.0
+        k_ = args.index("--limit"); lim = int(args[k_ + 1]) if k_ + 1 < len(args) and args[k_ + 1].isdigit() else 30; args = args[:k_] + args[k_ + 2:]
     cids = []
     for a in args:
         c = m.resolve(a) or m.alias.get(" ".join(a.lower().replace("-", " ").split())) or m.alias.get(" ".join(a.lower().split()))
@@ -9643,6 +9752,7 @@ def cmd_facts(m, args):
     S = set(cids)
     for cid in cids:
         con = m.cards[cid]
+        if condition_note(m, cid): print(condition_note(m, cid))
         dfn = re.sub(r".*?\*\*Definition\.\*\*\s*", "", con.prose(), count=1, flags=re.S).split("\n")[0]
         print(f"[[{cid}]] {con.title}: {one(dfn, 200)}")
         sect = None
@@ -9662,8 +9772,8 @@ def cmd_facts(m, args):
     for k in ks: print(f"finding: {k.id} [{k.status}] {one(k.title, 140)}")
     w_ = rarity(m)
     ev = sorted((c for c in m.evidence() if S <= m.terms(c)), key=lambda c: (-card_score(m, c, S, w_), c.id))
-    for c in ev[:30]: print(f"evidence: {c.id} [{c.type}, {c.status}{', null' if c.get('null') else ''}] {one(c.title, 130)}")
-    if len(ev) > 30: print(f"evidence: … {len(ev) - 30} more, ranked lower (`mesh.py table {' '.join(cids)} --limit 0` lays out every one)")
+    for c in ev[:lim]: print(f"evidence: {c.id} [{c.type}, {c.status}{', null' if c.get('null') else ''}] {one(c.title, 130)}")
+    if len(ev) > lim: print(f"evidence: … {len(ev) - lim} more, ranked lower (`--limit {len(ev)}`, or `mesh.py table {' '.join(cids)} --limit 0` lays out every one)")
     if not ev and len(cids) > 1: print("evidence: no card holds all of them; each concept's own cards: " + ", ".join(f"{c} {sum(1 for x in m.evidence() if c in m.terms(x))}" for c in cids))
     _a, free = logged_pairs(m)
     vs = [p for p in m.pages("VX") if not p.get("retired") and p.status in ("open", "explained") and m.terms(p) & S]
@@ -10834,7 +10944,9 @@ def fresh_signals(m, miners=None):
     # 2.0.1: rows are dropped as they are mined, not after, and the links miner is not run: every one of its signals is
     # housekeeping. In a large brain they were most of the memory routes took.
     want = [mn for mn in (miners or MINERS) if mn != "links"]
-    keep = {mn: Kept(None, lambda r: (-r[0], r[1]), lambda r: not settled(r) and not any(r[1].startswith(h) for h in HOUSEKEEPING)) for mn in want}
+    # 2.2.0: a need built on a condition variable, or one that asks for a definition or pools values in mixed units, is
+    # not a question; it is left out here, and so out of the routes, zoom's heat and the ranked gaps (`routes --why`)
+    keep = {mn: Kept(None, lambda r: (-r[0], r[1]), lambda r: not settled(r) and not any(r[1].startswith(h) for h in HOUSEKEEPING) and set_aside(m, r[1]) is None) for mn in want}
     return dict(mine(m, want, keep)[0])
 
 
@@ -10909,6 +11021,13 @@ def report_frontier(m, focus=None, top=25):
     for kind in dict.fromkeys(r["kind"] for r in items):
         rs = [r for r in items if r["kind"] == kind]
         L += [f"**{kind[:1].upper() + kind[1:]} ({len(rs)})**"] + [f"- {what(r)}" + (f" · working on it: {work(r)}" if r["working"] else "") for r in rs] + [""]
+    props = [p for p in live(CHALLENGE_KINDS) if p.status in OPEN_STATUS.get(p.id[0], ()) or p.status in ("new", "developing")]
+    if props:  # 2.2.0: nothing reaches the owner as new without a challenge
+        L += ["## Challenged, and not yet challenged", ""]
+        L += [f"- {rl(p)} {one(plain(p.title), 110)}: " + (f"challenged: {challenge_state(p)[1]} ({challenge_state(p)[0]}; {one(challenge_state(p)[2], 120)})" if challenge_state(p) else "not yet challenged") for p in props if challenge_state(p)]
+        un = [p for p in props if not challenge_state(p)]
+        if un: L += ["", f"Not yet challenged ({len(un)}): " + ", ".join(rl(p) for p in un) + ". None goes to the owner as new until a second reader has had its statement and test (`mesh.py challenge packet`)."]
+        L += [""]
     gs = [p for p in live("G") if p.status in ("open", "fillable")]
     if gs and not focus:
         L += ["## Before acting on a gap", "", "A gap is a gap to do science on only once a logged search has found no answer (`brain-mesh-gaps`, the ladder). Not there yet:", ""]
@@ -13112,6 +13231,8 @@ def cmd_related(m, pid):
     print("SOURCES sharing concepts: " + (", ".join(f"{p} ({n} cards)" for p, n in ranked(other, 10)) or "none"))
 
 def cmd_log(m, msg):
+    if DRY: print(f"--dry-run: would add to ledger/CHANGELOG.md:\n+- {TODAY} {msg}"); return
+    if read_only(): return
     with open(J(m.root, "ledger", "CHANGELOG.md"), "a", encoding="utf-8", newline="\n") as f: f.write(f"- {TODAY} {msg}\n")
 
 # ---------- discovery: mining the ontology for new cards (brain-mesh-discover) ----------
@@ -14282,6 +14403,7 @@ def route_items(m, slug, scope=None, cap=None, only=None):
         elif slug == "decisive-test":
             if p_.status != "open" or not p_.all("rivals"): continue
         elif p_.status not in OPEN_STATUS.get(p_.id[0], ()): continue
+        if p_.id[0] == "G" and not gap_open(m, p_): continue  # 2.2.0: answered, with nothing said to be still open
         cs = page_evidence(m, p_); Q = set(t for t in m.terms(p_) if t in of)
         if scope and not (scope & Q): continue
         items.append((OPEN_WEIGHT.get(p_.id[0], 2.0) / 3.0, p_.id, f"[{p_.type}, {p_.status}] {one(plain(p_.title), 130)}", cs, Q, [p_.id] + cs, {i[:4] for i in cs}))
@@ -14296,6 +14418,8 @@ def route_items(m, slug, scope=None, cap=None, only=None):
         rows = [r for r in fresh.get(miner, []) if (test is None or test(r[1])) and (not scope or scope & set(r[4]))]
         rows = [r for r in rows if sum(1 for t in r[4] if t in m.cards and m.level(t) == "low") * 2 < max(len(r[4]), 1)]  # a signal mostly about low-priority concepts is never raised
         mw, mcap = MINER_WEIGHT.get(miner, 1.0), (max(cap // 2, 1) if cap and miner in MINER_WEIGHT else cap)  # the miners that raise most keep fewer places
+        if slug == "scale":  # 2.2.0: only a data set that states what it holds can be asked what else it could answer
+            rows = [r for r in rows if all(holds_of(m.cards[d]) for d in re.findall(r"\bD\d{3}\b", r[1]) if d in m.cards)]
         for rank, r in enumerate(rows[:mcap] if mcap else rows):
             if only is not None and r[1] not in only: continue
             ids = [i for i in dict.fromkeys(idrx.findall(r[1] + " " + plain(r[2]) + " " + " ".join(plain(x) for x in r[3]))) if i in m.cards]
@@ -14314,7 +14438,7 @@ def make_opp(m, route, item):
     L = lens(m); T, of, _j = topics(m); H, _opn, _sig, fresh = heat(m); P = research_profile(m)
     wgt, need_, title, cs, Q, ids, srcs = item
     o = {"route": slug, "family": family, "does": does, "proof": proof, "need": need_, "title": title, "cards": cs, "concepts": Q, "ids": ids, "sources": srcs,
-         "defs": {r[1] for r in fresh.get("definitions", [])}}
+         "defs": {r[1] for r in fresh.get("definitions", [])} | {k for k, _w in housekeeping_needs(m) if k.startswith("definitions:")}}
     has, missing, unknown = [], [], []
     for ck in [c for c in checks if c != "read"] + ["outside"] + (["read"] if "read" in checks else []):  # every route asks whether it was checked outside the brain
         res = ingredient(m, L, o, ck)
@@ -14472,6 +14596,12 @@ def outside_state(m, need_):
     return "unknown", f"{OUTSIDE_VERDICTS[verdict]} ({date}): {one(rest, 140)}"
 
 
+def outside_concepts(m, key):
+    """The concepts a need's key stands for: a card's concepts, else those its key names."""
+    if key in m.cards: return set(m.terms(m.cards[key])) if m.cards[key].fam != "concept" else {key}
+    return set(key_concepts(m, key))
+
+
 def cmd_outside(m, args):
     """`outside <need>` prints the brief for an outside check of one need (a card id or a signal key): what the brain
     holds, the search terms, and the questions to put first to Claude's own knowledge and then to the literature, one for
@@ -14506,6 +14636,7 @@ def cmd_outside(m, args):
               " A lead is not evidence: search for a source that states it, then record what the search finds." if verdict == "lead" else ""))
         if need_ in m.cards and need_[0] == "G": print("  For a gap, also write the search in the gap card's Search log and set its status (brain-mesh-gaps, rung 2).")
         return
+    more = "--more" in args; args = [x for x in args if x != "--more"]
     need_ = " ".join(args)
     need_ = m.cards[need_].id if need_ in m.cards else (need(m, need_).id if not re.fullmatch(r"[a-z]+:\S+", need_) else need_)
     byroute = {r[0]: r for r in ROUTES}
@@ -14513,7 +14644,13 @@ def cmd_outside(m, args):
     if not opps and need_ in m.cards:  # any card can be checked outside, whether or not a route holds it now
         c = m.cards[need_]; cs = page_evidence(m, c) if c.fam == "page" else [c.id] if c.fam == "evidence" else []
         opps = [{"route": "-", "need": need_, "title": f"[{c.type}, {c.status}] {one(plain(c.title), 130)}", "cards": cs, "concepts": set(m.terms(c)), "sources": {i[:4] for i in cs}, "ids": [need_] + cs, "missing": [], "unknown": [], "has": []}]
-    if not opps: sys.exit(f"outside: '{need_}' is not a card, and no miner raises it now (`mesh.py routes` lists the needs)")
+    if not opps and need_ not in m.cards:  # 2.2.0: every key the ranked list prints: a grid pair, a passage beyond, a need merged into a gap's row
+        row_ = next((r for r in ranked_needs(m) if r["key"] == need_ or need_ in r["also"]), None)
+        if row_ is not None:
+            Q_ = set(row_["concepts"]) or set(key_concepts(m, need_)) or set(question_concepts(m, row_["question"])[0])
+            srcs_ = set(re.findall(r"\bP\d{3}\b", need_))
+            opps = [{"route": "-", "need": need_, "title": row_["question"], "cards": [], "concepts": Q_, "sources": srcs_, "ids": [], "missing": [], "unknown": [], "has": []}]
+    if not opps: sys.exit(f"outside: '{need_}' is not a card, and no miner raises it now (`mesh.py routes` and `mesh.py gaps --ranked` list the needs)")
     o = opps[0]; L = lens(m); kind = lambda t: m.cards[t].get("kind") if t in m.cards else None
     Q = sorted(set().union(*[x["concepts"] for x in opps]), key=lambda t: (-rarity(m)(t), t)); srcs = sorted(set().union(*[x["sources"] for x in opps]))
     title = lambda t: m.cards[t].title or t
@@ -14527,6 +14664,20 @@ def cmd_outside(m, args):
         c = m.cards.get(p)
         if c is not None: print(f"  {p} {short_cite(c)}" + (f" doi:{c.get('doi')}" if c.get("doi") else "") + (" · PREPRINT: has it been published, corrected or withdrawn?" if c.get("kind") == "preprint" else ""))
     print("Search terms: " + "; ".join(title(t) + (" (" + ", ".join(str(a) for a in aliases(m.cards[t])[:3]) + ")" if aliases(m.cards[t]) else "") for t in Q[:5]))
+    # 2.2.0: queries a literature index takes as they are (it joins terms with AND, so a sentence finds nothing)
+    kw_ = key_terms(m, o["title"])[1] if not Q else {}
+    nc_ = m.cards.get(need_)  # 2.2.0, Part J: queries from the need's own words, and its first author for the works that follow it up
+    txt_ = (gap_question(nc_) if nc_ is not None and nc_.fam == "page" and need_[0] == "G" else plain(nc_.title) if nc_ is not None else re.sub(r"^\[[^\]]*\]\s*", "", plain(o["title"])))
+    src0 = next((m.cards[p_] for p_ in sorted(srcs) if p_ in m.cards and m.cards[p_].fam == "source" and m.cards[p_].get("authors")), None)
+    rq = text_queries(m, txt_, author=(first_surname(src0.get("authors")) or None) if src0 is not None else None)
+    kw_ = key_terms(m, txt_)[1] or kw_
+    if rq: print("Ready queries, most specific first (paste each as it is; the index joins the terms with AND):\n" + "\n".join(f"  {q}" for q in rq))
+    ab_ = abstracts_on(m, set(Q[:4]), kw_, concepts_alone=True)
+    if ab_:
+        print(f"Abstracts on file that bear on it ({len(ab_)}; read these first, before any search; the brain knows of these works, it does not hold them):")
+        for _sc, r, best in (ab_ if more else ab_[:3]): print(f"  {r.id} [{r.status}] {one(plain(r.title), 100)}: {one(best, 240)}")
+        if len(ab_) > 3 and not more: print(f"  … {len(ab_) - 3} more (`mesh.py outside {need_} --more`)")
+    else: print("Abstracts on file that bear on it: none.")
     qs = ["Has this already been answered, explained or disputed? Look at the papers that cite " + fill["srcs"] + ", and at recent reviews."]
     for k in dict.fromkeys(k for x in opps for k, _t in x["missing"] + x["unknown"]):
         if k in ASK: qs.append(ASK[k].format(**fill))
@@ -14539,6 +14690,13 @@ def cmd_outside(m, args):
     for n, q in enumerate(qs, 1): print(f"{n}. {q}")
     res = m.cfg.get("resources") or []
     print("\nWhere: the literature connectors this session has" + (" (" + ", ".join(res) + ")" if res else "") + ", then web search; follow citations as well as keywords; two independent routes for anything a decision will rest on.")
+    row_ = next((r for r in ranked_needs(m) if need_ == r["key"] or need_ in r["also"]), None) if log else None
+    merged_ = set([row_["key"]] + row_["also"]) - {need_} if row_ else set()
+    def same_need(k_):
+        kc = outside_concepts(m, k_); q_ = set(Q)
+        return bool(q_) and len(kc & q_) >= min(2, len(q_)) and (kc <= q_ or q_ <= kc)
+    same = sorted(k_ for k_ in log if k_ != need_ and (same_need(k_) or k_ in merged_))  # 2.2.0: the same need met under another key
+    for k_ in same: print(f"Checked before under {k_} (the same need): " + "; ".join(f"{d_} {v}" + (f" ({one(r_, 80)})" if r_ else "") for d_, v, r_ in log[k_][-2:]))
     prev = log.get(need_)
     if prev: print("Checked before: " + "; ".join(f"{d_} {v}" + (f" ({one(r_, 80)})" if r_ else "") for d_, v, r_ in prev[-3:]))
     print(f"\nRecord what comes back: `mesh.py outside add {need_} nothing|answered|partly|lead --where \"<where>\" --query \"<queries>\" --found \"<DOIs>\" --note \"<what it means>\"`.")
@@ -14999,6 +15157,10 @@ def cmd_routes(m, args):
     now, and `routes --changes` says what has moved since, for use after new sources are integrated."""
     opt, rest, it = {"--route": None, "--reach": None, "--top": None, "--budget": "1500"}, [], iter(args)
     flags = {a for a in args if a in ("--list", "--readiness", "--record", "--changes")}
+    if "--why" in args:
+        k_ = args[args.index("--why") + 1] if args.index("--why") + 1 < len(args) else ""
+        if not k_: sys.exit("routes --why <key>: give a need's key, as `routes`, `discover` or `gaps --ranked` print it")
+        return routes_why(m, k_)
     for a in it:
         if a in flags: continue
         if a in opt: opt[a] = next(it, None)
@@ -15061,7 +15223,7 @@ def cmd_routes(m, args):
     for n, o in enumerate(opps[:top] if top else opps, 1):
         short = len(o["missing"]) == 1 and not o["unknown"]
         what = f"{o['need']} {o['title']}" if o["need"] in m.cards else f"{o['title']} (`{o['need']}`)"
-        blk = [f"{n}. {o['route']}: {what}" + (f" · topic:{o['topic']}" if o["topic"] and not node.startswith("topic:") else "") + (" · ONE INGREDIENT SHORT" if short else "")]
+        blk = [f"{n}. {o['route']}: {what}" + (f" · topic:{o['topic']}" if o["topic"] and not node.startswith("topic:") else "") + (" · ONE INGREDIENT SHORT" if short else "") + (f" · {challenge_label(m, o['need'])}" if challenge_label(m, o["need"]) else "")]
         if o["has"]: blk.append("   has: " + " · ".join(t for _k, t in o["has"]))
         if o["missing"]: blk.append("   missing: " + " · ".join(t for _k, t in o["missing"]))
         if o["unknown"]: blk.append("   not coded: " + " · ".join(t for _k, t in o["unknown"]))
@@ -15076,6 +15238,8 @@ def cmd_routes(m, args):
     print("\n".join(head) + "\n")
     print("\n".join(kept) if kept else "Nothing here." + (" Try `--reach all`." if P else ""))
     if len(kept) < len(lines): print(f"\n… {len(lines) - len(kept)} more (`--budget {int(opt['--budget']) * 2}`, `--route <name>`, or a narrower scope)")
+    unch = sorted({o["need"] for o in opps if challenge_label(m, o["need"]) == "not yet challenged"})
+    if unch: print(f"\nNot yet challenged ({len(unch)}): {', '.join(unch)}. None goes to the owner as new before a second reader has tried to show it known or ill-posed (`mesh.py challenge packet <ids>`; brain-mesh-discover, The challenge).")
     print(f"\nOpen a need with `zoom <id>`; mine one route with `--route <name>`; `routes --list` describes the routes and `routes --readiness` what the brain does not code yet. After working one: `zoom <node> --explored \"<what was done>\"`.")
 
 
@@ -15371,10 +15535,24 @@ def shared_terms(m, scope=None):
         ext = [cid for cid, rx in crx if rx.search(k)]
         out.append(((groups(where[k]) * 2 + math.log(n)) * (0.5 if ext else 1.0) + (0.5 if len(k.split()) == 3 else 0), k, "phrase", dict(where[k]), ext, first[k]))
     for x, n in acr.items():
-        if n < (15 if len(x) <= 2 else 2 if scope else 4) or (many and not scope and groups(awhere[x]) < 2 and n < 12) or nrm(x) in judged_ or nrm(x) in stop or concept_named(m, x) or any(rx.fullmatch(x) for _cid, rx in crx): continue
+        if n < (15 if len(x) <= 2 else 2 if scope else 4) or (many and not scope and groups(awhere[x]) < 2 and n < 12) or nrm(x) in judged_ or nrm(x) in stop or concept_named(m, x) or acronym_of(m, x) or any(rx.fullmatch(x) for _cid, rx in crx): continue
         ext = sorted({cid for nm, cid in m._nalias.items() if " " in nm and x.lower() in nm.split()})
         out.append(((groups(awhere[x]) * 2 + math.log(n) + 0.5) * (0.7 if ext else 1.0), x, "acronym", dict(awhere[x]), ext, first[x]))
     return sorted(out, key=lambda r: (-r[0], r[1]))
+
+
+def acronym_of(m, x):
+    """The concept an acronym stands for (2.2.0): one of its aliases, or the initials of its name or of an alias
+    (QCM for quartz crystal microbalance); None otherwise."""
+    if getattr(m, "_initials", None) is None:
+        m._initials = {}
+        for con in sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: c.id):
+            for al in [con.id.replace("-", " "), con.title] + [str(a) for a in aliases(con)]:
+                ws = [w for w in re.split(r"[\s\-]+", re.sub(r"\([^)]*\)", " ", al)) if w and w.lower() not in ("of", "and", "the", "in", "to", "a", "an", "for")]
+                if len(ws) >= 2: m._initials.setdefault("".join(w[0] for w in ws).upper(), con.id)
+                if is_acronym(al.strip()): m._initials.setdefault(al.strip().upper(), con.id)
+    y = x[:-1] if x.endswith("s") and len(x) > 2 and x[-2].isupper() else x
+    return concept_named(m, y) or m._initials.get(y.upper())
 
 
 def cited_terms(m):
@@ -15408,6 +15586,7 @@ def outside_pointers(m, every=False):
                 if not mo: continue
                 cards = at.get((s_, a), [])
                 if cards and kind_ != "another field" and not every: break
+                if cards and cited_at(m).get((s_, a)) and not every: break  # 2.2.0: carded, and its citations on the reference list: nothing outside is left to point at
                 lo = max(0, mo.start() - 110); snip = " ".join((("…" if lo else "") + t[lo:mo.end() + 170].strip() + ("…" if mo.end() + 170 < len(t) else "")).split())
                 if (s_, nrm(snip)[:120]) in seen: break
                 seen.add((s_, nrm(snip)[:120])); out.append(((2 if kind_ == "another field" else 1) + (0 if cards else 1), s_, a, kind_, snip, cards)); break
@@ -15834,9 +16013,10 @@ def cmd_discover(m, args):
         if not rj and closed.get(r[1]) and not carded.get(r[1]):  # a card made from it was closed: treat as judged
             cl = closed[r[1]]; rj = ("", 0, set().union(*[x[2] for x in cl]), "card " + ", ".join(f"{i} {st}" for i, st, _s in cl))
         return rj
-    hidden = Counter()
+    hidden, aside = Counter(), Counter()
     def counts(r):
         if focus and not fset & set(r[4]): return False
+        if set_aside(m, r[1]): aside[0] += 1; return False  # 2.2.0
         rj = judged_as(r)
         if rj and not set(r[5]) - rj[2] and "--all" not in flags: hidden[0] += 1; return False
         return True
@@ -15862,6 +16042,7 @@ def cmd_discover(m, args):
         if n_all > top: print(f"  … {n_all - top} more (" + (f"`mesh.py discover {miner}`" if brief else "--top N") + ")")
         total += n_all
     if brief: print("\nThis is the overview: the head of every miner, without its detail lines. Name a miner for its cards, tags and stamp lines (`mesh.py discover moderators`), or `--full` for all of them at once; `mesh.py routes` is the agenda that draws on them all.")
+    if aside[0]: print(f"\n{aside[0]} signals left out: built on a condition variable, or housekeeping (a definition, values in mixed units), which `health` lists. `mesh.py routes --why <key>` says why for one.")
     print(f"\n{total} signals" + (f"; {hidden} hidden because they were rejected and nothing new bears on them (--all shows them)" if hidden else "") +
           ". These are prompts, not findings. Judge each against its cards and the PDF, and against every fact and piece of evidence on its concepts (`mesh.py facts`): a proposal may go against evidence only where a logged contradiction frees it. Then propose the worthwhile ones to the user as cards (brain-mesh-discover). Paste the stamp into each accepted card; record each rejection with `mesh.py dismiss <key> <reason>`.")
 
@@ -16952,6 +17133,8 @@ def exp_register(m, pos, o):
     c = exp_card(m, pos[0])
     miss = [s for s in FROZEN if not sect_body(c, s) or still_template(plain(sect_body(c, s)))]
     if miss: sys.exit("experiment register: fill " + ", ".join(f"## {s}" for s in miss) + " first, in your own words; a study is registered only when its predictions and decision rule are written")
+    owed = values_checked_needed(m, c)  # 2.2.0: never seal an analysis of values nobody has read the documentation of
+    if owed: sys.exit(f"experiment register: {c.id} analyses {', '.join(owed)}, and nothing says what one value is. Read the deposit's documentation and write on the experiment `- values_checked:: {TODAY} — <for each data set: what one value is, its units, which way it is signed, where that is documented, the range seen>`, or on each data-set card `- holds:: value = <what one value is, its units, its sign> — <where documented>` (`mesh.py dataset holds <D###>`).")
     have = registrations(m.root).get(c.id)
     if have and not sealed_as(c, have[0]) and not o("--force"): sys.exit(f"experiment register: {c.id} was sealed on {have[1]} and its plan has changed since. Put the change under '## Amendments', restore the sealed sections, and keep the original seal; `--force` re-seals and says so in the ledger.")
     if have and sealed_as(c, have[0]):
@@ -17786,6 +17969,943 @@ def cmd_migrate(m, args):
     sys.exit("migrate: status | start | propose <P###> | accept <P###> <numbers|all> [--except n,n] | done <P###> 2 --lens <L###> | audit --sample [--share f] [--min n] | audit record --checked n --correct k [--mark f]")
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# 2.2.0, Part A: the tool puts forward questions, not housekeeping. Blind trials on a working vault found a third of
+# the "gaps" the tool put forward were not questions a measurement or analysis could answer: define a variable, pool
+# values in mixed units, give one account of a condition such as dose or preparation. A concept that cards use mostly
+# to say under what condition a result holds is a condition variable, not a subject of study; a need built on one is
+# not put forward, and a need that asks for a definition or a unit conversion is housekeeping, listed by `health`.
+CONDITION_SHARE = 0.6      # MESH.json `condition_share`, the owner's to change
+CONDITION_MIN_USES = 3     # a concept used fewer times than this is never called a condition variable
+ASIDE_MINERS = ("unify", "constraints", "definitions", "bridges")   # the miners whose needs name a concept to account for, define or pool
+
+
+def condition_limit(m):
+    try: return float(m.cfg.get("condition_share", CONDITION_SHARE))
+    except (TypeError, ValueError): return CONDITION_SHARE
+
+
+def concept_uses(m):
+    """{concept: [uses in when:: lines, other uses]} over the live evidence cards and findings: a when:: line names a
+    condition the result holds under (its variable counts; a concept given as its value is a level of it); a value::, concepts::,
+    input::, output::, parameter:: or maps:: line names something the card is about."""
+    if getattr(m, "_cuses", None) is None:
+        u = defaultdict(lambda: [0, 0])
+        for c in m.cards.values():
+            if c.get("retired") or not (c.fam == "evidence" or (c.fam == "page" and c.id[0] == "K")): continue
+            for k, v in c.codes:
+                if k not in ("when", "concepts", "value", "input", "output", "parameter", "maps") or "[[" not in v: continue
+                if k == "when":  # the variable of a condition; a concept given as its value (solvent = water) is a level of it, not a use
+                    t = m.pair(v)[0]
+                    if t in m.cards and m.cards[t].fam == "concept": u[t][0] += 1
+                    continue
+                for t in set(m.ids(v)[0]):
+                    if m.cards[t].fam == "concept": u[t][1] += 1
+        m._cuses = dict(u)
+    return m._cuses
+
+
+def condition_vars(m):
+    """{concept: (share, uses in when:: lines, all uses)} for every concept whose share of when:: uses is above
+    condition_share (and which is used at least CONDITION_MIN_USES times)."""
+    if getattr(m, "_cvars", None) is None:
+        lim = condition_limit(m)
+        m._cvars = {t: (w / (w + o), w, w + o) for t, (w, o) in concept_uses(m).items() if w + o >= CONDITION_MIN_USES and w / (w + o) > lim}
+    return m._cvars
+
+
+def condition_note(m, cid):
+    """The line `concept` and `facts` print for a condition variable, '' for any other concept."""
+    cv = condition_vars(m).get(cid)
+    if not cv: return ""
+    return (f"{cid} is a condition variable: {cv[1]} of its {cv[2]} uses ({cv[0]:.0%}) are `when::` conditions, above condition_share "
+            f"{condition_limit(m):g} (MESH.json). Needs built on it (one account for it, a definition of it, pooling its values) are not put forward.")
+
+
+def key_concepts(m, key):
+    """The concepts a signal or need key names, in order."""
+    body = key.split(":", 1)[1] if ":" in key else key
+    return [t for t in dict.fromkeys(re.split(r"[:~@+>|,/ ]+", body)) if t in m.cards and m.cards[t].fam == "concept"]
+
+
+def mixed_units(m):
+    """{variable: [its units]} for each variable whose value lines give it in units that cannot be compared: more than one
+    unit, or (in a format-2 vault) units the vault does not declare convertible to one base. A format-2 vault's own
+    constraints miner pools by base unit and keeps the units it cannot convert apart, so there such a pool stays a
+    discovery signal and `units` lists what is not declared."""
+    if getattr(m, "_mixed", None) is None:
+        us = defaultdict(set)
+        for c in m.evidence():
+            for v in c.all("value"):
+                y, rest = m.pair(v)
+                if y and y in m.cards and m.cards[y].get("unit") != "categorical":
+                    u = value_parts(rest)["unit"]
+                    if u: us[y].add(u)
+        base = (lambda u: unit_base(m, u)[0]) if format2(m) else unit_key
+        m._mixed = {y: sorted(s) for y, s in us.items() if len({base(u) for u in s}) > 1}
+    return m._mixed
+
+
+def set_aside(m, key):
+    """Why a need is not put forward, or None: ("condition", why) when it is built on a condition variable, ("housekeeping",
+    why) when it asks for a definition or pools values in mixed units."""
+    mn = key.split(":", 1)[0]
+    if mn not in ASIDE_MINERS: return None
+    ks, cv = key_concepts(m, key), condition_vars(m)
+    hit = [t for t in ks if t in cv]
+    if hit:
+        t = hit[0]; s_, w, n = cv[t]
+        return "condition", f"built on {t}, a condition variable: {w} of its {n} uses ({s_:.0%}) are `when::` conditions, above condition_share {condition_limit(m):g} (MESH.json). One account for a condition, its definition or its pooled values is not a question a measurement answers."
+    sub = key.split(":")[1] if key.count(":") >= 2 else ""
+    if mn == "definitions" and sub in ("term", "names"): return "housekeeping", "asks for a definition: settle it on the concept card (housekeeping; `health` lists it)"
+    if mn == "constraints" and ks and not format2(m) and ks[0] in mixed_units(m): return "housekeeping", f"pools values of {ks[0]} given in mixed units ({', '.join(mixed_units(m)[ks[0]][:4])}): declare the conversions with `units set` first (housekeeping; `health` lists it)"
+    return None
+
+
+def housekeeping_needs(m):
+    """The needs that are housekeeping, for `health`: [(key, why)]. Definitions and pooling in mixed units, read from the
+    two miners that raise them, and the variables with no definition on their card."""
+    if getattr(m, "_hkneeds", None) is None:
+        rows, _n = mine(m, ["definitions", "constraints"])
+        out = [(r[1], set_aside(m, r[1])[1]) for mn in ("definitions", "constraints") for r in rows.get(mn, []) if (set_aside(m, r[1]) or ("", ""))[0] == "housekeeping"]
+        m._hkneeds = sorted(set(out))
+    return m._hkneeds
+
+
+GRID_KEY = "grid:"
+BEYOND_KEY = "beyond:"
+
+
+def grid_pairs(m, sp=None, sm=None):
+    """Pairs of spaces that evidence cards name together while no concept is about the mapping between them:
+    [(cards, sources, space, space)], most cards first. A concept that is a condition variable does not put its card
+    in a space here: a card that names a condition of one space is not about how that space maps to another."""
+    sp = spaces_declared(m) if sp is None else sp
+    if not sp: return []
+    sm = space_map(m)[0] if sm is None else sm
+    cv = condition_vars(m)
+    maps = {frozenset(x.split("/")[0] for x in k[1]) for k in space_grid(m, sm) if k[0] == "map"}
+    per = {}
+    for c in m.evidence():
+        d = card_spaces(m, c, sm)
+        per[c.id] = {s_ for s_, cs in d.items() if cs - set(cv)}
+    nm, rows = list(sp), []
+    for x in range(len(nm)):
+        for y in range(x + 1, len(nm)):
+            if frozenset((nm[x], nm[y])) in maps: continue
+            cs = [i for i, d in per.items() if nm[x] in d and nm[y] in d]
+            if cs: rows.append((len(cs), len({i[:4] for i in cs}), nm[x], nm[y]))
+    return sorted(rows, reverse=True)
+
+
+def as_question(text):
+    """A card's words as a question: kept as they are when they hold one, a leading whether/how/… made a question,
+    else the words themselves. Nothing is wrapped round them (2.2.0, Part I)."""
+    t = " ".join(plain(text).split()).rstrip(". ")
+    if "?" in t: return t
+    t = re.sub(r"(?i)\s+(?:is|are|remains?|was|were)\s+(?:still\s+)?(?:unknown|unclear|not known|untested)$", "", t)
+    mo = re.match(r"(?i)(?:\*{0,2}unknown\.?\*{0,2}\s*)?(whether|how|what|why|when|which|does|do|is|are|can)\s+(.*)", t)
+    if mo: return mo.group(1)[:1].upper() + mo.group(1)[1:] + " " + mo.group(2) + "?"
+    return t
+
+
+def gap_question(c):
+    """A gap card's question: its title when that is a question, else the sentence after **Unknown.**, else its title."""
+    if c.title.strip().endswith("?"): return c.title.strip()
+    mo = re.search(r"\*\*Unknown\.\*\*\s*(.+?)(?:\n|$)", c.prose())
+    return as_question(mo.group(1)) if mo else as_question(c.title)
+
+
+ANSWERING = ("answers", "explains", "resolves")   # a link from another card that answers the card it points at
+
+
+def answered_card(m, c, inbound):
+    """Whether a question or oddity card is answered: its own answered_by:: or answered_outside:: (with nothing still
+    open), or another card's answering link to it."""
+    return not gap_open(m, c) or bool(inbound.get(c.id))
+
+
+ODDITY_KINDS = ["unexplained", "reporting"]   # 2.2.0, Part M: what an oddity card holds
+
+
+def oddity_sort(c):
+    """unexplained, reporting or unsorted, for an oddity card: its oddity_kind:: line; without one, the reader's own
+    catch (`origin:: claude`) or a `flag::` line counts as reporting (Part L), and anything else is not yet sorted."""
+    k = c.get("oddity_kind")
+    if k in ODDITY_KINDS: return k
+    return "reporting" if c.get("origin") == "claude" or c.all("flag") else "unsorted"
+
+
+def reporting_check(c):
+    """An oddity card that is a reporting inconsistency inside one paper, not a result its authors could not explain."""
+    return c.type == "oddity" and oddity_sort(c) == "reporting"
+
+
+def source_year(m, pid):
+    """A source's year as a number, 0 when unknown."""
+    c = m.cards.get(pid); mo = re.match(r"\s*(\d{4})", str(c.get("year") if c is not None else ""))
+    return int(mo.group(1)) if mo else 0
+
+
+def concept_postings(m):
+    """{concept: [evidence cards that name it]}, worked out once."""
+    if getattr(m, "_cpost", None) is None:
+        m._cpost = defaultdict(list)
+        for c in m.evidence():
+            for t in m.terms(c): m._cpost[t].append(c)
+    return m._cpost
+
+
+def compound_question(t):
+    """A title that holds several questions."""
+    return t.count("?") >= 2 or bool(re.search(r"(?i)\b(two|three|four|five|several|multiple)\s+(open\s+)?questions\b", t))
+
+
+def question_words(title):
+    """(the card's words as a question, whether they are one as they stand or by a simple rule)."""
+    q = as_question(title)
+    if q.rstrip().endswith("?"): return q, True
+    mo = re.match(r"(?i)^the authors (?:propose|suggest|recommend|call for)\s+(.+?)(?:\s+as\s+.*)?$", q)
+    if mo: return f"Has {mo.group(1).rstrip('. ')} been done?", True
+    return q, False
+
+
+def later_work(m, c):
+    """What later work in the vault says about a stated question or oddity (2.2.0, Part K): ([(score, card)] of the
+    evidence from sources published after the stating source that share its rare terms or concepts by the Part J rule,
+    best first, the number of those sources, [later abstracts on file that bear on it])."""
+    if getattr(m, "_later", None) is None: m._later = {}
+    if c.id in m._later: return m._later[c.id]
+    y = source_year(m, c.id[:4]); Q = set(m.terms(c)); kw = key_terms(m, plain(c.title))[1]
+    if getattr(m, "_spost", None) is None:
+        m._spost = defaultdict(list)
+        for e in m.evidence():
+            for w in card_stems(m, e): m._spost[w].append(e)
+    cand = {e.id: e for w in kw for e in m._spost.get(w, ())}
+    if kw: cand.update({e.id: e for t in Q for e in concept_postings(m).get(t, ())})
+    hits = []
+    for e in cand.values():
+        if e.id[:4] == c.id[:4] or not y or source_year(m, e.id[:4]) <= y: continue
+        ok, sc = term_match(m, card_stems(m, e), m.terms(e), Q, kw)
+        if ok: hits.append((sc, e))
+    hits.sort(key=lambda r: (-r[0], r[1].id))
+    ab = [r for _sc, r, _b in abstracts_on(m, Q, kw) if y and (lambda yy: yy and int(yy) > y)((re.match(r"\d{4}", str(r.get("year") or "")) or [None])[0])] if kw or len(Q) >= 2 else []
+    m._later[c.id] = (hits, len({e.id[:4] for _s, e in hits}), ab)
+    return m._later[c.id]
+
+
+def ranked_needs(m):
+    """The ranked list of gaps (2.2.0, Part I): only the questions the vault's own cards state or directly imply, in this
+    order: gap cards; open questions papers state (those two or more independent groups state first, near-duplicates
+    merged); oddities; confirmed conflicts; load-bearing untested assumptions; findings resting on one independent
+    group. Each row is phrased from the card's own words: [dict(key, question, score, came, also, concepts)]."""
+    if getattr(m, "_ranked", None) is not None: return m._ranked
+    rows, pr = [], lambda c: PRANK.get(m.level(c.id), 1)
+    inbound = defaultdict(list)
+    for x, r_, y in m.edges():
+        if r_ in ANSWERING: inbound[y].append(x)
+    tested = defaultdict(list)
+    for x, r_, y in m.edges():
+        if r_ in ("supports", "contradicts", "replicates", "tests", "addresses", "support", "against"): tested[y].append(x)
+    def add(rank, c, q, came, also=(), extra=0.0):
+        rows.append(dict(key=c.id, question=q, score=(10 - rank) * 10 - pr(c) - extra, came=[came], also=list(also), concepts=set(m.terms(c)), kind=rank))
+    for g in sorted(m.pages("G"), key=lambda c: (pr(c), c.id)):
+        if not g.get("retired") and g.status in OPEN_STATUS["G"] and gap_open(m, g): add(0, g, gap_question(g), f"gap card {g.id} [{g.status}, priority {m.level(g.id)}]")
+    qs = [c for c in m.evidence() if c.type == "question" and not answered_card(m, c, inbound)]
+    groups_ = []
+    for c in sorted(qs, key=lambda c: c.id):
+        tk = toks(c.title)
+        g = next((g for g in groups_ if any(jac(tk, toks(x.title)) >= 0.5 for x in g)), None)
+        (g.append(c) if g is not None else groups_.append([c]))
+    # 2.2.0, Part K: the stated questions and oddities in the order they are likeliest still open: those two or more
+    # independent groups state; then single questions before compound ones and before titles that are not questions;
+    # then the newest stating source; then the most evidence around them. No more than two rows of one source among
+    # the first twenty.
+    block, cpost = [], concept_postings(m)
+    for g in groups_:
+        srcs = sorted({c.id[:4] for c in g}); ng = len(independent_groups(m, srcs)) if len(srcs) > 1 else 1
+        lead = max(g, key=lambda c: (source_year(m, c.id[:4]), c.id))
+        q, plainq = question_words(lead.title)
+        block.append(dict(c=lead, q=q, rec=ng >= 2, shape=0 if plainq and not compound_question(lead.title) else 1 if plainq else 2,
+                          came=f"open question stated by {' '.join(c.id for c in g)} ({', '.join(short_cite(m.cards[s_]) for s_ in srcs if s_ in m.cards)}" + (f"; {ng} independent groups" if ng >= 2 else "") + ")", also=[c.id for c in g if c is not lead]))
+    m._caught, m._unsorted = [], []
+    for c in sorted((c for c in m.evidence() if c.type == "oddity" and not answered_card(m, c, inbound)), key=lambda c: c.id):
+        k_ = oddity_sort(c)
+        if k_ == "reporting": m._caught.append(c); continue  # 2.2.0, Part L: an inconsistency in the reporting, a check on the paper
+        if k_ == "unsorted": m._unsorted.append(c); continue  # Part M: not yet said which it is
+        t = " ".join(plain(c.title).split()).rstrip(".")
+        block.append(dict(c=c, q=t if t.endswith("?") else "What explains this: " + t[:1].lower() + t[1:] + "?", rec=False, shape=0, came=f"oddity {c.id} ({short_cite(m.cards[c.id[:4]]) if c.id[:4] in m.cards else c.id[:4]}): a result its authors could not explain", also=[]))
+    for b in block: b["ev"] = sum(len(cpost.get(t, ())) for t in m.terms(b["c"]))
+    block.sort(key=lambda b: (not b["rec"], b["shape"], -source_year(m, b["c"].id[:4]), -b["ev"], b["c"].id))
+    head, later_, per = [], [], Counter()
+    for b in block:
+        if len(head) < 20 and (per[b["c"].id[:4]] < 2 or b["rec"]): head.append(b); per[b["c"].id[:4]] += 1
+        else: later_.append(b)
+    for n_, b in enumerate(head + later_):
+        rows.append(dict(key=b["c"].id, question=b["q"], score=89.9 - n_ * 1e-4, came=[b["came"]], also=b["also"], concepts=set(m.terms(b["c"])), kind=1))
+    for v in sorted(m.pages("V"), key=lambda c: c.id):
+        if v.get("retired") or v.vstate != "conflict" or v.status != "open": continue
+        sd = [m.cards[i] for i in vsides(m, v) if i in m.cards][:2]
+        if len(sd) == 2: add(4, v, f"Which holds: {one(plain(sd[0].title), 140)}, or {one(plain(sd[1].title), 140)}?", f"confirmed conflict {v.id} ({sd[0].id} against {sd[1].id})")
+    for a in sorted((c for c in m.evidence() if c.type == "assumption"), key=lambda c: c.id):
+        dep = m.dependants({a.id})
+        if len(dep) >= 2 and not tested.get(a.id): add(5, a, f"Does it hold that {one(plain(a.title), 200)[:1].lower() + one(plain(a.title), 200)[1:].rstrip('.')}?", f"assumption {a.id}: {len(dep)} cards rest on it and no card tests it", extra=min(len(dep), 9) / 10)
+    for k in sorted(m.pages("K"), key=lambda c: c.id):
+        if k.get("retired") or k.status in ("contested",): continue
+        if len(independent_groups(m, support_sources(m, k), waived_pairs(m, k))) <= 1:
+            add(6, k, f"Does it hold in an independent group that {one(plain(k.title), 200)[:1].lower() + one(plain(k.title), 200)[1:].rstrip('.')}?", f"finding {k.id} [{k.status}] rests on one independent group")
+    rows.sort(key=lambda r: (-r["score"], r["key"]))
+    m._ranked = rows
+    return rows
+
+
+def cmd_gaps_ranked(m, n=None):
+    """`gaps --ranked [n]`: the one ordered list a gap session starts from: the questions the vault's cards state."""
+    rows = ranked_needs(m)
+    n = len(rows) if n is None else n
+    print(f"# Open questions, ranked ({len(rows)}): the questions the vault's own cards state or directly imply\n")
+    print("Gap cards, then open questions papers state (two or more independent groups first), oddities, confirmed conflicts, untested assumptions much rests on, and findings resting on one independent group. Each row is in its card's words.\n")
+    for i, r in enumerate(rows[:n], 1):
+        print(f"{i}. {r['question']}")
+        print(f"   from: {'; '.join(r['came'])} · key {r['key']}" + (f" · also {', '.join(r['also'][:4])}" if r["also"] else ""))
+        for l in ranked_extra(m, r): print("   " + l)
+    if n < len(rows): print(f"\n… {len(rows) - n} more (`gaps --ranked {len(rows)}`)")
+    sp = spaces_declared(m)
+    nr, ng, nb = len({o["need"] for o in opportunities(m)}), len(grid_pairs(m, sp)) if sp else 0, len(outside_pointers(m))
+    print(f"\nNot gaps, and not listed here: {nr + ng + nb} prompts for a discovery session or for reading ({nr} needs in `routes` and `discover`, {ng} pairs of spaces in `spaces grid`, {nb} passages in `beyond pointers`, and the terms of `beyond terms`). One counts only once it is turned into a specific statement.")
+    if getattr(m, "_caught", None): print(f"{len(m._caught)} reporting inconsistencies the reader caught (oddity cards with `oddity_kind:: reporting`, or `origin:: claude` or a `flag::` line and no kind): checks on their papers, not gaps; `health` lists them.")
+    if getattr(m, "_unsorted", None): print(f"{len(m._unsorted)} oddity cards not yet sorted into unexplained result or reporting inconsistency: `health` lists them.")
+    print("Before a row is shown to the owner as open: check it (`stated`, `grep`, `outside <key>`) and have it challenged (brain-mesh-discover, The challenge).")
+
+
+def ranked_extra(m, r):
+    """Lines a ranked row carries beyond its question: its standing (and whether an answer waits to be read), and
+    whether a proposal was challenged."""
+    out = []
+    c = m.cards.get(r["key"])
+    if c is not None and (r["key"][0] == "G" or (c.fam == "evidence" and c.type == "question")): out.append("standing: " + standing(m, c))
+    if c is not None and c.fam == "evidence" and c.type in ("question", "oddity"):  # 2.2.0, Part K
+        hits, ns, ab = later_work(m, c)
+        out.append(f"later in the vault: {len(hits)} cards from {ns} later sources, nearest {', '.join(e.id for _s, e in hits[:2])}: read them before calling this open" if hits else "nothing later in the vault touches this")
+        if ab: out.append(f"later abstracts on file: {len(ab)} ({', '.join(r.id for r in ab[:4])})")
+    if challenge_label(m, r["key"]): out.append(challenge_label(m, r["key"]))
+    return out
+
+
+def routes_why(m, key):
+    """`routes --why <key>`: why a need is, or is not, among the routes."""
+    sa = set_aside(m, key)
+    if sa:
+        print(f"{key}: left out of the routes, the ranked gaps, zoom's heat and discover ({'housekeeping' if sa[0] == 'housekeeping' else 'a condition variable'}): {sa[1]}"); return
+    opps = [o for o in opportunities(m) if o["need"] == key]
+    if not opps:
+        print(f"{key}: no route holds it now. It may be settled by a card, dismissed, or below the cut each miner keeps (`discover <miner> --all`)."); return
+    for o in opps:
+        print(f"{key}: put forward under the route {o['route']} (score {o['score']:g}). It is not built on a condition variable and is not housekeeping.")
+        for lab, xs in (("has", o["has"]), ("missing", o["missing"]), ("not coded", o["unknown"])):
+            if xs: print(f"  {lab}: " + " · ".join(t for _k, t in xs))
+
+
+
+# ---- 2.2.0, Part B: a gap says where it stands. A gap card stayed "open" after its own search log named a paper that
+# answers it; three lines say what answers it, inside the brain or out, and what is still open ----
+DOI_RX = re.compile(r"\b10\.\d{4,9}/[^\s|;,)\]]+", re.I)
+
+
+def answer_lines(c):
+    """(answered_by, answered_outside, still_open) lines of a gap or question card."""
+    return c.all("answered_by"), c.all("answered_outside"), c.all("still_open")
+
+
+def gap_open(m, g):
+    """A gap or question card is open unless it has an answered_by:: or answered_outside:: line and no still_open:: line."""
+    by, out, still = answer_lines(g)
+    return bool(still) or not (by or out)
+
+
+def answer_waiting(m, c):
+    """Where a work is named as answering a gap or question and is not yet read into the brain: [reasons]. Its own Search
+    log, the outside ledger and the reading queue are read."""
+    by, out, _s = answer_lines(c)
+    if by: return []
+    got = []
+    for l in section_bullets(c.raw, "Search log"):
+        low = l.lower()
+        if re.search(r"\banswer", low) and not re.search(r"\b(no|not|nothing|none|never)\b[^.;]{0,30}\banswer", low) and (DOI_RX.search(l) or re.search(r"\[\[R\d{4}", l)):
+            got.append("its Search log names " + ", ".join(DOI_RX.findall(l)[:2] + re.findall(r"\[\[(R\d{4})", l)[:2]))
+    if getattr(m, "_outside", None) is None: m._outside = outside_log(m)
+    for d_, v, rest in m._outside.get(c.id, [])[-1:]:
+        if v in ("answered", "partly"):
+            mo = re.search(r"found: ([^|]+)", rest)
+            got.append(f"the outside ledger records it {v} on {d_}" + (f" ({one(mo.group(1).strip(), 80)})" if mo else ""))
+    done = {x for v in out for x in DOI_RX.findall(v)}
+    for r in m.cards.values():
+        if r.fam == "reference" and r.status in ("suggested", "queued") and re.search(r"\b" + c.id + r"\b", r.raw) and not (r.get("doi") and r.get("doi").lower() in {d.lower() for d in done}):
+            got.append(f"the reading queue holds {r.id} for it ({r.status})")
+    return got
+
+
+def standing(m, c):
+    """A gap's or question's standing in a few words."""
+    by, out, still = answer_lines(c)
+    if still and (by or out): s_ = "partly answered; still open: " + one(still[-1], 120)
+    elif still: s_ = "open: " + one(still[-1], 120)
+    elif by: s_ = "answered by " + ", ".join(t for v in by for t in m.ids(v)[0])
+    elif out: s_ = "answered outside the brain (" + ", ".join(x for v in out for x in DOI_RX.findall(v)) + ")"
+    else: s_ = "open"
+    w = answer_waiting(m, c)
+    return s_ + (" · AN ANSWER IS WAITING TO BE READ: " + "; ".join(w) if w else "")
+
+
+def cmd_answer(m, args):
+    """`answer <G###|card id> by <card> ["<what it answers>"] | outside <DOI> "<what the paper reports, in one sentence>"
+    | open "<the part no card and no paper answers>" [--dry-run]`: write a gap's or question's standing."""
+    if len(args) < 3 or args[1] not in ("by", "outside", "open"):
+        sys.exit('answer: give <G###|card id> by <card> ["<what it answers>"] | outside <DOI> "<what the paper reports>" | open "<what is still open>" [--dry-run]')
+    c = need(m, args[0])
+    if not ((c.fam == "page" and c.id[0] == "G") or (c.fam == "evidence" and c.type == "question")): sys.exit(f"answer: {c.id} is neither a gap card nor a question card")
+    how, rest = args[1], [x for x in args[2:]]
+    if how == "by":
+        t = m.resolve(rest[0])
+        if not t or m.cards[t].fam not in ("evidence", "page", "claims") or t == c.id: sys.exit(f"answer: '{rest[0]}' is not an evidence card or a synthesis card")
+        what = " ".join(rest[1:]).strip() or one(plain(m.cards[t].title), 140)
+        line = f"- answered_by:: [[{m.cards[t].name}]] — {what}"; key = "answered_by"
+    elif how == "outside":
+        doi = clean_doi(rest[0])
+        if not DOI_RX.fullmatch(doi): sys.exit(f"answer: '{rest[0]}' is not a DOI (10.xxxx/...)")
+        what = " ".join(rest[1:]).strip()
+        if not what: sys.exit('answer: say in one sentence what the paper reports: answer <id> outside <DOI> "<what it reports>"')
+        line = f"- answered_outside:: {doi} — {what}"; key = "answered_outside"
+    else:
+        what = " ".join(rest).strip()
+        line = f"- still_open:: {what}"; key = "still_open"
+    if line in c.raw: print(f"{c.id} already says: {line}"); return
+    wr(c.path, append_code(c.raw, key, line))
+    if not DRY:
+        c2 = Card(c.path, c.fam, c.id)
+        print(f"{c.id}: {line[2:]}\n  standing: {standing(m, c2)}" + (". Put the paper on the reading queue (`queue add`) and ask the user for its PDF: nothing from outside goes on a card until its source is carded." if how == "outside" else ""))
+
+
+
+# ---- 2.2.0, Part C: known, partly known, not known. Most proposals that failed an independent challenge were already
+# stated on cards the proposer did not find, or in abstracts the vault held on its reference cards. These commands are
+# the check a proposer and a challenger both need ----
+def sents(t):
+    """The sentences of a text, as strings."""
+    return [t[a:b].strip() for a, b in sentences(t) if t[a:b].strip()]
+
+
+def ready_queries(m, Q, kw, n=5, extra=()):
+    """Queries a literature index takes as they are: two or three key terms each (the index joins terms with AND; a
+    sentence finds nothing), three to five of them, most specific first: the rarest concepts by their names, then the
+    question's own words, then each concept by another of its names, then with a term of context (extra: concepts of
+    the system the need is about)."""
+    w0 = rarity(m); q = lambda x: f'"{x}"' if " " in x else x
+    con = sorted(Q, key=lambda t: (-w0(t), t))
+    terms = [q((m.cards[t].title or t.replace("-", " ")).strip()) for t in con]
+    terms += [w for w, _v in sorted(kw.items(), key=lambda r: -r[1]) if w not in " ".join(terms).lower()]
+    terms = terms[:5]
+    alt = {}
+    for t, nm in zip(con, terms):
+        al = [str(a) for a in aliases(m.cards[t]) if len(str(a)) > 2 and str(a).lower() != nm.strip('"').lower() and str(a).lower() not in nm.lower()]
+        if al: alt[nm] = q(al[0])
+    ctx = [q((m.cards[t].title or t.replace("-", " ")).strip()) if t in m.cards else q(t) for t in extra if t not in Q][:2]
+    out = [" ".join(c) for c in itertools.combinations(terms, 3)][:2] + [" ".join(c) for c in itertools.combinations(terms, 2)][:3]
+    pair = terms[:2] if len(terms) >= 2 else terms[:1]
+    for nm, a in alt.items():
+        if nm in pair: out.append(" ".join(a if x == nm else x for x in pair))
+    for cx in ctx: out.append(" ".join(pair + [cx]))
+    if len(terms) == 1: out = [terms[0]] + out
+    return [x for x in dict.fromkeys(out) if x][:n]
+
+
+def statement_lines(c):
+    """A card's own statements, as (label, text) lines: its title, its prose (no generated block, no back-links, no
+    Codes), and its value:: and when:: lines."""
+    out = [("title", c.title)] if c.title else []
+    body = re.split(r"(?m)^## Connections\s*$", c.prose())[0]  # `hypothesis deepen` writes that section: generated, not the card's own statement
+    for para in re.split(r"\n\s*\n", body):
+        for l in para.split("\n"):
+            l = re.sub(r"\*\*|__", "", l).strip()
+            if l and not l.startswith(("<!--", "#", "|")): out.append(("text", l.lstrip("-* ").strip()))
+    out += [(k, f"{k}:: {v}") for k, v in c.codes if k in ("value", "when")]
+    return out
+
+
+def flat(t):
+    """Text for matching: links made plain, markdown emphasis and code marks dropped, whitespace squeezed, lower case,
+    accents folded."""
+    t = plain(str(t)); t = re.sub(r"[*_`]+", "", t)
+    return " ".join(ascii_fold(t).lower().split())
+
+
+def matcher(pattern):
+    """A test on one line from `grep`'s pattern: /regex/ (case ignored), else every word, each as a word start."""
+    if len(pattern) > 2 and pattern.startswith("/") and pattern.endswith("/"):
+        rx = re.compile(pattern[1:-1], re.I)
+        return lambda t: bool(rx.search(plain(t)))
+    ws = [w for w in re.findall(r"[a-z0-9][a-z0-9.\-]*", ascii_fold(pattern).lower())]
+    rxs = [re.compile(r"(?<![a-z0-9])" + re.escape(w)) for w in ws]
+    return lambda t: bool(rxs) and all(r.search(flat(t)) for r in rxs)
+
+
+def ref_abstract(r):
+    """The abstract on file on a reference card, '' when it has none."""
+    return " ".join(section_text(r.raw, "Abstract").split()) if "## Abstract" in r.raw else ""
+
+
+def source_summary(c):
+    """The summary on the source card of a paper the vault knows of and has not read (status registered), else ''."""
+    return " ".join(c.prose().split()) if c.fam == "source" and c.status == "registered" else ""
+
+
+def cmd_grep(m, args):
+    """`grep "<words or /regex/>" [--abstracts] [--sources] [--in <P###|concept>] [--limit n]`: the cards' own
+    statements that match, grouped by source with the matching line."""
+    o, rest = opts_any(args, ("--in", "--limit"), ("--abstracts", "--sources"), "grep")
+    if not rest: sys.exit('grep: give the words, or a /regular expression/, in quotes: grep "capacity recovers" [--abstracts] [--sources] [--in P###|concept]')
+    pat = " ".join(rest); ok = matcher(pat); lim = int(o.get("limit") or 40)
+    scope = o.get("in"); con = concept_arg(m, scope) if scope and not re.fullmatch(r"P\d{3}", scope) else None
+    if scope and not con and not (re.fullmatch(r"P\d{3}", scope) and scope in m.cards): sys.exit(f"grep: --in takes a source (P###) or a concept; '{scope}' is neither")
+    def inscope(c): return not scope or (c.id.startswith(scope) if not con else con in m.terms(c))
+    if o.get("abstracts") or o.get("sources"):
+        pool = [r for r in m.cards.values() if r.fam == "reference" and ref_abstract(r) and not r.get("retired")] if o.get("abstracts") else [c for c in m.cards.values() if source_summary(c)]
+        hits = []
+        for r in sorted(pool, key=lambda r: r.id):
+            text = ref_abstract(r) if r.fam == "reference" else source_summary(r)
+            got = [x for x in sents(text) if ok(x)] or ([text] if ok(r.title + " " + text) else [])
+            if got: hits.append((r, got))
+        what = "abstracts on file on reference cards (the brain knows of these works; it does not hold them)" if o.get("abstracts") else "summaries on the source cards of papers the vault knows of and has not read"
+        print(f'grep "{pat}" in the {what}: {len(hits)}')
+        for r, ss in hits[:lim]: print(f"{r.id} {one(plain(r.title), 100)}\n  {one(ss[0], 300)}")
+        if len(hits) > lim: print(f"… {len(hits) - lim} more (--limit {len(hits)})")
+        return
+    by = defaultdict(list)
+    for c in m.cards.values():
+        if c.get("retired") or c.fam not in ("evidence", "claims", "page") or not inscope(c): continue
+        ls = [t for _k, t in statement_lines(c) if ok(t)]
+        if ls: by[c.id[:4] if c.fam in ("evidence", "claims") else "synthesis"].append((c, ls))
+    n = sum(len(v) for v in by.values())
+    print(f'grep "{pat}": {n} cards' + (f" in {scope}" if scope else "") + ", by source (the cards' own statements: title, text, value and when lines)")
+    shown = 0
+    for s_ in sorted(by, key=lambda k: (k == "synthesis", k)):
+        if shown >= lim: break
+        head = m.cards[s_] if s_ in m.cards else None
+        print(f"\n{s_}" + (f" {short_cite(head)}" if head is not None else " (findings, gaps, hypotheses and other synthesis cards)"))
+        for c, ls in sorted(by[s_], key=lambda r: r[0].id):
+            if shown >= lim: break
+            print(f"  {c.id} [{c.type}]: {one(plain(ls[0]), 220)}"); shown += 1
+    if n > shown: print(f"\n… {n - shown} more (--limit {n})")
+    if not n: print("No card states it in these words. Search again with other words (an alias, a synonym, the variable's name) before calling it absent, then `grep ... --abstracts`.")
+
+
+def opts_any(args, names, flags, cmd):
+    """opts for any command, naming the command in its refusal."""
+    o, rest, k = {}, [], 0
+    while k < len(args):
+        if args[k] in names and k + 1 < len(args): o[args[k][2:]] = args[k + 1]; k += 2
+        elif args[k] in flags: o[args[k][2:]] = True; k += 1
+        elif args[k].startswith("--") and args[k] not in names: sys.exit(f"{cmd}: unknown option '{args[k]}'")
+        else: rest.append(args[k]); k += 1
+    return o, rest
+
+
+def cmd_quote(m, args):
+    """`quote <card id> "<text>"`: whether the text is on the card word for word (whitespace, case and markdown link
+    syntax ignored), and the nearest sentence when it is not. Exit status 1 when it is not."""
+    if len(args) < 2: sys.exit('quote: give <card id> "<the text quoted>"')
+    c = need(m, args[0]); q = flat(" ".join(args[1:]).strip().strip('"“”'))
+    whole = [t for _k, t in statement_lines(c)] + [l for l in c.human.split("\n")] + [f"{k}:: {v}" for k, v in c.codes]
+    if q and any(q in flat(t) for t in whole) or q in flat(" ".join(t for _k, t in statement_lines(c))):
+        print(f"{c.id}: on the card word for word."); return
+    ss = [x for t in whole for x in sents(plain(t)) if x.strip()]
+    best = max(ss, key=lambda x: difflib.SequenceMatcher(None, q, flat(x)).ratio(), default="")
+    r = difflib.SequenceMatcher(None, q, flat(best)).ratio() if best else 0
+    print(f"{c.id}: NOT on the card word for word. Nearest sentence ({r:.0%} alike): {one(best, 400)}")
+    sys.exit(1)
+
+
+GENERIC_TERMS = set("""number numbers response responses result results show shows shown effect effects study studies level levels value
+values data model models test tests tested measure measured measurement measurements change changes changed increase increases
+increased decrease decreases decreased high higher low lower large small use used using method methods analysis analyses
+sample samples significant difference differences different same compared comparison case cases time times type types
+condition conditions found report reported present presented observed observation evidence role factor factors rate rates
+across within between among total mean average function
+after before all also only both each such then there their while during whether unknown known still yet more less most least
+much many some any one two three first second new other another same whole part parts way ways able made make makes""".split())  # 2.2.0, Part J: words of method and reporting, never rare terms
+
+
+def stem(w):
+    """A word without its commonest endings, so cooled, cooling and cools match (2.2.0, Part J)."""
+    if w.endswith(("ss", "us", "is")): return w
+    for suf in ("ing", "ed", "es", "s"):
+        if w.endswith(suf) and len(w) - len(suf) >= 4: return w[:-len(suf)]
+    return w
+
+
+def card_stems(m, c):
+    if getattr(m, "_cst", None) is None: m._cst = {}
+    if c.id not in m._cst: m._cst[c.id] = {stem(w) for w in card_words(m, c)}
+    return m._cst[c.id]
+
+
+def stem_df(m):
+    """{stem: the number of live cards whose title or prose holds it}, worked out once."""
+    if getattr(m, "_sdf", None) is None:
+        m._sdf = Counter(w for c in m.cards.values() if not c.get("retired") for w in card_stems(m, c))
+        m._sdn = sum(1 for c in m.cards.values() if not c.get("retired"))
+    return m._sdf
+
+
+def key_terms(m, text):
+    """(concepts named, {rare word: its weight}) of a statement. A word counts only when it is not a generic word of
+    method or reporting and is rare across the vault's cards (in at most 5% of them, or eight); its weight is its
+    inverse document frequency."""
+    order, spans = question_concepts(m, text)
+    covered = "".join(" " if any(a <= i < b for a, b, _c in spans) else ch for i, ch in enumerate(text))
+    cand = {stem(x) for x in text_words(covered) if x not in STOPWORDS and x not in GENERIC_TERMS and stem(x) not in GENERIC_TERMS and not re.fullmatch(r"[a-z]\d+|\d.*", x)}
+    df = stem_df(m); n = m._sdn
+    ws = {x: math.log((n + 1) / (1 + df[x])) for x in cand if df[x] and df[x] <= max(8, 0.05 * n)}
+    return order, dict(sorted(ws.items(), key=lambda r: -r[1])[:8])
+
+
+def term_match(m, words, terms, Q, rare):
+    """(listed, score) of a card or abstract against a statement: listed when it shares two of the statement's rare
+    words, or one and a concept it names; scored by the summed weight of what it shares."""
+    if getattr(m, "_rar", None) is None: m._rar = rarity(m)
+    w0 = m._rar; rw = [w for w in rare if w in words]; cs = terms & Q
+    return (len(rw) >= 2 or (len(rw) >= 1 and bool(cs))), sum(rare[w] for w in rw) + sum(1.5 * w0(t) for t in cs)
+
+
+def abstracts_on(m, Q, kw, words=(), concepts_alone=False):
+    """Reference cards with an abstract on file that bear on the concepts Q and the rare words kw, by the same rule
+    as `stated`: [(score, card, best sentence)], best first, only those above the threshold."""
+    if getattr(m, "_absw", None) is None:
+        m._absw = [(r, {stem(w) for w in text_words(r.title + " " + ref_abstract(r))}, ref_abstract(r)) for r in m.cards.values() if r.fam == "reference" and not r.get("retired") and ref_abstract(r)]
+    names = {t: [ns for ns in ({stem(w) for w in text_words(a)} for a in [t.replace("-", " "), m.cards[t].title] + [str(x) for x in aliases(m.cards[t])]) if ns] for t in Q}  # a concept is named when any one of its names is
+    rare = dict(kw); rare.update({w: 1.0 for w in words if w not in rare})
+    out = []
+    for r, ws, ab in m._absw:
+        hitc = {t for t in Q if any(ns <= ws for ns in names[t])}
+        ok, sc = term_match(m, ws, hitc, Q, rare)
+        if not ok and not (concepts_alone and len(hitc) >= 2): continue  # a need's own linked concepts are strong terms
+        need_ = set().union(*[ns for t in hitc for ns in names[t] if ns <= ws]) | {w for w in rare if w in ws}
+        best = max(sents(ab) or [ab], key=lambda x: len({stem(w) for w in text_words(x)} & need_))
+        out.append((sc, r, best))
+    return sorted(out, key=lambda x: (-x[0], x[1].id))
+
+
+def cmd_stated(m, args):
+    """`stated "<a statement in one sentence>"`: is it already stated? Evidence cards sharing its rare terms; findings,
+    tensions, hypotheses, gaps and experiments already aimed at it; abstracts on file that bear on it; one plain line.
+    A card is listed only when it shares two of the statement's rare words, or one and a concept it names (2.2.0, Part J)."""
+    o, rest = opts_any(args, ("--limit",), (), "stated")
+    text = " ".join(rest).strip()
+    if not text: sys.exit('stated: give the statement in one sentence, in quotes: stated "capacity recovers on cooling in water"')
+    lim = int(o.get("limit") or 8)
+    Q_, kw = key_terms(m, text); Q = set(Q_)
+    if not Q and not kw: print("Key terms: none the brain knows (no concept named, no rare word on any card).\n\nNo card states this."); return
+    print(f"Statement: {text}\nKey terms: " + ", ".join([f"[[{t}]]" for t in Q_] + list(kw)) + " (concepts, then the rare words, rarest first)")
+    ev = [(term_match(m, card_stems(m, c), m.terms(c), Q, kw), c) for c in m.evidence()]
+    ev = sorted([(r[1], c) for r, c in ev if r[0]], key=lambda r: (-r[0], r[1].id))
+    print(f"\nEvidence cards sharing its rare terms, most relevant first ({min(lim, len(ev))} of {len(ev)} shown):")
+    for sc, c in ev[:lim]: print(f"  {c.id} [{c.type}, {c.status}] {one(plain(c.title), 160)}")
+    if not ev: print("  none")
+    aims = {"K": "already concludes this or part of it", "X": "already sets sides against each other on it", "H": "already proposes this", "G": "already asks this", "E": "already tests this", "S": "already holds this as a seed", "V": "already logs a contradiction on it", "T": "already accounts for it"}
+    pg = [(term_match(m, card_stems(m, p), m.terms(p), Q, kw), p) for p in m.pages("KXHGESVT") if not p.get("retired")]
+    pg = sorted([(r[1], p) for r, p in pg if r[0]], key=lambda r: (-r[0], r[1].id))
+    print("\nAlready aimed at it:")
+    for _sc, p in pg[:lim]: print(f"  {p.id} {aims[p.id[0]]} [{p.status}]: {one(plain(p.title), 150)}")
+    if not pg: print("  none")
+    ab = abstracts_on(m, Q, kw)
+    print(f"\nAbstracts on file that bear on it ({len(ab)} share its rare terms; the best {min(6, len(ab))} shown; the brain knows of these works, it does not hold them):")
+    for _sc, r, best in ab[:6]: print(f"  {r.id} {one(plain(r.title), 100)}\n    {one(best, 260)}")
+    if not ab: print("  none")
+    print("\n" + ("Cards state this or part of it: read them before calling it new" if ev or pg else "No card states this") + (" (an abstract on file bears on it: read it before calling it new)" if ab and not (ev or pg) else "") + ".")
+
+
+def text_queries(m, text, n=5, author=None):
+    """Ready queries for a literature index from a statement's own words (2.2.0, Part J): two or three plain content
+    words each, its rarest terms and named entities first (a compound, gene, receptor, species, method as written),
+    unquoted unless a phrase is an alias the vault records as a name the field uses; never the vault's own concept
+    titles or slugs alone; three to five, most specific first; and, where the row has a source, its first author
+    with one key term."""
+    t = plain(str(text)); low = ascii_fold(t).lower()
+    al = {}
+    for con in m.cards.values():
+        if con.fam == "concept" and not con.get("retired"):
+            for a in aliases(con):
+                a = str(a).strip()
+                if " " in a and len(a) > 5 and a.lower() in low: al[a.lower()] = a
+    ents = [w for w in dict.fromkeys(re.findall(r"\b(?:[A-Z][A-Za-z]*\d[A-Za-z0-9-]*|[A-Za-z]*\d+[A-Za-z][A-Za-z0-9-]*|[A-Z]{2,}[a-z]?\d*|[A-Z][a-z]+-[a-z0-9-]+)\b", t))]
+    words = [w for w in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", t)]
+    seen, cont = set(), []
+    for w in words:
+        lw = ascii_fold(w).lower()
+        k = lw[:-1] if len(lw) > 4 and lw.endswith("s") else lw
+        if k in seen or lw in STOPWORDS or k in STOPWORDS or lw in GENERIC_TERMS or k in GENERIC_TERMS or stem(lw) in GENERIC_TERMS: continue
+        seen.add(k); cont.append(w if w in ents else lw)
+    ww = word_weights(m, {text_words(x).pop() if text_words(x) else x.lower() for x in cont})
+    def wt(x):
+        tw = text_words(x)
+        return (x in ents, ww.get(next(iter(tw)), 9.0) if tw else 0.0)
+    terms = [f'"{a}"' for a in al.values()] + sorted(cont, key=lambda x: (-wt(x)[0], -wt(x)[1], cont.index(x)))
+    terms = [x for x in dict.fromkeys(terms) if not any(x.strip('"').lower() in a.lower() and x.strip('"') != a for a in al.values()) or x.startswith('"')][:5]
+    out = [" ".join(c) for c in itertools.combinations(terms, 3)][:2] + [" ".join(c) for c in itertools.combinations(terms, 2)]
+    out = [q for q in dict.fromkeys(out)][:n - (1 if author else 0)] or terms[:1]
+    if author and terms: out.append(f"{author} {terms[0].strip(chr(34))}")
+    return out
+
+
+# ---- 2.2.0, Part D: nothing reaches the owner as new without a challenge. At most one proposal in ten survived an
+# independent challenge as new: most were stated on cards the proposer had not found. A second reader gets only the
+# statement and the proposed test, and records a verdict ----
+CHALLENGE_VERDICTS = ["new", "partly", "known-in-vault", "known-in-literature", "ill-posed"]
+CHALLENGE_KINDS = "SHGE"   # seeds, hypotheses, gaps, experiments
+TEST_SECTIONS = ("Proposed test", "How to test it", "Test", "Predictions", "Discriminating predictions", "What would close it", "Analysis plan", "Registered predictions", "Decision rule")
+
+
+def proposal_statement(c):
+    """A proposal's statement as a second reader gets it: the gap's question, the experiment's question, else the title."""
+    if c.id[0] == "G": return gap_question(c)
+    if c.id[0] == "E":
+        q = " ".join(section_text(c.raw, "Question").split())
+        if q: return plain(q)
+    return plain(c.title)
+
+
+def proposal_test(c):
+    """The test a proposal proposes, from its own sections, links made plain; '' when none is written."""
+    got = []
+    for h in TEST_SECTIONS:
+        t = " ".join(re.sub(r"<!--.*?-->", "", section_text(c.raw, h), flags=re.S).split())
+        if t and not still_template(t): got.append(h + ": " + " ".join(plain(t).replace("**", "").split()))
+        if len(got) >= 2: break
+    return " | ".join(got)
+
+
+def challenge_state(c):
+    """The last challenge recorded on a card: (date, verdict, what decides it) or None."""
+    vs = c.all("challenged")
+    if not vs: return None
+    mo = re.match(r"\s*(\d{4}-\d\d-\d\d)\s+(\S+)\s*(?:—\s*(.*))?$", vs[-1])
+    return (mo.group(1), mo.group(2), (mo.group(3) or "").strip()) if mo else ("", vs[-1].split()[0] if vs[-1].split() else "", "")
+
+
+def challenge_label(m, i):
+    """`challenged: <verdict>` or `not yet challenged` for a proposal card; '' for anything else."""
+    c = m.cards.get(i)
+    if c is None or c.fam != "page" or i[0] not in CHALLENGE_KINDS: return ""
+    st = challenge_state(c)
+    return f"challenged: {st[1]}" if st else "not yet challenged"
+
+
+def cmd_challenge(m, args):
+    """`challenge packet <ids ...> | --from <file.jsonl>` prints what a second reader gets; `challenge record <id>
+    new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found <DOI or card>]
+    [--test sound|unsound "<why>"] [--dry-run]` writes the verdict."""
+    if not args or args[0] not in ("packet", "record"): sys.exit('challenge: packet <S###|H###|G###|E### ...> | packet --from <file.jsonl> | record <id> <verdict> "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"] [--dry-run]')
+    if args[0] == "packet":
+        items = []
+        if "--from" in args:
+            f = args[args.index("--from") + 1] if args.index("--from") + 1 < len(args) else ""
+            if not os.path.exists(f): sys.exit(f"challenge packet: no file '{f}'")
+            for n, line in enumerate(rd(f).splitlines(), 1):
+                if not line.strip(): continue
+                try: d = json.loads(line)
+                except ValueError: sys.exit(f"challenge packet: {f} line {n} is not JSON")
+                if not str(d.get("statement") or "").strip(): sys.exit(f"challenge packet: {f} line {n} has no statement")
+                items.append((str(d["statement"]).strip(), str(d.get("proof") or "").strip()))
+        else:
+            for x in args[1:]:
+                c = need(m, x)
+                if c.fam != "page" or c.id[0] not in CHALLENGE_KINDS: sys.exit(f"challenge packet: {c.id} is not a seed, hypothesis, gap or experiment")
+                items.append((proposal_statement(c), proposal_test(c)))
+        if not items: sys.exit("challenge packet: name the proposals, or give --from <file.jsonl>")
+        print(f"For a second reader: {len(items)} proposal{'s' * (len(items) != 1)}, each its statement and its proposed test only. Try to show, for each, that the vault already states it or its opposite (`stated`, `grep`, quotes checked with `quote`), that the literature does (abstracts on file first, then online), or that the test cannot bear on it on the data named (`dataset holds`). Number your verdicts as these are numbered.\n")
+        for n, (st, pr) in enumerate(items, 1):
+            print(f"{n}. Statement: {one(st, 600)}\n   Proposed test: {one(pr, 800) or '(none written)'}\n")
+        return
+    o, rest = opts_any(args[1:], ("--by", "--found", "--test"), (), "challenge record")
+    if len(rest) < 3 or rest[1] not in CHALLENGE_VERDICTS: sys.exit(f'challenge record: give <id> {"|".join(CHALLENGE_VERDICTS)} "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"]')
+    c = need(m, rest[0])
+    if c.fam != "page" or c.id[0] not in CHALLENGE_KINDS: sys.exit(f"challenge record: {c.id} is not a seed, hypothesis, gap or experiment")
+    if not o.get("by"): sys.exit("challenge record: say who challenged it with --by (a second reader, never the proposer)")
+    tv = None
+    if o.get("test"):
+        tv = o["test"]
+        if tv not in ("sound", "unsound"): sys.exit('challenge record: --test sound|unsound "<why>"')
+        why_t = rest[3] if len(rest) > 3 else ""
+        if not why_t.strip(): sys.exit('challenge record: --test sound|unsound needs "<why>" after the reason for the verdict')
+    verdict, why = rest[1], rest[2].strip()
+    if not why: sys.exit("challenge record: say what decides it")
+    if verdict in ("known-in-vault", "known-in-literature", "partly") and not o.get("found"): sys.exit(f"challenge record: a verdict of {verdict} names what states it with --found <card id or DOI>")
+    raw = append_code(c.raw, "challenged", f"- challenged:: {TODAY} {verdict} — {' '.join(why.split())} — by {o['by']}" + (f" — found {o['found']}" if o.get("found") else ""))
+    if tv: raw = append_code(raw, "test_judged", f"- test_judged:: {TODAY} {tv} — {' '.join(rest[3].split())} — by {o['by']}")
+    wr(c.path, raw)
+    if not DRY: print(f"{c.id}: challenged: {verdict}" + (f"; its test judged {tv}" if tv else "") + ". " + ("It may go to the owner as new." if verdict == "new" else "It does not go to the owner as new: say what the challenge found."))
+
+
+
+# ---- 2.2.0, Part E: can the test run on the data? Most proposed tests could not run on the data set they named (one
+# value per unit and no repeats, one level of a condition the test needs several of, a quantity fixed by design), and
+# no data-set card said what its data hold. A registered analysis once ran with a signal's sign the wrong way round
+# because nobody had read the deposit's README ----
+HOLDS = {  # the standard properties of what a data set holds, and what each says
+    "units": "what one row or column is, and how many",
+    "conditions": "each condition varied, and its number of levels",
+    "repeats": "trials kept per unit, or means only",
+    "matched": "whether the same units are measured at every level",
+    "value": "what one value is, its units, which way it is signed",
+    "selection": "anything fixed by design that a test might mistake for a result",
+    "access": "how the data are had (open, on request, restricted)",
+}
+NEED_PROPERTY = [("matched", r"match|same units|paired|within[- ]unit"), ("repeats", r"repeat|trial|replicat"), ("conditions", r"level|condition"),
+                 ("value", r"\bvalues?\b|sign|scale|units? of"), ("selection", r"select|fixed|by design"), ("access", r"access|download|open data"), ("units", r"\bunits?\b|rows?|columns?|how many|sample")]
+NOT_MET = re.compile(r"\b(none|no|not|means? only|averaged|single|one level|1 level|unmatched|unpaired|closed|unavailable|restricted)\b", re.I)
+
+
+def holds_of(c):
+    """{property: (what is stated, where it is documented)} from a data-set card's holds:: lines; the last line of a property stands."""
+    out = {}
+    for v in c.all("holds"):
+        mo = re.match(r"\s*([a-z_]+)\s*=\s*(.*?)(?:\s+—\s+(.*))?$", v)
+        if mo: out[mo.group(1)] = (mo.group(2).strip(), (mo.group(3) or "").strip())
+    return out
+
+
+def needs_of(m, c):
+    """[(data set id, [needs])] from a card's needs_of_data:: lines."""
+    out = []
+    for v in c.all("needs_of_data"):
+        ds = [t for t in m.ids(v)[0] if t[0] == "D"]
+        need_ = [x.strip() for x in reason(v).split(";") if x.strip()]
+        for d in ds: out.append((d, need_))
+    return out
+
+
+def need_property(text):
+    return next((p for p, rx in NEED_PROPERTY if re.search(rx, text, re.I)), None)
+
+
+def fit_verdict(prop, held):
+    """met / not met / not stated, for one need against what the card states of its property."""
+    if held is None: return "not stated"
+    v = held[0]
+    if prop == "selection": return "met" if re.match(r"\s*(none|nothing)\b", v, re.I) else "not met"
+    return "not met" if NOT_MET.search(v) else "met"
+
+
+def exp_datasets(m, c):
+    """The data sets an experiment analyses: its uses:: links and the data sets its Data section names."""
+    ds = [t for v in c.all("uses") for t in m.ids(v)[0] if t[0] == "D"]
+    ds += [t for t in m.ids(section_text(c.raw, "Data"))[0] if t[0] == "D"]
+    return [d for d in dict.fromkeys(ds) if d in m.cards]
+
+
+def cmd_dataset(m, args):
+    """`dataset holds [D###]` and `dataset fits <H###|E###|S###>`."""
+    if not args or args[0] not in ("holds", "fits"): sys.exit("dataset: holds [D###] | fits <H###|E###|S###>")
+    if args[0] == "holds" and len(args) == 1:
+        print("What a data-set card says its data hold, read from the deposit's own documentation: `- holds:: <property> = <value> — <where this is documented>`.\n")
+        for k, v in HOLDS.items(): print(f"- {k}: {v}")
+        ds = [d for d in m.pages("D") if not d.get("retired")]
+        print(f"\n{sum(1 for d in ds if holds_of(d))} of {len(ds)} data-set cards state what they hold." + (" Those that state nothing: " + ", ".join(d.id for d in ds if not holds_of(d)) if any(not holds_of(d) for d in ds) else ""))
+        return
+    if args[0] == "holds":
+        c = need(m, args[1])
+        if c.fam != "page" or c.id[0] != "D": sys.exit(f"dataset holds: {c.id} is not a data-set card")
+        h = holds_of(c)
+        print(f"{c.id} {one(plain(c.title), 120)} [{c.status}]")
+        for k in HOLDS: print(f"  {k}: " + (f"{h[k][0]}" + (f" — {h[k][1]}" if h[k][1] else " — WHERE IT IS DOCUMENTED IS NOT SAID") if k in h else "NOT STATED YET"))
+        for k in sorted(set(h) - set(HOLDS)): print(f"  {k} (not a standard property): {h[k][0]}")
+        miss = [k for k in HOLDS if k not in h]
+        if miss: print(f"\nNot stated yet: {', '.join(miss)}. Read the deposit's README or data descriptor and write `- holds:: <property> = <value> — <where>` for each.")
+        return
+    if len(args) < 2: sys.exit("dataset fits <H###|E###|S###>")
+    c = need(m, args[1])
+    if c.fam != "page" or c.id[0] not in "HES": sys.exit(f"dataset fits: {c.id} is not a hypothesis, experiment or seed")
+    nd = needs_of(m, c)
+    if not nd:
+        ds = exp_datasets(m, c) if c.id[0] == "E" else [t for _k, v in c.codes for t in m.ids(v)[0] if t[0] == "D"]
+        sys.exit(f"dataset fits: {c.id} says nothing of what its test needs of the data. Write `- needs_of_data:: [[D###]] — <repeats per unit; levels of which condition; matched units; …>`" + (f" for {', '.join(ds)}" if ds else ""))
+    print(f"{c.id} {one(plain(c.title), 120)}: what its test needs of the data, beside what the data hold (judged from the words of both lines: read them)")
+    for d, needs in nd:
+        dc = m.cards.get(d)
+        if dc is None: print(f"\n{d}: no such data-set card"); continue
+        h = holds_of(dc); print(f"\n{d} {one(plain(dc.title), 100)}")
+        for x in needs:
+            p = need_property(x)
+            v = fit_verdict(p, h.get(p)) if p else "not stated"
+            print(f"  {v.upper()}: {x}" + (f" · {p}: {h[p][0]}" if p in h else f" · the card states nothing of {p}" if p else " · no standard property names this need"))
+
+
+def values_checked_needed(m, c):
+    """The data sets an experiment analyses whose values nobody has said were read, or [] when none is owed: an
+    experiment needs a values_checked:: line, or every data set it uses a holds:: value line."""
+    ds = exp_datasets(m, c)
+    if not ds or c.all("values_checked"): return []
+    return [d for d in ds if "value" not in holds_of(m.cards[d])]
+
+
+
+# ---- 2.2.0, Part G: read-only sessions. BRAIN_MESH_READ_ONLY=1 makes every writing command refuse with one line that
+# names its --dry-run where it has one; `help` marks each command as reading or writing ----
+WRITES_ALWAYS = {"init", "upgrade", "build", "sync", "anchor", "figure", "refs", "claims", "remove", "cite", "split", "adopt", "propose", "reject",
+                 "under", "merge", "mark", "seal", "gapsdoc", "dismiss", "tidy", "log", "answer", "forward", "report"}
+WRITES_WHEN = {  # command: the subcommands or options that write; any other use reads
+    "priority": "args", "relevance": ("--apply",), "staged": ("parent", "accept"), "pilot": ("prepare", "seal", "score"), "parallels": ("dismiss",),
+    "units": ("set",), "migrate": ("start", "propose", "accept", "done", "audit"), "spaces": ("define", "set", "clear", "role", "level", "colours", "keep", "judge"),
+    "parents": ("suggest", "top", "accept"), "contradictions": ("propose", "add", "confirm", "complete", "pass", "dismiss"), "table": ("--out",), "draft": ("--out",),
+    "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
+    "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
+    "queue": ("add", "mark"), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
+    "obvious": ("--write",), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",),
+}
+DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
+           "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry"}
+
+
+def writes(c, a):
+    """Whether this use of a command writes to the vault."""
+    if c in WRITES_ALWAYS: return True
+    w = WRITES_WHEN.get(c)
+    if w is None: return False
+    if w == "always": return True
+    if w == "args": return any(not x.startswith("--") for x in a)
+    if w == "unless --dry": return "--dry" not in a
+    return any(x in w for x in a)
+
+
+def read_only_refusal(c, a):
+    """The one line a writing command gives in a read-only session, or None."""
+    if not read_only() or DRY or not writes(c, a): return None
+    sub = next((x for x in a if not x.startswith("--")), "")
+    name = f"{c} {sub}" if sub and c in WRITES_WHEN and isinstance(WRITES_WHEN[c], tuple) and sub in WRITES_WHEN[c] else c
+    d = DRY_RUN.get(c, "")
+    alts = d.split(" ", 1)[1].split("|") if " " in d else []
+    if c == "resolve": tail = " `mesh.py resolve --dry` prints what it would make."
+    elif d and (not alts or sub in alts): tail = f" `mesh.py {name} ... --dry-run` prints exactly what it would write."
+    else: tail = " It has no --dry-run."
+    return f"{name}: refused: this session is read-only (BRAIN_MESH_READ_ONLY=1), and this command writes to the vault." + tail
+
+
+def help_marks():
+    """The last part of `help`: each command marked as reading or writing."""
+    src = rd(os.path.abspath(__file__)); body = src[src.index("\ndef main():"):]
+    cmds = sorted(set(re.findall(r'\bc == "([a-z-]+)"', body)) | {x for grp in re.findall(r'\bc in \(([^)]*)\)', body) for x in re.findall(r'"([a-z-]+)"', grp)} | {"help"})
+    rd_, wr_, both = [], [], []
+    for c in cmds:
+        if c in WRITES_ALWAYS: wr_.append(c)
+        elif c in WRITES_WHEN:
+            w = WRITES_WHEN[c]
+            both.append(f"{c} ({'always' if w == 'always' else 'with arguments' if w == 'args' else 'unless --dry' if w == 'unless --dry' else ', '.join(w)} write{'s' if w in ('always',) else ''})")
+        else: rd_.append(c)
+    return ("\n\nReading and writing (2.2.0; BRAIN_MESH_READ_ONLY=1 refuses every writing use, and `--dry-run` prints what a command would write):\n"
+            "  reads:  " + ", ".join(rd_) + "\n  writes: " + ", ".join(wr_) + "\n  reads, and writes only so: " + "; ".join(both) +
+            "\n  --dry-run: " + ", ".join(DRY_RUN.values()) + " (and any command that writes cards or ledgers)")
+
+
 HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
@@ -17825,6 +18945,13 @@ profile [init | have|reach|out <concept ...> [--note "<why>"] | drop <concept ..
 ask "<question>" [--budget n] [--concepts a b] [--source P###]   what the brain holds on a question, best first, in about n tokens
                               (default 2500): named cards, conclusions, hub facts, relations, ranked evidence, unread parts
 find <words> [--type t] [--source P###] [--limit n]   search all cards, most relevant first (concept aliases expand; 25 shown)
+grep "<words or /regex/>" [--abstracts] [--sources] [--in <P###|concept>] [--limit n]   the cards' own statements (title, statement, value and when lines; no generated blocks or back-links) that match, grouped by source with the matching line; --abstracts: the abstracts on file on reference cards; --sources: the summaries of papers known and not read
+quote <card id> "<text>"      whether the text is on the card word for word (whitespace, case and link syntax ignored), else the nearest sentence
+stated "<one sentence>"       is it already stated? evidence cards sharing its key terms, the findings, gaps, hypotheses and experiments aimed at it, the abstracts on file, then `No card states this` or `Cards state this or part of it`
+dataset holds [D###] | fits <H###|E###|S###>   what a data-set card says its data hold (units, conditions, repeats, matched, value, selection, access) and what it does not state yet; a test's needs of the data set beside them: met, not met or not stated
+challenge packet <S###|H###|G###|E### ...> | packet --from <file.jsonl> | record <id> new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"] [--dry-run]
+                              what a second reader gets (each proposal's statement and proposed test only), and the verdict (brain-mesh-discover, The challenge)
+answer <G###|card> by <card> ["<what>"] | outside <DOI> "<what the paper reports>" | open "<what is still open>" [--dry-run]   where a gap or question stands
 show <id|concept> [--all]     a card, its source paragraphs and what links to it; long generated lists cut to their first lines unless --all
 link <id> [<id> ...]          the full [[file name]] link for each id
 matrix <var> [<var>] [--all]  cross-tab observations by condition (also: type, source)
@@ -17904,6 +19031,8 @@ seal [P###]                   record checksums for source files that have none, 
 seal P### --again <file> --why "<how checked>"  record a registered file's checksum again, on the user's word that it is the registered file
 linked [<file> [--from <where>] | --all | --restore | --verify]  source files over the size limit (MESH.json large_file_mb, 10) kept out of git: list, link, restore from history, check
 gaps [--all]                  scan for candidate gaps (signals to judge): the head of each section, or every row
+gaps --ranked [n]             one ranked list of open questions across gap cards, routes, the grid's unmapped pairs and beyond, each row a question with where it came from and the gap's standing
+routes --why <key>            why a need is put forward, or left out (built on a condition variable, or housekeeping)
 gapsdoc                       assemble gaps/RESEARCH-GAPS.md from the gap cards
 campaign init <name> (--scope <topic:slug|concept|id> | --sources P004,P005) [--agents a,b,c] [--rounds n] [--minutes n] [--rank impact|composite] [--constraint "<text>"]
 campaign status | check | score <id> … | compare <A> <B> --winner … | set <id> <status> --why … | poc register|verify|replicate <id>
@@ -18075,7 +19204,16 @@ MARKERS = {
     "includes": dict(on=["theory"], many=True, form="[[<card>]] — <why>", means="A narrower account the theory includes.", reads=_LINK, writes=["brain-mesh-discover"]),
     "maps": dict(on=["analogy"], many=True, form="[[<base>]] = [[<target>]] — <role>", means="One correspondence of the analogy, between the base system and the target.", reads=_LINK + ["analogies"], writes=["brain-mesh-discover"]),
     "promoted_to": dict(on=["seed"], form="[[<card>]] — <why>", means="The card the seed became.", reads=_LINK + ["check"], writes=["brain-mesh-discover"]),
-    "answered_by": dict(on=["seed"], many=True, form="[[<card>]] — <why>", means="What already answers the seed.", reads=_LINK + ["discover"], writes=["brain-mesh-discover"]),
+    "answered_by": dict(on=["seed", "gap", "evidence"], types=["question"], many=True, form="[[<card>]] — <what it answers>", means="What already answers the seed, or the gap or question card (2.2.0): a card in the brain.", reads=_LINK + ["discover", "gaps", "routes", "answer"], writes=["answer", "brain-mesh-discover", "brain-mesh-gaps"]),
+    "answered_outside": dict(on=["gap", "evidence"], types=["question"], many=True, form="<DOI> — <what the paper reports, in one sentence>", means="A paper outside the brain that answers the gap or question; a lead until its source is carded.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
+    "holds": dict(on=["dataset"], many=True, form="<property> = <value> — <where this is documented>", means="What the data hold, read from the deposit's own documentation: units, conditions, repeats, matched, value, selection, access.", reads=["dataset", "routes", "health", "experiment"], writes=["brain-mesh-add-paper"]),
+    "needs_of_data": dict(on=["hypothesis", "experiment", "seed"], many=True, form="[[D###]] — <repeats per unit; levels of which condition; matched units; …>", means="What the proposed test needs of the data set it names, so `dataset fits` can set it beside what the data hold.", reads=["dataset"], writes=["brain-mesh-experiment", "brain-mesh-discover"]),
+    "values_checked": dict(on=["experiment"], form="<date> — <for each data set: what one value is, its units, which way it is signed, where that is documented, the range seen>", means="That someone read what the values of the data sets the experiment analyses are, before it was registered.", reads=["experiment"], writes=["brain-mesh-experiment"]),
+    "found_outside": dict(on=["contradiction"], many=True, form="<DOI> — read outside the vault by <who>", means="An outside source the proposer read for one side of the contradiction (2.2.0); a lead until it is carded.", reads=["contradictions"], writes=["contradictions"]),
+    "oddity_kind": dict(on=["evidence"], types=["oddity"], form="unexplained | reporting", values=ODDITY_KINDS, means="Which kind of oddity the card holds: a result nobody accounts for (unexplained), or an inconsistency in how the paper reports (reporting).", reads=["gaps", "health", "check"], writes=_ADD),
+    "challenged": dict(on=["seed", "hypothesis", "gap", "experiment"], many=True, form="<date> new|partly|known-in-vault|known-in-literature|ill-posed — <what decides it> — by <who>[ — found <DOI or card>]", values=CHALLENGE_VERDICTS, means="A second reader's challenge of the proposal, given only its statement and proposed test; the last line stands.", reads=["routes", "report", "gaps"], writes=["challenge", "brain-mesh-discover"]),
+    "test_judged": dict(on=["seed", "hypothesis", "gap", "experiment"], many=True, form="<date> sound|unsound — <why> — by <who>", means="Whether the proposed test can bear on the claim on the data named, as the challenger judged it.", reads=["routes", "report"], writes=["challenge", "brain-mesh-discover"]),
+    "still_open": dict(on=["gap", "evidence"], types=["question"], form="<the part no card and no paper answers>", means="What of the gap or question is still open after what answers part of it; without it, a gap answered by a card or a paper is not listed as open.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
     "graded": dict(on=["finding", "tension", "gap", "hypothesis", "theory", "analogy", "contradiction"], many=True, form="<date> <status> — <why>", means="One change of the card's status with its reason; the last line must match the status.", reads=["build", "check", "chronology", "report", "place"], writes=["build", "contradictions", "prior-art", "brain-mesh"]),
     "reviewed": dict(on=_SYN + ["experiment"], many=True, form="<date> <P### or id> — <what changes | untouched: <why>>", means="The decision recorded on an open card after a paper or a search that bears on it.", reads=["check", "place", "chronology", "report"], writes=["brain-mesh-add-paper", "brain-mesh-prior-art", "brain-mesh-experiment"]),
     "literature_checked": dict(on=_SYN, many=True, form="<date> — <n> indexed works read; agree [[R…]]; disagree [[R…]] (queued); answer [[R…]] | none", means="The card was checked against the indexed works that bear on it.", reads=["literature"], writes=["brain-mesh-citation-index"]),
@@ -18289,7 +19427,7 @@ STRUCTURES = [
          survives="merging two reference cards carries the citations and suggestions to the one kept",
          tested_by="works in the brain are left out of the queue"),
     dict(name="the contradictions register", weekly="reports the contradictions awaiting a second reader and those disputed, the prompts worth a reader's look, the open contradictions nothing works on and the disagreements on high-priority concepts, each with its count, from `health`", since="before 1.39",
-         files=["ledger/contradictions.md"], lines=["sides", "dissolved", "grade", "condition", "condition_proposed", "proposed", "confirmed", "logged_by", "misreport", "against_work"],
+         files=["ledger/contradictions.md"], lines=["sides", "dissolved", "grade", "condition", "condition_proposed", "proposed", "confirmed", "logged_by", "misreport", "against_work", "found_outside"],
          stored="contradictions/ cards, with the grade, the condition of a scope difference and each reading (proposed::, confirmed::), and ledger/contradictions.md, with the pairs judged not contradictions; the standing of each card (awaiting, disputed, confirmed, a source against itself) is derived, never stored",
          written_by="contradictions, parallels, handover", checked_by="check warns of a proposal with no grade, a scope difference with no condition and a reading not in the form; it notes a condition in plain words, a concept worth proposing",
          reminded_by="health and sync say how many contradictions await a second reader or are disputed; health lists the prompts worth a reader's look, the open contradictions nothing works on and the disagreements on high-priority concepts, in every vault", marks=["Disagreements on high-priority concepts", "Contradictions awaiting a second reader", "Worth a reader's look", "Open contradictions nothing works on"],
@@ -18386,6 +19524,46 @@ STRUCTURES = [
          documented_in=["brain-mesh-gaps"], keyword="relations judge",
          survives="a merge moves the judgement to the concept kept; a retired concept's pairs are shown as gone and counted nowhere; a relation stated later overrides the judgement",
          tested_by="a pair judged unrelated leaves the worklist and is listed as left out"),
+    dict(name="condition variables and housekeeping needs", weekly="reports the housekeeping needs and the condition variables, from `health`", since="2.2.0", settings=["condition_share"],
+         stored="MESH.json \"condition_share\" (0.6 unless set): above this share of when:: uses a concept is a condition variable; nothing else is stored, the share is counted from the cards at each run",
+         written_by="health reads it; nothing in the tooling writes it (the vault owner sets it in MESH.json by hand)",
+         checked_by="none needed: a value that is missing or not a number is read as 0.6",
+         reminded_by="health lists the housekeeping needs (a definition, values in mixed units) and names the condition variables; routes --why says why one need was left out", marks=["Housekeeping needs: a definition, or values in mixed units"],
+         documented_in=["brain-mesh-gaps", "brain-mesh-housekeeping"], keyword="condition variable",
+         survives="upgrade leaves MESH.json alone; a merge or a retirement changes the counts at the next run, as any card does",
+         tested_by="a need built on a condition variable is left out of the routes and discover, and routes --why says so"),
+    dict(name="where a gap stands", weekly="reports the gaps with an answer waiting to be read, from `gaps`, and the question cards that hold several questions, from `health`", since="2.2.0", lines=["answered_by", "answered_outside", "still_open"],
+         stored="`- answered_by:: [[<card>]] — <what it answers>`, `- answered_outside:: <DOI> — <what the paper reports>` and `- still_open:: <what is still open>` in the Codes of a gap card or a question card",
+         written_by="answer (otherwise by hand as brain-mesh-gaps says)",
+         checked_by="check holds answered_by to a card that exists (a link key on gaps; allowed on question cards); answer refuses a target that is not an evidence or synthesis card and a DOI that is not one",
+         reminded_by="gaps and gaps --ranked print each gap's standing and flag an answer waiting to be read, from the gap's Search log, the outside ledger and the reading queue; health names the question cards that hold several questions", marks=["AN ANSWER IS WAITING TO BE READ", "Question cards that hold several questions"],
+         documented_in=["brain-mesh-gaps"], keyword="answered_outside::",
+         survives="a merge points answered_by at the card kept, as it does every link; a retired gap is not listed; upgrade leaves cards alone",
+         tested_by="a gap answered by a card or a paper is not listed as open, and still_open keeps it open"),
+    dict(name="the challenge of a proposal", weekly="reports the proposals not yet challenged, from `routes` and the frontier report", since="2.2.0", lines=["challenged", "test_judged"],
+         stored="`- challenged:: <date> <verdict> — <what decides it> — by <who>` and `- test_judged:: <date> sound|unsound — <why> — by <who>` in the Codes of a seed, hypothesis, gap or experiment",
+         written_by="challenge record (otherwise by hand as brain-mesh-discover says)",
+         checked_by="challenge record refuses a verdict outside the list, a verdict with no reason or no reader, and a known or partly verdict with nothing found",
+         reminded_by="routes and the frontier report say challenged or not yet challenged on each proposal and list the unchallenged apart", marks=["Not yet challenged ("],
+         documented_in=["brain-mesh-discover", "brain-mesh-experiment", "brain-mesh-gaps"], keyword="challenge packet",
+         survives="a merge keeps the lines on the card kept as any Codes line; a retired card is not listed; upgrade leaves cards alone",
+         tested_by="challenge packet gives a second reader only the statement and the test, and challenge record writes the verdict"),
+    dict(name="what a data set holds and what a test needs of it", weekly="reports the data-set cards that state nothing of what their data hold, with the count, from `health`", since="2.2.0", lines=["holds", "needs_of_data", "values_checked"],
+         stored="`- holds:: <property> = <value> — <where documented>` on data-set cards; `- needs_of_data:: [[D###]] — <needs>` on hypotheses, experiments and seeds; `- values_checked:: <date> — <what was read>` on experiments",
+         written_by="dataset holds lists the properties and what a card does not state (the lines themselves by hand as brain-mesh-add-paper and brain-mesh-experiment say)",
+         checked_by="experiment register refuses an analysis of a data set until values_checked or a holds value line says what one value is; dataset fits sets each need beside what the data hold",
+         reminded_by="health lists the data-set cards that state nothing; routes offers a data set for a new question only when it states what it holds", marks=["Data-set cards that state nothing of what their data hold"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-experiment"], keyword="holds::",
+         survives="a merge of data-set cards keeps the lines of the card kept, as any Codes line; upgrade leaves cards alone",
+         tested_by="a data-set card says what its data hold, and a test's needs are set beside them"),
+    dict(name="the kind of an oddity", weekly="reports the oddity cards not yet sorted and the reporting inconsistencies, from `health`", since="2.2.0", lines=["oddity_kind"],
+         stored="`- oddity_kind:: unexplained | reporting` in the Codes of an evidence card of type oddity",
+         written_by="split (from a batch file; otherwise by hand as brain-mesh-add-paper says)",
+         checked_by="check warns of an oddity card without the line, or with another value, once any oddity card in the vault has it",
+         reminded_by="gaps --ranked counts the oddity cards not yet sorted and health lists them", marks=["Oddity cards not yet sorted"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="oddity_kind::",
+         survives="a merge keeps the line of the card kept, as any Codes line; upgrade leaves cards alone",
+         tested_by="an oddity enters the ranked list only when it says it is unexplained"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.
@@ -18535,8 +19713,12 @@ def main():
             if (st.encoding or "").lower().replace("-", "").replace("_", "") not in ("utf8", "utf8sig"): st.reconfigure(errors="replace")
         except (AttributeError, ValueError): pass
     a = sys.argv[1:]
-    if not a or a[0] in ("help", "-h", "--help"): print(HELP); return
+    if not a or a[0] in ("help", "-h", "--help"): print(HELP + help_marks()); return
+    global DRY
+    if "--dry-run" in a: DRY = True; a = [x for x in a if x != "--dry-run"]
     c, a = a[0], a[1:]
+    ro = read_only_refusal(c, a)  # 2.2.0: a read-only session
+    if ro: sys.exit(ro)
     if c in ARGS_NEEDED and len([x for x in a if not x.startswith("--")]) < ARGS_NEEDED[c][0]:
         sys.exit(f"{c}: {ARGS_NEEDED[c][1]}, as in `python3 tools/mesh.py {ARGS_NEEDED[c][2]}`.")
     if c == "init": return cmd_init(a[0], a[1], a[2])
@@ -18605,6 +19787,7 @@ def main():
         cmd_id(m, a[0])
     elif c == "split": cmd_split(m, a[0], "--update" in a)
     elif c == "check": a = [x for x in a if not x.startswith("--")]; notes = m.check(a[0] if a else None); report(m, notes); sys.exit(1 if m.err else 0)
+    elif c == "show" and "--plain" in a: cmd_show_plain(m, " ".join(x for x in a if x not in ("--all", "--plain")))
     elif c == "show": cmd_show(m, " ".join(x for x in a if x != "--all"), every="--all" in a)
     elif c == "ask": cmd_ask(m, a)
     elif c == "zoom": cmd_zoom(m, a)
@@ -18652,8 +19835,17 @@ def main():
         for s_ in [x for x in m.cards.values() if x.fam == "source" and (not a or x.id == a[0])]:
             for f in source_files(root, s_.id):
                 if os.path.basename(f) not in m.sums(): seal(root, f); print("sealed", os.path.basename(f))
+    elif c == "gaps" and "--ranked" in a:
+        nums = [x for x in a if x.isdigit()]
+        cmd_gaps_ranked(m, int(nums[0]) if nums else 25)
     elif c == "gaps": cmd_gaps(m, "--all" in a)
     elif c == "gapsdoc": cmd_gapsdoc(m)
+    elif c == "answer": cmd_answer(m, a)
+    elif c == "grep": cmd_grep(m, a)
+    elif c == "quote": cmd_quote(m, a)
+    elif c == "stated": cmd_stated(m, a)
+    elif c == "challenge": cmd_challenge(m, a)
+    elif c == "dataset": cmd_dataset(m, a)
     elif c == "discover": cmd_discover(m, a)
     elif c == "campaign": cmd_campaign(m, a)
     elif c == "obvious": cmd_obvious(m, a)
@@ -18667,7 +19859,9 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main(); sys.stdout.flush()
+        main()
+        if DRY: print("--dry-run: nothing was written.")
+        sys.stdout.flush()
     except BrokenPipeError:  # the reader closed the pipe early (`... | head`, `... | grep -q`): it has what it wanted, so this is not a failure
         try: os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # so the flush at exit has somewhere to go
         except Exception: pass

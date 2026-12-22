@@ -27,6 +27,9 @@ A heat-then-cool cycle on the same films with capacity read at each step.
 - kind:: open-question
 - searched:: 2026-11-20
 - closed_by:: [[P003-003-capacity-recovers-on-cooling]]
+- answered_by:: [[P003-003-capacity-recovers-on-cooling]] — capacity returns to its 25 °C value after one heat-then-cool cycle
+- answered_outside:: 10.5555/demo.2024.001 — an invented example paper reporting the same recovery over one cycle in water
+- still_open:: whether capacity still recovers after repeated cycles
 - from:: [[P001-011-reversibility-on-cooling-unknown]], [[K001-capacity-falls-on-heating-in-water]]
 - concepts:: [[binding-capacity]], [[temperature]], [[water]], [[swelling]]
 

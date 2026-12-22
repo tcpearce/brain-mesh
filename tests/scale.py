@@ -26,6 +26,10 @@ BUDGETS = {
     "check": (260, 1.4),
     "discover": (450, 2.1),
     "routes --readiness": (180, 2.5),
+    # 2.2.0: the working vault (a quarter of this size) must answer each in under 30 seconds; at four times its size,
+    # 120 seconds. gaps --ranked runs the routes, the grid and beyond's pointers in one list.
+    "gaps": (120, 1.5),
+    "gaps --ranked": (120, 2.5),
 }
 LIMIT_GB = 3.0  # every child runs under this address-space limit, so a runaway command fails instead of taking the machine
 

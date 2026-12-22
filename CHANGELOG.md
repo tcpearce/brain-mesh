@@ -2,6 +2,113 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.2.0 (2026-12-21)
+
+Discovery that names questions and checks what is known. Blind trials of 2.1.0 on a working vault found that a third of
+the "gaps" the tool put forward were housekeeping, not questions; that gap cards stayed open after their own search log
+named an answer; and that at most one proposal in ten survived an independent challenge as new.
+
+- **Questions, not housekeeping (Part A).** A concept that cards use mostly as the variable of a `when::` condition is a
+  condition variable: above `condition_share` in MESH.json (0.6 unless the owner sets it), needs built on it ("one
+  account for <condition>", its definition, pooling its values) are left out of `routes`, `discover`, zoom's heat,
+  the grid's unmapped pairs and the ranked list; `concept` and `facts` say a concept is one, and `routes --why <key>`
+  says why a need was left out. A need that asks for a definition or pools values in mixed units is housekeeping:
+  `health` lists it under **Housekeeping needs**, and no gap or discovery list carries it. `gaps --ranked [n]` prints
+  one ordered list across gap cards, routes, the grid's unmapped pairs and `beyond`, each row a question saying where
+  it came from, with the same need merged into one row. `beyond terms` takes an acronym that is the initials or an alias
+  of a concept as that concept; `beyond pointers` leaves out a paragraph that already has cards and reference-list lines.
+- **A gap says where it stands (Part B).** New lines on gap and question cards: `answered_by:: [[card]] — what it
+  answers`, `answered_outside:: <DOI> — what the paper reports`, `still_open:: <what no card and no paper answers>`,
+  written by `answer <G###|card> by <card> | outside <DOI> "<sentence>" | open "<text>"` (`--dry-run` prints the line).
+  A gap answered by a card or a paper with nothing still open is not listed as open by `gaps`, `gaps --ranked` or the
+  routes. `gaps` and `gaps --ranked` show each gap's standing and flag **an answer is waiting to be read** where the
+  gap's own Search log, the outside ledger or the reading queue names a work as answering it. `outside <key>` works for
+  every key the ranked list prints (gap cards, route needs, grid pairs, passages beyond).
+- **Known, partly known, not known (Part C).** `grep "<words or /regex/>" [--abstracts] [--sources] [--in <P###|concept>]`
+  searches the cards' own statements (title, statement, value and when lines; never generated blocks or back-links),
+  grouped by source with the matching line; `--abstracts` the abstracts on file on reference cards, `--sources` the
+  summaries of papers known and not read, each as its own class. `quote <card> "<text>"` says whether the text is on the
+  card word for word, else prints the nearest sentence. `stated "<one sentence>"` prints the evidence cards that share
+  the statement's key terms, the findings, tensions, hypotheses, gaps and experiments already aimed at it ("E### already
+  tests this"), the abstracts on file that bear on it, and ends `No card states this` or `Cards state this or part of
+  it: read them before calling it new`. `ask` ends with `No evidence card names <terms>`, `Cited but not read: R####, …
+  (abstract on file)` with the abstracts that bear on the question, the summaries of papers known and not read, and
+  `Look outside: <ready queries>` when the brain does not hold the answer. The rule is in `brain-mesh-access` under
+  **Known, partly known, not known**.
+- **Nothing reaches the owner as new without a challenge (Part D).** `challenge packet <ids …>` prints, for seeds,
+  hypotheses, gaps or experiments, only each one's statement and proposed test, numbered: what a second reader gets;
+  `challenge packet --from <file.jsonl>` does the same for statements kept in a file. `challenge record <id>
+  new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found …] [--test
+  sound|unsound "<why>"]` writes the new lines `challenged::` and `test_judged::`. `routes`, `gaps --ranked` and the
+  frontier report say `challenged: <verdict>` or `not yet challenged` on each proposal and list the unchallenged apart.
+  `brain-mesh-discover` gains **The challenge**; the experiment and gaps skills point to it.
+- **Can the test run on the data? (Part E).** A data-set card says what its data hold, read from the deposit's own
+  documentation: `holds:: <property> = <value> — <where documented>`, for `units`, `conditions`, `repeats`, `matched`,
+  `value`, `selection` and `access`; `dataset holds` lists the properties and `dataset holds D###` what a card states
+  and what it does not state yet. A hypothesis, seed or experiment says what its test needs of a data set
+  (`needs_of_data:: [[D###]] — <needs>`), and `dataset fits <id>` says, per need, met, not met or not stated.
+  `experiment register` refuses an experiment that analyses a data set until it carries `values_checked::` or every
+  data-set card it uses has a `holds:: value = …` line. `routes` asks what else a data set could answer only of one
+  that states what it holds; `health` lists, with the count, the data-set cards that state nothing. The add-paper
+  skill tells the extractor to write the lines when it cards a data set. The demo vault gains its data set, D050.
+- **The outside check is the default step (Part F).** `outside <key>` prints three to five ready queries, two or three
+  key terms each and most specific first (a literature index joins terms with AND; a sentence finds nothing), the
+  abstracts on file that bear on the need with how many more there are (`--more` prints them), and says when the same
+  need was checked before under another key. `brain-mesh` SKILL.md gains **Checking outside the brain: read the
+  abstract**: abstracts on file, then works the brain cites, then the literature online; read the abstract before
+  relying on a paper; each outside statement marked `found: <DOI>` or `from memory, not verified`.
+- **Read-only sessions (Part G).** `BRAIN_MESH_READ_ONLY=1` makes every writing command refuse with one line that names
+  its `--dry-run` where it has one; a reading command that would refresh a ledger leaves it alone and says so. `help`
+  ends with each command marked as reading, writing, or writing only with a given subcommand. Every recording command
+  (`outside add`, `queue add`, `propose`, `answer`, `challenge record`, `contradictions propose|confirm`, `experiment
+  new`, `pilot seal|score`) takes `--dry-run` and prints exactly the line or card it would write: the tool's one writer
+  prints instead of writing, and a later step of the same command reads back what it would have written. The access
+  skill says how a read-only session works.
+- **Small repairs to finding contradictions (Part H).** `contradictions cited P###` prints each "beside" list once,
+  not once per citing card, and shows the abstract on file of a cited work the vault does not hold. `contradictions
+  propose` checks for a duplicate per claim (the same two cards, or the same card and work), takes `--found <DOI>` for
+  an outside source read (the new line `found_outside::`) and warns when a side is the vault's own reading. `contradictions
+  review [V### …]` takes the proposals to show; `contradictions confirm` says only "recorded" until the reader has
+  nothing left to grade, then shows where every reading of theirs stands. `contradictions pass start` refuses a
+  "claims" pass over a source with no claims card. `show <card> --plain` prints the card's own statement and Codes;
+  `facts <concept> --limit n`.
+- **The ranked list of gaps holds only questions the vault itself states (Part I).** `gaps --ranked` lists gap cards;
+  open questions papers state (two or more independent groups first, near-duplicates merged); oddities ("Why: …");
+  confirmed conflicts ("Which holds: … or …?"); assumptions much rests on that nothing tests ("Does it hold that …?");
+  and findings resting on one independent group, each in the card's own words with its key, origin, standing and
+  challenge state. A question or oddity another card answers is left out. Route signals, unification and pooling, the
+  grid's unmapped pairs and beyond's pointers and terms are prompts and reading leads, not gaps: the list ends with one
+  line counting them and naming the commands that list them. The "What measurement or analysis would settle this"
+  wrapper is gone. The gaps and beyond skills say so.
+- **Relevance (Part J).** `stated` weights each key word by its rarity across the vault's cards (words of method and
+  reporting never count) and a named concept as a strong term; a card, an "already aimed at it" card or an abstract is
+  listed only when it shares two rare words, or one and a concept, ranked by the summed weight; the abstract count is
+  of those above that threshold, the best six shown. `ask` drops the same generic words. `outside <key>` builds its
+  ready queries from the need's own words (rarest terms and named things, unquoted unless a phrase is an alias the
+  vault records), plus the first author with one key term where the need has a source.
+- **The stated questions ranked by how likely they are still open (Part K).** In `gaps --ranked` the question and
+  oddity rows come after the gap cards in this order: those two or more independent groups state; single questions
+  before compound ones and before titles that are not questions (a simple "The authors propose …" becomes "Has … been
+  done?"); the newest stating source first; the most evidence around them; and no more than two rows of one source
+  among the first twenty. Each row says what later work in the vault there is on it (`later in the vault: n cards from
+  n later sources, nearest …`, or `nothing later in the vault touches this`) and the later abstracts on file. `health`
+  names the question cards that hold several questions, for splitting.
+- **An oddity the reader caught in the reporting is a check on the paper, not a gap (Part L).** An oddity card with
+  `origin:: claude` or a `flag::` line is left out of `gaps --ranked`, counted in its closing line, and listed by
+  `health` under **Reporting inconsistencies the reader caught**. The oddity rows that remain read "What explains this:
+  …?".
+- **An oddity card says which kind it is (Part M).** New line `oddity_kind:: unexplained | reporting` on oddity cards.
+  `gaps --ranked` takes an oddity only when it says `unexplained`; one marked `reporting`, or with `origin:: claude` or a
+  `flag::` line and no kind, is a reporting inconsistency; one with neither is "not yet sorted", counted in the closing
+  line and listed by `health`. `check` warns of an oddity card without the line once any oddity card in the vault has
+  it. The demo vault shows one of each (P001-006 unexplained, P002-041 reporting).
+- **Tests changed on purpose.** Older tests that expected the miners to put forward a definition, a pool in mixed
+  units or one account of a condition variable now look for them in `health` or check they are left out; two passes
+  over a source with no claims card no longer name claims; the misreport test reads the outcome after the reader's
+  last reading. The comparisons of a format-1 vault with older releases strip the demo's 2.2.0 lines and health
+  sections first; scenario 9 records that its values were read before registering; in a format-2 vault the
+  constraints miner, which keeps unconvertible units apart, still raises its pools.
+
 ## 2.1.0 (2026-12-20)
 
 How conflicts between sources are found, graded, confirmed and counted. A trial on a working vault of about a hundred papers showed the register could not be trusted as it stood: a strict reader upheld only about a third of its contradictions, four in ten differed only by a condition and a quarter did not disagree at all, because readers had no shared definition. With one definition and a second, blind reader, a third reader upheld nine in ten of what two readers agreed. Two independent passes over the same papers found mostly different conflicts (about a quarter in common), so the register is far from complete. Comparing coded numbers raised several hundred candidates of which about one was real; conflicts were found where one paper sets out to test, correct or criticise another.

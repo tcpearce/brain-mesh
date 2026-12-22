@@ -77,6 +77,12 @@ After you adopt or hand-make a concept, run `scan <concept>` to find it in the p
 2. **Brain gap:** the literature has it, the brain does not. It goes on the reading list.
 3. **Research gap:** a logged search finds nothing. Only now is it a gap to do science on.
 
+`gaps --ranked` (2.2.0) puts the gap cards, the routes, the grid's unmapped pairs and `beyond` into one list of
+questions, the same need once, each with where it came from and where it stands; housekeeping (a definition, a unit
+conversion) is in `health`, and nothing built on a mere condition such as dose or preparation is put forward. Before
+a gap is called open it is checked (`stated`, `grep`, the abstracts on file, `outside`) and challenged by a second
+reader who sees only its statement and its test.
+
 Skipping a rung is the usual mistake: proposing an experiment that page 7 of a paper in the vault already answers. `ledger/reading-queue.md` ranks what to read next: the papers every skill suggested (`queue add`, the one route in), the recent works citing your sources (`forward`, from OpenAlex), and the works your sources cite, by how much each bears on your gaps, tensions and high-priority cards. It is generated in full, and `sync` ends with a line saying how current it is. Read from the top, then go back to stage 1.
 
 ### 4. Mine for ideas
@@ -274,6 +280,12 @@ A rough guide; it depends on how closely the papers bear on one another.
 Ask Claude a question about your field and it answers from the brain with `python tools/mesh.py ask "<the question>"`. In one call, within about 2,500 tokens, that returns the brain's conclusions on the question with their grades, the hub facts, the relations with their basis, the most relevant evidence cards and what was not read in full, each line carrying a card id. Claude opens only the cards the answer needs.
 
 To explore rather than answer, Claude uses `python tools/mesh.py zoom`. It shows the brain as a hierarchy, revealed on a need-to-know basis: the topics first (groups of concepts that appear together), ranked by your priorities, their open contradictions and gaps, and the signals the miners find in them; then one topic, one concept, one finding or contradiction, one evidence card and its page, each level in about 1,000 tokens. Discovery runs top-down: the hottest topic, the routes inside it only, a shortlist for you, and a note of the branch explored so the next session starts somewhere new.
+
+Whether something is known has three answers (2.2.0): **known**, with up to three cards quoted word for word
+(`quote`); **partly known**, with the part stated and the part not; **not known**, only after a second search in other
+words (`grep`, `stated`) and a look at the abstracts on file. An abstract is what the brain knows of, never what it
+holds. A session that must not change the vault runs with `BRAIN_MESH_READ_ONLY=1`, and every recording command takes
+`--dry-run`.
 
 Both keep a session's context small however large the brain grows. The commands rank and trim their output too: `find` shows the 25 most relevant hits, `show` cuts long generated lists, `table` shows the 25 most relevant rows, and each says how many more there are. Claude never reads a hub or `index/` whole, and hands wide sweeps (a full discovery pass, a scan of many papers, the audit of a long draft) to subagents that report back only their conclusions.
 

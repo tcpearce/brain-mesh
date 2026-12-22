@@ -124,6 +124,20 @@ Extract every equation the source states, printed or defined in words, as LaTeX.
 4. An equation defined only in words ("the square root of the sum of squared differences") is written out too, anchored to its paragraph, and the prose says that the paper prints none. Add nothing the source does not state: where it leaves a choice open (a sign convention, a normalisation), say so instead of filling it in.
 5. Check each transcription: `python3 tools/mesh.py latex P012-007` draws the LaTeX beside the cropped original. Compare symbol by symbol: subscripts, signs, limits of sums, and what is in a numerator.
 
+### Oddities: say which kind (2.2.0)
+
+An oddity card holds one of two different things, and every oddity card you write says which, on its own line:
+
+- `- oddity_kind:: unexplained`: a result the authors, or you, cannot account for, which runs against the paper's own
+  account or against expectation with no explanation given. In the demo vault: one film at 35 °C showed a transient
+  rise in capacity that the authors could not explain (P001-006).
+- `- oddity_kind:: reporting`: an inconsistency or slip in how the paper reports: numbers, labels, legends, citations,
+  counts or declarations that do not agree with each other. In the demo vault: four films are reported for the heating
+  comparison and one film for the thickness check, with nothing said of how they relate (P002-041).
+
+Only an unexplained oddity is a question for `gaps --ranked`; a reporting one is a check on the paper, which `health`
+lists. Once any oddity card in the vault has the line, `check` warns of each one without it.
+
 ### Data sets and code
 
 Every data set and every code base or software package the study uses gets a card, so the brain knows what each result was computed from and others can find it again.
@@ -132,6 +146,15 @@ Every data set and every code base or software package the study uses gets a car
 2. For each one the study uses (not merely mentions): find its card (`find <name>`) or make one (`id D` or `id C`) in the format of `brain-mesh` FORMATS.md, and add `- used_by:: [[P012]] — how the study uses it`. A data set the paper itself releases is a data-set card too. A database or catalogue the study only looks things up in (structures in PubChem, a supplier's list, a compendium) gets `- role:: lookup` on its card, so that it does not make its users count as one group.
 3. A code card summarises the code as its README would. Read the README (`python3 tools/mesh.py repoinfo <github URL>`, or the repository page) before writing; commercial software without a README is described from its documentation and marked `restricted`.
 4. Link the evidence cards that rest on it: `- uses_data:: [[D003]] — training set`, `- uses_code:: [[C002]] — model training`. The method card that describes the data or code is the usual place.
+5. **Say what the data hold (2.2.0).** When you card a data set, read the deposit's own documentation (its README,
+   data descriptor or the paper's data section) and write one line for each property it documents:
+   `- holds:: <property> = <value> — <where this is documented>`, with the properties `units` (what one row or column
+   is, and how many), `conditions` (each condition varied and its number of levels), `repeats` (trials kept, or means
+   only), `matched` (whether the same units are measured at every level), `value` (what one value is, its units, which
+   way it is signed), `selection` (anything fixed by design that a test might mistake for a result) and `access`.
+   `python3 tools/mesh.py dataset holds D003` says what the card states and what it does not state yet. Write only what
+   the documentation says; a property it does not document stays unstated, and `health` counts the cards that state
+   nothing.
 
 ### What a theory will need
 
@@ -212,6 +235,16 @@ Every paper is read against what the brain already holds. Each possible contradi
 3. **Propose each one with its grade.** `python3 tools/mesh.py contradictions propose <card> <card> --grade conflict "<the clash in one sentence>" --by "<your name as a reader>" --pass C004 [--why "<why both cannot hold>"] [--ways "<the ways out>"]`; without `--why` and `--ways`, write **Why both cannot hold** and **Ways out** on the card. Word the clash neutrally, as two reports side by side; give `--title` for a short title if the sentence is long. Where a named condition differs and both can hold, it is a scope difference: `--grade scope --condition "<what differs between the studies> — <how it differs>" [--suggests "<what it suggests>"]` (`brain-mesh` SKILL.md, **The condition**). Where one card reports the other's work and misstates it, add `--misreport`. Where the other side is a work the vault holds or cites but has not carded: `--against <P###|R####> --says "<what that work claims, as this source reports it>"` in place of the second card; do this for the works the source argues with most. A clash between two other works found while reading this source: give `--reading P012` with the pass. Grade `none` is never proposed. A pair already on a card is not carded twice: `propose` says so, and in a pass records that this pass found it again. All sides in this one paper: propose it all the same; it gets a second reading like any other and, once confirmed, is listed as a source against itself.
 4. **Close the pass** with the pairs read: two cards, one of this source and one of another, each read in full and graded, those graded none included; a one-line prompt is not a pair read. One number, `python3 tools/mesh.py contradictions pass close C004 --read <n>`, or one per source for a pass over several, `--read P012=20 P013=15`, which lets `coverage` compare sources; `pass close` repeats what it recorded. Then build (or sync), which takes a few minutes on a large vault; `propose` does not need a build after each proposal. Leave confirmation to a second reader, who follows `brain-mesh` SKILL.md, **The second reader**, from `python3 tools/mesh.py contradictions review P012`; never confirm your own. A prompt that is not a contradiction: fix the missing condition or unit on the card if that is the cause, otherwise `contradictions dismiss <key> "<why>"`. For two results that are not one quantity, dismissing `values:<card>~<card>` also clears the parallel-results warning, with no link needed.
 5. Where the new paper speaks to a contradiction already confirmed, record the decision in step 8.
+6. **Small rules for proposing (2.2.0).** A duplicate is the same claim: the same two cards, or the same card against
+   the same work. A different claim between two sources that already have an open contradiction is a proposal of its
+   own. Where you read an outside source for one side, give its DOI with `--found <DOI>` (it is a lead until carded).
+   Where a side is the vault's own reading (`origin:: claude`), `propose` warns: a clash with such a card is first a
+   possible card error, so check the card against its page. A pass whose `--how` names claims is refused for a source
+   with no claims card. `contradictions cited P012` lists each "beside" set once, and shows the abstract on file of a
+   cited work the vault does not hold. A second reader may be given only the proposals to grade, `contradictions review
+   V004 V007`; `confirm` then says only "recorded" until that reader has nothing left to grade, so one outcome cannot
+   steer the next reading. `show <card> --plain` prints a card's own statement and Codes for a reader, and `facts
+   <concept> --limit n` caps its evidence list.
 
 ## 7. Verify against the PDF
 

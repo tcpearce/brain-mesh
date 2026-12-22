@@ -59,6 +59,7 @@ K001	support	P001-004
 X001	sides	P001-007
 X001	sides	P002-005
 G001	closed_by	P003-003
+G001	answered_by	P003-003
 G001	from	P001-011
 G001	from	K001
 G002	from	P001-005
@@ -70,3 +71,4 @@ E001	addresses	G001
 E001	addresses	X001
 E001	uses	P001-002
 E001	results	P003
+D050	used_by	P003

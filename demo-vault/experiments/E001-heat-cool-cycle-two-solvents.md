@@ -60,6 +60,7 @@ Run 2026-11-18 as registered, with no deviations ([[P003-own-2026-heat-cool-cycl
 - addresses:: [[G001-is-capacity-loss-reversible-on-cooling]], [[X001-does-heat-or-solvent-uptake-lower-capacity]]
 - uses:: [[P001-002-batch-rebinding-uv-254]]
 - registered:: 2026-11-20
+- values_checked:: 2026-11-20 — D050: one value is a binding capacity in µmol per g of film, larger is more bound, as the run folder's README says; the range seen was 1.2 to 4.3
 - swept:: 2026-11-20 claim needs facts controls contradictions reach
 - results:: [[P003-own-2026-heat-cool-cycle-results]]
 - concepts:: [[binding-capacity]], [[temperature]], [[solvent]], [[water]], [[acetonitrile]], [[batch-rebinding-assay]]

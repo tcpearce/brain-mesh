@@ -236,6 +236,33 @@ differs; the credibility checks catch circular designs and effects made by the a
 
 Ask the user to accept, edit, reject or defer each one, with the multiple-choice tool where the session has it.
 
+### The challenge (2.2.0)
+
+Nothing reaches the owner as new without a challenge. In blind trials at most one proposal in ten survived an
+independent challenge as new: most were already stated on cards the proposer had not found, or in abstracts the vault
+held, and most proposed tests could not run on the data set named. So before a proposal (a seed, hypothesis, gap or
+experiment) is put to the owner as new, a second reader tries to kill it.
+
+1. **The packet.** `python3 tools/mesh.py challenge packet <ids ...>` prints, numbered, only each proposal's statement
+   and its proposed test: never the ingredients, the route, the cards it came from or the proposer's notes. For
+   proposals not yet carded, write them one to a line in a file as JSON (`{"statement": "...", "proof": "..."}`) and
+   use `challenge packet --from <file.jsonl>`, which a read-only session can use too.
+2. **The challenger tries to show** (i) that the vault already states it or its opposite: `stated "<the statement>"`,
+   `grep` with the proposal's words and then with other words, every quote checked with `quote <card> "<words>"`;
+   (ii) that the literature does: the abstracts on file first (`grep ... --abstracts`, the end of `ask`), then online
+   (`outside <key>` gives the queries); (iii) that the proposed test cannot bear on the claim on the data named:
+   `dataset holds D###` says what the data hold (one value per unit with no repeats, one level of a condition the
+   test needs several of, a quantity fixed by design), and `dataset fits <id>` sets the test's needs beside it.
+3. **Who challenges.** Where the session can start a second agent, the challenger is one, given the packet and nothing
+   else. Where it cannot, the same session does it as a separate step after putting its notes aside: work from the
+   packet alone, as if someone else had written it.
+4. **The verdict.** `python3 tools/mesh.py challenge record <id> new|partly|known-in-vault|known-in-literature|ill-posed
+   "<what decides it>" --by <who> [--found <DOI or card id>] [--test sound|unsound "<why>"]` writes `- challenged::`
+   and `- test_judged::` on the card (`--dry-run` prints them first). A `partly` or `known-…` verdict names what states
+   it with `--found`. `routes` and the frontier report say `challenged: <verdict>` or `not yet challenged` on each
+   proposal and list the unchallenged apart. Only `new` goes to the owner as new; anything else goes with what the
+   challenge found.
+
 ## 6. Writing what the user accepts
 
 **Seed** (`seeds/S###-<slug>.md`): an idea, judged worth a card and not yet a hypothesis or gap.

@@ -1,10 +1,10 @@
 {
  "sources": 3,
- "evidence": 23,
+ "evidence": 24,
  "by_type": {
   "method": 4,
   "observation": 10,
-  "oddity": 1,
+  "oddity": 2,
   "claim": 3,
   "limitation": 2,
   "assumption": 1,
@@ -17,7 +17,8 @@
   "X": 1,
   "G": 2,
   "H": 1,
-  "E": 1
+  "E": 1,
+  "D": 1
  },
  "errors": 0,
  "warnings": 0

@@ -5425,6 +5425,34 @@ EV=$(sed -n 's/.*evidence_cards=\([0-9]*\);.*/\1/p' w1.txt)
 grep -q "^count  *2026-01-05  *$D$" w5.txt && grep -q "^sources  *2  *3 (+1)$" w5.txt && grep -q "^evidence_cards  *20  *$EV (+$((EV - 20)))$" w5.txt && grep -q "^concepts_in_no_space  *-  *-$" w5.txt \
   && grep -q "^Moved since the line before: sources, evidence_cards\.$" w5.txt \
   && pass "weekly --trend shows what moved since the line before" || { cat w5.txt ledger/weekly.md; fail "weekly --trend shows what moved since the line before"; }
+# 2.1.1: weekly --since: the trend from the vault's own history, for a scheduled run that may not commit ledger/weekly.md
+cd "$ROOT"
+rm -rf "$T/wks" "$T/wkn"; cp -r "$ROOT/demo-vault" "$T/wks"; cp -r "$ROOT/demo-vault" "$T/wkn"; cd "$T/wks"; cp "$MESH" tools/mesh.py
+gc() { GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" git -c user.name=test -c user.email=test@example.org -c commit.gpgsign=false commit -qm "$2"; }
+git init -q . && git add -A && gc "2026-01-05T12:00:00" one; C1=$(git rev-parse HEAD)
+python3 tools/mesh.py weekly > "$T/ws0.txt"; EV=$(sed -n 's/.*evidence_cards=\([0-9]*\);.*/\1/p' "$T/ws0.txt")
+f=$(ls sources/P001*/P001-001-*.md); sed 's/^- id:: P001-001$/- id:: P001-099/' $f > "$(dirname $f)/P001-099-a-copy-made-for-the-test.md"
+git add -A && gc "2026-01-12T12:00:00" two
+python3 tools/mesh.py weekly --since 2026-01-06 > "$T/ws1.txt" 2>&1 || { cat "$T/ws1.txt"; fail "weekly --since failed"; }
+python3 tools/mesh.py weekly --since "$C1" > "$T/ws2.txt" 2>&1 || { cat "$T/ws2.txt"; fail "weekly --since <commit> failed"; }
+grep -q "^The counts now beside those of the vault as git held it at 2026-01-06: commit ${C1:0:8} of 2026-01-05 12:00\. Both are taken by this tooling" "$T/ws1.txt" && grep -q "^count  *2026-01-05  *$(date +%Y-%m-%d)$" "$T/ws1.txt" \
+  && grep -q "^evidence_cards  *$EV  *$((EV + 1)) (+1)$" "$T/ws1.txt" && grep -q "^Moved since 2026-01-06: .*evidence_cards" "$T/ws1.txt" \
+  && grep -q "^evidence_cards  *$EV  *$((EV + 1)) (+1)$" "$T/ws2.txt" && [ -z "$(git status --porcelain)" ] && [ ! -e ledger/weekly.md ] \
+  && pass "weekly --since sets today's counts beside the vault's as git held them on a date or at a commit, and writes nothing" || { cat "$T/ws1.txt" "$T/ws2.txt"; git status --porcelain; fail "weekly --since sets today's counts beside the vault's as git held them on a date or at a commit, and writes nothing"; }
+python3 tools/mesh.py weekly --since 2026-01-01 > "$T/ws3.txt" 2>&1 && fail "weekly --since took a date before the first commit" || true
+python3 tools/mesh.py weekly --since no-such-thing > "$T/ws4.txt" 2>&1 && fail "weekly --since took a name that is no commit" || true
+python3 tools/mesh.py weekly --since > "$T/ws5.txt" 2>&1 && fail "weekly --since ran with nothing to compare with" || true
+python3 tools/mesh.py weekly --trend > "$T/ws6.txt" 2>&1 && fail "weekly --trend ran with no line" || true
+cd "$T/wkn"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py weekly --since 2026-01-06 > "$T/ws7.txt" 2>&1 && fail "weekly --since ran in a vault with no git history" || true
+grep -q "the vault has no commit before 2026-01-01" "$T/ws3.txt" && grep -q "'no-such-thing' is neither a date (YYYY-MM-DD) nor a commit of the vault" "$T/ws4.txt" && grep -q "give the date of the last run" "$T/ws5.txt" \
+  && grep -q "\`mesh.py weekly --since <date>\` compares with the vault's history and writes nothing" "$T/ws6.txt" && grep -q "the vault is not a git repository" "$T/ws7.txt" \
+  && pass "weekly --since says why when there is nothing to compare with, and weekly --trend with no line points to it" || { cat "$T/ws3.txt" "$T/ws4.txt" "$T/ws5.txt" "$T/ws6.txt" "$T/ws7.txt"; fail "weekly --since refusals"; }
+cd "$T/wks"; ! grep -q "^The vault's own tooling was" "$T/ws1.txt" || fail "weekly --since warned of a tooling change where there was none"
+sed -i.bak 's/^VERSION = "\([^"]*\)"/VERSION = "\1.9"/' tools/mesh.py; rm -f tools/mesh.py.bak; echo "warn  P001-001: a warning a later check adds" >> index/check.txt
+python3 tools/mesh.py weekly --since 2026-01-06 > "$T/ws8.txt" 2>&1 || { cat "$T/ws8.txt"; fail "weekly --since after an upgrade failed"; }
+grep -q "^The vault's own tooling was .* then and is .*\.9 now, and each build wrote its own index/check.txt: some of the move in check_errors and check_warnings may be the tooling's" "$T/ws8.txt" \
+  && pass "weekly --since warns that the check's counts were taken by different tooling when the vault was upgraded in between" || { cat "$T/ws8.txt"; fail "weekly --since across an upgrade"; }
+cd "$ROOT"
 # 2.0.0: the card lines of format 2: what theories need recorded so they can be compared, their predictions checked and models composed
 cd "$ROOT"
 cat > "$T/f2fix.py" <<'PY'

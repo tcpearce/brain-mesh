@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.1.0"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.1.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -5036,29 +5036,92 @@ def weekly_read(root):
     return [dict(kv.split("=", 1) for kv in l[2:].split("; ") if "=" in kv) for l in (rd(p).splitlines() if os.path.exists(p) else []) if l.startswith("- date=")]
 
 
+def weekly_table(rows, shown):
+    """Print the weekly lines `rows` (oldest first) as a table of the last `shown` of them, each cell with its change
+    from the line before it, and return the counts that moved between the last two."""
+    first = len(rows) - shown; keys = [k for k in dict.fromkeys(k for r in rows[first:] for k in r) if k not in ("date", "version")]
+    w = max(len(k) for k in keys + ["count"]) + 2; cw = 16
+    print(("count".ljust(w) + "".join(r.get("date", "?").ljust(cw) for r in rows[first:])).rstrip())
+    print(("version".ljust(w) + "".join(r.get("version", "?").ljust(cw) for r in rows[first:])).rstrip())
+    for k in keys:
+        cells = []
+        for i in range(first, len(rows)):
+            r = rows[i]; v = r.get(k, ""); prev = rows[i - 1].get(k) if i else None
+            d = (int(v) - int(prev)) if i and v.isdigit() and prev is not None and prev.isdigit() else None
+            cells.append((v or "·") + (f" ({d:+d})" if d else (" (new)" if i and v and prev is None else "")))
+        print((k.ljust(w) + "".join(c.ljust(cw) for c in cells)).rstrip())
+    return [k for k in keys if len(rows) > 1 and rows[-1].get(k) != rows[-2].get(k)]
+
+
+WEEKLY_SKIP = ("pdf", "PDF", "webp", "png", "jpg", "jpeg", "gif", "tif", "tiff", "svg", "xls", "xlsx", "docx", "pptx", "zip", "gz", "mp4", "npz", "npy", "h5")  # no count reads them
+
+
+def weekly_then(root, when):
+    """The weekly counts of the vault as git holds it at `when`, taken by this tooling (2.1.1): (commit, its date and
+    time, {key: value}), or (None, why, None). `when` is a date (the vault as it stood when that day began, so the
+    date of the last weekly run gives what that run saw), a date and time, or a commit. The committed text files are
+    exported to a folder outside the vault, `weekly` runs there with this file, and the folder is removed: nothing in
+    the vault is read from its working tree or written. The check's errors and warnings are those of the
+    index/check.txt committed then, as that day's build wrote them."""
+    import tarfile, tempfile
+    if git(root, "rev-parse", "--is-inside-work-tree", check=False).returncode: return None, "the vault is not a git repository, so its history cannot be read", None
+    dated = re.fullmatch(r"\d{4}-\d\d-\d\d([T ]\d\d:\d\d(:\d\d)?)?", when)
+    r = git(root, "rev-list", "-1", "--before=" + (when if dated.group(1) else when + "T00:00:00"), "HEAD", check=False) if dated else git(root, "rev-parse", "--verify", "--quiet", when + "^{commit}", check=False)
+    sha = r.stdout.strip()
+    if r.returncode or not sha: return None, (f"the vault has no commit before {when}" if dated else f"'{when}' is neither a date (YYYY-MM-DD) nor a commit of the vault"), None
+    at = git(root, "log", "-1", "--format=%cd", "--date=format:%Y-%m-%d %H:%M", sha).stdout.strip()
+    tmp = tempfile.mkdtemp(prefix="mesh-weekly-")
+    try:
+        for spec in (["--", "."] + [f":(exclude)*.{x}" for x in WEEKLY_SKIP], []):  # an old git that refuses the exclusions exports everything
+            p = subprocess.Popen(["git", "-C", root, "archive", "--format=tar", sha] + spec, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                with tarfile.open(fileobj=p.stdout, mode="r|") as t:
+                    if hasattr(tarfile, "data_filter"): t.extractall(tmp, filter="data")
+                    else: t.extractall(tmp)
+            except tarfile.TarError: pass
+            p.stdout.close(); err = p.stderr.read().decode("utf-8", "replace"); p.wait()
+            if not p.returncode and os.path.exists(J(tmp, "MESH.json")): break
+            shutil.rmtree(tmp, ignore_errors=True); os.makedirs(tmp)
+        else: return None, f"git archive could not export {sha[:8]}: {err.strip()[:200]}", None
+        env = dict(os.environ, MESH_ROOT=tmp, BRAIN_MESH_NO_MARK="1", BRAIN_MESH_NO_VERSION_CHECK="1", BRAIN_MESH_NO_RESOLVE="1")
+        q = subprocess.run([sys.executable, os.path.abspath(__file__), "weekly"], cwd=tmp, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        line = next((l for l in q.stdout.splitlines()[::-1] if l.startswith("date=")), None)
+        if q.returncode or not line: return None, f"weekly could not count the vault as committed at {sha[:8]}: {(q.stderr or q.stdout).strip()[-300:]}", None
+        row = dict(kv.split("=", 1) for kv in line.split("; ") if "=" in kv); row["date"] = at[:10]
+        return sha, at, row
+    finally: shutil.rmtree(tmp, ignore_errors=True)
+
+
 def cmd_weekly(m, args):
     """`weekly` prints one line of counts for trend-keeping: the date, the tool version and the counts a weekly
     maintenance run watches. `--write` appends it to ledger/weekly.md, once a date; `--trend [n]` shows the last n
-    lines (8) with what moved since the line before. The one file a scheduled run writes besides what sync commits."""
+    lines (8) with what moved since the line before. The one file a scheduled run writes besides what sync commits.
+    `--since <date | commit>` (2.1.1) sets the counts now beside the vault's own as git holds them then, both taken by
+    this tooling, and writes nothing: the trend for a run that may not commit ledger/weekly.md."""
+    if "--since" in args:
+        i = args.index("--since"); when = args[i + 1] if i + 1 < len(args) and not args[i + 1].startswith("--") else None
+        rest = [a for j, a in enumerate(args) if j not in (i, i + 1)]
+        if not when: sys.exit("weekly --since: give the date of the last run (YYYY-MM-DD) or a commit")
+        if rest: sys.exit(f"weekly --since: it takes no other argument ('{rest[0]}'); it writes nothing, so a run that may commit the record runs `weekly --write` as well")
+        sha, at, then = weekly_then(m.root, when)
+        if sha is None: sys.exit(f"weekly --since: {at}")
+        now = dict(weekly_counts(m)); now = {k: str(v) for k, v in now.items()}
+        print(f"The counts now beside those of the vault as git held it at {when}: commit {sha[:8]} of {at}. Both are taken by this tooling ({VERSION}), so a count it added or changed is counted alike on both sides; the check's errors and warnings are those of the index/check.txt each build wrote. Nothing is written. In brackets, the change.\n")
+        moved = weekly_table([then, now], 2)
+        print(f"\nMoved since {when}: {', '.join(moved) if moved else 'nothing'}.")
+        tool = lambda t: (re.search(r'(?m)^VERSION = "([^"]+)"', t or "") or [None, None])[1]
+        was, is_ = tool(git(m.root, "show", f"{sha}:tools/mesh.py", check=False).stdout), tool(rd(J(m.root, "tools", "mesh.py")) if os.path.exists(J(m.root, "tools", "mesh.py")) else "")
+        if was != is_ and any(then.get(k) != now.get(k) for k in ("check_errors", "check_warnings")):
+            print(f"The vault's own tooling was {was or 'of unknown version'} then and is {is_ or 'of unknown version'} now, and each build wrote its own index/check.txt: some of the move in check_errors and check_warnings may be the tooling's, not the vault's. `mesh.py check --all` in a copy of that commit with today's tooling would say how much.")
+        return
     bad = [a for a in args if a not in ("--write", "--trend") and not (a.isdigit() and "--trend" in args)]
-    if bad: sys.exit(f"weekly: unknown argument '{bad[0]}' (use --write, or --trend [n])")
+    if bad: sys.exit(f"weekly: unknown argument '{bad[0]}' (use --write, --trend [n] or --since <date>)")
     if "--trend" in args:
         n = next((int(a) for a in args if a.isdigit()), 8); rows = weekly_read(m.root)
-        if not rows: sys.exit("weekly --trend: ledger/weekly.md holds no line yet (`mesh.py weekly --write` writes one)")
+        if not rows: sys.exit("weekly --trend: ledger/weekly.md holds no line yet (`mesh.py weekly --write` writes one; `mesh.py weekly --since <date>` compares with the vault's history and writes nothing)")
         rows = rows[-(n + 1):]; shown = rows[1:] if len(rows) > n else rows
-        keys = [k for k in dict.fromkeys(k for r in shown for k in r) if k not in ("date", "version")]
-        w = max(len(k) for k in keys + ["count"]) + 2; cw = 16
         print(f"The last {len(shown)} weekly line{'s' * (len(shown) != 1)} (ledger/weekly.md); in brackets, the change since the line before.\n")
-        print(("count".ljust(w) + "".join(r.get("date", "?").ljust(cw) for r in shown)).rstrip())
-        print(("version".ljust(w) + "".join(r.get("version", "?").ljust(cw) for r in shown)).rstrip())
-        for k in keys:
-            cells = []
-            for i in range(len(rows) - len(shown), len(rows)):
-                r = rows[i]; v = r.get(k, ""); prev = rows[i - 1].get(k) if i else None
-                d = (int(v) - int(prev)) if i and v.isdigit() and prev is not None and prev.isdigit() else None
-                cells.append((v or "·") + (f" ({d:+d})" if d else (" (new)" if i and v and prev is None else "")))
-            print((k.ljust(w) + "".join(c.ljust(cw) for c in cells)).rstrip())
-        moved = [k for k in keys if len(rows) > 1 and rows[-1].get(k) != rows[-2].get(k)]
+        moved = weekly_table(rows, len(shown))
         print(f"\nMoved since the line before: {', '.join(moved) if moved else 'nothing'}.")
         return
     line = "; ".join(f"{k}={v}" for k, v in weekly_counts(m))
@@ -17894,9 +17957,10 @@ handover <P###...> | --all [--apply]  what extraction agents handed over (hub fa
 related <P###>                synthesis and workbench cards, and sources, sharing concepts with a source
 neighbours <id|P###>          per card: likely duplicates, and cards in other sources to link, ranked by rare shared concepts; one line a candidate, the calls explained once
 health                        housekeeping queues: stale hubs, findings to re-grade, old searches, unused evidence
-weekly [--write | --trend [n]]  one line of counts for trend-keeping (date, version, sources, cards, concepts, check, contradictions,
+weekly [--write | --trend [n] | --since <date|commit>]  one line of counts for trend-keeping (date, version, sources, cards, concepts, check, contradictions,
                               parallels, proposals, decisions owed, queue, format); --write appends it to ledger/weekly.md once a date;
-                              --trend shows the last n lines (8) with what moved since the line before
+                              --trend shows the last n lines (8) with what moved since the line before; --since sets today's counts beside
+                              the vault's as git held them when that day began (or at a commit), both counted by this tooling, and writes nothing
 impact <id|P###>              everything that rests on a card or a source (for corrections and retractions)
 merge <keep> <drop>           redirect links from one card to another and retire the second as a pointer
 mark [P###] [--force]         rewrite the marked PDF copies (build does this when cards change)
@@ -18175,7 +18239,7 @@ STRUCTURES = [
          documented_in=["brain-mesh-gaps"], keyword="closes_when::",
          survives="a closed gap keeps it as the record of what closed it; upgrade leaves cards alone, and a format-1 vault ignores the line",
          tested_by="a gap that is fillable or confirmed with no closure line is warned about"),
-    dict(name="the units a vault declares as convertible", weekly="reports the units found on values that are not declared and so are never compared", since="1.52.0", settings=["units"],
+    dict(name="the units a vault declares as convertible", weekly="reports the units found on values that are not declared and so are never compared, from `units` (`health` lists them only in a format-2 vault), naming the variables whose values sit in more than one undeclared unit", since="1.52.0", settings=["units"],
          stored="MESH.json \"units\": each unit with its base unit and the factor that converts it (1 µM = 1e-06 M)",
          written_by="units set", checked_by="units set refuses a factor that is not a positive number; units reads an entry it cannot use as no conversion and says so",
          reminded_by="health, in a format-2 vault, lists the units on values that are not declared and share a variable with another unit", marks=["Units on values that are not declared (`mesh.py units`)"],
@@ -18272,9 +18336,9 @@ STRUCTURES = [
          documented_in=["brain-mesh-housekeeping"], keyword="pilot seal",
          survives="kept as a record: a line is never rewritten, and a merge, a retirement or an upgrade leaves the file alone. The sample file stays in the vault so that its checksum can be checked again; a pilot is never re-sealed, a second attempt takes a new name",
          tested_by="pilot seal records the marks and the sample's checksum, and a sealed name cannot be sealed again"),
-    dict(name="the weekly record of counts", weekly="runs `weekly --write` and reports each count that moved against the previous line", since="2.0.0", files=["ledger/weekly.md"],
+    dict(name="the weekly record of counts", weekly="runs `weekly --write` where the vault's owner lets the run commit it, and `weekly --since <the last run's date>` where not, which reads the vault's git history and writes nothing; reports each count that moved, or says the record could be neither kept nor rebuilt", since="2.0.0", files=["ledger/weekly.md"],
          stored="ledger/weekly.md: one line of `key=value` counts a weekly run, dated and with the tool's version. ledger/migration.md, format 2's record of each source's migration, is read here only to count the sources at each level; the migration keeps it",
-         written_by="weekly --write", checked_by="weekly --write refuses a second line for the same date; weekly --trend reads only the lines it can parse",
+         written_by="weekly --write", checked_by="weekly --write refuses a second line for the same date; weekly --trend reads only the lines it can parse; weekly --since refuses a vault with no git history, a date before its first commit and a name that is no commit, and says so rather than print a trend it could not take",
          reminded_by="none needed: written by the weekly scheduled run itself, which `structures --weekly` sends to it",
          documented_in=["brain-mesh-housekeeping"], keyword="weekly --write",
          survives="upgrade leaves the ledger alone. A count a later release adds shows as new in the trend and one it drops as blank; nothing on a card is read for it beyond what health and sync read, and nothing is changed",

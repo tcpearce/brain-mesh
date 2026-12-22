@@ -12,7 +12,7 @@ The [[film-thickness|thickness]] of the [[imprinted-polymer-film|imprinted polym
 ## Codes
 - id:: P001-005
 - measured_in:: material — film thickness
-- space_map:: medium -> material — causes; 18 % increase, no statistic given; heating the water from 25 to 45 °C against film thickness
+- space_map:: medium -> material — manipulates; difference = 18 %; over not stated; heating the water from 25 to 45 °C against film thickness
 - value:: [[film-thickness]] = 18 % increase
 - when:: [[temperature]] = 25 to 45 degC
 - when:: [[solvent]] = [[water]]

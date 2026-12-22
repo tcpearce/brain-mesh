@@ -223,6 +223,24 @@ number. The examples are the demo vault's.
   - A card that relates two spaces takes the space of the quantity predicted or explained. A card that measures nothing
     in a space: no line.
 
+**Optional: a measured relation between two spaces, `space_map::` (2.3.2).** No card owes one, and `health` does not count
+them. Where the vault declares spaces and an observation, model or oddity card reports, with a statistic, how one space
+relates to another (or one level of a space to another level), one line on that card may say so, and it must be typed:
+
+`- space_map:: <space>[ / <level>] -> <space>[ / <level>] — <kind>; <statistic> = <value>; over <number> <items>; <what was related, in a few words>`
+
+as in `- space_map:: medium -> material — manipulates; difference = 18 %; over not stated; heating the water against film
+thickness` (`over not stated` where the paper gives no number).
+
+- The kind is one of `decodes` (a model computes or decodes the second from the first), `preserves distances` (distances or
+  similarities among items in the first are compared with those in the second), `correlates` (two scalar quantities, one in
+  each, are correlated or regressed), `manipulates` (the experimenter changes something in the first, other than which
+  stimulus is given or how much, and the second is measured) and `none found` (a test for any of these that found nothing).
+- The direction runs from what is taken as given to what is predicted or measured in response. For `preserves distances`
+  and `correlates`, the upstream one first, in the order `spaces` lists the spaces and their levels.
+- No line where the card gives no statistic, nor for how a response depends on which stimulus is given or how much of it.
+  At most one line a card.
+
 Do not write `input::` or `output::` lines: two independent readers agreed on them less than half the time.
 
 ## 4. Concepts

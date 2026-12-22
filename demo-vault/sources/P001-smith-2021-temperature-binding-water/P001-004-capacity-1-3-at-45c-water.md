@@ -14,7 +14,7 @@ At 45 °C in [[water]], the [[binding-capacity|binding capacity]] of the [[impri
 - id:: P001-004
 - n:: 3 films
 - measured_in:: response — analyte bound by the film
-- space_map:: medium -> response — causes; 4.2 ± 0.3 to 1.3 ± 0.2 (n = 3); heating the water from 25 to 45 °C against analyte bound
+- space_map:: medium -> response — manipulates; difference = 4.2 ± 0.3 to 1.3 ± 0.2; over 3 films; heating the water from 25 to 45 °C against analyte bound
 - value:: [[binding-capacity]] = 1.3 ± 0.2 (± unspecified, n = 3)
 - when:: [[temperature]] = 45 degC
 - when:: [[solvent]] = [[water]]

@@ -6585,9 +6585,9 @@ grep -q "parameter\(::\| was set\)\|space_map\|space_geometry" a2h.txt a1h.txt &
 [ $bad = 0 ] && pass "health owes the lines recorded at reading time and none of the optional ones" || { cat a2o.txt; fail "health owes the lines recorded at reading time and none of the optional ones"; }
 ADDP="$ROOT/skills/brain-mesh-add-paper/SKILL.md"; bad=0
 for k in n panel fitted_on tested_on test_kind tested measured_in; do grep -q "\`$k::\`" "$ADDP" || { echo "the add-paper skill does not name $k::"; bad=1; }; done
-for k in parameter space_map space_geometry; do grep -q "$k::" "$ADDP" && { echo "the add-paper skill asks for $k::"; bad=1; }; done
-python3 tools/mesh.py schema --markers > mk.json; python3 -c 'import json; d = json.load(open("mk.json", encoding="utf-8")); d = d.get("markers", d); assert sorted(k for k, e in d.items() if e.get("trial")) == ["parameter", "space_geometry", "space_map"]' || bad=1
-[ $bad = 0 ] && pass "the add-paper skill names the seven lines and not the three, which the registry marks as under trial" || fail "the add-paper skill names the seven lines and not the three"
+for k in parameter space_geometry; do grep -q "$k::" "$ADDP" && { echo "the add-paper skill asks for $k::"; bad=1; }; done; grep -q "^\*\*Optional: a measured relation between two spaces, \`space_map::\` (2.3.2)\.\*\*" "$ADDP" || bad=1
+python3 tools/mesh.py schema --markers > mk.json; python3 -c 'import json; d = json.load(open("mk.json", encoding="utf-8")); d = d.get("markers", d); assert sorted(k for k, e in d.items() if e.get("trial")) == ["parameter", "space_geometry"]; assert d["space_map"]["means"].startswith("Optional.") and d["space_map"]["values"] == ["decodes", "preserves distances", "correlates", "manipulates", "none found"]' || bad=1
+[ $bad = 0 ] && pass "the add-paper skill names the seven lines and space_map as optional, and not the two the registry marks as under trial" || fail "the add-paper skill names the seven lines, space_map as optional, and not the two under trial"
 # how a model was tested: by test_kind alone, on a model or a method card, once
 rm -rf "$T/qn2"; cp -r "$ROOT/demo-vault" "$T/qn2"; cd "$T/qn2"; cp "$MESH" tools/mesh.py; sed -i 's/"schema": 1/"schema": 2/' MESH.json
 KIND="- test_kind:: independent data — the line is drawn through one laboratory's films and compared with another's"
@@ -6645,10 +6645,10 @@ ck s1.txt; python3 tools/mesh.py health > s1h.txt
 python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null; python3 tools/mesh.py spaces define material "The film and what it is made of." > /dev/null; python3 tools/mesh.py spaces define response "What the film does: how much it binds." > /dev/null
 python3 tools/mesh.py spaces level response amount "how much the film binds" > /dev/null
 ed2 "sources/P001-*/P001-004-*.md" "- measured_in:: response —" "- measured_in:: response / speed — how fast it binds
-- measured_in:: response / amount —" "- space_map:: medium -> response — causes;" "- space_map:: medium -> response — leads to; 4.2 to 1.3; heating
+- measured_in:: response / amount —" "- space_map:: medium -> response — manipulates;" "- space_map:: medium -> response — leads to; difference = 2.9; over 3 films; heating
 - space_map:: medium -> response — causes; heating only
-- space_map:: medium, response — causes; 4.2 to 1.3; heating
-- space_map:: medium -> response / amount — causes;"
+- space_map:: medium, response — manipulates; difference = 2.9; over 3 films; heating
+- space_map:: medium -> response / amount — manipulates;"
 ed2 "sources/P003-*/P003-040-*.md" "- space_geometry:: medium —" "- space_geometry:: medium — colour = blue; method seen; over 2 films
 - space_geometry:: medium — dimension = 1; over 2 films
 - space_geometry:: response — dimension = 1; method the only output; over 2 films
@@ -6656,21 +6656,50 @@ ed2 "sources/P003-*/P003-040-*.md" "- space_geometry:: medium —" "- space_geom
 ck s2.txt; python3 tools/mesh.py health > s2h.txt; bad=0
 grep -q "^check: 0 errors, 0 warnings" s1.txt || bad=1; ! grep -q "measured_in::" s1h.txt && grep -q "^  observation and model cards that say which space the quantity lives in (measured_in::): 11 of 11$" s2h.txt || bad=1
 has s2.txt "ERROR P001-003: 'measured_in:: elsewhere — analyte bound by the film': 'elsewhere' is not a space this vault names (medium, material, response)"
-has s2.txt "'speed' is not a level of the response space (amount)"; has s2.txt "warn  P001-004: carries 2 'measured_in::' lines; keep one"; has s2.txt "its kind 'leads to' is not one of predicts, similar to, causes, no relation found"
-has s2.txt "after the kind come '; <strength as the card gives it, with its statistic>; <what was related>'"; has s2.txt "it begins <space>[ / <level>] -> <space>[ / <level>]"; has s2.txt "ERROR P001-007: 'space_map::' belongs on a result or model card"
+has s2.txt "'speed' is not a level of the response space (amount)"; has s2.txt "warn  P001-004: carries 2 'measured_in::' lines; keep one"; has s2.txt "its kind 'leads to' is not one of decodes, preserves distances, correlates, manipulates, none found"
+has s2.txt "after the kind come '; <statistic> = <value>; over <number> <items> | over not stated; <what was related>'"; has s2.txt "it begins <space>[ / <level>] -> <space>[ / <level>]"; has s2.txt "ERROR P001-007: 'space_map::' belongs on a result or model card"; has s2.txt "warn  P001-004: carries 4 'space_map::' lines; keep one"
 has s2.txt "its property 'colour' is not one of dimension, distance measure, clustering, sparseness, curvature"; has s2.txt "after the value come '; method <how it was estimated>; over <what set>'"
 [ $bad = 0 ] && pass "measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared" || { cat s1.txt s2.txt; grep -A9 "at reading time" s1h.txt s2h.txt; fail "measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared"; }
 python3 tools/mesh.py spaces map > m1.txt; python3 tools/mesh.py spaces map medium response > m2.txt; python3 tools/mesh.py spaces map material to response > m3.txt; python3 tools/mesh.py spaces geometry > m4.txt; python3 tools/mesh.py spaces geometry response > m5.txt
-[ "$(grep "^## " m1.txt | cut -d: -f1 | tr '\n' ' ')" = "## medium -> material ## medium -> response " ] && grep -q "^| medium | response / amount | causes | 4.2 ± 0.3 to 1.3 ± 0.2 (n = 3) | heating the water from 25 to 45 °C against analyte bound | Smith & Jones (2021) P001 | P001-004 |$" m1.txt \
-  && grep -q "^## medium -> response: 2 from 2 sources (causes 1, no relation found 1)$" m2.txt && ! grep -q "P001-005" m2.txt && grep -q "^No measured relation is recorded between: material + response\." m1.txt && grep -q "^4 space_map:: lines left out as malformed" m1.txt && grep -q "The lines are optional and under trial" m1.txt && grep -q "The lines are optional and under trial" m4.txt \
+[ "$(grep "^## " m1.txt | cut -d: -f1 | tr '\n' ' ')" = "## Pairs of spaces by kind ## medium -> material ## medium -> response " ] && grep -q "^| medium | response / amount | difference | 4.2 ± 0.3 to 1.3 ± 0.2 | 3 films | heating the water from 25 to 45 °C against analyte bound | Smith & Jones (2021) P001 | P001-004 |$" m1.txt \
+  && grep -q "^## medium -> response: 2 from 2 sources (manipulates 1, none found 1)$" m2.txt && ! grep -q "P001-005" m2.txt && grep -q "^No measured relation is recorded between: material + response\." m1.txt && grep -q "^4 space_map:: lines left out as malformed" m1.txt && grep -q "The line is optional" m1.txt && grep -q "The lines are optional and under trial" m4.txt \
   && grep -q "^No card reports a measured relation between material and response\. \`mesh.py spaces material response\` lists the cards that name a concept of each, which is not a relation\.$" m3.txt && ! python3 tools/mesh.py spaces map medium nosuch > /dev/null 2>&1 \
-  && pass "spaces map lists the measured relations between spaces with kind, strength and source, never co-mentions" || { cat m1.txt m2.txt m3.txt; fail "spaces map"; }
+  && pass "spaces map lists the measured relations between spaces with kind, statistic, count and source, never co-mentions" || { cat m1.txt m2.txt m3.txt; fail "spaces map"; }
 [ "$(grep "^## " m4.txt | tr '\n' ' ')" = "## medium ## response " ] && grep -q "^| distance measure | difference in temperature | chosen as the model's only input | 2 temperatures | not said | own (2026) P003 | P003-040 |$" m4.txt && grep -q "^No measured property is recorded of: material\.$" m4.txt && grep -q "(1)$" m5.txt && ! grep -q "^## medium" m5.txt \
   && pass "spaces geometry lists the measured properties by space in the order of the pathway" || { cat m4.txt m5.txt; fail "spaces geometry"; }
 python3 tools/mesh.py spaces set temperature medium > /dev/null; python3 tools/mesh.py spaces set binding-capacity response > /dev/null; python3 tools/mesh.py spaces set film-thickness material > /dev/null
 python3 tools/mesh.py spaces grid > g1.txt; python3 tools/mesh.py spaces medium response > g2.txt
-grep -A9 "^## Measured relations beside mentions$" g1.txt > g3.txt; grep -Eq "^- medium \+ response: 2 measured relations; [1-9][0-9]* cards in 3 sources name both$" g3.txt && grep -Eq "^- medium \+ material: 1 measured relation; [0-9]+ cards in [0-9]+ sources? ?name both$|^- medium \+ material: 1 measured relation; " g3.txt \
+grep -A9 "^## Measured relations beside mentions$" g1.txt > g3.txt; grep -Eq "^- medium \+ response: 2 measured relations \(manipulates 1, none found 1\); [1-9][0-9]* cards in 3 sources name both$" g3.txt && grep -Eq "^- medium \+ material: 1 measured relation \(manipulates 1\); [0-9]+ cards in [0-9]+ sources name both$" g3.txt \
   && grep -q "Relations the cards report as measured: 2 (\`mesh.py spaces map medium response\`)" g2.txt && pass "spaces grid sets each pair's measured relations beside the cards that merely name both" || { cat g1.txt g2.txt; fail "grid beside mentions"; }
+# 2.3.2: the typed form of space_map::, each kind and each way a line can fail it; the older form is a warning
+rm -rf "$T/qs"; cp -r "$ROOT/demo-vault" "$T/qs"; cd "$T/qs"; cp "$MESH" tools/mesh.py; bad=0
+for s_ in medium material response; do python3 tools/mesh.py spaces define $s_ "A space of the demo." > /dev/null; done; for l_ in amount speed; do python3 tools/mesh.py spaces level response $l_ "how the film binds: $l_" > /dev/null; done
+cp sources/P001-*/P001-004-*.md "$T/s4.md"; line() { cp "$T/s4.md" sources/P001-*/P001-004-*.md; ed2 "sources/P001-*/P001-004-*.md" "- space_map:: medium -> response — manipulates; difference = 4.2 ± 0.3 to 1.3 ± 0.2; over 3 films; heating the water from 25 to 45 °C against analyte bound" "- space_map:: $1"; ck "$2"; }
+for l_ in "medium -> response — decodes; R2 = 0.8; over 12 films; capacity computed from temperature" "material -> response — preserves distances; rho = -0.4; over 1,200 pairs of films; thickness against capacity" \
+  "material / none -> response — correlates; r = 0.7; over 9 films; x" "material -> response / amount — correlates; r = 0.7, P < 0.01; over 9 films; thickness; against capacity" "medium -> response — manipulates; fold change = 3.2; over not stated; heating" "medium -> response — none found; P > 0.05; over 4 films; heating" "response / speed -> response / amount — correlates; r = 0.2; over 9 films; rate against capacity"; do
+  line "$l_" y.txt; case "$l_" in *none\ -\>*) has y.txt "ERROR P001-004"; has y.txt "'none' is not a level of the material space (it has none)";; *) grep -q "^check: 0 errors, 0 warnings" y.txt || { echo "not taken: $l_"; cat y.txt; bad=1; };; esac; done
+python3 tools/mesh.py spaces map response response > y2.txt; grep -q "^| response / speed | response / amount | r | 0.2 | 9 films | rate against capacity | " y2.txt && python3 tools/mesh.py spaces grid | grep -q "^- response, between its levels: 1 measured relation (correlates 1)$" || { cat y2.txt; bad=1; }
+no() { line "$1" y.txt; grep -q "^ERROR P001-004: 'space_map:: " y.txt && grep "^ERROR P001-004" y.txt | grep -qF -- "$2" || { echo "not refused: $1"; cat y.txt; bad=1; }; }
+no "medium -> response — leads to; r = 0.5; over 3 films; heating" "its kind 'leads to' is not one of decodes, preserves distances, correlates, manipulates, none found"
+for x in "over 3 films; heating" "strong; over 3 films; heating" "r = high; over 3 films; heating" "= 0.5; over 3 films; heating"; do no "medium -> response — correlates; $x" "after the kind comes a statistic with its value"; done
+no "medium -> response — correlates" "after the kind comes a statistic with its value"
+for x in "heating" "over films; heating" "over 3; heating" "P = 0.01; over 3 films; heating"; do no "medium -> response — correlates; r = 0.5; $x" "after the statistic comes 'over <number> <items>', or 'over not stated'"; done
+no "medium -> response — correlates; r = 0.5; over 3 films" "after the over clause it says what was related"; no "elsewhere -> response — correlates; r = 0.5; over 3 films; heating" "'elsewhere' is not a space this vault names"; no "medium -> response / colour — correlates; r = 0.5; over 3 films; heating" "'colour' is not a level of the response space"
+no "elsewhere -> response — causes; 4.2 to 1.3; heating" "'elsewhere' is not a space this vault names"
+while IFS="|" read -r o k; do line "medium -> response — $o; 4.2 to 1.3 (n = 3); heating" y.txt; grep -q "^check: 0 errors, 1 warning" y.txt && grep "^warn  P001-004: " y.txt | grep -qF "older form of space_map:: ('$o' is most likely '$k')" || { echo "older form: $o"; cat y.txt; bad=1; }
+  python3 tools/mesh.py spaces map > y3.txt; grep -A4 "^### $k ([12])$" y3.txt | grep -qF "| medium | response | older form ($o) | 4.2 to 1.3 (n = 3) | not given apart | heating | Smith & Jones (2021) P001 | P001-004 |" && grep -q "^1 line in the older form of space_map::" y3.txt || { echo "older form in spaces map: $o"; cat y3.txt; bad=1; }; done <<'OLD'
+predicts|decodes
+similar to|preserves distances
+causes|manipulates
+no relation found|none found
+OLD
+[ $bad = 0 ] && pass "each kind of space_map parses, an untyped line is an error and an older one a warning with its kind" || fail "the typed form of space_map"
+line "medium -> response — decodes; R2 = 0.8; over 12 films; capacity computed from temperature" y.txt; ed2 "sources/P003-*/P003-040-*.md" "- space_geometry:: medium —" "- space_map:: medium -> response — predicts; within 0.3; the line against our films
+- space_geometry:: medium —"
+python3 tools/mesh.py spaces map > y4.txt; python3 tools/mesh.py spaces set temperature medium > /dev/null; python3 tools/mesh.py spaces set binding-capacity response > /dev/null; python3 tools/mesh.py spaces grid > y6.txt
+grep -q "^| from -> to | decodes | preserves distances | correlates | manipulates | none found | all | sources |$" y4.txt && grep -q "^| medium -> material | 0 | 0 | 0 | 1 | 0 | 1 | 1 |$" y4.txt && grep -q "^| medium -> response | 2 | 0 | 0 | 0 | 1 | 3 | 3 |$" y4.txt \
+  && [ "$(sed -n '/^## medium -> response/,$p' y4.txt | grep "^### " | tr '\n' ' ')" = "### decodes (2) ### none found (1) " ] && grep -q "^- medium + response: 3 measured relations (decodes 2, none found 1); " y6.txt \
+  && pass "spaces map groups the measured relations by kind, a table of pairs first, and spaces grid counts them by kind" || { cat y4.txt y6.txt; fail "spaces map by kind"; }
 # the signal miners read none of them: with every line taken off, routes, discover and gaps say the same
 rm -rf "$T/qn4" "$T/qn5"; cp -r "$T/qn3" "$T/qn4"; cp -r "$T/qn3" "$T/qn5"
 for v in qn4 qn5; do find "$T/$v/sources" -name "P0*.md" -exec sed -i '/^- space_map:: medium -> response — leads/d' {} +; done

@@ -2,6 +2,23 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.2 (2026-12-22)
+
+**The typed form of `space_map::`.** Two readers agreed on the free form of 2.3.0 on 0.56 to 0.78 of statements, and on a
+typed form on 0.85. The typed form is now the form of the line. It stays optional: no card owes one.
+
+- **The form:** `<space>[ / <level>] -> <space>[ / <level>] — <kind>; <statistic> = <value>; over <number> <items> | over not
+  stated; <what was related>`, at most one a card, on observation, model and oddity cards that report a statistic. The kind
+  is one of `decodes`, `preserves distances`, `correlates`, `manipulates` and `none found`. FORMATS.md and
+  `brain-mesh-add-paper` define them.
+- **`check`** (where the vault declares spaces) holds the line to that form: an error for another kind, no statistic with a
+  value, no `over` clause or an undeclared space or level. A line of the older form is a warning, "older form of
+  space_map::", with the typed kind it most likely is, so a vault that holds such lines still passes; more than one line
+  on a card is a warning.
+- **`spaces map`** begins with a table of pairs by kind, then gives each pair's lines by kind with statistic, value, number
+  of items and source. Lines of the older form stand under their mapped kind, marked. **`spaces grid`** counts the measured
+  relations beside mentions by kind, and lists those between two levels of one space.
+
 ## 2.3.1 (2026-12-22)
 
 - **`spaces measured`:** what has been measured in each space, from the cards' `measured_in::` lines, beside the cards that

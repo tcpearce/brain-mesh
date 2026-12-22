@@ -343,19 +343,35 @@ In a format-2 vault the `input::`, `output::` and `parameter::` variables count 
   - `- test_kind:: independent data — the line is drawn through one laboratory's films and compared with another's`
   - `- tested:: not in this paper` · `- measured_in:: response — analyte bound by the film`
 
-## Optional lines, under trial (2.3.0)
+## Optional lines (2.3.0)
 
-Two independent readers of one paper did not yet agree on these three reliably, so nothing asks for them: no card lacks one, `health` does not count them, and adding a paper does not call for them. Where one is present `check` holds it to its form (the two space lines only where the vault declares spaces), and `tests` (the parameters assumed), `spaces map`, `spaces geometry` and `spaces grid` read it.
+No card owes one of these three and `health` does not count them. `parameter::` and `space_geometry::` are under trial: two independent readers of one paper did not yet agree on them reliably, so adding a paper does not call for them. `space_map::` has a typed form since 2.3.2, on which two readers agreed far better than on the free form before it; `brain-mesh-add-paper` says when to write one. Where a line is present `check` holds it to its form (the two space lines only where the vault declares spaces), and `tests` (the parameters assumed), `spaces map`, `spaces geometry` and `spaces grid` read it.
 
 | line | on | form |
 |---|---|---|
 | `parameter::` | `model` | `<name> — fitted`, `— fixed = <value with unit>` or `— assumed = <value with unit>` (`assumed`: taken from other work or chosen without fitting, where the result depends on it) |
-| `space_map::` | a result or `model` card that reports it | `<space>[ / <level>] -> <space>[ / <level>] — predicts` (the second computed or decoded from the first), `similar to` (similarity structure of the two compared), `causes` (the first manipulated, the second measured) or `no relation found`, then `; <strength with its statistic>; <what was related>` |
+| `space_map::` | `observation`, `model` or `oddity` that reports the relation with a statistic; at most one a card | `<space>[ / <level>] -> <space>[ / <level>] — <kind>; <statistic> = <value>; over <number> <items>` (or `over not stated`)`; <what was related, in a few words>` |
 | `space_geometry::` | a result or `model` card that reports it | `<space>[ / <level>] — dimension`, `distance measure`, `clustering`, `sparseness` or `curvature`, then ` = <value>; method <how>; over <what set>` |
 
   - `- parameter:: reference temperature — fixed = 25 °C`
-  - `- space_map:: medium -> response — causes; 4.2 to 1.3 (n = 3); heating in water against analyte bound`
+  - `- space_map:: medium -> response — manipulates; difference = 4.2 to 1.3; over 3 films; heating in water against analyte bound`
   - `- space_geometry:: medium — distance measure = difference in temperature; method chosen as the model's only input; over 2 temperatures`
+
+**The typed form of `space_map::` (2.3.2).**
+
+| kind | when |
+|---|---|
+| `decodes` | a model computes or decodes the second space from the first |
+| `preserves distances` | distances or similarities among items in the first are compared with those in the second |
+| `correlates` | two scalar quantities, one in each, are correlated or regressed |
+| `manipulates` | the experimenter changes something in the first, other than which stimulus is given or how much of it, and the second is measured |
+| `none found` | a test for any of these that found nothing |
+
+- **The statistic** is a short name (`r`, `rho`, `R2`, `AUROC`, `accuracy`, `fold change`, `difference`, `d`, `P`; any short name is accepted), then `=`, `<` or `>` and its value. A relation with no statistic gets no line.
+- **The direction** runs from what is taken as given to what is predicted or measured in response. For `preserves distances` and `correlates` the upstream one comes first, in the order the vault declares its spaces, and its levels within a space.
+- **Not a map between spaces:** how a response depends on which stimulus is given, or on how much of it. No line.
+- The two may be levels of one space.
+- **The older form** (2.3.0: `predicts`, `similar to`, `causes` or `no relation found`, then the strength in free words) is still read: `check` warns of it and names the typed kind it most likely is (`decodes`, `preserves distances`, `manipulates`, `none found`), and `spaces map` shows it under that kind, marked. Rewrite it from the card. In a vault that declares spaces, any other departure from the form is an error, and a second line on a card a warning.
 
 ## Knowledge has a date
 

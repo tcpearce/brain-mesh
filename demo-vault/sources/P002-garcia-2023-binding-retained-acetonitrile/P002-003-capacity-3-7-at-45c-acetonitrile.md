@@ -12,6 +12,8 @@ At 45 °C in [[acetonitrile]], the [[binding-capacity|binding capacity]] of the 
 
 ## Codes
 - id:: P002-003
+- n:: 4 films
+- measured_in:: response — analyte bound by the film
 - value:: [[binding-capacity]] = 3.7 ± 0.3 (± unspecified, n = 4)
 - when:: [[temperature]] = 45 degC
 - when:: [[solvent]] = [[acetonitrile]]

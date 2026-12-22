@@ -42,6 +42,8 @@ P003-003	obtained_by	P003-005
 P003-004	replicates	P002-002
 P003-004	obtained_by	P003-005
 P003-005	replicates	P001-002
+P003-040	based_on	P001-003
+P003-040	based_on	P001-004
 binding-capacity	measured_by	batch-rebinding-assay
 binding-capacity	measured_by	quartz-crystal-microbalance
 film-thickness	related	swelling

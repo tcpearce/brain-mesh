@@ -12,6 +12,9 @@ At 45 °C in [[water]], the [[binding-capacity|binding capacity]] of the [[impri
 
 ## Codes
 - id:: P001-004
+- n:: 3 films
+- measured_in:: response — analyte bound by the film
+- space_map:: medium -> response — causes; 4.2 ± 0.3 to 1.3 ± 0.2 (n = 3); heating the water from 25 to 45 °C against analyte bound
 - value:: [[binding-capacity]] = 1.3 ± 0.2 (± unspecified, n = 3)
 - when:: [[temperature]] = 45 degC
 - when:: [[solvent]] = [[water]]
@@ -22,6 +25,7 @@ At 45 °C in [[water]], the [[binding-capacity|binding capacity]] of the [[impri
 
 ## Linked from
 - basis_for:: [[P001-007-swelling-distorts-cavities|Swelling of the polymer network distorts the cavities and lowers binding capacity]]
+- basis_for:: [[P003-040-line-through-smiths-capacities|A straight line through Smith and Jones's two capacities in water predicts our own films …]] — the two points the line is drawn through
 - extended_by:: [[P003-003-capacity-recovers-on-cooling|Own films: binding capacity recovers to 3.8 after cooling back to 25 °C in water]] — follows the same heated state through a cooling step the paper did not run
 - in_source:: [[P001-smith-2021-temperature-binding-water|Smith & Jones (2021) Temperature dependence of analyte X binding by an imprinted polymer …]]
 - main_claim_of:: [[P001-claims|P001 claims: heating in water lowers binding capacity because the film swells]] — Heating in water lowers binding capacity because swelling distorts the imprinted cavities

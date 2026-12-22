@@ -11,6 +11,8 @@ At 45 °C in [[water]] the [[binding-capacity|binding capacity]] was 1.4 ± 0.2 
 
 ## Codes
 - id:: P003-002
+- n:: 4 films
+- measured_in:: response — analyte bound by the film
 - value:: [[binding-capacity]] = 1.4 ± 0.2 (± unspecified, n = 4)
 - when:: [[temperature]] = 45 degC
 - when:: [[solvent]] = [[water]]
@@ -23,4 +25,5 @@ At 45 °C in [[water]] the [[binding-capacity|binding capacity]] was 1.4 ± 0.2 
 ## Linked from
 - in_source:: [[P003-own-2026-heat-cool-cycle-results|Own result (2026) Heat-then-cool cycle in water and acetonitrile, experiment E001]]
 - mentioned_in:: [[H001-loss-is-reversible-swelling|The loss of binding capacity on heating in water is reversible swelling, not damage]]
+- mentioned_in:: [[P003-040-line-through-smiths-capacities|A straight line through Smith and Jones's two capacities in water predicts our own films …]]
 - supports_finding:: [[K001-capacity-falls-on-heating-in-water|In water, binding capacity of the imprinted film for analyte X falls about threefold betw…]]

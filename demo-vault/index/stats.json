@@ -1,6 +1,6 @@
 {
  "sources": 3,
- "evidence": 24,
+ "evidence": 25,
  "by_type": {
   "method": 4,
   "observation": 10,
@@ -9,7 +9,8 @@
   "limitation": 2,
   "assumption": 1,
   "cited": 1,
-  "question": 1
+  "question": 1,
+  "model": 1
  },
  "concepts": 12,
  "pages": {

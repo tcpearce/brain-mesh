@@ -2,6 +2,35 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.0 (2026-12-22)
+
+**Lines recorded at reading time.** Facts that come from the paper and cannot be recovered later without reading it
+again. Two-reader tests settled which lines two people write alike.
+
+- **Seven lines, for every new paper:** `n::` (what a value was counted over), `panel::` (the paper's stimulus or sample
+  sets), `fitted_on::`, `tested_on::`, `test_kind::` (independent data, held-out part, cross-validated, same data, not
+  tested), `tested::` (on assumption cards) and, where the vault declares spaces, `measured_in::`. A malformed or misplaced
+  line is an error; a missing one means "not stated". The definitions are in `brain-mesh-add-paper` and FORMATS.md: one
+  count a card, of the independent unit; one panel line a set, on its first method card, without concentration; two
+  `test_kind::` lines where a model was tested in two ways; one space, that of the quantity measured, as the vault
+  defines its spaces.
+- **Three kept optional, under trial:** `parameter::` under the paper's own name (fitted, fixed or assumed),
+  `space_map::` and `space_geometry::`. Two readers did not yet agree on them reliably. `check` holds them to their forms;
+  no skill asks for them and `health` does not count them. The registry of card lines marks them with a `trial` field.
+- **`health`** counts the models, assumptions and measurements without a line, and gives the cards with a value and no
+  `n::`, and the method cards with a `panel::`, as information.
+- **Fitted and tested.** `fitted_on::` and `tested_on::` may sit on a method card and may name the data in words. `check`
+  warns "not an independent test" by `test_kind::` (same data; not tested), no longer because one data set is in both
+  lines, and counts the models that do not say how they were tested; a `tested_on::` line of the older form (held out,
+  cross-validated, the fitting data) still speaks for itself where there is no `test_kind::`.
+- **`input::` and `output::` stay valid and are owed by nobody:** `check`, `routes --readiness`, `migrate propose` and the
+  skills no longer ask for them, since two independent readers agreed on them less than half the time.
+- **Commands:** `tests [P###|concept]`; `pool <variable>`, which says beside each value whether it has an `n::` and names
+  what it leaves out (retired cards, values that link no concept, lines it cannot read); `spaces map [A B]` and
+  `spaces geometry [space]`, which say that their lines are optional; `spaces grid` sets each pair's measured relations
+  beside the cards that merely name both. No signal miner (`routes`, `discover`, `gaps`) reads the new lines. The demo
+  vault shows each, with a new model card (P003-040).
+
 ## 2.2.0 (2026-12-21)
 
 Discovery that names questions and checks what is known. Blind trials of 2.1.0 on a working vault found that a third of

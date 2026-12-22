@@ -12,11 +12,11 @@ Start with a concept below, for example [[binding-capacity|Binding capacity]] or
 <!--AUTO:START (rebuilt by `mesh.py build`; do not edit by hand)-->
 **Focus** (high priority, set by you): [[G001-is-capacity-loss-reversible-on-cooling|G001]]. Elevated: 4 cards; low: 0. Last forward search: never (`mesh.py forward`; [[reading-queue]]).
 
-**Counts:** 3 sources · 24 evidence cards (observation 10, method 4, claim 3, limitation 2, oddity 2, assumption 1, cited 1, question 1) · 12 concepts · K 1 · X 1 · G 2 · H 1 · E 1 · D 1
+**Counts:** 3 sources · 25 evidence cards (observation 10, method 4, claim 3, limitation 2, oddity 2, assumption 1, cited 1, model 1, question 1) · 12 concepts · K 1 · X 1 · G 2 · H 1 · E 1 · D 1
 
 **Concepts (start here): the most-used hubs**
+- [[binding-capacity|Binding capacity]] · variable · 19 cards from 3 sources
 - [[imprinted-polymer-film|Imprinted polymer film]] · entity · 19 cards from 3 sources
-- [[binding-capacity|Binding capacity]] · variable · 18 cards from 3 sources
 - [[temperature|Temperature]] · variable · 16 cards from 3 sources
 - [[solvent|Solvent]] · variable · 12 cards from 3 sources
 - [[analyte-x|Analyte X]] · entity · 9 cards from 3 sources

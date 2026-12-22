@@ -11,6 +11,7 @@ updated: 2026-11-20
 
 ## Codes
 - id:: P002-001
+- panel:: 1 analyte — analyte X, the only molecule tested
 - concepts:: [[binding-capacity]], [[quartz-crystal-microbalance]], [[imprinted-polymer-film]]
 - anchor:: [[P002_text#^b0002]]
 - loc:: "Using a quartz crystal microbalance"

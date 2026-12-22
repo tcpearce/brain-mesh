@@ -11,6 +11,7 @@ updated: 2026-11-20
 
 ## Codes
 - id:: P001-002
+- panel:: 1 analyte — analyte X, the only molecule tested
 - concepts:: [[binding-capacity]], [[batch-rebinding-assay]], [[imprinted-polymer-film]]
 - anchor:: [[P001_text#^b0003]]
 - loc:: "batch rebinding assay with UV detection at 254 nm"

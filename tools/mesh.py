@@ -10681,7 +10681,7 @@ def verdict_rows(m):
 
 def verdict_core(t):
     """The verdict's own words in a reader's verdict cell, lower case, without what the reader added to it (2.3.5).
-    Readers qualify: 'supports (the premise only)', 'third result: a second locus', 'answers (in part; 2003)',
+    Readers qualify: 'supports (the premise only)', 'third result: a capacity in between', 'answers (in part; 2003)',
     'sides with P001-004 (weak)', 'near miss (same topic only)'. The qualifier follows a bracket, a colon, a comma, a
     semicolon or a dash, or is 'in part'; anything else after the verdict leaves the cell as it is, to be refused."""
     low = " ".join(str(t).lower().split()).strip(" .;:")

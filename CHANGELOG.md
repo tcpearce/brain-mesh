@@ -4,7 +4,7 @@ Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py`
 
 ## 2.3.5 (2026-12-22)
 
-- `literature judge --from` reads a verdict the reader qualified: `supports (the premise only)`, `answers (in part; 2003)`, `third result: a second locus`, `sides with P001-004 (weak)`, `near miss (same topic only)`. The qualifier is kept at the head of the note. On a first import of real reports, two fifths of the rows had been refused for such wording. Loose words after a verdict with no bracket, colon, comma, semicolon or dash are still refused.
+- `literature judge --from` reads a verdict the reader qualified: `supports (the premise only)`, `answers (in part; 2003)`, `third result: a capacity in between`, `sides with P001-004 (weak)`, `near miss (same topic only)`. The qualifier is kept at the head of the note. On a first import of real reports, two fifths of the rows had been refused for such wording. Loose words after a verdict with no bracket, colon, comma, semicolon or dash are still refused.
 
 ## 2.3.4 (2026-12-22)
 

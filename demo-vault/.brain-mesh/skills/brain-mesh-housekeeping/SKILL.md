@@ -52,7 +52,10 @@ tested on and how (`fitted_on::`, `tested_on::`, `test_kind::`), how many assump
 value have no `n::`, and how many method cards describe a `panel::`, are given for information and are no fault. The
 optional lines, `parameter::`, `space_map::` and `space_geometry::` (FORMATS.md, **Optional lines**), are not
 counted, and no card owes one. Where `check` says "older form of space_map::", rewrite the line from its card in the typed
-form (2.3.2): the kind it names is the likeliest, not a ruling, and a line with no statistic comes off. To bring an existing source up to date:
+form (2.3.2): the kind it names is the likeliest, not a ruling, and a line with no statistic comes off. The same goes for
+"older form of space_geometry::" (2.3.7): a distance measure has no typed property, so that line comes off. Where `check` says
+that a dimension "cannot exceed" a number, read the counts, the value and the estimator against the page and correct the line;
+if the paper does say so, keep it and say on the card what is wrong with the estimate. To bring an existing source up to date:
 
 1. **All but `measured_in::` need the paper.** Make a re-read pass: open its anchored text beside its cards and write the
    lines as `brain-mesh-add-paper`, **Lines recorded at reading time**, says, changing nothing else on a card. One agent a

@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.6"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.7"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -6895,6 +6895,7 @@ def cmd_spaces_grid(m, args, sp, sm):
             for i in part[:40]: print(f"- [[{m.cards[i].name}|{i}]] · {m.cards[i].type} · {m.cards[i].title}")
             if len(part) > 40: print(f"- … and {len(part) - 40} more")
         return
+    geo = geometry_lines(m)[0]
     def space_block(a):
         mine = [i for i, r in sm.items() if r[0] == "in" and r[1][0] == a]
         print(f"\n### {a}: {sp[a]}")
@@ -6907,6 +6908,8 @@ def cmd_spaces_grid(m, args, sp, sm):
             if k in cells: print(f"  {pr}: {names(k)} · {cell_counts(m, cells[k]['cards'])}")
             else: empty.append(pr)
         if empty: print("  nothing named: " + ", ".join(empty))
+        got = geometry_text([r for r in geo if r["place"][0] == a])
+        if got: print(f"  measured properties (space_geometry:: lines): {got} (`mesh.py spaces geometry {a}`)")
         return len(empty)
     def map_block(ft):
         print(f"\n### {' -> '.join(ft)}" + (" (cards that name no concept of a later space, nor one about a mapping into it)" if ft[1] == SPACE_ANY else "")); empty = []
@@ -19394,14 +19397,23 @@ def values_checked_needed(m, c):
 # was fitted and tested on and how (fitted_on::, tested_on::, test_kind::), whether an assumption is tested (tested::) and
 # the space a measured quantity lives in (measured_in::). Two readers agreed on these seven, so every new paper gets
 # them. How a parameter was set (parameter::), a measured relation between two spaces (space_map::, in a typed form since
-# 2.3.2) and a measured property of one (space_geometry::) are optional (OPTIONAL_LINES): held to their forms, owed by no
+# 2.3.2) and a measured property of one (space_geometry::, typed since 2.3.7) are optional (OPTIONAL_LINES): held to their forms, owed by no
 # card. `check`, `health` and the five commands below read them; no signal miner (routes, discover, gaps) does.
 TEST_KINDS = ["same data", "not tested", "cross-validated", "held-out part", "independent data"]
 OLD_TEST_KINDS = {"held out": "held-out part", "cross-validated": "cross-validated", "the fitting data": "same data"}  # what a tested_on:: line of 2.0.0 says for itself
 SPACE_MAP_KINDS = ["decodes", "preserves distances", "correlates", "manipulates", "none found"]
 OLD_SPACE_MAP_KINDS = {"predicts": "decodes", "similar to": "preserves distances", "causes": "manipulates", "no relation found": "none found"}  # the free form of 2.3.0, and the typed kind each most likely is
 SPACE_MAP_TAIL = "<statistic> = <value>; over <number> <items> | over not stated; <what was related>"
-GEOMETRY_PROPERTIES = ["dimension", "distance measure", "clustering", "sparseness", "curvature"]
+GEOMETRY_ESTIMATORS = {  # 2.3.7: the properties of a space, in order of precedence, and the estimators each may name
+    "dimension": ["participation ratio", "variance threshold", "intrinsic dimension", "embedding fit", "rank", "topological", "not stated"],
+    "shape": ["topological", "embedding fit", "not stated"],
+    "sparseness": ["population", "lifetime", "not stated"],
+    "clustering": ["cluster count", "silhouette or index", "separation statistic", "not stated"],
+}
+GEOMETRY_PROPERTIES = list(GEOMETRY_ESTIMATORS)
+GEOMETRY_SHAPES = ["Euclidean rejected", "Euclidean not rejected", "hyperbolic fits", "spherical fits"]
+OLD_GEOMETRY_PROPERTIES = {"dimension": "dimension", "distance measure": "", "clustering": "clustering", "sparseness": "sparseness", "curvature": "shape"}  # the free form of 2.3.0, and the typed property each most likely is ("": none, the line comes off)
+GEOMETRY_TAIL = "<property> = <value>; estimator <estimator>; over <number> <items>[ x <number> <units>]"
 READING_LINES = {  # the evidence types each line sits on (None: any), in words
     "n": (None, "an evidence card with a value:: line"),
     "panel": (("method", "observation", "model", "oddity"), "the first method card that describes the set"),
@@ -19409,11 +19421,12 @@ READING_LINES = {  # the evidence types each line sits on (None: any), in words
     "tested": (("assumption",), "an evidence card of type assumption"),
     "measured_in": (("observation", "model"), "an observation or model card"),
     "space_map": (("observation", "model", "oddity"), "a result or model card that reports the relation, with its statistic, as its result"),
-    "space_geometry": (("observation", "model", "oddity"), "a result or model card that reports the property as its result"),
+    "space_geometry": (("observation", "model", "oddity"), "a result or model card that reports the property, with its number or the outcome of its test, as its result"),
 }
 OPTIONAL_WHY = "two independent readers of one paper did not yet agree on it reliably, so nothing asks for it"
-OPTIONAL_LINES = {"parameter": OPTIONAL_WHY, "space_geometry": OPTIONAL_WHY,  # checked for form, never owed; these two are under trial
-                  "space_map": "most results relate no two spaces, so a card without one lacks nothing"}
+OPTIONAL_LINES = {"parameter": OPTIONAL_WHY, # checked for form, never owed; this one is under trial
+                  "space_map": "most results relate no two spaces, so a card without one lacks nothing",
+                  "space_geometry": "most results measure no property of a space itself, so a card without one lacks nothing"}
 SPACE_LINES = ("measured_in", "space_map", "space_geometry")   # checked only where the vault declares spaces
 COUNT_NUMBER = r"\d[\d,]*(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d[\d,]*(?:\.\d+)?)?"
 
@@ -19570,16 +19583,52 @@ def space_map_parts(v):
     return out
 
 
+GEOMETRY_COUNT = r"(\d[\d,]*)\s+((?!x\b)[^\W\d_][\w'’-]*(?:\s+(?!x\b)[^\W\d_][\w'’-]*)?)"   # a number followed by a word or two
 def geometry_parts(v):
-    """dict(place, prop, value, method, over, problem) of a `space_geometry::` line."""
+    """dict(place, prop, value, estimator, over, items, units, old, problem) of a `space_geometry::` line. `items` and
+    `units` are the two counts of the over clause, None where not given. A line of the older free form (2.3.0) is read
+    under the typed property it most likely is ("" for a distance measure, which has none): `old` is then the property
+    as written, `estimator` its method in free words, and it has no counts."""
     head, _d, rest = v.partition(" — "); segs = outer_split(rest); prop, eq, val = segs[0].partition("=")
     get = lambda w: next((s_[len(w):].strip() for s_ in segs[1:] if s_.startswith(w)), "")
-    out = dict(place=space_place(head), prop=" ".join(prop.lower().split()), value=val.strip(), method=get("method "), over=get("over "), problem="")
-    if not out["place"]: out["problem"] = "it begins with one space, or <space> / <level>"
-    elif out["prop"] not in GEOMETRY_PROPERTIES: out["problem"] = f"its property '{out['prop'] or 'not given'}' is not one of {', '.join(GEOMETRY_PROPERTIES)}"
-    elif not eq or not out["value"]: out["problem"] = "it gives no value: <property> = <value as the card gives it>"
-    elif not out["method"] or not out["over"]: out["problem"] = "after the value come '; method <how it was estimated>; over <what set>'"
+    out = dict(place=space_place(head), prop=" ".join(prop.lower().split()), value=" ".join(val.split()), estimator=" ".join(get("estimator ").split()), over=get("over "), items=None, units=None, old="", problem="")
+    say = lambda why: dict(out, problem=why)
+    if not out["place"]: return say("it begins with one space, or <space> / <level>")
+    if out["prop"] in OLD_GEOMETRY_PROPERTIES and out["value"] and get("method ") and out["over"] and not out["estimator"]:
+        return dict(out, old=out["prop"], prop=OLD_GEOMETRY_PROPERTIES[out["prop"]], estimator=get("method "))
+    if out["prop"] not in GEOMETRY_ESTIMATORS: return say(f"its property '{out['prop'] or 'not given'}' is not one of {', '.join(GEOMETRY_PROPERTIES)}")
+    if not eq or not out["value"]: return say("it gives no value: <property> = <value>")
+    if out["prop"] == "dimension" and not re.fullmatch(COUNT_NUMBER, out["value"]): return say(f"the value of dimension is a number or a range (8-10), not '{out['value']}'")
+    if out["prop"] == "shape":
+        mo = re.fullmatch(r"([^()]+?)(?:\s*\(([^()]*\d[^()]*)\))?", out["value"]); k = next((x for x in GEOMETRY_SHAPES if mo and x.lower() == mo.group(1).lower()), "")
+        if not k: return say(f"the value of shape is one of {', '.join(GEOMETRY_SHAPES)}, with a radius or P value in brackets where the card gives one, not '{out['value']}'")
+        out["value"] = k + (f" ({mo.group(2)})" if mo.group(2) else "")
+    if out["prop"] in ("sparseness", "clustering") and not re.fullmatch(r"[-−]?\d[\d,]*(?:\.\d+)?", out["value"]): return say(f"the value of {out['prop']} is a number, not '{out['value']}'")
+    if len(segs) != 3 or not segs[1].startswith("estimator ") or not segs[2].startswith("over "): return say("after the value come '; estimator <estimator>; over <number> <items>[ x <number> <units>]' and nothing else")
+    est = out["estimator"].lower(); known = GEOMETRY_ESTIMATORS[out["prop"]]
+    if out["prop"] == "dimension": est = re.sub(r"^(variance threshold)\s*\([^()]*\d[^()]*\)$", r"\1", est)
+    if est not in known: return say(f"its estimator '{out['estimator']}' is not one of those for {out['prop']}: {', '.join(known)}")
+    mo = re.fullmatch(GEOMETRY_COUNT + r"(?:\s+[x×]\s+" + GEOMETRY_COUNT + ")?", out["over"])
+    if not mo: return say("its over clause reads 'over <number> <items> x <number> <units>', or 'over <number> <items>', each number followed by a word or two")
+    out["items"], out["units"] = (int(g.replace(",", "")) if g else None for g in (mo.group(1), mo.group(3)))
     return out
+
+
+def geometry_bound(x):
+    """The largest dimension the counts of a typed `space_geometry::` line allow, or None where it states no dimension.
+    Points span at most one axis fewer than there are points, and no more axes than there are units measured."""
+    if x["problem"] or x["old"] or x["prop"] != "dimension" or x["items"] is None: return None
+    return min([x["items"] - 1] + ([x["units"]] if x["units"] is not None else []))
+
+
+def geometry_range(x): return [float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", x["value"])]
+
+
+def geometry_over(x):
+    """What `check` says of a dimension larger than its data can hold, or ""."""
+    b = geometry_bound(x)
+    if b is None or max(geometry_range(x)) <= b: return ""
+    return f"dimension {x['value']} over {x['items']:,} items" + (f" x {x['units']:,} units" if x["units"] is not None else "") + f" cannot exceed {b:,}: check the estimate, the counts or the estimator"
 
 
 def tested_card(m, c):
@@ -19642,9 +19691,12 @@ def check_reading_lines(m, E, W, notes, only=None):
             x = space_map_parts(v); p = x["problem"] or place_problem(m, x["a"], sp) or place_problem(m, x["b"], sp)
             if p: bad("space_map", v, p)
             elif x["old"]: W.append(f"{i}: 'space_map:: {one(v, 60)}': older form of space_map:: ('{x['old']}' is most likely '{x['kind']}'); write it as <space> -> <space> — <kind>; {SPACE_MAP_TAIL}")
+        if len(ok("space_geometry")) > 1: W.append(f"{i}: carries {len(c.all('space_geometry'))} 'space_geometry::' lines; keep one, the first property of {', '.join(GEOMETRY_PROPERTIES)} that the card gives")
         for v in ok("space_geometry"):
             x = geometry_parts(v); p = x["problem"] or place_problem(m, x["place"], sp)
             if p: bad("space_geometry", v, p)
+            elif x["old"]: W.append(f"{i}: 'space_geometry:: {one(v, 60)}': older form of space_geometry:: (" + (f"'{x['old']}' is most likely '{x['prop']}'); write it as <space> — {GEOMETRY_TAIL}" if x["prop"] else f"'{x['old']}' has no typed property); take the line off, or write <space> — {GEOMETRY_TAIL}"))
+            elif geometry_over(x): W.append(f"{i}: 'space_geometry:: {one(v, 60)}': {geometry_over(x)}")
     if unsaid: notes["models or analyses of which how it was tested is not stated (`mesh.py tests` lists them)"] += unsaid
 
 
@@ -19820,25 +19872,51 @@ def cmd_spaces_map(m, args):
     if bad: print(f"{bad} space_map:: line{'s' * (bad != 1)} left out as malformed: `mesh.py check` names them.")
 
 
-def cmd_spaces_geometry(m, args):
-    """`spaces geometry [space]`: the measured properties of each space, from the cards' space_geometry:: lines."""
-    want = spaces_args(m, args, "geometry", 1); rows, bad, sp = [], 0, spaces_declared(m)
+def geometry_lines(m):
+    """([dict(geometry_parts, card)], lines left out as malformed) from the space_geometry:: lines, the older form included."""
+    out, bad = [], 0; sp = spaces_declared(m)
     for c in m.evidence():
         for v in c.all("space_geometry"):
             x = geometry_parts(v)
             if x["problem"] or place_problem(m, x["place"], sp): bad += 1
-            elif not want or at_place(x["place"], want[0]): rows.append(dict(x, card=c))
-    order = space_order(m, [r["place"][0] for r in rows]); lv = space_levels(m)
-    lk = lambda pl: (list(lv.get(pl[0], {})).index(pl[1]) + 1 if pl[1] in lv.get(pl[0], {}) else 0 if not pl[1] else 99, pl[1])
-    print("# Measured geometry of the spaces" + (f": {place_text(want[0])}" if want else "") + f" ({len(rows)})\n\n" + undeclared_note(m) + "From the space_geometry:: lines of result and model cards, in the order of the pathway. The lines are optional and under trial: a space without one is not a gap in the cards.\n")
+            else: out.append(dict(x, card=c))
+    return out, bad
+
+
+def geometry_text(rows):
+    """'dimension 2, shape 1': typed lines counted by property, in the order of the list."""
+    n = Counter(r["prop"] for r in rows if not r["old"]); return ", ".join(f"{k} {n[k]}" for k in GEOMETRY_PROPERTIES if n[k])
+
+
+def cmd_spaces_geometry(m, args):
+    """`spaces geometry [space]`: the measured properties of each space, from the cards' space_geometry:: lines."""
+    want = spaces_args(m, args, "geometry", 1); rows, bad = geometry_lines(m); sp = spaces_declared(m)
+    if want: rows = [r for r in rows if at_place(r["place"], want[0])]
+    order = [s_ for s_ in space_order(m, [r["place"][0] for r in rows]) if any(r["place"][0] == s_ for r in rows)]; lv = space_levels(m)
+    lk = lambda pl: (list(lv.get(pl[0], {})).index(pl[1]) + 1 if pl[1] in lv.get(pl[0], {}) else 0 if not pl[1] else 99, pl[1]); row = lambda xs: print("| " + " | ".join(cell(x) for x in xs) + " |")
+    print("# Measured geometry of the spaces" + (f": {place_text(want[0])}" if want else "") + f" ({len(rows)})\n\n" + undeclared_note(m) + "From the space_geometry:: lines of result and model cards, in the order of the pathway. The line is optional: a space without one is not a gap in the cards.\n")
+    if rows:
+        print("## Spaces by property\n"); row(["space"] + GEOMETRY_PROPERTIES + ["older form", "range of dimension", "over the bound", "sources"]); print("|---" * (len(GEOMETRY_PROPERTIES) + 5) + "|")
+        for s_ in order:
+            mine = [r for r in rows if r["place"][0] == s_]; ds = [r for r in mine if r["prop"] == "dimension" and not r["old"]]; over = [r for r in ds if geometry_over(r)]
+            ns = [n for r in ds if r not in over for n in geometry_range(r)]; lo, hi = (f"{min(ns):,.10g}", f"{max(ns):,.10g}") if ns else ("-", "-")
+            row([s_] + [sum(1 for r in mine if r["prop"] == k and not r["old"]) for k in GEOMETRY_PROPERTIES] + [sum(1 for r in mine if r["old"]), lo if lo == hi else f"{lo} to {hi}", len(over), len({r["card"].id[:4] for r in mine})])
+        print("\nThe counts are of lines in the typed form; the range leaves out a dimension over the bound its own counts set.\n")
     for s_ in order:
-        mine = [r for r in rows if r["place"][0] == s_]
-        if not mine: continue
-        print(f"## {s_}\n\n| property | value | method | over | level | source | card |\n|---|---|---|---|---|---|---|")
-        for r in sorted(mine, key=lambda r: (GEOMETRY_PROPERTIES.index(r["prop"]), lk(r["place"]), r["card"].id)): print("| " + " | ".join(cell(x) for x in (r["prop"], r["value"], r["method"], r["over"], r["place"][1] or "not said", source_label(m, r["card"]), r["card"].id)) + " |")
-        print()
+        print(f"## {s_}\n")
+        for k in GEOMETRY_PROPERTIES + [""]:
+            mine = sorted((r for r in rows if r["place"][0] == s_ and r["prop"] == k), key=lambda r: (lk(r["place"]), r["card"].id))
+            if not mine: continue
+            print(f"### {k or 'distance measure, no typed property'} ({len(mine)})\n"); row(["value", "estimator", "over", "level", "source", "card", "note"]); print("|---" * 7 + "|")
+            for r in mine: row([r["value"], r["estimator"], r["over"], r["place"][1] or "not said", source_label(m, r["card"]), r["card"].id, f"older form ({r['old']})" if r["old"] else f"OVER THE BOUND: at most {geometry_bound(r):,}" if geometry_over(r) else "-"])
+            print()
+    old, over = sum(1 for r in rows if r["old"]), sum(1 for r in rows if geometry_over(r))
+    if over: print(f"{over} dimension{'s' * (over != 1)} over the bound: larger than the smaller of the items less one and the units. Resolve {'it' if over == 1 else 'each'} on its card before it is used.")
+    if old: print(f"{old} line{'s' * (old != 1)} in the older form of space_geometry::, marked, with the method in free words under estimator: `mesh.py check` names {'it' if old == 1 else 'them'}.")
     if not rows: print("No card has a space_geometry:: line" + (f" for {place_text(want[0])}" if want else "") + " yet (brain-mesh FORMATS.md, Optional lines).")
-    elif not want and sp and [s_ for s_ in sp if not any(r["place"][0] == s_ for r in rows)]: print("No measured property is recorded of: " + ", ".join(s_ for s_ in sp if not any(r["place"][0] == s_ for r in rows)) + ".")
+    elif not want and sp:
+        none = [s_ + (" (older form only)" if s_ in order else "") for s_ in sp if not any(r["place"][0] == s_ and not r["old"] for r in rows)]
+        if none: print("No measured property is recorded of: " + ", ".join(none) + ".")
     if bad: print(f"{bad} space_geometry:: line{'s' * (bad != 1)} left out as malformed: `mesh.py check` names them.")
 
 
@@ -20102,7 +20180,7 @@ spaces relations <from> to <to> [--all | --limit N]   the worklist for stating w
 spaces colours   give each space a colour in Obsidian's graph view (.obsidian/graph.json; your own colour groups are kept), by the #space/<name> tag that build writes on every concept card
 spaces map [<space> <space>]   the measured relations between spaces (the cards' space_map:: lines): a table of pairs by kind (decodes, preserves distances, correlates, manipulates, none found), then each pair's lines by kind with statistic, value, number of items and source; what relates two spaces, where `spaces <space> <space>` only counts the cards that name both
 spaces measured | spaces measured <space> [<level>] [--limit N] | spaces measured --unmeasured   what has been measured in each space (the cards' measured_in:: lines) beside what only mentions it; the measuring cards of one space or level by source, each with its quantity; the levels and spaces nothing, or little, is measured in
-spaces geometry [<space>]     the measured dimension, distance measure, clustering, sparseness or curvature of each space (space_geometry:: lines), in the order of the pathway
+spaces geometry [<space>]     the measured dimension, shape, sparseness or clustering of each space (the cards' space_geometry:: lines), in the order of the pathway: a table of spaces by property with the range of dimensions, then each line with value, estimator, counts and source; a dimension larger than its data can hold is flagged
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
 spaces | spaces <space> | spaces <space> <space> | spaces define <name> "<what it holds>" [--before <space>] | spaces set <concept> <space | <from> to <to> | none> ["<why>"] | spaces clear <concept> | spaces role <concept> <items | axis | distance | nominal-dimension | effective-dimension | clear> ["<of what>"]   the representation spaces of the field as the user names them (MESH.json), which space each concept belongs to (set on a concept, inherited by all under it), and how many cards connect each pair of spaces
 units | units set <unit> <base> <factor>   the unit conversions the vault declares (MESH.json "units"; 1 <unit> = <factor> <base>, the vault owner's statement) and the units on value lines that are not declared, whose values a format-2 vault never compares with values in another unit of the same variable
@@ -20353,7 +20431,7 @@ MARKERS = {
     "tested": dict(on=["evidence"], types=["assumption"], many=True, form="in this paper by [[<card>]] | not in this paper | by [[<card of another source>]] | contested by [[<card>]] [— <what the test shows, one clause>]", means="Whether an assumption is tested, and by what.", reads=["check", "health"], writes=["split"] + _ADD),
     "measured_in": dict(on=["evidence"], types=["observation", "model"], form="<space>[ / <level>] — <the quantity measured or modelled>", means="The one space the measured or modelled quantity lives in, of those the vault declares.", reads=["check", "health", "spaces"], writes=["split"] + _ADD),
     "space_map": dict(on=["evidence"], types=["observation", "model", "oddity"], form="<space>[ / <level>] -> <space>[ / <level>] — decodes | preserves distances | correlates | manipulates | none found; <statistic> = <value>; over <number> <items> | over not stated; <what was related, in a few words>; the older form, with predicts | similar to | causes | no relation found, is still read, and check warns of it", values=SPACE_MAP_KINDS, means="Optional. The one relation between two spaces, or two levels of a space, that the card reports with a statistic as its result.", reads=["check", "spaces"], writes=["split"] + _ADD),
-    "space_geometry": dict(on=["evidence"], types=["observation", "model", "oddity"], many=True, form="<space>[ / <level>] — dimension | distance measure | clustering | sparseness | curvature = <value as the card gives it>; method <how it was estimated>; over <what set>", values=GEOMETRY_PROPERTIES, means="Optional, under trial. A measured property of a space, or of activity in it.", reads=["check", "spaces"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
+    "space_geometry": dict(on=["evidence"], types=["observation", "model", "oddity"], form="<space>[ / <level>] — dimension = <number or range> | shape = Euclidean rejected | Euclidean not rejected | hyperbolic fits | spherical fits [(<radius or P value>)] | sparseness = <number> | clustering = <number>; estimator <one of the property's list, or not stated>; over <number> <items>[ x <number> <units>]; the older form, with method <how> in place of the estimator, is still read, and check warns of it", values=GEOMETRY_ESTIMATORS, means="Optional. The one measured property of a space, or of activity in it, that the card reports with a number or the outcome of a formal test.", reads=["check", "spaces"], writes=["split"] + _ADD),
     "commits": dict(on=["theory"], many=True, form="C<n> — <one proposition> [; rests on [[<assumption card>]], …]", means="One numbered commitment of the theory: a proposition an observation could contradict, and the assumptions it rests on.", reads=["check", "health"], writes=["brain-mesh-discover"]),
     "predicts": dict(on=["theory", "hypothesis"], many=True, form="[C<n> → ][[<variable>]] rises | falls | unchanged | = <value with unit> [— when [[<variable>]] = <value>, …] [; needs [[<assumption card>]]]; deduced | computed | plausible | speculative", values={"direction": PREDICTION_DIRECTIONS, "basis": PREDICTION_BASES}, means="A prediction: on a theory card from a numbered commitment, what a variable does under stated conditions, what it needs and how it was reached.", reads=["check", "routes", "health"], writes=["brain-mesh-discover", "brain-mesh-experiment"]),
     "assumption": dict(on=["evidence"], types=["assumption"], form="<kind>; <standing> [— <note>]", values={"kind": ASSUMPTION_KINDS, "standing": ASSUMPTION_STANDINGS}, means="What sort of thing the assumption is and how far the evidence bears it out.", reads=["check", "routes", "health"], writes=["split"] + _ADD),
@@ -20423,14 +20501,14 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping", "brain-mesh-gaps"], keyword="space_map",
          survives="a merge keeps the lines of the card kept, and check warns where that leaves two; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone, so lines of the older form stay and are read under their mapped kind; no signal miner (routes, discover, gaps) reads it: check and the spaces commands only",
          tested_by="each kind of space_map parses, an untyped line is an error and an older one a warning with its kind"),
-    dict(name="measured geometry of a space", weekly="none needed: optional and under trial, since two independent readers did not yet agree on it reliably", since="2.3.0", lines=["space_geometry"],
-         stored="`- space_geometry::` in the Codes of the result and model cards that report the property",
-         written_by="split (from a batch file); otherwise by hand where the vault owner wants it and in the form FORMATS.md gives",
-         checked_by="check, only where the vault declares spaces in MESH.json: the space and level are ones the vault declares, the property one of five; a malformed line is an error, a missing one is not",
-         reminded_by="none needed: no card owes one; `spaces geometry` ends with the spaces no property is recorded of", marks=["No measured property is recorded of"],
-         documented_in=["brain-mesh-housekeeping"], keyword="space_geometry::",
-         survives="a merge keeps the lines of the card kept; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads it: check and the spaces commands only",
-         tested_by="health owes the lines recorded at reading time and none of the optional ones"),
+    dict(name="measured geometry of a space", weekly="reports each dimension over the bound its own counts set, from `check`, where the vault declares spaces; no card owes a line", since="2.3.0", lines=["space_geometry"],
+         stored="`- space_geometry::` in the Codes of the result or model card that reports the property with a number or the outcome of a test, one a card, in the typed form of 2.3.7",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check, only where the vault declares spaces in MESH.json: the space and level are ones the vault declares, the property is one of four, the value of its kind, the estimator from its list, and the over clause gives a count; a malformed line is an error, a missing one is not; a second line on a card, a line in the older form of 2.3.0 and a dimension larger than the smaller of the items less one and the units are warnings",
+         reminded_by="none needed for a missing line: no card owes one; check names each line of the older form and each dimension over its bound until it is resolved, `spaces geometry` ends with the spaces no property is recorded of, and `spaces grid` counts the lines of each space by property", marks=["No measured property is recorded of", "older form of space_geometry::", "check the estimate, the counts or the estimator"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping", "brain-mesh-gaps"], keyword="space_geometry",
+         survives="a merge keeps the lines of the card kept, and check warns where that leaves two; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone, so lines of the older form stay and are read under their mapped property; no signal miner (routes, discover, gaps) reads it: check and the spaces commands only",
+         tested_by="each property of space_geometry parses, a line outside the form is an error and an older one a warning"),
     dict(name="commitments and predictions", weekly="reports the predictions recorded and how many have no checked observation, from `routes --readiness`", since="2.0.0", lines=["commits", "predicts"],
          stored="`- commits::` lines on a theory card, numbered C1, C2 …; `- predicts::` lines on a theory card (each from a commitment) or a hypothesis card",
          written_by="build (it keeps them in Codes and moves one written below Linked from back up); otherwise by hand on the vault owner's word as brain-mesh-discover and brain-mesh-experiment say",

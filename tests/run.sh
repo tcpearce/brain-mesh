@@ -6620,9 +6620,9 @@ grep -q "parameter\(::\| was set\)\|space_map\|space_geometry" a2h.txt a1h.txt &
 [ $bad = 0 ] && pass "health owes the lines recorded at reading time and none of the optional ones" || { cat a2o.txt; fail "health owes the lines recorded at reading time and none of the optional ones"; }
 ADDP="$ROOT/skills/brain-mesh-add-paper/SKILL.md"; bad=0
 for k in n panel fitted_on tested_on test_kind tested measured_in; do grep -q "\`$k::\`" "$ADDP" || { echo "the add-paper skill does not name $k::"; bad=1; }; done
-for k in parameter space_geometry; do grep -q "$k::" "$ADDP" && { echo "the add-paper skill asks for $k::"; bad=1; }; done; grep -q "^\*\*Optional: a measured relation between two spaces, \`space_map::\` (2.3.2)\.\*\*" "$ADDP" || bad=1
-python3 tools/mesh.py schema --markers > mk.json; python3 -c 'import json; d = json.load(open("mk.json", encoding="utf-8")); d = d.get("markers", d); assert sorted(k for k, e in d.items() if e.get("trial")) == ["parameter", "space_geometry"]; assert d["space_map"]["means"].startswith("Optional.") and d["space_map"]["values"] == ["decodes", "preserves distances", "correlates", "manipulates", "none found"]' || bad=1
-[ $bad = 0 ] && pass "the add-paper skill names the seven lines and space_map as optional, and not the two the registry marks as under trial" || fail "the add-paper skill names the seven lines, space_map as optional, and not the two under trial"
+grep -q "parameter::" "$ADDP" && { echo "the add-paper skill asks for parameter::"; bad=1; }; grep -q "^\*\*Optional: a measured property of a space, \`space_geometry::\` (2.3.7)\.\*\*" "$ADDP" || bad=1; grep -q "^\*\*Optional: a measured relation between two spaces, \`space_map::\` (2.3.2)\.\*\*" "$ADDP" || bad=1
+python3 tools/mesh.py schema --markers > mk.json; python3 -c 'import json; d = json.load(open("mk.json", encoding="utf-8")); d = d.get("markers", d); assert sorted(k for k, e in d.items() if e.get("trial")) == ["parameter"]; assert d["space_geometry"]["means"].startswith("Optional.") and sorted(d["space_geometry"]["values"]) == ["clustering", "dimension", "shape", "sparseness"]; assert d["space_map"]["means"].startswith("Optional.") and d["space_map"]["values"] == ["decodes", "preserves distances", "correlates", "manipulates", "none found"]' || bad=1
+[ $bad = 0 ] && pass "the add-paper skill names the seven lines, the two about spaces as optional, and not the one the registry marks as under trial" || fail "the add-paper skill names the seven lines, the two about spaces as optional, and not the one under trial"
 # how a model was tested: by test_kind alone, on a model or a method card, once
 rm -rf "$T/qn2"; cp -r "$ROOT/demo-vault" "$T/qn2"; cd "$T/qn2"; cp "$MESH" tools/mesh.py; sed -i 's/"schema": 1/"schema": 2/' MESH.json
 KIND="- test_kind:: independent data — the line is drawn through one laboratory's films and compared with another's"
@@ -6686,21 +6686,21 @@ ed2 "sources/P001-*/P001-004-*.md" "- measured_in:: response —" "- measured_in
 - space_map:: medium -> response / amount — manipulates;"
 ed2 "sources/P003-*/P003-040-*.md" "- space_geometry:: medium —" "- space_geometry:: medium — colour = blue; method seen; over 2 films
 - space_geometry:: medium — dimension = 1; over 2 films
-- space_geometry:: response — dimension = 1; method the only output; over 2 films
+- space_geometry:: response — dimension = 1; estimator rank; over 2 films
 - space_geometry:: medium —"
 ck s2.txt; python3 tools/mesh.py health > s2h.txt; bad=0
 grep -q "^check: 0 errors, 0 warnings" s1.txt || bad=1; ! grep -q "measured_in::" s1h.txt && grep -q "^  observation and model cards that say which space the quantity lives in (measured_in::): 11 of 11$" s2h.txt || bad=1
 has s2.txt "ERROR P001-003: 'measured_in:: elsewhere — analyte bound by the film': 'elsewhere' is not a space this vault names (medium, material, response)"
 has s2.txt "'speed' is not a level of the response space (amount)"; has s2.txt "warn  P001-004: carries 2 'measured_in::' lines; keep one"; has s2.txt "its kind 'leads to' is not one of decodes, preserves distances, correlates, manipulates, none found"
 has s2.txt "after the kind come '; <statistic> = <value>; over <number> <items> | over not stated; <what was related>'"; has s2.txt "it begins <space>[ / <level>] -> <space>[ / <level>]"; has s2.txt "ERROR P001-007: 'space_map::' belongs on a result or model card"; has s2.txt "warn  P001-004: carries 4 'space_map::' lines; keep one"
-has s2.txt "its property 'colour' is not one of dimension, distance measure, clustering, sparseness, curvature"; has s2.txt "after the value come '; method <how it was estimated>; over <what set>'"
+has s2.txt "its property 'colour' is not one of dimension, shape, sparseness, clustering"; has s2.txt "after the value come '; estimator <estimator>; over <number> <items>[ x <number> <units>]' and nothing else"; has s2.txt "warn  P003-040: carries 4 'space_geometry::' lines; keep one"
 [ $bad = 0 ] && pass "measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared" || { cat s1.txt s2.txt; grep -A9 "at reading time" s1h.txt s2h.txt; fail "measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared"; }
 python3 tools/mesh.py spaces map > m1.txt; python3 tools/mesh.py spaces map medium response > m2.txt; python3 tools/mesh.py spaces map material to response > m3.txt; python3 tools/mesh.py spaces geometry > m4.txt; python3 tools/mesh.py spaces geometry response > m5.txt
 [ "$(grep "^## " m1.txt | cut -d: -f1 | tr '\n' ' ')" = "## Pairs of spaces by kind ## medium -> material ## medium -> response " ] && grep -q "^| medium | response / amount | difference | 4.2 ± 0.3 to 1.3 ± 0.2 | 3 films | heating the water from 25 to 45 °C against analyte bound | Smith & Jones (2021) P001 | P001-004 |$" m1.txt \
-  && grep -q "^## medium -> response: 2 from 2 sources (manipulates 1, none found 1)$" m2.txt && ! grep -q "P001-005" m2.txt && grep -q "^No measured relation is recorded between: material + response\." m1.txt && grep -q "^4 space_map:: lines left out as malformed" m1.txt && grep -q "The line is optional" m1.txt && grep -q "The lines are optional and under trial" m4.txt \
+  && grep -q "^## medium -> response: 2 from 2 sources (manipulates 1, none found 1)$" m2.txt && ! grep -q "P001-005" m2.txt && grep -q "^No measured relation is recorded between: material + response\." m1.txt && grep -q "^4 space_map:: lines left out as malformed" m1.txt && grep -q "The line is optional" m1.txt && grep -q "The line is optional" m4.txt \
   && grep -q "^No card reports a measured relation between material and response\. \`mesh.py spaces material response\` lists the cards that name a concept of each, which is not a relation\.$" m3.txt && ! python3 tools/mesh.py spaces map medium nosuch > /dev/null 2>&1 \
   && pass "spaces map lists the measured relations between spaces with kind, statistic, count and source, never co-mentions" || { cat m1.txt m2.txt m3.txt; fail "spaces map"; }
-[ "$(grep "^## " m4.txt | tr '\n' ' ')" = "## medium ## response " ] && grep -q "^| distance measure | difference in temperature | chosen as the model's only input | 2 temperatures | not said | own (2026) P003 | P003-040 |$" m4.txt && grep -q "^No measured property is recorded of: material\.$" m4.txt && grep -q "(1)$" m5.txt && ! grep -q "^## medium" m5.txt \
+[ "$(grep "^## " m4.txt | tr '\n' ' ')" = "## Spaces by property ## medium ## response " ] && grep -q "^| 1 | not stated | 2 temperatures | not said | own (2026) P003 | P003-040 | - |$" m4.txt && grep -q "^2 space_geometry:: lines left out as malformed" m4.txt && grep -q "^No measured property is recorded of: material\.$" m4.txt && grep -q "(1)$" m5.txt && ! grep -q "^## medium" m5.txt \
   && pass "spaces geometry lists the measured properties by space in the order of the pathway" || { cat m4.txt m5.txt; fail "spaces geometry"; }
 python3 tools/mesh.py spaces set temperature medium > /dev/null; python3 tools/mesh.py spaces set binding-capacity response > /dev/null; python3 tools/mesh.py spaces set film-thickness material > /dev/null
 python3 tools/mesh.py spaces grid > g1.txt; python3 tools/mesh.py spaces medium response > g2.txt
@@ -6735,6 +6735,61 @@ python3 tools/mesh.py spaces map > y4.txt; python3 tools/mesh.py spaces set temp
 grep -q "^| from -> to | decodes | preserves distances | correlates | manipulates | none found | all | sources |$" y4.txt && grep -q "^| medium -> material | 0 | 0 | 0 | 1 | 0 | 1 | 1 |$" y4.txt && grep -q "^| medium -> response | 2 | 0 | 0 | 0 | 1 | 3 | 3 |$" y4.txt \
   && [ "$(sed -n '/^## medium -> response/,$p' y4.txt | grep "^### " | tr '\n' ' ')" = "### decodes (2) ### none found (1) " ] && grep -q "^- medium + response: 3 measured relations (decodes 2, none found 1); " y6.txt \
   && pass "spaces map groups the measured relations by kind, a table of pairs first, and spaces grid counts them by kind" || { cat y4.txt y6.txt; fail "spaces map by kind"; }
+# 2.3.7: the typed form of space_geometry::, each property and each way a line can fail it, and the bound on a dimension
+rm -rf "$T/qg"; cp -r "$ROOT/demo-vault" "$T/qg"; cd "$T/qg"; cp "$MESH" tools/mesh.py; bad=0
+for s_ in medium material response; do python3 tools/mesh.py spaces define $s_ "A space of the demo." > /dev/null; done; python3 tools/mesh.py spaces level response amount "how much the film binds" > /dev/null
+cp sources/P003-*/P003-040-*.md "$T/s40.md"; geo() { cp "$T/s40.md" sources/P003-*/P003-040-*.md; ed2 "sources/P003-*/P003-040-*.md" "- space_geometry:: medium — dimension = 1; estimator not stated; over 2 temperatures" "- space_geometry:: $1"; ck "$2"; }
+while IFS= read -r l_; do geo "$l_" y.txt; grep -q "^check: 0 errors, 0 warnings" y.txt || { echo "not taken: $l_"; cat y.txt; bad=1; }; done <<'OK'
+response — dimension = 3; estimator participation ratio; over 12 analytes x 30 films
+response / amount — dimension = 8-10; estimator variance threshold (90 %); over 1,200 readings x 10 films
+response — dimension = 11; estimator intrinsic dimension; over 12 analytes
+material — dimension = 2.5; estimator rank; over 12 cured films × 4 sensors
+response — shape = Euclidean rejected (P < 0.01); estimator topological; over 12 analytes x 30 films
+response — shape = Euclidean not rejected; estimator embedding fit; over 12 analytes
+response — shape = hyperbolic fits (radius 6.1); estimator embedding fit; over 12 analytes x 30 films
+response — shape = spherical fits; estimator not stated; over 12 analytes
+response — sparseness = 0.35; estimator lifetime; over 12 analytes x 30 films
+response — clustering = 4; estimator cluster count; over 12 analytes
+response — clustering = -0.1; estimator silhouette or index; over 12 analytes x 30 films
+OK
+nog() { geo "$1" y.txt; grep "^ERROR P003-040: 'space_geometry:: " y.txt | grep -qF -- "$2" || { echo "not refused: $1"; cat y.txt; bad=1; }; }
+nog "response — colour = 3; estimator rank; over 12 analytes" "its property 'colour' is not one of dimension, shape, sparseness, clustering"
+nog "response — curvature = 3; estimator topological; over 12 analytes" "its property 'curvature' is not one of"
+nog "response — dimension = 3; estimator lifetime; over 12 analytes" "its estimator 'lifetime' is not one of those for dimension: participation ratio, variance threshold, intrinsic dimension, embedding fit, rank, topological, not stated"
+nog "response — shape = hyperbolic fits; estimator rank; over 12 analytes" "its estimator 'rank' is not one of those for shape"; nog "response — sparseness = 0.3; estimator population (90 %); over 12 analytes" "is not one of those for sparseness"
+nog "response — dimension = low; estimator rank; over 12 analytes" "the value of dimension is a number or a range (8-10), not 'low'"; nog "response — shape = 3; estimator topological; over 12 analytes" "the value of shape is one of Euclidean rejected"
+nog "response — sparseness = Euclidean rejected; estimator lifetime; over 12 analytes" "the value of sparseness is a number"; nog "response — clustering = tight; estimator not stated; over 12 analytes" "the value of clustering is a number"
+nog "elsewhere — dimension = 3; estimator rank; over 12 analytes" "'elsewhere' is not a space this vault names"; nog "response / colour — dimension = 3; estimator rank; over 12 analytes" "'colour' is not a level of the response space"
+nog "response — dimension; estimator rank; over 12 analytes" "it gives no value"
+for x in "over 12 analytes" "estimator rank" "estimator rank; over 12 analytes; and more"; do nog "response — dimension = 3; $x" "after the value come '; estimator <estimator>"; done
+for x in "analytes" "12" "not stated" "12 analytes x films" "12 analytes x" "12 analytes in warm water"; do nog "response — dimension = 3; estimator rank; over $x" "its over clause reads 'over <number> <items> x <number> <units>'"; done
+[ $bad = 0 ] && pass "each property of space_geometry parses, a line outside the form is an error and an older one a warning" || fail "the typed form of space_geometry"
+bad=0; while IFS="|" read -r o w; do geo "medium — $o = 0.3 or so; method chosen by eye; over the whole set" y.txt; grep -q "^check: 0 errors, 1 warning" y.txt && grep "^warn  P003-040: " y.txt | grep -qF "older form of space_geometry:: ('$o' $w)" || { echo "older form: $o"; cat y.txt; bad=1; }
+  python3 tools/mesh.py spaces geometry > y3.txt; grep -qF "| 0.3 or so | chosen by eye | the whole set | not said | own (2026) P003 | P003-040 | older form ($o) |" y3.txt && grep -q "^1 line in the older form of space_geometry::" y3.txt && grep -q "^| medium | 0 | 0 | 0 | 0 | 1 | - | 0 | 1 |$" y3.txt && grep -q "^No measured property is recorded of: medium (older form only), material, response\.$" y3.txt || { cat y3.txt; bad=1; }; done <<'OLD'
+dimension|is most likely 'dimension'
+curvature|is most likely 'shape'
+clustering|is most likely 'clustering'
+sparseness|is most likely 'sparseness'
+distance measure|has no typed property
+OLD
+[ $bad = 0 ] && pass "an older free-text line of space_geometry is a warning, and spaces geometry shows it, marked" || fail "the older form of space_geometry"
+bad=0; while IFS="|" read -r l_ w; do geo "response — $l_" y.txt; grep -q "^check: 0 errors, 1 warning" y.txt && grep "^warn  P003-040: " y.txt | grep -qF -- "$w: check the estimate, the counts or the estimator" || { echo "no bound: $l_"; cat y.txt; bad=1; }; done <<'OVER'
+dimension = 5; estimator participation ratio; over 4 analytes x 30 films|dimension 5 over 4 items x 30 units cannot exceed 3
+dimension = 6-8; estimator variance threshold (90 %); over 40 analytes x 7 films|dimension 6-8 over 40 items x 7 units cannot exceed 7
+dimension = 12; estimator embedding fit; over 12 analytes|dimension 12 over 12 items cannot exceed 11
+OVER
+for l_ in "dimension = 3; estimator participation ratio; over 4 analytes x 30 films" "dimension = 6-7; estimator variance threshold; over 40 analytes x 7 films" "clustering = 5; estimator cluster count; over 4 analytes x 3 films"; do geo "response — $l_" y.txt; grep -q "cannot exceed" y.txt && { echo "bound where none is broken: $l_"; bad=1; }; done
+[ $bad = 0 ] && pass "a dimension larger than its data can hold is warned of with the bound, one within it is not" || fail "the bound on a dimension"
+geo "response — dimension = 5; estimator participation ratio; over 4 analytes x 30 films" y.txt
+ed2 "sources/P001-*/P001-004-*.md" "- measured_in:: response —" "- space_geometry:: response / amount — dimension = 2-3; estimator rank; over 12 analytes x 30 films
+- measured_in:: response —"
+ed2 "sources/P001-*/P001-005-*.md" "- measured_in:: material —" "- space_geometry:: material — shape = Euclidean rejected (P < 0.01); estimator topological; over 9 films
+- measured_in:: material —"
+python3 tools/mesh.py spaces geometry > g1.txt; python3 tools/mesh.py spaces grid > g2.txt; python3 tools/mesh.py spaces geometry material > g3.txt
+grep -q "^| space | dimension | shape | sparseness | clustering | older form | range of dimension | over the bound | sources |$" g1.txt && grep -q "^| material | 0 | 1 | 0 | 0 | 0 | - | 0 | 1 |$" g1.txt && grep -q "^| response | 2 | 0 | 0 | 0 | 0 | 2 to 3 | 1 | 2 |$" g1.txt \
+  && [ "$(grep "^##" g1.txt | tr '\n' ' ')" = "## Spaces by property ## material ### shape (1) ## response ### dimension (2) " ] && grep -q "^| 5 | participation ratio | 4 analytes x 30 films | not said | own (2026) P003 | P003-040 | OVER THE BOUND: at most 3 |$" g1.txt && grep -q "^| 2-3 | rank | 12 analytes x 30 films | amount | Smith & Jones (2021) P001 | P001-004 | - |$" g1.txt \
+  && grep -q "^1 dimension over the bound" g1.txt && grep -q "^No measured property is recorded of: medium\.$" g1.txt && ! grep -q "response" g3.txt && grep -q "^  measured properties (space_geometry:: lines): dimension 2 (\`mesh.py spaces geometry response\`)$" g2.txt && grep -q "lines): shape 1 (" g2.txt \
+  && pass "spaces geometry prints a table of spaces by property and flags the dimension over the bound; spaces grid counts the lines by property" || { cat g1.txt; grep "measured properties" g2.txt; fail "spaces geometry by property"; }
 # the signal miners read none of them: with every line taken off, routes, discover and gaps say the same
 rm -rf "$T/qn4" "$T/qn5"; cp -r "$T/qn3" "$T/qn4"; cp -r "$T/qn3" "$T/qn5"
 for v in qn4 qn5; do find "$T/$v/sources" -name "P0*.md" -exec sed -i '/^- space_map:: medium -> response — leads/d' {} +; done

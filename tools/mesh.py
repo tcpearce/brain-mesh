@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.3"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.4"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -5059,6 +5059,7 @@ def cmd_health(m):
     rj = judged(m)
     if rj: print(f"\nRejected signals on record: {len(rj)} (ledger/signals.md); `discover --recheck` lists any that new sources re-open.")
     print(f"\nRetired cards kept as pointers: {sum(1 for c in m.cards.values() if c.get('retired'))}. Run `check` for errors and duplicate warnings, `gaps` for research signals.")
+    if capture_line(m): print("\n" + capture_line(m))  # 2.3.4: nor can a judged work that would change a card
 
 WEEKLY_LEDGER = "weekly.md"  # ledger/: one line of counts a weekly run, for trend-keeping (2.0.0)
 MIGRATION_LEDGER = "migration.md"  # ledger/: format 2's migration of each source, read here only to count its levels
@@ -10493,7 +10494,7 @@ def cmd_literature_against(m, args):
             print(f"{c.id:8} {len(cand):8d} {last or 'never':>11} {len(new) if last else '':>6}  {one(c.title, 70)}")
         print("\nThe standard check is the full read: `mesh.py literature --batch --out <dir>` (brain-mesh-citation-index, section 7a)."
               " For work on one card: `mesh.py literature --against <id>`, a ranked list."
-              "\nRecord the check on the card: '- literature_checked:: <date> — <n> read; agree [[R…]]; disagree [[R…]] (queued); answer [[R…]]'.")
+              "\nRecord the verdicts with `mesh.py literature judge` and the check with `mesh.py literature record`, which writes the card's literature_checked:: line.")
         return
     if o.get("all"): top = len(refs)
     print(LIT_NOT_COMPLETE + "\n")
@@ -10512,7 +10513,7 @@ def cmd_literature_against(m, args):
         print()
     print("For each work: agrees, disagrees, answers (a gap or open question), or does not bear. An abstract is never evidence:"
           "\na work that disagrees or answers goes on the reading queue (`queue add R… --why \"would test K014: …\"`), and the card is"
-          "\nchanged only once that work is read and carded. Record the check on the card: '- literature_checked:: <date> — …'.")
+          "\nchanged only once that work is read and carded. Record the verdicts (`literature judge`) and the check (`literature record`).")
 
 
 def cmd_literature_pairs(m, args):
@@ -10545,6 +10546,8 @@ def cmd_literature(m, args):
     """Where the brain's own evidence is thin against the literature it already cites. For each concept: the sources
     read, the cited works indexed from their abstracts, and those still unindexed. A concept carried by many cited
     works and few read sources is where reading would pay most (the citation index)."""
+    if args[:1] == ["judge"]: return cmd_literature_judge(m, args[1:])
+    if args[:1] == ["record"]: return cmd_literature_record(m, args[1:])
     if "--batch" in args: return cmd_literature_batch(m, [a for a in args if a != "--batch"])
     if "--against" in args: return cmd_literature_against(m, [a for a in args if a != "--against"])
     if "--pairs" in args: return cmd_literature_pairs(m, [a for a in args if a != "--pairs"])
@@ -10617,6 +10620,398 @@ def cmd_literature(m, args):
             print(f"  {p}: {len(unidx[p])} — " + ", ".join(r.id for r in sorted(unidx[p], key=lambda r: r.id)[:10]) + (" …" if len(unidx[p]) > 10 else ""))
     print("\n'read' counts the sources in the brain whose evidence names the concept; 'cited' the works indexed from their abstracts that are about it.\n"
           "A concept with many cited works and few read sources is where the brain rests on literature it has not read: read those next.")
+
+
+# ---- 2.3.4: discovery-driven capture. Readers judge the abstracts of unread works against the synthesis cards; their
+# verdicts used to end in reports. They are kept in a ledger here, one line each, and `capture` ranks the works to read
+# next by what reading them would change. A verdict rests on an abstract: it is a lead, never evidence ----
+VERDICT_LEDGER = "literature-verdicts.md"
+VERDICT_HEAD = """# Verdicts on unread works
+
+What a reader judged each work's abstract to say about a synthesis card: a lead, never evidence, until the work is read
+and carded. One line a verdict: date | card | work (a reference card, or a DOI) | verdict | independent of the card's
+sources | reader | pool (cited, forward or open) | what the abstract reports, in the reader's words. Written by
+`mesh.py literature judge`, read by `mesh.py capture` and `mesh.py literature record`.
+
+"""
+VERDICTS = ["supports", "contradicts", "narrows", "answers", "same topic only"]
+VERDICTS_V = ["sides with", "scope", "third result"]  # on a contradiction card only; `sides with` names the side
+VERDICT_ALIASES = {"agrees": "supports", "disagrees": "narrows", "adds a third result": "third result"}
+VERDICT_POOLS = ["cited", "forward", "open"]
+VERDICT_NOTE = 240  # characters of the reader's note that are kept
+CAPTURE_WEIGHTS = {"contradicts": 3, "answers": 3, "narrows": 2, "scope": 2, "sides with": 1, "third result": 1, "supports": 1, "same topic only": 0,
+                   "high": 2, "normal": 1, "low": 0.5, "not independent": 0.5}  # MESH.json capture_weights overrides any of them by name
+CAPTURE_SHUT = ("closed", "dropped", "resolved", "dissolved", "refuted", "retired")  # a synthesis card with one of these statuses is not open
+CAPTURE_MOVES = {"K": ("What would change this",), "G": ("What would close it",), "V": ("Ways out", "What would settle it", "What it suggests"),
+                 "X": ("What would settle it", "Possible explanations"), "H": ("Predictions", "Discriminating predictions", "Proposed test")}  # where each kind says what would move it
+
+
+def merged_to(m, i):
+    """The card an id stands for now: a card folded into another gives the one kept."""
+    seen_ = set()
+    while i in m.cards and i not in seen_:
+        seen_.add(i); mo = re.match(r"\s*merged into\b", m.cards[i].get("retired") or "")
+        nxt = m.ids(m.cards[i].get("retired"))[0] if mo else []
+        if not nxt: break
+        i = nxt[0]
+    return i
+
+
+def work_key(m, w):
+    """A work as the vault knows it now: its reference card's id, the id of the source it has become, or its DOI."""
+    if w in m.cards: return merged_to(m, w)
+    hit = find_work(m, {"doi": w}) if clean_doi(w) else None
+    return merged_to(m, hit.id) if hit is not None else w
+
+
+def verdict_base(v): return "sides with" if v.startswith("sides with ") else v
+
+
+def verdict_rows(m):
+    """([{date, card, work, verdict, independent, by, pool, note}], [lines not in the form]) from the ledger, oldest first.
+    Cards and works are followed through merges, and a DOI to the card made for it since, so no line is ever rewritten."""
+    p, rows, bad = J(m.root, "ledger", VERDICT_LEDGER), [], []
+    for l in (rd(p).splitlines() if os.path.exists(p) else []):
+        if not l.startswith("- "): continue
+        x = [y.strip() for y in l[2:].split("|", 7)]
+        if len(x) < 8 or not re.fullmatch(r"\d{4}-\d\d-\d\d", x[0]) or verdict_base(x[3]) not in VERDICTS + VERDICTS_V: bad.append(l); continue
+        rows.append(dict(zip(("date", "card", "work", "verdict", "independent", "by", "pool", "note"), [x[0], merged_to(m, x[1]), work_key(m, x[2])] + x[3:])))
+    return rows, bad
+
+
+def verdict_read(m, card, text):
+    """A reader's verdict in the ledger's words, or (None, why not)."""
+    t = " ".join(re.sub(r"[*`_]+", "", re.sub(r"\[\[([^\]|#]+)[^\]]*\]\]", r"\1", str(text))).split()).strip(" .;:"); low = t.lower()
+    mo = re.fullmatch(r"(?:sides|agrees) with\s+(\S+)", low)
+    if mo:
+        if card.id[0] != "V": return None, f"'{t}' is a verdict on a contradiction card, and {card.id} is not one"
+        want = re.match(r"p\d{3}(?:-\d{3})?|[a-z]\d{3}", mo.group(1)); want = want.group(0).upper() if want else ""
+        sides = list(dict.fromkeys(x for v in card.all("sides") for x in m.ids(v)[0]))
+        hit = [s for s in sides if s == want] or [s for s in sides if want and s.startswith(want + "-")]
+        return (f"sides with {hit[0]}", "") if len(hit) == 1 else (None, f"'{t}' does not name one side of {card.id} ({', '.join(sides) or 'it has none'})")
+    low = VERDICT_ALIASES.get(low, low)
+    if low in VERDICTS: return low, ""
+    if low in ("scope", "third result"): return (low, "") if card.id[0] == "V" else (None, f"'{t}' is a verdict on a contradiction card, and {card.id} is not one")
+    return None, f"'{t}' is not a verdict ({', '.join(VERDICTS)}; on a contradiction card also sides with <card id>, scope, third result)"
+
+
+def verdict_work(m, text):
+    """The work a cell names: the first reference card in it, else the first DOI, as its reference card where it has one."""
+    mo = re.search(r"\bR\d{4}\b", text)
+    if mo:
+        c = m.cards.get(merged_to(m, mo.group(0)))
+        return (c.id, "") if c is not None and c.fam == "reference" else (None, f"there is no reference card {mo.group(0)}")
+    d = next((x for x in map(clean_doi, dois_in(text)) if x), "")
+    if not d: return None, "it names no reference card (R0123) and no DOI"
+    k = work_key(m, d)
+    return (k if k in m.cards and m.cards[k].fam == "reference" else d), ""
+
+
+def verdict_card(m, text):
+    mo = re.search(r"\b[" + SYNTH + r"]\d{3}\b", text)
+    c = m.cards.get(merged_to(m, mo.group(0))) if mo else None
+    return (c, "") if c is not None else (None, f"there is no synthesis card {mo.group(0)}" if mo else "it names no finding, tension, gap, contradiction or hypothesis")
+
+
+def verdict_table(text):
+    """The rows of a reader's report: [(line number, card, work, verdict, independent, note)], or a string in place of the
+    fields for a row that is not in either shape. The two shapes are told apart by the heading, or without one by the
+    fifth cell; a bar inside the abstract's words adds cells in the middle, so the note is always the last."""
+    out, wide = [], None
+    for n, l in enumerate(text.splitlines(), 1):
+        l = l.strip()
+        if "|" not in l: continue
+        raw = [c.replace("\0", "|").strip() for c in re.sub(r"\[\[[^\]]*\]\]", lambda mo: mo.group(0).replace("\\|", "\0").replace("|", "\0"), l).replace("\\|", "\0").split("|")]
+        if l.startswith("|"): raw = raw[1:]
+        if all(re.fullmatch(r":?-{2,}:?", c) for c in raw if c) and any(raw): continue
+        if raw and re.fullmatch(r"\W*(?:synthesis )?card\W*", raw[0], re.I): wide = any(c.lower().strip("*_ ").startswith("independent") for c in raw); continue
+        w = wide if wide is not None else (len(raw) >= 7 and bool(re.match(r"\W*(?:yes|no|unknown)\b", raw[4], re.I)))
+        size = 7 if w else 6
+        if len(raw) > size and not raw[-1]: raw = raw[:-1]
+        if len(raw) < size: out.append((n, f"it has {len(raw)} cells, not {size}: {one(plain(' | '.join(raw[:4])), 90)}")); continue
+        out.append((n, raw[0], raw[2], raw[3], raw[4] if w else "", raw[-1]))
+    return out
+
+
+def independence_word(t):
+    mo = re.match(r"\W*(yes|no|unknown)\b", str(t), re.I)
+    return mo.group(1).lower() if mo else "unknown"
+
+
+def pool_of(m, w):
+    """The pool a work comes from when the reader's session does not say: cited by a source, else citing one, else open."""
+    c = m.cards.get(w)
+    if c is not None and ref_cites(c): return "cited"
+    d = clean_doi(c.get("doi") or "") if c is not None else w
+    return "forward" if d and d in forward_dois(m) else "open"
+
+
+def forward_dois(m):
+    if getattr(m, "_fdoi", None) is None: m._fdoi = {clean_doi(w.get("doi")): w for w in forward_log(m)["works"].values() if clean_doi(w.get("doi") or "")}
+    return m._fdoi
+
+
+def cmd_literature_judge(m, args):
+    """`literature judge <card> <R####|doi> <verdict> "<what the abstract reports>" --by <who> [--independent yes|no|unknown]
+    [--pool cited|forward|open]` records one verdict; `literature judge --from <file> --by <who> [--pool ...]` a reader's
+    report table. For the session that launched the readers; a reader reports and writes nothing."""
+    use = "literature judge"
+    o, rest = opts_any(args, ("--by", "--independent", "--pool", "--from"), (), use)
+    cell = lambda t: " ".join(str(t).replace("|", "/").split())
+    by, pool = cell(o.get("by", "")), o.get("pool", "")
+    if not by: sys.exit(f"{use}: say who judged, with --by <who>")
+    if pool and pool not in VERDICT_POOLS: sys.exit(f"{use}: --pool takes {', '.join(VERDICT_POOLS)}, not '{pool}'")
+    have, bad = verdict_rows(m); seen_ = {(r["card"], r["work"], r["verdict"], r["by"]) for r in have}
+    new, again, unread = [], 0, []
+    def put(c, w, v, ind, note):
+        nonlocal again
+        k = (c.id, work_key(m, w), v, by)
+        if k in seen_: again += 1; return
+        seen_.add(k); new.append(f"- {TODAY} | {c.id} | {w} | {v} | {ind} | {by} | {pool or pool_of(m, w)} | {one(cell(plain(note)), VERDICT_NOTE) or 'no note'}")
+    if o.get("from"):
+        if rest or o.get("independent"): sys.exit(f"{use}: --from takes only --by and --pool beside it; the table says the rest")
+        if not os.path.isfile(o["from"]): sys.exit(f"{use}: there is no file {o['from']}")
+        rows = verdict_table(rd(o["from"]))
+        for r in rows:
+            if len(r) == 2: unread.append(f"line {r[0]}: {r[1]}"); continue
+            n, a, b, v_, ind, note = r
+            c, e1 = verdict_card(m, a); w, e2 = verdict_work(m, b); v, e3 = verdict_read(m, c, v_) if c is not None else (None, "")
+            if e1 or e2 or e3: unread.append(f"line {n}: " + "; ".join(e for e in (e1, e2, e3) if e)); continue
+            put(c, w, v, independence_word(ind), note)
+    else:
+        if len(rest) < 4: sys.exit(f'{use}: give <card> <R####|doi> <verdict> "<what the abstract reports>" --by <who>, or --from <file> --by <who>')
+        ind = o.get("independent", "unknown")
+        if ind not in ("yes", "no", "unknown"): sys.exit(f"{use}: --independent takes yes, no or unknown, not '{ind}'")
+        c, e = verdict_card(m, rest[0])
+        if c is None: sys.exit(f"{use}: {rest[0]}: {e}")
+        w, e = verdict_work(m, rest[1])
+        if w is None: sys.exit(f"{use}: {rest[1]}: {e}")
+        v, e = verdict_read(m, c, " ".join(rest[2:-1]))
+        if v is None: sys.exit(f"{use}: {e}")
+        if not rest[-1].strip(): sys.exit(f"{use}: say in a few words what the abstract reports")
+        put(c, w, v, ind, rest[-1])
+    if new:
+        p = J(m.root, "ledger", VERDICT_LEDGER)
+        wr(p, (rd(p) if os.path.exists(p) else VERDICT_HEAD).rstrip("\n") + ("\n" if have or bad else "\n\n") + "\n".join(new) + "\n")
+    if o.get("from"):
+        print(f"{use}: {len(rows)} rows read; {len(new)} recorded; {again} already recorded; {len(unread)} unreadable" + ("." if not unread else ":"))
+        for u in unread: print(f"  {u}")
+    else: print(f"{use}: " + (f"recorded: {new[0][2:]}" if new else "already recorded: the same card, work, verdict and reader."))
+    if new: print("A verdict is a lead, not evidence: no card changes until the work is read and carded. `mesh.py capture` ranks what to read.")
+
+
+def capture_weight(m, name):
+    """One of the weights: MESH.json capture_weights where it names a number of 0 or more, else the default."""
+    v = m.cfg.get("capture_weights"); v = v.get(name) if isinstance(v, dict) else None
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else CAPTURE_WEIGHTS[name]
+
+
+def thin_finding(m, k):
+    """A finding that corroboration would move: graded single-source, or resting on one independent group."""
+    return k.id[0] == "K" and (k.status == "single-source" or len(independent_groups(m, support_sources(m, k), waived_pairs(m, k))) < 2)
+
+
+def judged_pairs(m, only=None):
+    """{work: {card id: what the readers say}} over the live synthesis cards. Each reader's verdicts of their latest date
+    on the pair stand. 'verdicts' are the standing ones, heaviest first; 'weight' is the heaviest once, whoever gave it."""
+    by = defaultdict(lambda: defaultdict(list)); thin = {}
+    for r in verdict_rows(m)[0]:
+        c = m.cards.get(r["card"])
+        if c is None or c.fam != "page" or c.id[0] not in SYNTH or c.get("retired") or c.status in ("retired", "dissolved") or (only is not None and c.id not in only): continue
+        by[(r["work"], c.id)][r["by"]].append(r)
+    out = defaultdict(dict)
+    for (w, cid), readers in by.items():
+        c = m.cards[cid]
+        def weight(v):
+            if v == "supports":
+                if cid not in thin: thin[cid] = thin_finding(m, c)
+                return capture_weight(m, v) if thin[cid] else 0
+            return capture_weight(m, verdict_base(v))
+        now = {b: [r for r in rs if r["date"] == max(x["date"] for x in rs)] for b, rs in readers.items()}
+        rows = sorted((r for rs in now.values() for r in rs), key=lambda r: (-weight(r["verdict"]), -CAPTURE_WEIGHTS[verdict_base(r["verdict"])], r["verdict"], r["by"]))
+        tops = Counter(max(weight(r["verdict"]) for r in rs) for rs in now.values())
+        marks = (["readers differ"] if len({frozenset(r["verdict"] for r in rs) for rs in now.values()}) > 1 else []) + (["two readers"] if any(k >= 2 and n > 1 for k, n in tops.items()) else [])
+        dep = any(r["independent"] == "no" for r in rows); wt = weight(rows[0]["verdict"])
+        out[w][cid] = dict(rows=rows, verdicts=list(dict.fromkeys(r["verdict"] for r in rows)), marks=marks + (["not independent"] if dep else []),
+                           term=wt * capture_weight(m, c.priority if c.priority in PRIORITY else "normal") * (capture_weight(m, "not independent") if dep else 1))
+    return out
+
+
+def work_state(m, w):
+    """Where a judged work stands: 'held', 'skip' (the user decided against it), 'queued' (on the reading queue) or 'unread'."""
+    c = m.cards.get(w)
+    if c is None: return "unread"
+    if c.fam != "reference" or c.status == "held" or find_work(m, c.fields(), sources_only=True) is not None: return "held"
+    return "skip" if c.status == "skip" else "queued" if c.status in ("suggested", "queued") or c.all("suggested_by") else "unread"
+
+
+def decisive(cards): return any(v in ("contradicts", "answers") for x in cards.values() for v in x["verdicts"])
+
+
+def capture_line(m):
+    """The last line of sync and health while an unread work contradicts or answers a card; '' when none does."""
+    if not os.path.exists(J(m.root, "ledger", VERDICT_LEDGER)): return ""
+    n = sum(1 for w, cs in judged_pairs(m).items() if decisive(cs) and work_state(m, w) in ("unread", "queued"))
+    return f"Capture: {n} unread work{'s contradict or answer' if n != 1 else ' contradicts or answers'} a card (`mesh.py capture`)" if n else ""
+
+
+def capture_ids(m, names):
+    out = []
+    for a in names:
+        c = need(m, a)
+        if c.fam != "page" or c.id[0] not in SYNTH: sys.exit(f"capture: {c.id} is not a finding, tension, gap, contradiction or hypothesis")
+        out.append(c)
+    return list(dict.fromkeys(out))
+
+
+def cmd_capture(m, args):
+    """`capture [<card id> ...] [--kind finding|gap|hypothesis|tension|contradiction ...] [--top <n>] [--all]`: the unread
+    works ranked by what reading them would change, from the readers' verdicts; with cards or kinds, by what it would
+    change on those alone. `--apply` puts the works shown on the reading queue. `capture plan <card id> ...` and
+    `capture status` say where the search for each card stands."""
+    if args[:1] == ["plan"]: return cmd_capture_plan(m, args[1:])
+    if args[:1] == ["status"]:
+        if args[1:]: sys.exit("capture status: takes no argument")
+        return cmd_capture_status(m)
+    kinds, rest, k = [], [], 0
+    names = {PAGES[x][1]: x for x in SYNTH}
+    while k < len(args):
+        if args[k] != "--kind": rest.append(args[k]); k += 1; continue
+        k += 1; n = len(kinds)
+        while k < len(args) and all(x in names for x in args[k].split(",")): kinds += args[k].split(","); k += 1
+        if len(kinds) == n: sys.exit(f"capture: --kind takes one or more of {', '.join(names)}")
+    o, ids = opts_any(rest, ("--top",), ("--all", "--apply"), "capture")
+    top, only = whole_number(o, "top", 20, "capture"), None
+    if ids or kinds: only = {c.id for c in capture_ids(m, ids)} | {c.id for c in m.pages("".join(names[x] for x in kinds)) if kinds}
+    pairs = judged_pairs(m, only); state = {w: work_state(m, w) for w in pairs}
+    said = [w for w in pairs if decisive(pairs[w])]
+    scope = "" if only is None else " on " + (", ".join(sorted(only)) if not kinds else ", ".join(ids + [f"every {x}" for x in dict.fromkeys(kinds)]))
+    print(f"Works with a verdict{scope}: {len(pairs)}. Contradict or answer a card: {len(said)}. Of those, neither held nor queued: {sum(1 for w in said if state[w] == 'unread')}.")
+    lost = len(verdict_rows(m)[1])
+    if lost: print(f"{lost} lines of ledger/{VERDICT_LEDGER} are not in its form and are not counted.")
+    skipped = sorted(w for w in said if state[w] == "skip")
+    if skipped: print(f"Left out, because the user marked them skip: {', '.join(skipped)} (`queue mark <ref> suggested` brings one back).")
+    if not pairs: print("Readers' verdicts are recorded with `mesh.py literature judge`; `mesh.py capture plan <card id>` says how to get abstracts in front of readers (brain-mesh-capture)."); return
+    ranked_ = sorted(((sum(x["term"] for x in cs.values()), w) for w, cs in pairs.items() if state[w] in ("unread", "queued")), key=lambda x: (-x[0], x[1]))
+    shown = [x for x in ranked_ if x[0] > 0]; nil = len(ranked_) - len(shown)
+    if not o.get("all"): rows = shown[:top]
+    else: rows = shown if o.get("apply") else ranked_
+    if o.get("apply"): return capture_apply(m, pairs, rows)
+    for sc, w in rows:
+        c = m.cards.get(w); f = c.fields() if c is not None else forward_dois(m).get(w, {})
+        ti = plain(f.get("title") or (c.title if c is not None else "") or "title not on file")
+        print(f"\n{sc:g}  {w} {one(ti, 110)} ({year4(f) or '?'})" + (f" doi:{f['doi']}" if c is not None and f.get("doi") else "") + (" [in the reading queue]" if state[w] == "queued" else ""))
+        for cid, x in sorted(pairs[w].items(), key=lambda r: (-r[1]["term"], r[0])):
+            marks = "".join(f" [{t}]" for t in x["marks"])
+            notes = [f"{r['verdict']} ({r['by']}): {r['note']}" for r in x["rows"]] if len(x["rows"]) > 1 else [f"{x['rows'][0]['verdict']}{marks}: {x['rows'][0]['note']}"]
+            print(f"   {cid} " + (f"{', '.join(x['verdicts'])}{marks} — " if len(notes) > 1 else "") + "; ".join(notes))
+    if len(shown) > len(rows): print(f"\n… {len(shown) - len(rows)} more (--top <n>, --all)")
+    if nil and not o.get("all"): print(f"\n{nil} other{'s' * (nil != 1)} would change no card on these verdicts (--all lists them).")
+    if rows: print("\nAn abstract is a lead, not evidence: a card changes only once the work is read and carded. `mesh.py capture --apply` puts these on the reading queue.")
+
+
+def capture_apply(m, pairs, rows):
+    """Queue the ranked works through queue_add, at high priority, each with the reason its verdicts give. A reason whose
+    every part an earlier capture already gave is not written again, so a second run changes nothing."""
+    done = 0
+    for _sc, w in rows:
+        parts = [f"{cid}: {x['verdicts'][0]}" for cid, x in sorted(pairs[w].items(), key=lambda r: (-r[1]["term"], r[0])) if x["term"] > 0]
+        c = m.cards.get(w); head = "would test "
+        before = {p for _d, _h, by, why in (suggestions(c) if c is not None else []) if by == "capture" for p in why.removeprefix(head).split("; ")}
+        if set(parts) <= before: continue
+        print(queue_add(m, w, "capture", head + "; ".join(parts), True)); done += 1
+    print(f"capture: {done} of {len(rows)} works put on the reading queue or given a new reason; {len(rows) - done} already there for these reasons."
+          + (" Run `mesh.py build` to rebuild the queue (sync does it), and tell the user which PDFs to supply." if done else ""))
+
+
+def forward_cover(m, c):
+    """The works citing a card's sources: (its sources with a DOI, those never searched, the oldest of their latest searches, '' when none was)."""
+    log = forward_log(m)["searched"]
+    srcs = [p for p in question_posed(m, c)[1] if m.cards[p].fam == "source" and clean_doi(m.cards[p].get("doi") or "")]
+    return srcs, [p for p in srcs if p not in log], min((log[p].get("date", "") for p in srcs if p in log), default="")
+
+
+def cmd_capture_plan(m, args):
+    """`capture plan <card id> ...`: for each card, what would move it, the ready queries for it, and the three pools of
+    unread works (cited by the sources, citing the sources, the open literature) with where each stands and what to run next."""
+    if not args or any(a.startswith("--") for a in args): sys.exit("capture plan: give one or more findings, gaps, hypotheses, tensions or contradictions")
+    refs, rows, log, abs_ = indexed_refs(m), verdict_rows(m)[0], forward_log(m), forward_abstracts(m)
+    for n, c in enumerate(capture_ids(m, args)):
+        print(("\n" if n else "") + f"# {c.id} [{PAGES[c.id[0]][1]}, {c.status}, {c.priority} priority] {one(plain(c.title), 150)}\n\n## What would move it")
+        said = [(nm, card_section(c, nm)) for nm in (("Unknown",) if c.id[0] == "G" else ()) + CAPTURE_MOVES[c.id[0]]]
+        said = [f"{nm}: {plain(t)}" for nm, t in said if t] + [f"still open: {plain(v)}" for v in c.all("still_open")]
+        print("\n".join(said) if said else f"The card does not say. Write its '## {CAPTURE_MOVES[c.id[0]][0]}' (FORMATS.md) before searching: a reader needs it to judge an abstract.")
+        srcs = question_posed(m, c)[1]; au = next((first_surname(m.cards[p].get("authors")) for p in sorted(srcs) if m.cards[p].get("authors")), None)
+        q = text_queries(m, gap_question(c) if c.id[0] == "G" else plain(c.title), author=au or None)
+        print("\n## Ready queries, most specific first\n" + ("\n".join(q) if q else "None: the card's title has no term to search by."))
+        mine = [r for r in rows if r["card"] == c.id]
+        def verd(pool):
+            v = Counter(verdict_base(r["verdict"]) for r in mine if r["pool"] == pool)
+            return "verdicts recorded: " + (", ".join(f"{k} {x}" for k, x in ranked(v)) if v else "none")
+        last = checked_on(c); since = [r for r in refs if not last or indexed_on(r) > last]
+        print(f"\n## Pools\n- cited (works the sources cite): " + (f"last checked {last}; {len(since)} works indexed since" if last else f"never checked; {len(refs)} works indexed") + f"; {verd('cited')}.")
+        print("  next: " + (f"`mesh.py literature --batch{' --since ' + last if last else ''} --out <dir>`, then the full read (brain-mesh-citation-index, 7a)" if since else "nothing to read until more cited works are indexed (`mesh.py literature --unindexed`)"))
+        withdoi, never, old = forward_cover(m, c); citing = [k for k, w in log["works"].items() if set(w.get("cites") or []) & set(withdoi)]; bare = [k for k in citing if k not in abs_]
+        print("- forward (works citing its sources): " + ("none of its sources has a DOI to search by" if not withdoi else f"never searched for {', '.join(never)}" + (f"; the others last on {old}" if old else "") if never else f"last searched {old} for {', '.join(withdoi)}")
+              + f"; {len(citing)} citing works on file, {len(citing) - len(bare)} with an abstract; {verd('forward')}.")
+        due = [p for p in withdoi if p in never or days_since(log["searched"][p].get("date")) > QUEUE_STALE_DAYS]
+        about = [t for t in sorted(m.terms(c), key=lambda t: (-rarity(m)(t), t)) if m.level(t) != "low"][:2]
+        print("  next: " + ("add '- doi::' to the source cards that have one" if not withdoi else f"`mesh.py forward {' '.join(due)}`" if due else "`mesh.py forward abstracts`" if any("abstract_tried" not in log["works"][k] for k in bare)
+                            else f"`mesh.py forward about {' '.join(about)}`, and give the abstracts to a reader" if citing and about else "nothing to read until more works cite them"))
+        st = search_state(m, c)
+        print(f"- open (the literature at large): {st[2]}; {verd('open')}.")
+        print(f"  next: run the queries above in the literature search this session has, judge the abstracts, then `mesh.py outside add {c.id} nothing|partly|answered --where \"...\" --query \"...\"` with what was found")
+    print("\nReaders report and write nothing. Record what they report: `mesh.py literature judge --from <file> --by <who> --pool cited|forward|open`; then `mesh.py capture " + " ".join(c.id for c in capture_ids(m, args)) + "`.")
+
+
+def cmd_capture_status(m):
+    """`capture status`: every open synthesis card by priority: each pool checked or never, and the unread works that
+    contradict, answer or narrow it."""
+    cards = sorted((c for c in m.pages(SYNTH) if not c.get("retired") and c.status not in CAPTURE_SHUT), key=lambda c: (PRANK[c.priority], c.id))
+    pairs = judged_pairs(m); n = defaultdict(Counter)
+    for w, cs in pairs.items():
+        if work_state(m, w) not in ("unread", "queued"): continue
+        for cid, x in cs.items():
+            for v in {"narrows" if v == "scope" else v for v in x["verdicts"]}: n[cid][v] += 1
+    print(f"{len(cards)} open synthesis cards by priority. For each pool, the date it was last checked; then the unread works that contradict, answer or narrow the card (a scope verdict counts as narrows).\n")
+    print("| card | priority | cited | forward | open | contradict | answer | narrow | title |\n|---|---|---|---|---|---|---|---|---|")
+    for c in cards:
+        withdoi, never, old = forward_cover(m, c); st = search_state(m, c)
+        fw = "no DOI" if not withdoi else "never" if len(never) == len(withdoi) else f"{len(withdoi) - len(never)} of {len(withdoi)} sources" if never else old
+        print(f"| {c.id} | {c.priority} | {checked_on(c) or 'never'} | {fw} | {st[1] if st[0] not in ('never', 'lead') else 'never'} | {n[c.id]['contradicts']} | {n[c.id]['answers']} | {n[c.id]['narrows']} | {one(plain(c.title), 70).replace('|', '/')} |")
+    print("\n`mesh.py capture plan <card id>` gives the next command for each pool; `mesh.py capture <card id> ...` ranks the works judged against it.")
+
+
+def cmd_literature_record(m, args):
+    """`literature record <card id> ... | --all --read "<what was read>" [--date YYYY-MM-DD]`: write each card's
+    literature_checked:: line from the verdicts on record, and nothing else on the card. Works that support are named as
+    agree, those that narrow or contradict as disagree, those that answer as answer; on a contradiction card every
+    verdict that moves it (a side, a scope, a third result) counts as answer."""
+    use = "literature record"
+    o, ids = opts_any(args, ("--read", "--date"), ("--all",), use)
+    read_, date = " ".join(o.get("read", "").split()).rstrip(" .;"), o.get("date", TODAY)
+    if not read_: sys.exit(f'{use}: say what was read: --read "full read of 400 works indexed to 2026-12-21"')
+    try: ok = datetime.date.fromisoformat(date).isoformat() == date
+    except ValueError: ok = False
+    if not ok: sys.exit(f"{use}: --date takes a date as YYYY-MM-DD, not '{date}'")
+    if bool(ids) == bool(o.get("all")): sys.exit(f"{use}: name the cards that were checked, or --all for every finding, tension, gap, contradiction and hypothesis")
+    cards = capture_ids(m, ids) if ids else sorted((c for c in m.pages(SYNTH) if not c.get("retired")), key=lambda c: c.id)
+    where = {"supports": "agree", "narrows": "disagree", "contradicts": "disagree", "answers": "answer", "sides with": "answer", "scope": "answer", "third result": "answer"}
+    pairs = judged_pairs(m, {c.id for c in cards}); done = 0
+    norm = lambda v: re.sub(r"\[\[([PR]\d+)[^\]]*\]\]", r"[[\1]]", " ".join(str(v).split()))
+    for c in cards:
+        got = defaultdict(list)
+        for w in sorted(pairs):
+            x = pairs[w].get(c.id)
+            if not x: continue
+            rank = max(CAPTURE_WEIGHTS[verdict_base(v)] for v in x["verdicts"])  # where readers differ, the weightier verdict places the work
+            for k in dict.fromkeys(where.get(verdict_base(v)) for v in x["verdicts"] if CAPTURE_WEIGHTS[verdict_base(v)] == rank):
+                if k: got[k].append((f"[[{w}]]" if w in m.cards else f"doi:{w}") + (" (queued)" if k != "agree" and work_state(m, w) == "queued" else ""))
+        val = f"{date} — {read_}; " + "; ".join(f"{k} {', '.join(got[k]) or 'none'}" for k in ("agree", "disagree", "answer"))
+        if any(norm(v) == norm(val) for v in c.all("literature_checked")): continue
+        wr(c.path, append_code(c.raw, "literature_checked", f"- literature_checked:: {val}")); done += 1
+        if len(cards) <= 20 and not DRY: print(f"{c.id}: literature_checked:: {val}")
+    print(f"{use}: the check is written on {done} card{'s' * (done != 1)}; {len(cards) - done} already said it." + (" Run `mesh.py sync` to send it to GitHub." if done else ""))
 
 
 def cmd_independence(m, args):
@@ -13212,7 +13607,7 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [conflicts_line(m), migration_line(m), tooling_line()] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [conflicts_line(m), migration_line(m), tooling_line(), capture_line(m)] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -19523,11 +19918,11 @@ WRITES_WHEN = {  # command: the subcommands or options that write; any other use
     "parents": ("suggest", "top", "accept"), "contradictions": ("propose", "add", "confirm", "complete", "pass", "dismiss"), "table": ("--out",), "draft": ("--out",),
     "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
     "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
-    "queue": ("add", "mark"), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
+    "queue": ("add", "mark"), "literature": ("judge", "record"), "capture": ("--apply",), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
     "obvious": ("--write",), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",),
 }
 DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
-           "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry"}
+           "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry", "literature": "literature judge|record", "capture": "capture"}
 
 
 def writes(c, a):
@@ -19635,6 +20030,13 @@ literature [<concept> ...] [--gaps] [--unindexed]   where the brain is thin agai
 literature --against   the synthesis layer read against the citation index: for each finding, tension, gap, contradiction and hypothesis, how many indexed works share its concepts (a count that orders the work and misses over half of the bearing works) and when it was last checked
 literature --against <K001 X001 ...> [--top <n>] [--all]   for work on one card: the indexed works ranked against it by wording and shared concepts, the first 125 unless MESH.json literature_against_top or --top says otherwise; a ranked list, not a complete one
 literature --batch --out <dir> [--since <YYYY-MM-DD>] [--size <n>]   the indexed works' titles and claims as batch files (600 works each) in a folder outside the vault, for the full read of the synthesis layer: the complete check
+literature judge <card> <R####|doi> <verdict> "<what the abstract reports>" --by <who> [--independent yes|no|unknown] [--pool cited|forward|open]
+literature judge --from <file> --by <who> [--pool cited|forward|open]   record what readers judged of unread works against the synthesis cards, one verdict or a report table (ledger/literature-verdicts.md):
+                              supports, contradicts, narrows, answers, same topic only; on a contradiction card also sides with <card id>, scope, third result
+literature record <card id> ... | --all --read "<what was read>" [--date YYYY-MM-DD]   write the check on each card (its literature_checked:: line) from those verdicts
+capture [<card id> ...] [--kind finding|gap|hypothesis|tension|contradiction ...] [--top <n>] [--all] [--apply]   what to read next: the unread works ranked by what reading them
+                              would change, on every synthesis card or only those named; --apply puts them on the reading queue with the reason (weights: MESH.json capture_weights)
+capture plan <card id> ... | capture status   what would move a card, its ready queries and where each pool of unread works stands (cited, citing, the open literature); the same for every open card as a table
 literature --pairs [<concept> ...] [--min n]   concept pairs the indexed abstracts claim together and no evidence card names together: candidate relationships, open questions and reading
 draft <file> [--out file]     worklist for auditing a draft against the brain: per sentence, the works cited, concepts, numbers, likeliest cards and what to check
 sample <P###> [n]             random cards beside their source text, for spot checks
@@ -19834,7 +20236,7 @@ MARKERS = {
     "concept_decided": dict(on=["reference"], many=True, form="[[<concept>]] — <why the work is not about it>", means="A concept an indexed abstract names that the work is judged not to be about.", reads=["build", "check", "scan"], writes=["brain-mesh-concept-scan", "brain-mesh-citation-index"]),
     "foundational": dict(on=["reference"], form="<why>", means="An old work the field still rests on, kept at full weight in the reading queue.", reads=["build", "health"], writes=["brain-mesh-citation-index"]),
     "cited_count": dict(on=["reference"], form="<n> (<where the count came from>, <date>)", means="An external citation count copied from a record, which can make an old work foundational.", reads=["build", "health"], writes=["brain-mesh-citation-index"]),
-    "suggested_by": dict(on=["reference"], many=True, form="<date> [high] <who> — <what it would fill>", means="One suggestion to read the work; suggestions accumulate and raise it in the reading queue.", reads=["build", "check", "queue", "health"], writes=["queue", "outside", "prior-art", "build"]),
+    "suggested_by": dict(on=["reference"], many=True, form="<date> [high] <who> — <what it would fill>", means="One suggestion to read the work; suggestions accumulate and raise it in the reading queue.", reads=["build", "check", "queue", "health", "capture"], writes=["queue", "outside", "prior-art", "capture", "build"]),
     "queued": dict(on=["reference"], form="<date> — <by>", means="The user decided to fetch the work.", reads=["build", "queue"], writes=["queue"]),
     "skipped": dict(on=["reference"], form="<date> — <why>", means="The user decided not to read the work.", reads=[], writes=["queue"]),
     "relevance": dict(on=["reference"], form="<date> <band> — <why>", values=RELEVANCE_BANDS, means="How far the cited work overlaps the brain's subject.", reads=["relevance"], writes=["relevance"]),
@@ -19888,7 +20290,7 @@ MARKERS = {
     "still_open": dict(on=["gap", "evidence"], types=["question"], form="<the part no card and no paper answers>", means="What of the gap or question is still open after what answers part of it; without it, a gap answered by a card or a paper is not listed as open.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
     "graded": dict(on=["finding", "tension", "gap", "hypothesis", "theory", "analogy", "contradiction"], many=True, form="<date> <status> — <why>", means="One change of the card's status with its reason; the last line must match the status.", reads=["build", "check", "chronology", "report", "place"], writes=["build", "contradictions", "prior-art", "brain-mesh"]),
     "reviewed": dict(on=_SYN + ["experiment"], many=True, form="<date> <P### or id> — <what changes | untouched: <why>>", means="The decision recorded on an open card after a paper or a search that bears on it.", reads=["check", "place", "chronology", "report"], writes=["brain-mesh-add-paper", "brain-mesh-prior-art", "brain-mesh-experiment"]),
-    "literature_checked": dict(on=_SYN, many=True, form="<date> — <n> indexed works read; agree [[R…]]; disagree [[R…]] (queued); answer [[R…]] | none", means="The card was checked against the indexed works that bear on it.", reads=["literature"], writes=["brain-mesh-citation-index"]),
+    "literature_checked": dict(on=_SYN, many=True, form="<date> — <what was read>; agree [[R…]]; disagree [[R…]] (queued); answer [[R…]] | none", means="The card was checked against the indexed works that bear on it.", reads=["literature", "capture"], writes=["literature", "brain-mesh-citation-index"]),
     "mined": dict(on=[p[1] for p in PAGES.values()], form="<signal key> | <date> | <score> | <sources>", means="The miner signal the card came from, so `discover --recheck` can tell whether it still stands.", reads=["discover", "check", "health", "report"], writes=["brain-mesh-discover"]),
     "route": dict(on=["seed", "hypothesis", "gap", "experiment"], form="<route> — <need>", means="The opportunity from `routes` the card was made from.", reads=[], writes=["brain-mesh"]),
     # data-set and code cards
@@ -20236,6 +20638,14 @@ STRUCTURES = [
          documented_in=["brain-mesh-citation-index"], keyword="literature --batch",
          survives="nothing to keep: a retired or merged work is left out of the next set, and the check itself stays on the card (literature_checked::)",
          tested_by="literature --batch writes the works as batch files outside the vault"),
+    dict(name="readers' verdicts on unread works, and the ranking from them", weekly="reports the unread works that contradict or answer a card, from `capture`, and the open cards with a pool never checked, from `capture status`", since="2.3.4",
+         files=["ledger/literature-verdicts.md"], settings=["capture_weights"],
+         stored="ledger/literature-verdicts.md: one line a verdict, with the date, the synthesis card, the work (a reference card or a DOI), the verdict, whether it is independent of the card's sources, the reader, the pool and the reader's note; MESH.json capture_weights for any weight the user changes. The ranking is worked out at each run and stored nowhere",
+         written_by="literature", checked_by="literature judge refuses a verdict outside its list, a card or work that does not exist and a side the contradiction does not have, and lists the rows of a report it cannot read; capture says how many lines of the ledger are not in its form",
+         reminded_by="sync and health end by saying how many unread works contradict or answer a card, while any does", marks=["Capture: ", "def capture_line"],
+         documented_in=["brain-mesh-capture", "brain-mesh-citation-index"], keyword="literature judge",
+         survives="no line is rewritten: a merged card or work is followed to the one kept, and a DOI to the reference card or source made for it since; a verdict on a retired or dissolved card counts for nothing; a held work leaves the ranking; upgrade leaves the ledger alone",
+         tested_by="capture ranks the unread works by what reading them would change"),
     dict(name="pairs of concepts judged unrelated", weekly="reports the judged pairs that new cards have brought back, from `health`", since="1.50.0", files=["ledger/relations-judged.md"],
          stored="ledger/relations-judged.md: one line a judgement, with the date, the two concepts, the observation cards and sources that named them together then, and the reason",
          written_by="spaces relations judge, merge", checked_by="spaces relations judge refuses a pair a concept card already relates, a concept in no space, and a judgement with no reason",
@@ -20517,6 +20927,7 @@ def main():
     elif c in ("prior-art", "priorart"): cmd_prior_art(m, a)
     elif c == "queue": cmd_queue(m, a)
     elif c == "forward": cmd_forward(m, a)
+    elif c == "capture": cmd_capture(m, a)
     elif c == "beyond": cmd_beyond(m, a)
     elif c == "linked": cmd_linked(m, a)
     elif c == "find": cmd_find(m, a)

@@ -192,11 +192,11 @@ Then the launching session acts on each card:
 
 1. **Queue what disagrees or answers**, at once and at high priority (section 4a): `python3 tools/mesh.py queue add R0222 --why "would test K014: the abstract reports that the receptor code changes with concentration" --from citation-index`. Reading it is the only way the disagreement becomes a contradiction card, a re-graded finding or a closed gap.
 2. **Queue corroboration where a finding is thin**: when a finding rests on one source or one group, and indexed works from other groups agree, queue the strongest one or two.
-3. **Record the check on the card**, in its `## Codes`:
+3. **Record the verdicts, then the check** (2.3.4). `python3 tools/mesh.py literature judge --from <report> --by <reader> --pool cited` keeps each reader's table in the verdict ledger, from which `capture` ranks what to read next (`brain-mesh-capture`, which also gives the table's columns and the exact verdict words). Then `python3 tools/mesh.py literature record --all --read "full read of 400 works indexed to 2026-12-21"` (or the ids of the cards read) writes on each card, in its `## Codes`:
    ```
-   - literature_checked:: 2026-11-27 — 12 indexed works read; agree [[R0730]], [[R1551]]; disagree [[R0222]] (queued); answer none
+   - literature_checked:: 2026-12-21 — full read of 400 works indexed to 2026-12-21; agree [[R0730]], [[R1551]]; disagree [[R0222]] (queued); answer none
    ```
-   Name only the works that agree, disagree or answer. The date is what `literature` compares with the dates the works were indexed, so a card goes stale when works that share its concepts are indexed later. Record the check on every card of the full read, those with no bearing work included (`agree none; disagree none; answer none`).
+   It names only the works that agree, disagree or answer. The date is what `literature` compares with the dates the works were indexed, so a card goes stale when works that share its concepts are indexed later. Record the check on every card of the full read, those with no bearing work included.
 4. **Change nothing else on the card.** If a disagreement looks decisive, say so in the report; the user decides whether to read it first.
 
 ### 7b. The ontology against the literature
@@ -220,6 +220,6 @@ A claim that recurs across three or more works, from different groups, on a ques
 
 ### 7d. Agents, and the report
 
-For the full read (7a), give each agent a block of 10 to 16 synthesis cards and one batch file, to read whole; for the ontology (7b), a block of concepts. Agents judge and report; they write nothing in shared folders. The launching session writes the `literature_checked::` lines and the queue entries, and puts the ontology proposals to the user.
+For the full read (7a), give each agent a block of 10 to 16 synthesis cards and one batch file, to read whole; for the ontology (7b), a block of concepts. Agents judge and report; they write nothing in shared folders. The launching session records the verdicts (`literature judge --from`) and the check (`literature record`), queues the works (`capture --apply`), and puts the ontology proposals to the user.
 
 Report: the cards checked; by card, the works that disagree or answer, now queued; the ontology decisions as a numbered list; the candidate findings from 7c.

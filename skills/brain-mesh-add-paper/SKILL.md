@@ -17,6 +17,8 @@ Work through the steps in order for one source at a time. With several papers, f
 
 ## 0. Gather the whole source first
 
+Unless the user names the paper, take the next one from the top of `python3 tools/mesh.py capture` (`brain-mesh-capture`).
+
 Ask for the supplementary material and any released data before reading, in the same message that acknowledges the paper. Methods, sample sizes, statistics and the numbers behind figures are often only there. A brain built without them records evidence as missing that is not missing, and gap analysis then chases holes that do not exist.
 
 1. Read the paper's supplementary list and its data and code availability statement (usually at the end). Note every item: supplementary text, figures and tables, data files, code, and repositories such as GitHub, Zenodo, Figshare or pyrfume.

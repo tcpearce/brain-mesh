@@ -6782,6 +6782,135 @@ python3 tools/mesh.py answer G002 undo by P003-003 > u6.txt || bad=1; grep -v "^
 python3 tools/mesh.py answer G002 open "another part" > /dev/null; python3 tools/mesh.py answer G002 undo open > u7.txt 2>&1 && bad=1; grep -q "has 2 such lines" u7.txt || bad=1; python3 tools/mesh.py answer G002 undo open "another part" > /dev/null || bad=1
 python3 tools/mesh.py answer G002 undo open > /dev/null || bad=1; python3 tools/mesh.py answer G002 undo open > /dev/null 2>&1 && bad=1; python3 tools/mesh.py answer G002 undo outside "$D1" > /dev/null || bad=1; cmp -s "$g" "$T/g2.md" || bad=1
 [ $bad = 0 ] && pass "answer undo takes one line off and nothing else, and refuses where there is none" || { cat u3.txt u4.txt u5.txt u6.txt u7.txt; diff "$T/g2.md" "$g"; fail "answer undo"; }
+# 2.3.4: readers' verdicts on unread works, the ranking from them, and the check they write
+rm -rf "$T/cap"; cp -r "$ROOT/demo-vault" "$T/cap"; cd "$T/cap"; cp "$MESH" tools/mesh.py; mkdir -p references; bad=0; L=ledger/literature-verdicts.md
+capref() { cat > "references/R093$1-doe-2021-film-work-$1.md" <<REF
+---
+type: reference
+status: ${2:-not-held}
+updated: 2026-11-23
+---
+# Doe (2021) Film work $1. J. Test (2021)
+
+<!--AUTO:START-->
+<!--AUTO:END-->
+
+## Abstract
+
+A film was heated in study $1.
+
+## What it claims
+
+- A film was heated in study $1 ([[swelling]])
+
+## Notes
+
+## Codes
+- id:: R093$1
+- authors:: Doe, J.
+- year:: 2021
+- title:: Film work $1
+- journal:: J. Test
+- doi:: 10.1000/film.$1
+- kind:: article
+- concepts:: [[swelling]]
+- indexed:: 2026-11-23 — abstract from the publisher's page
+- cited_by:: [[P001]] ref $1 — b0004
+REF
+}
+for i in 1 2 3 4 5 6; do capref $i; done; capref 7 held; sed -i 's/^- id:: R0937$/- id:: R0937\n- held:: [[P002]]/' references/R0937-*.md
+python3 tools/mesh.py contradictions propose P001-004 P002-003 --grade conflict "Capacity at 45 degC is 1.3 in one study and 3.7 in another" --by "reader A" > /dev/null
+python3 tools/mesh.py build > b.txt 2>&1; grep -q "check: 0 errors" b.txt || { grep "^ERROR" b.txt; fail "2.3.4 build"; }
+python3 tools/mesh.py sync --no-push > sy0.txt 2>&1 || true; python3 tools/mesh.py health > h0.txt; ! grep -q "^Capture:" h0.txt && ! grep -q "^Capture:" sy0.txt && python3 tools/mesh.py capture | grep -q "^Works with a verdict: 0\." || bad=1
+J="python3 tools/mesh.py literature judge"
+$J K001 R0931 contradicts "no fall was seen" --by "reader A" --independent yes --dry-run > j0.txt || bad=1; [ ! -e $L ] && grep -q "| K001 | R0931 | contradicts | yes | reader A | cited | no fall was seen$" j0.txt || bad=1
+$J K001 R0931 contradicts "no fall was seen" --by "reader A" --independent yes > j1.txt || bad=1; $J K001 https://doi.org/10.1000/FILM.1 contradicts "no fall was seen" --by "reader A" > j2.txt || bad=1; grep -q "already recorded" j2.txt && [ "$(grep -c "^- 20" $L)" = 1 ] || bad=1
+$J K001 10.1000/new.9 same topic only "films in another setting" --by "reader A" > /dev/null || bad=1; grep -q "| K001 | 10.1000/new.9 | same topic only | unknown | reader A | open | films in another setting$" $L || bad=1
+cp $L "$T/l1.md"; no() { "$@" > j3.txt 2>&1 && { echo "taken: $*"; bad=1; }; cmp -s $L "$T/l1.md" || { echo "written: $*"; bad=1; }; }
+no $J K001 R0931 refutes "x" --by B; no $J K001 R0931 scope "x" --by B; no $J K001 R0999 supports "x" --by B; no $J P001-003 R0931 supports "x" --by B; no $J K001 R0931 supports "x"; no $J K001 R0931 supports "x" --by B --pool web; no $J K001 R0931 supports "x" --by B --independent maybe; no $J V001 R0931 sides with P001-003 "x" --by B; no $J K001 film supports "x" --by B
+BRAIN_MESH_READ_ONLY=1 no $J K001 R0932 supports "x" --by B; grep -q "refused: this session is read-only" j3.txt || bad=1
+[ $bad = 0 ] && pass "literature judge records one verdict by reference card or DOI, and refuses what is not one" || { cat j0.txt j1.txt j2.txt j3.txt $L; fail "literature judge"; }
+rm $L; cat > "$T/r1.md" <<'TABLE'
+What reader A found, by card.
+
+| synthesis card | its claim | work | verdict | the abstract's words | what should change |
+|---|---|---|---|---|---|
+| K001 | capacity falls | R0931 Doe 2021 | Disagrees | "QUOTED a | b" | the fall is smaller |
+G002 | thickness unmeasured | doi:10.1000/film.2 | **answers** | "QUOTED" | thickness was measured
+| [[V001\|V001]] | two capacities | R0933 | agrees with [[P001-004-capacity-1-3-at-45c-water\|P001-004]] | "QUOTED" | capacity was low |
+| V001 | two capacities | 10.1000/new.1 | adds a third result | "QUOTED" | capacity was in between |
+| K001 | capacity falls | R0934 | perhaps | "QUOTED" | unclear |
+TABLE
+cat > "$T/r2.md" <<'TABLE'
+synthesis card | its claim | work | verdict | independent? | the abstract's words | what should change
+K001 | capacity falls | R0931 | narrows | no | "QUOTED" | same films, a smaller fall
+| H001 | swelling | R0932 | agrees | yes, another group | "QUOTED" | the film swells |
+TABLE
+$J --from "$T/r1.md" --by "reader A" --pool forward > i1.txt || bad=1; $J --from "$T/r2.md" --by "reader B" > i2.txt || bad=1; cp $L "$T/l2.md"; $J --from "$T/r1.md" --by "reader A" > i3.txt || bad=1
+grep -q ": 5 rows read; 4 recorded; 0 already recorded; 1 unreadable:$" i1.txt && grep -q "^  line 9: 'perhaps' is not a verdict" i1.txt && grep -q ": 2 rows read; 2 recorded; 0 already recorded; 0 unreadable\.$" i2.txt && grep -q ": 5 rows read; 0 recorded; 4 already recorded; 1 unreadable:$" i3.txt && cmp -s $L "$T/l2.md" || bad=1
+! grep -q "QUOTED" $L && [ "$(grep "^- 20" $L | cut -d'|' -f2-)" = " K001 | R0931 | narrows | unknown | reader A | forward | the fall is smaller
+ G002 | R0932 | answers | unknown | reader A | forward | thickness was measured
+ V001 | R0933 | sides with P001-004 | unknown | reader A | forward | capacity was low
+ V001 | 10.1000/new.1 | third result | unknown | reader A | forward | capacity was in between
+ K001 | R0931 | narrows | no | reader B | cited | same films, a smaller fall
+ H001 | R0932 | supports | yes | reader B | cited | the film swells" ] || bad=1
+[ $bad = 0 ] && pass "literature judge --from reads both table shapes, maps the readers' words, keeps no quotation and records nothing twice" || { cat i1.txt i2.txt i3.txt $L; fail "literature judge --from"; }
+# the ranking: a ledger written line by line, so that each rule has its own work
+led() { printf '# Verdicts\n\n' > $L; while IFS= read -r l; do echo "- 2026-12-20 | $l" >> $L; done; }; sc() { grep -E "^[0-9.]+  (R|10)" "$1" | sed 's/^\([0-9.]*\)  \([^ ]*\) .*/\2=\1/' | tr '\n' ' '; }
+led <<'LEDGER'
+K001 | R0931 | contradicts | yes | reader A | cited | no fall
+G002 | R0931 | narrows | yes | reader A | cited | thickness in part
+K001 | R0932 | narrows | yes | reader A | cited | a smaller fall
+K001 | R0932 | same topic only | yes | reader B | cited | nothing on it
+G002 | R0933 | answers | no | reader A | cited | thickness measured
+K001 | R0934 | supports | yes | reader A | cited | it falls
+H001 | R0935 | contradicts | yes | reader A | cited | it does not return
+H001 | R0935 | contradicts | yes | reader B | cited | no return on cooling
+V001 | R0936 | scope | unknown | reader A | cited | other films
+K001 | R0937 | contradicts | yes | reader A | cited | held already
+G002 | 10.1000/new.1 | same topic only | unknown | reader A | open | another film
+LEDGER
+python3 tools/mesh.py capture > c1.txt; python3 tools/mesh.py capture --all > c2.txt; python3 tools/mesh.py capture --top 2 > c3.txt
+[ "$(sc c1.txt)" = "R0931=5 R0935=3 R0932=2 R0936=2 R0933=1.5 " ] && head -1 c1.txt | grep -q "^Works with a verdict: 8\. Contradict or answer a card: 4\. Of those, neither held nor queued: 3\.$" && [ "$(sc c2.txt)" = "R0931=5 R0935=3 R0932=2 R0936=2 R0933=1.5 10.1000/new.1=0 R0934=0 " ] && [ "$(sc c3.txt)" = "R0931=5 R0935=3 " ] && grep -q "^… 3 more" c3.txt \
+  && grep -A2 "^5  R0931 Film work 1 (2021) doi:10.1000/film.1$" c1.txt | grep -q "^   K001 contradicts: no fall$" && ! grep -q "R0937" c2.txt \
+  && pass "capture ranks the unread works by what reading them would change" || { cat c1.txt c2.txt c3.txt; fail "capture ranking"; }
+grep -q "^   K001 narrows, same topic only \[readers differ\] — narrows (reader A): a smaller fall; same topic only (reader B): nothing on it$" c1.txt && grep -q "^   H001 contradicts \[two readers\] — " c1.txt && grep -q "^   G002 answers \[not independent\]: thickness measured$" c1.txt && ! grep "two readers" c1.txt | grep -q "K001" \
+  && pass "capture counts readers who differ once at the heavier verdict, marks two who agree, and halves a result that is not independent" || { cat c1.txt; fail "capture marks"; }
+K=$(ls findings/K001-*.md); G=$(ls gaps/G002-*.md); cp "$K" "$T/k1.md"; cp "$G" "$T/g2.md"; cp MESH.json "$T/m1.json"
+sed -i 's/^status: probable$/status: single-source/' "$K"; python3 tools/mesh.py capture > c4.txt; cp "$T/k1.md" "$K"; sed -i 's/^status: confirmed$/status: confirmed\npriority: high/' "$G"; python3 tools/mesh.py capture > c5.txt; sed -i 's/^priority: high$/priority: low/' "$G"; python3 tools/mesh.py capture > c6.txt; sed -i 's/^- id:: G002$/- id:: G002\n- retired:: no longer asked/' "$G"; python3 tools/mesh.py capture > c7.txt; cp "$T/g2.md" "$G"
+sed -i 's/^ "schema": 1,/ "schema": 1,\n "capture_weights": {"contradicts": 10, "scope": "x"},/' MESH.json; python3 tools/mesh.py capture > c8.txt; cp "$T/m1.json" MESH.json
+sc c4.txt | grep -q "R0934=1 " && sc c5.txt | grep -q "^R0931=7 R0933=3 R0935=3 " && sc c6.txt | grep -q "^R0931=4 .*R0933=0.75 " && sc c7.txt | grep -q "^R0931=3 " && ! sc c7.txt | grep -q R0933 && sc c8.txt | grep -q "^R0931=12 R0935=10 .*R0936=2 " \
+  && pass "support counts only for a finding one source holds; priority, retirement and MESH.json capture_weights change the ranking" || { cat c4.txt c5.txt c6.txt c7.txt c8.txt; fail "capture weights"; }
+python3 tools/mesh.py capture G002 > f1.txt; python3 tools/mesh.py capture --kind hypothesis contradiction > f2.txt; python3 tools/mesh.py capture K001 --kind gap > f3.txt; bad=0
+[ "$(sc f1.txt)" = "R0931=2 R0933=1.5 " ] && ! grep -q "^   K001" f1.txt && [ "$(sc f2.txt)" = "R0935=3 R0936=2 " ] && [ "$(sc f3.txt)" = "R0931=5 R0932=2 R0933=1.5 " ] || bad=1
+for x in "P001" "--kind film" "--kind" "--top 0" "--nosuch" "plan" "plan P001" "status K001"; do python3 tools/mesh.py capture $x > f4.txt 2>&1 && { echo "taken: $x"; bad=1; }; done
+[ $bad = 0 ] && pass "capture is focused by card ids and by --kind, and only their verdicts count" || { cat f1.txt f2.txt f3.txt; fail "capture focus"; }
+python3 tools/mesh.py capture status > s1.txt; grep -q "^| K001 | normal | never | never | never | 1 | 0 | 1 | " s1.txt && grep -q "^| G002 | normal | never | never | 2026-11-20 | 0 | 1 | 1 | " s1.txt && ! grep -q "^| G001 " s1.txt && pass "capture status shows each open card's pools and the unread works that would move it" || { cat s1.txt; fail "capture status"; }
+cp $L "$T/l3.md"; cat references/*.md > "$T/refs0"; python3 tools/mesh.py capture --apply --top 2 --dry-run > a0.txt; cat references/*.md | cmp -s - "$T/refs0" || bad=1; BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py capture --apply > a1.txt 2>&1 && bad=1; grep -q "refused: this session is read-only" a1.txt || bad=1
+python3 tools/mesh.py capture --apply --top 2 > a2.txt; grep -q "^- suggested_by:: [0-9-]* high capture — would test K001: contradicts; G002: narrows$" references/R0931-*.md && grep -q "^status: suggested$" references/R0935-*.md && grep -q "^status: not-held$" references/R0932-*.md || bad=1
+sed -i 's/^- suggested_by:: [0-9-]* /- suggested_by:: 2026-12-01 /' references/R0931-*.md; cat references/*.md > "$T/refs1"; python3 tools/mesh.py capture --apply --top 2 > a3.txt; python3 tools/mesh.py capture --apply K001 --top 1 > a4.txt; cat references/*.md | cmp -s - "$T/refs1" && grep -q "^capture: 0 of 2 works" a3.txt || bad=1
+echo "- 2026-12-21 | H001 | R0931 | answers | yes | reader A | cited | cooling tested" >> $L; python3 tools/mesh.py capture --apply --top 1 > a5.txt; [ "$(grep -c "^- suggested_by::" references/R0931-*.md)" = 2 ] || bad=1; python3 tools/mesh.py capture | grep -q "R0931 .* \[in the reading queue\]$" || bad=1
+echo "- 2026-12-21 | K001 | 10.1000/new.1 | contradicts | yes | reader A | open | no fall" >> $L; BRAIN_MESH_OFFLINE=1 python3 tools/mesh.py capture --apply > a6.txt; R=$(grep -l "^- doi:: 10.1000/new.1$" references/R*.md); [ -n "$R" ] && python3 tools/mesh.py capture | grep -q "^3  $(basename "$R" | cut -c1-5) .*\[in the reading queue\]$" || bad=1
+python3 tools/mesh.py queue mark R0935 skip "not now" > /dev/null; python3 tools/mesh.py capture > a7.txt; grep -q "^Left out, because the user marked them skip: R0935 " a7.txt && ! sc a7.txt | grep -q R0935 || bad=1
+[ $bad = 0 ] && pass "capture --apply queues the top works with the reason their verdicts give, once, a DOI included" || { cat a0.txt a2.txt a3.txt a4.txt a5.txt a6.txt a7.txt; fail "capture --apply"; }
+python3 tools/mesh.py capture plan K001 G002 H001 V001 > p1.txt; [ "$(grep -c "^- cited (\|^- forward (\|^- open (" p1.txt)" = 12 ] && [ "$(grep -c "^  next: " p1.txt)" = 12 ] && grep -q "^What would change this: A replication in water" p1.txt && grep -q "^What would close it: Ellipsometry" p1.txt && grep -q "^Predictions: If true" p1.txt && grep -q "^The card does not say\. Write its '## Ways out'" p1.txt \
+  && grep -q "never searched for P001; .*verdicts recorded: none" p1.txt && grep -q "never checked; 6 works indexed; verdicts recorded: contradicts 2, narrows 1, same topic only 1, supports 1" p1.txt && [ "$(grep -A1 "^## Ready queries" p1.txt | grep -vc "^## \|^--\|^None")" = 4 ] && pass "capture plan gives what would move a card, its queries and the three pools with their next step" || { cat p1.txt; fail "capture plan"; }
+bad=0; cp "$K" "$T/k2.md"; W='full read of 6 works indexed to 2026-12-20'; python3 tools/mesh.py literature record K001 --read "$W" --date 2026-12-21 --dry-run > w0.txt; cmp -s "$K" "$T/k2.md" || bad=1
+python3 tools/mesh.py literature record K001 --read "$W" --date 2026-12-21 > w1.txt; grep -v "^- literature_checked:: " "$K" | cmp -s - "$T/k2.md" && grep -q "^- literature_checked:: 2026-12-21 — $W; agree \[\[R0934\]\]; disagree \[\[R0931\]\] (queued), \[\[R0932\]\] (queued), \[\[R0937\]\], \[\[$(basename "${R:-none}" | cut -c1-5)\]\] (queued); answer none$" "$K" || bad=1
+python3 tools/mesh.py build > b.txt 2>&1; grep -q "check: 0 errors" b.txt || bad=1; python3 tools/mesh.py literature record K001 --read "$W" --date 2026-12-21 > w2.txt; [ "$(grep -c "^- literature_checked::" "$K")" = 1 ] || bad=1
+python3 tools/mesh.py literature record --all --read "$W" --date 2026-12-21 > w3.txt; [ "$(grep -c "^- literature_checked::" "$K")" = 1 ] && grep -q "; agree none; disagree none; answer \[\[R0936\]\] (queued)$" contradictions/V001-*.md && python3 tools/mesh.py literature --against | grep -Eq "^K001 +[0-9]+ +2026-12-21 " || bad=1
+for x in "K001" "--read x" "K001 --all --read x" "K001 --read x --date 21-12-2026" "P001 --read x"; do python3 tools/mesh.py literature record $x > /dev/null 2>&1 && { echo "taken: $x"; bad=1; }; done
+[ $bad = 0 ] && pass "literature record writes the check on each card once, from the verdicts, and nothing else" || { cat w0.txt w1.txt w2.txt w3.txt; diff "$T/k2.md" "$K"; fail "literature record"; }
+# a merged reference card is followed; sync and health speak only while something unread would move a card
+cp "$T/l3.md" $L; python3 tools/mesh.py merge R0936 R0933 > /dev/null; python3 tools/mesh.py capture | grep -q "^3.5  R0936 " || { python3 tools/mesh.py capture; fail "a verdict on a merged reference card"; }
+git init -q . && git config user.email t@example.org && git config user.name t; python3 tools/mesh.py sync --no-push > sy1.txt 2>&1 || bad=1; python3 tools/mesh.py health > h1.txt
+[ "$(tail -1 sy1.txt)" = 'Capture: 2 unread works contradict or answer a card (`mesh.py capture`)' ] && [ "$(tail -1 h1.txt)" = "$(tail -1 sy1.txt)" ] || bad=1
+led <<'LEDGER'
+K001 | R0932 | narrows | yes | reader A | cited | a smaller fall
+K001 | R0937 | contradicts | yes | reader A | cited | held already
+LEDGER
+python3 tools/mesh.py sync --no-push > sy2.txt 2>&1 || bad=1; python3 tools/mesh.py health > h2.txt; ! grep -q "^Capture:" sy2.txt h2.txt || bad=1
+[ $bad = 0 ] && pass "sync and health end with the unread works that contradict or answer a card, and say nothing when there are none" || { tail -4 sy1.txt h1.txt sy2.txt h2.txt; fail "the capture line"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

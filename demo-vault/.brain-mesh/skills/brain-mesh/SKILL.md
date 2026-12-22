@@ -35,6 +35,7 @@ These instructions and the tooling live in the GitHub repository `tcpearce/brain
 | Add a paper or an own result; re-read existing papers for a new question | `brain-mesh-add-paper` |
 | Add many papers at once, with agents working in parallel | `brain-mesh-batch` |
 | Look for every concept across some or all sources and card each new fact with the works the paper cites for it; backfill after a new concept | `brain-mesh-concept-scan` |
+| Decide which papers to read and card next by what reading them would change, on every open card or on those the user names; record readers' verdicts and rank the works | `brain-mesh-capture` |
 | Find knowledge gaps, hunt papers that fill them, maintain the research-gaps document | `brain-mesh-gaps` |
 | Find out whether the literature already answers an open question, before anything is proposed on it: the search agenda, a search aimed at an answer, the gate on experiments | `brain-mesh-prior-art` |
 | Index the works the brain cites but has not read: abstracts, what each claims, where the brain rests on unread literature | `brain-mesh-citation-index` |
@@ -71,7 +72,7 @@ hypotheses/H###  experiments/E###          the workbench
 theories/T###  analogies/A###  seeds/S###  discovery cards
 data-sets/D###  code/C###                  what the studies use
 reports/<date>-<kind>.md                   dated snapshots, never sources
-ledger/                                    changelog, reading queue and forward searches, concept coverage, contradictions register, checksums, removed ids, rejected signals and concepts,
+ledger/                                    changelog, reading queue and forward searches, readers' verdicts on unread works, concept coverage, contradictions register, checksums, removed ids, rejected signals and concepts,
                                            explored branches, the routes record, outside checks
 index/                                     generated tables: cards.tsv, edges.tsv, coverage.tsv, priority.tsv, marks.json
 tools/mesh.py  .brain-mesh/                the tooling (a copy) and an offline copy of these instructions

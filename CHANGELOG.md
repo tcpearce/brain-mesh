@@ -2,6 +2,24 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.4 (2026-12-22)
+
+**Discovery-driven capture: reading is ranked by what it would change, and can be focused on named cards.** The reading
+queue was fed by citations, and the verdicts of readers who judged abstracts against the synthesis cards ended in reports.
+The tool now keeps the verdicts and ranks the unread works by them.
+
+- **`literature judge`** records what a reader judged a work's abstract to say about a synthesis card, one verdict or a
+  report table (`--from`), in `ledger/literature-verdicts.md`: supports, contradicts, narrows, answers, same topic only, and
+  on a contradiction card sides with a card, scope or third result. A work without a reference card is kept by its DOI.
+- **`capture [<card id> ...] [--kind ...]`** ranks the works not yet held by verdict, card priority and independence, over
+  every card or only those named; `--apply` queues the top works with the reason. `capture plan <card id>` gives what would
+  move a card, its ready queries and the state of the three pools (cited, citing, the open literature); `capture status`
+  gives the pools for every open card. Weights: `capture_weights` in `MESH.json`.
+- **`literature record`** writes a card's `literature_checked::` line from the verdicts.
+- **`sync` and `health`** end with the number of unread works that contradict or answer a card, while there are any.
+- **Skills:** the new `brain-mesh-capture` describes the loop; `brain-mesh-batch` and `brain-mesh-add-paper` take the next
+  papers from the top of `capture` unless the user names them.
+
 ## 2.3.3 (2026-12-22)
 
 **The literature list for a card ranks by wording as well as concepts, and the full read becomes the standard check.** In a

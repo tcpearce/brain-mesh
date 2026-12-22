@@ -42,6 +42,28 @@ Papers go in, and each one is woven into what the brain already holds. The brain
 
 Every session starts and ends with one command, `python3 tools/mesh.py sync` (`python` on Windows). It pulls, rebuilds, commits and pushes.
 
+### Best practice in brief
+
+What the tests of the method on a working vault (about 120 papers, 2,400 cited works indexed from their abstracts, 220 conclusions) have settled. Each line is expanded in the stage it belongs to.
+
+**Meshing**
+
+1. **PDF and supplement together, a few central papers first,** then batches of five to eight with one agent per paper. The merge sets the pace.
+2. **Agents write only their own files.** Split any parallel job into blocks that share no file, check by script that no item is in two blocks, and let one session do everything shared. Fetch from the network in one script before the agents start, so they never compete for a service.
+3. **No build or sync while an agent is writing.** Between waves, check the changed files and commit them by path; build, check and sync once, after the last wave.
+4. **Record at reading time the lines two readers agree on:** what a model was fitted on and tested on, the kind of test, which assumptions were tested, the space a number was measured in, a count, the stimulus set. They cost nothing while the page is open and cannot be recovered reliably later from the cards alone.
+5. **A second reader for anything that will be relied on:** a contradiction, a verdict that a work contradicts or answers a card, a high-priority paper's cards.
+6. **New concepts, priorities and the placing of concepts are yours.** Decide proposals when `sync` shows them; they are cheap to decide early and costly to untangle late.
+
+**Knowledge discovery**
+
+7. **Let the open questions choose the reading.** Index what the brain cites, read those abstracts against every conclusion, keep the verdicts, and read next what `capture` ranks highest (stage 3a). A queue ordered by citations misses half of the works that contradict or answer a conclusion.
+8. **Read abstracts against the conclusions in full, not by matching concepts.** Matching by shared concepts showed readers 0.44 of the works a full read found bearing on a card, and 0.33 of those that narrowed, contradicted or answered it.
+9. **An abstract is a lead, never evidence.** Nothing on a finding, gap, hypothesis, tension or contradiction changes until the source is carded. What an abstract earns a work is its place in the queue.
+10. **"Nothing bears on it" means no reader found anything.** Two readers of the same abstracts each flagged many works the other did not. Before a gap is called a research gap, it has been through the full read, a search of the works citing your sources, and a logged search of the open literature.
+11. **Check the cited literature before designing anything.** In that vault half of the gap cards were answered in part, and most findings gained a condition they did not state, by works the brain already cited and had not read.
+12. **Focus when you have a question.** Name the cards (`capture plan K014 G003`) and the reading, the searches and the ranking are confined to them.
+
 ### Set up, once
 
 - **One vault per research topic,** in its own private GitHub repository. Publisher PDFs stay out of anything shared.
@@ -84,6 +106,19 @@ a gap is called open it is checked (`stated`, `grep`, the abstracts on file, `ou
 reader who sees only its statement and its test.
 
 Skipping a rung is the usual mistake: proposing an experiment that page 7 of a paper in the vault already answers. `ledger/reading-queue.md` ranks what to read next: the papers every skill suggested (`queue add`, the one route in), the recent works citing your sources (`forward`, from OpenAlex), and the works your sources cite, by how much each bears on your gaps, tensions and high-priority cards. It is generated in full, and `sync` ends with a line saying how current it is. Read from the top, then go back to stage 1.
+
+### 3a. Let the open questions choose the reading
+
+The reading queue used to follow citations: what your papers cite, and who cites them. From 2.3.4 it follows the brain's own conclusions. The works to read and card next are those that would most change a finding, a gap, a hypothesis, a tension or a recorded contradiction (`brain-mesh-capture`).
+
+1. **Index what the brain cites.** Each cited work gets its abstract and a few lines saying what it claims (`literature --unindexed`, `brain-mesh-citation-index`).
+2. **Read the abstracts against every conclusion.** `literature --batch --out <dir> --since <date of the last check>` writes the indexed works as batches of up to 600. Each agent takes one batch and a block of 10 to 16 synthesis cards, reads the whole batch (not only the works that share a concept or a word with a card), then the abstracts that could bear, and reports a verdict for each work and card: supports, contradicts, narrows or answers; for a contradiction, which side it is on, a difference of scope, or a third result. Readers write nothing in the vault.
+3. **Keep the verdicts.** `literature judge --from <report> --by <reader>` records them in `ledger/literature-verdicts.md`; `literature record --all --read "<what was read>"` writes each card's last-checked line from them. A second reader judges whatever contradicts or answers a card before it is relied on.
+4. **Rank.** `capture` orders the unread works by what reading them would change: a contradiction or an answer counts most, then a narrowing or a scope condition, then a side taken in a contradiction, then support for a finding that rests on one source. A work that is not independent of the card's sources counts half, a high-priority card double. Every score is shown with the cards and the reader's notes behind it.
+5. **Focus.** `capture K014` ranks only what bears on that finding; `capture G003 X002 H007` on that combination; `capture --kind gap` on every gap. `capture plan <cards>` prints, for each, the result that would move it, its ready search queries, and where each of three pools stands: the works you cite, the works that cite your sources (`forward`), and the open literature (searched with those queries, the abstracts judged the same way and recorded by DOI). `capture status` is the same for every open card.
+6. **Queue, card, re-check.** `capture --apply` puts the top works into the reading queue with the reason for each card. Unless you name the papers, the next ones to add come from the top of that ranking. After carding, `discover --recheck`, then update the cards the paper bears on.
+
+Measured on a working vault: reading one abstract against about 220 synthesis cards costs about 9,000 tokens (blocks of cards × batches of works, each agent a few minutes); the ranked list for a single card, `literature --against <card>`, holds about four fifths of what the full read finds in its first 125 works and is for work on that one card.
 
 ### 4. Mine for ideas
 
@@ -258,6 +293,7 @@ A report is a snapshot: run it again when the brain changes, and never treat it 
 | Every session | `sync` first and last; its `build` makes the connections that need no judgement (finished handovers, concepts named in indexed abstracts' titles and claims, concepts a card already names at its passage), and its last lines count what is left to read and to mesh; a session that adopted concepts runs `sweep` before it ends |
 | Once, and when your lab changes | The research profile (`profile`) |
 | Every paper or batch | Stages 1 and 2, then `discover --recheck` (your earlier ideas, the routes and the leads from outside that the papers moved) and `report changes`; the new reference cards indexed from their abstracts and `forward` for the new papers, before `sync` |
+| After cited works are indexed | The full read of the new abstracts against every conclusion (`literature --batch --since`), the verdicts recorded (`literature judge --from`, `literature record`), then `capture` and the top of its ranking queued |
 | Every five to ten papers, or monthly | `health`, `gaps`, the reading queue, `report frontier` and `report robustness`; a discovery session on the hottest topic; `beyond terms`, and that topic compared with an outside map; `routes --readiness` |
 | When a question is worth a few hours of agent time | A campaign on it (`campaign init … close`), after reading `obvious` on the same scope |
 | Now and then | An audit: `sample P012 10` puts ten cards beside their source text, to check meaning rather than typing |
@@ -299,6 +335,8 @@ Both keep a session's context small however large the brain grows. The commands 
 6. **Put your own results, talks and notes in as sources,** so nothing enters without provenance.
 7. **Edit the prose freely in Obsidian;** leave the generated parts alone, and tell Claude afterwards so the coded lines can be brought into step.
 8. **Keep one writer at a time,** and pause automatic syncing in Obsidian while a batch runs.
+9. **Read next what would change the most.** Take the next papers from the top of `capture`, or focus it on the cards your question turns on.
+10. **Keep the verdicts.** A reader's judgement of an unread work against a card goes into the ledger (`literature judge`), not only into a report.
 
 ## What is here
 

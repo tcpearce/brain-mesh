@@ -225,7 +225,7 @@ def make(folder, n_src, per, k, seed):
             if ty == "method" and i % 2: codes.insert(1, f"- panel:: {1 + i % 5} analytes — chosen by size")
             if ty == "model": codes[1:1] = ["- parameter:: slope — fitted", f"- parameter:: time to equilibrium — assumed = {30 + i % 60} min", f"- test_kind:: {('same data', 'cross-validated', 'independent data')[i % 3]} — synthetic"]
             if ty == "assumption": codes.insert(1, "- tested:: not in this paper")
-            if ty == "observation": codes[1:1] = [f"- measured_in:: {('material', 'response')[i % 2]} — a synthetic quantity"] + (["- space_map:: medium -> response — causes; r = 0.5; a synthetic relation"] if i % 3 == 0 else []) + (["- space_geometry:: response — dimension = 2; method synthetic; over 12 films"] if i % 17 == 0 else [])
+            if ty == "observation": codes[1:1] = [f"- measured_in:: {('material', 'response')[i % 2]} — a synthetic quantity"] + (["- space_map:: medium -> response — correlates; r = 0.5; over 12 films; a synthetic relation"] if i % 3 == 0 else []) + (["- space_geometry:: response — dimension = 2; method synthetic; over 12 films"] if i % 17 == 0 else [])
             card = (f"---\ntype: {ty}\nstatus: {STATUS[ty]}\nupdated: 2026-11-20\n---\n# {title}\n\n{prose}\n\n"
                     f"**Source:** {au[0]} & {au[1]} {year}, p. 1 · [[{P}.pdf#page=1|open page]]\n\n## Codes\n" + "\n".join(codes) + "\n")
             fn = f"{cid}-synthetic-{ty}.md"

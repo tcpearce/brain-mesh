@@ -14,7 +14,7 @@ In [[acetonitrile]], [[binding-capacity|binding capacity]] did not change signif
 - id:: P002-004
 - n:: 4 films
 - measured_in:: response — analyte bound by the film
-- space_map:: medium -> response — no relation found; p = 0.41 (n = 4), test not named; heating the acetonitrile from 25 to 45 °C against analyte bound
+- space_map:: medium -> response — none found; P = 0.41; over 4 films; heating the acetonitrile from 25 to 45 °C against analyte bound
 - value:: [[binding-capacity]] = no significant change, p = 0.41 (n = 4)
 - when:: [[temperature]] = 25 to 45 degC
 - when:: [[solvent]] = [[acetonitrile]]

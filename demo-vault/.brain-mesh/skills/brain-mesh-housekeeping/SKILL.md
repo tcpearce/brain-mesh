@@ -50,8 +50,9 @@ tested on and how (`fitted_on::`, `tested_on::`, `test_kind::`), how many assump
 (`tested::`) and, where the vault declares spaces, how many cards say which space the quantity lives in
 (`measured_in::`). A card without one: the source does not state the fact, or nobody has looked. How many cards with a
 value have no `n::`, and how many method cards describe a `panel::`, are given for information and are no fault. The
-optional lines, `parameter::`, `space_map::` and `space_geometry::` (FORMATS.md, **Optional lines, under trial**), are not
-counted, and no card owes one. To bring an existing source up to date:
+optional lines, `parameter::`, `space_map::` and `space_geometry::` (FORMATS.md, **Optional lines**), are not
+counted, and no card owes one. Where `check` says "older form of space_map::", rewrite the line from its card in the typed
+form (2.3.2): the kind it names is the likeliest, not a ruling, and a line with no statistic comes off. To bring an existing source up to date:
 
 1. **All but `measured_in::` need the paper.** Make a re-read pass: open its anchored text beside its cards and write the
    lines as `brain-mesh-add-paper`, **Lines recorded at reading time**, says, changing nothing else on a card. One agent a

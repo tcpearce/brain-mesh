@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.1"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.2"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -6947,7 +6947,7 @@ def cmd_spaces_grid(m, args, sp, sm):
         back = [(a_, b_) for (x, y), rs in by.items() if order.index(x) > order.index(y) for a_, k, b_ in rs if k == "affects"]
         if back: print("\nRunning back along the sequence (feedback, or a link to check): " + "; ".join(f"`{a_}` affects `{b_}`" for a_, b_ in back[:12]) + (f"; and {len(back) - 12} more" if len(back) > 12 else ""))
     rb = relations_beside_mentions(m, sm)
-    if rb: print("\n## Measured relations beside mentions\n\nFor each pair of spaces: the relations cards report as a result (`space_map::` lines; `mesh.py spaces map <space> <space>` lists them), beside the cards that merely name a concept of each. Only the first says what relates the two.\n" + "\n".join(rb))
+    if rb: print("\n## Measured relations beside mentions\n\nFor each pair of spaces: the relations cards report as a result, by kind (`space_map::` lines; `mesh.py spaces map <space> <space>` lists them), beside the cards that merely name a concept of each. Only the first says what relates the two.\n" + "\n".join(rb))
     rows = grid_pairs(m, sp, sm)  # 2.2.0: a card naming only a condition variable of a space does not count for it
     if rows:
         print("\n## Pairs of spaces with cards and no concept about the mapping between them\n\nCards name a concept of each, and nothing in the brain is marked as being about how one maps to the other: a relationship the field studies without a name the brain holds, or one nobody has framed.")
@@ -18876,12 +18876,14 @@ def values_checked_needed(m, c):
 # ---- 2.3.0, Parts N and N2: lines recorded at reading time. What was counted (n::), the panel (panel::), what a model
 # was fitted and tested on and how (fitted_on::, tested_on::, test_kind::), whether an assumption is tested (tested::) and
 # the space a measured quantity lives in (measured_in::). Two readers agreed on these seven, so every new paper gets
-# them. How a parameter was set (parameter::), a measured relation between two spaces (space_map::) and a measured
-# property of one (space_geometry::) are optional and still under trial (OPTIONAL_LINES): held to their forms, asked for
-# by nothing. `check`, `health` and the five commands below read them; no signal miner (routes, discover, gaps) does.
+# them. How a parameter was set (parameter::), a measured relation between two spaces (space_map::, in a typed form since
+# 2.3.2) and a measured property of one (space_geometry::) are optional (OPTIONAL_LINES): held to their forms, owed by no
+# card. `check`, `health` and the five commands below read them; no signal miner (routes, discover, gaps) does.
 TEST_KINDS = ["same data", "not tested", "cross-validated", "held-out part", "independent data"]
 OLD_TEST_KINDS = {"held out": "held-out part", "cross-validated": "cross-validated", "the fitting data": "same data"}  # what a tested_on:: line of 2.0.0 says for itself
-SPACE_MAP_KINDS = ["predicts", "similar to", "causes", "no relation found"]
+SPACE_MAP_KINDS = ["decodes", "preserves distances", "correlates", "manipulates", "none found"]
+OLD_SPACE_MAP_KINDS = {"predicts": "decodes", "similar to": "preserves distances", "causes": "manipulates", "no relation found": "none found"}  # the free form of 2.3.0, and the typed kind each most likely is
+SPACE_MAP_TAIL = "<statistic> = <value>; over <number> <items> | over not stated; <what was related>"
 GEOMETRY_PROPERTIES = ["dimension", "distance measure", "clustering", "sparseness", "curvature"]
 READING_LINES = {  # the evidence types each line sits on (None: any), in words
     "n": (None, "an evidence card with a value:: line"),
@@ -18889,11 +18891,12 @@ READING_LINES = {  # the evidence types each line sits on (None: any), in words
     "test_kind": (("model", "method", "observation"), "the model card, or the method card where the analysis is described only there"),
     "tested": (("assumption",), "an evidence card of type assumption"),
     "measured_in": (("observation", "model"), "an observation or model card"),
-    "space_map": (("observation", "model", "oddity"), "a result or model card that reports the relation as its result"),
+    "space_map": (("observation", "model", "oddity"), "a result or model card that reports the relation, with its statistic, as its result"),
     "space_geometry": (("observation", "model", "oddity"), "a result or model card that reports the property as its result"),
 }
 OPTIONAL_WHY = "two independent readers of one paper did not yet agree on it reliably, so nothing asks for it"
-OPTIONAL_LINES = {k: OPTIONAL_WHY for k in ("parameter", "space_map", "space_geometry")}  # under trial: checked for form, never owed
+OPTIONAL_LINES = {"parameter": OPTIONAL_WHY, "space_geometry": OPTIONAL_WHY,  # checked for form, never owed; these two are under trial
+                  "space_map": "most results relate no two spaces, so a card without one lacks nothing"}
 SPACE_LINES = ("measured_in", "space_map", "space_geometry")   # checked only where the vault declares spaces
 COUNT_NUMBER = r"\d[\d,]*(?:\.\d+)?(?:\s*(?:-|–|to)\s*\d[\d,]*(?:\.\d+)?)?"
 
@@ -19025,14 +19028,28 @@ def measured_in_parts(v):
 
 
 def space_map_parts(v):
-    """dict(a, b, kind, strength, what, problem) of a `space_map::` line."""
-    head, _d, rest = v.partition(" — "); ends = re.split(r"\s*(?:->|→)\s*", head.strip()); out = dict(a=None, b=None, kind="", strength="", what="", problem="")
+    """dict(a, b, kind, stat, value, over, what, old, problem) of a `space_map::` line. A line of the older free form
+    (2.3.0) is read under the typed kind it most likely maps to: `old` is then the kind as written, `value` its strength
+    and `over` empty."""
+    head, _d, rest = v.partition(" — "); ends = re.split(r"\s*(?:->|→)\s*", head.strip())
+    out = dict(a=None, b=None, kind="", stat="", value="", over="", what="", old="", problem="")
     if len(ends) == 2: out["a"], out["b"] = space_place(ends[0]), space_place(ends[1])
     segs = outer_split(rest); out["kind"] = " ".join(segs[0].lower().split())
-    if not out["a"] or not out["b"]: out["problem"] = "it begins <space>[ / <level>] -> <space>[ / <level>]"
-    elif out["kind"] not in SPACE_MAP_KINDS: out["problem"] = f"its kind '{out['kind'] or 'not given'}' is not one of {', '.join(SPACE_MAP_KINDS)}"
-    elif len(segs) < 3 or not all(segs): out["problem"] = "after the kind come '; <strength as the card gives it, with its statistic>; <what was related>'"
-    else: out["strength"], out["what"] = "; ".join(segs[1:-1]), segs[-1]
+    if not out["a"] or not out["b"]: out["problem"] = "it begins <space>[ / <level>] -> <space>[ / <level>]"; return out
+    if out["kind"] in OLD_SPACE_MAP_KINDS:
+        out["old"], out["kind"] = out["kind"], OLD_SPACE_MAP_KINDS[out["kind"]]
+        if len(segs) < 3 or not all(segs): out["problem"] = f"after the kind come '; {SPACE_MAP_TAIL}'"
+        else: out["value"], out["what"] = "; ".join(segs[1:-1]), segs[-1]
+        return out
+    if out["kind"] not in SPACE_MAP_KINDS: out["problem"] = f"its kind '{out['kind'] or 'not given'}' is not one of {', '.join(SPACE_MAP_KINDS)}"; return out
+    mo = re.fullmatch(r"([^=<>≤≥]{1,40}?)\s*([=<>≤≥])\s*(.*\d.*)", segs[1]) if len(segs) > 1 else None
+    if not mo or not re.search(r"[^\W\d_]", mo.group(1)):
+        out["problem"] = "after the kind comes a statistic with its value, <statistic> = <value> (or < or >), with a number in it; a relation with no statistic gets no line"; return out
+    out["stat"], out["value"] = mo.group(1), ("" if mo.group(2) == "=" else mo.group(2) + " ") + mo.group(3)
+    ov = re.fullmatch(r"over\s+(not stated|" + COUNT_NUMBER + r"\s+.*[^\W\d_].*)", segs[2]) if len(segs) > 2 else None
+    if not ov: out["problem"] = "after the statistic comes 'over <number> <items>', or 'over not stated'"
+    elif not "".join(segs[3:]): out["problem"] = "after the over clause it says what was related, in a few words"
+    else: out["over"], out["what"] = ov.group(1), "; ".join(segs[3:])
     return out
 
 
@@ -19103,9 +19120,11 @@ def check_reading_lines(m, E, W, notes, only=None):
         for v in ok("measured_in"):
             pl, _q, p = measured_in_parts(v)
             if p or place_problem(m, pl, sp): bad("measured_in", v, p or place_problem(m, pl, sp))
+        if len(ok("space_map")) > 1: W.append(f"{i}: carries {len(c.all('space_map'))} 'space_map::' lines; keep one, the relation the card reports as its result")
         for v in ok("space_map"):
             x = space_map_parts(v); p = x["problem"] or place_problem(m, x["a"], sp) or place_problem(m, x["b"], sp)
             if p: bad("space_map", v, p)
+            elif x["old"]: W.append(f"{i}: 'space_map:: {one(v, 60)}': older form of space_map:: ('{x['old']}' is most likely '{x['kind']}'); write it as <space> -> <space> — <kind>; {SPACE_MAP_TAIL}")
         for v in ok("space_geometry"):
             x = geometry_parts(v); p = x["problem"] or place_problem(m, x["place"], sp)
             if p: bad("space_geometry", v, p)
@@ -19223,7 +19242,7 @@ def space_order(m, seen=()):
 
 
 def measured_relations(m):
-    """([dict(a, b, kind, strength, what, card)], lines left out as malformed) from the space_map:: lines."""
+    """([dict(space_map_parts, card)], lines left out as malformed) from the space_map:: lines, the older form included."""
     out, bad = [], 0; sp = spaces_declared(m)
     for c in m.evidence():
         for v in c.all("space_map"):
@@ -19248,20 +19267,35 @@ def spaces_args(m, args, what, most):
 def at_place(x, want): return x[0] == want[0] and (not want[1] or x[1] == want[1])
 
 
+def kinds_text(rels):
+    """'manipulates 2, none found 1': measured relations counted by typed kind, in the order of the list."""
+    n = Counter(r["kind"] for r in rels); return ", ".join(f"{k} {n[k]}" for k in SPACE_MAP_KINDS if n[k])
+
+
 def cmd_spaces_map(m, args):
-    """`spaces map [A B]`: the measured relations between spaces, from the cards' space_map:: lines."""
+    """`spaces map [A B]`: the measured relations between spaces by kind, from the cards' space_map:: lines."""
     want = spaces_args(m, args, "map", 2); rel, bad = measured_relations(m)
     if want: rel = [r for r in rel if (at_place(r["a"], want[0]) and at_place(r["b"], want[1])) or (at_place(r["a"], want[1]) and at_place(r["b"], want[0]))]
     order = space_order(m, [p for r in rel for p in (r["a"][0], r["b"][0])]); by = defaultdict(list)
     for r in rel: by[(r["a"][0], r["b"][0])].append(r)
-    names = " and ".join(place_text(p) for p in want)
-    print(f"# Measured relations between spaces" + (f": {names}" if want else "") + f" ({len(rel)})\n\n" + undeclared_note(m) + "From the space_map:: lines of result and model cards: each is a relation a card reports as its result. A card that only names both spaces is not here. The lines are optional and under trial: a pair without one is not a gap in the cards.\n")
-    for (a, b), rs in sorted(by.items(), key=lambda kv: (order.index(kv[0][0]), order.index(kv[0][1]))):
-        n = Counter(r["kind"] for r in rs); srcs = {r["card"].id[:4] for r in rs}
-        print(f"## {a} -> {b}: {len(rs)} from {len(srcs)} source{'s' * (len(srcs) != 1)} (" + ", ".join(f"{k} {n[k]}" for k in SPACE_MAP_KINDS if n[k]) + ")\n\n| from | to | kind | strength | what was related | source | card |\n|---|---|---|---|---|---|---|")
-        for r in sorted(rs, key=lambda r: (SPACE_MAP_KINDS.index(r["kind"]), r["card"].id)): print("| " + " | ".join(cell(x) for x in (place_text(r["a"]), place_text(r["b"]), r["kind"], r["strength"], r["what"], source_label(m, r["card"]), r["card"].id)) + " |")
+    pairs = sorted(by.items(), key=lambda kv: (order.index(kv[0][0]), order.index(kv[0][1]))); srcs = lambda rs: len({r["card"].id[:4] for r in rs})
+    names = " and ".join(place_text(p) for p in want); row = lambda xs: print("| " + " | ".join(cell(x) for x in xs) + " |")
+    print(f"# Measured relations between spaces" + (f": {names}" if want else "") + f" ({len(rel)})\n\n" + undeclared_note(m) + "From the space_map:: lines of result and model cards: each is a relation a card reports as its result, with its statistic. A card that only names both spaces is not here. The line is optional: a pair without one is not a gap in the cards.\n")
+    if rel:
+        print("## Pairs of spaces by kind\n"); row(["from -> to"] + SPACE_MAP_KINDS + ["all", "sources"]); print("|---" * (len(SPACE_MAP_KINDS) + 3) + "|")
+        for (a, b), rs in pairs: row([f"{a} -> {b}"] + [sum(1 for r in rs if r["kind"] == k) for k in SPACE_MAP_KINDS] + [len(rs), srcs(rs)])
         print()
-    if not rel: print(f"No card reports a measured relation between {names}." + (f" `mesh.py spaces {want[0][0]} {want[1][0]}` lists the cards that name a concept of each, which is not a relation." if want[0][0] != want[1][0] else "") if want else "No card has a space_map:: line yet (brain-mesh FORMATS.md, Optional lines, under trial).")
+    for (a, b), rs in pairs:
+        print(f"## {a} -> {b}: {len(rs)} from {srcs(rs)} source{'s' * (srcs(rs) != 1)} ({kinds_text(rs)})\n")
+        for k in SPACE_MAP_KINDS:
+            mine = sorted((r for r in rs if r["kind"] == k), key=lambda r: r["card"].id)
+            if not mine: continue
+            print(f"### {k} ({len(mine)})\n"); row(["from", "to", "statistic", "value", "over", "what was related", "source", "card"]); print("|---" * 8 + "|")
+            for r in mine: row([place_text(r["a"]), place_text(r["b"]), f"older form ({r['old']})" if r["old"] else r["stat"], r["value"], "not given apart" if r["old"] else r["over"], r["what"], source_label(m, r["card"]), r["card"].id])
+            print()
+    old = sum(1 for r in rel if r["old"])
+    if old: print(f"{old} line{'s' * (old != 1)} in the older form of space_map::, shown under the typed kind {'it' if old == 1 else 'each'} most likely is: `mesh.py check` names {'it' if old == 1 else 'them'}.")
+    if not rel: print(f"No card reports a measured relation between {names}." + (f" `mesh.py spaces {want[0][0]} {want[1][0]}` lists the cards that name a concept of each, which is not a relation." if want[0][0] != want[1][0] else "") if want else "No card has a space_map:: line yet (brain-mesh FORMATS.md, Optional lines).")
     elif not want and spaces_declared(m):
         have = {frozenset(k) for k in by}; sp = list(spaces_declared(m))
         none = [f"{x} + {y}" for k, x in enumerate(sp) for y in sp[k + 1:] if frozenset((x, y)) not in have]
@@ -19286,7 +19320,7 @@ def cmd_spaces_geometry(m, args):
         print(f"## {s_}\n\n| property | value | method | over | level | source | card |\n|---|---|---|---|---|---|---|")
         for r in sorted(mine, key=lambda r: (GEOMETRY_PROPERTIES.index(r["prop"]), lk(r["place"]), r["card"].id)): print("| " + " | ".join(cell(x) for x in (r["prop"], r["value"], r["method"], r["over"], r["place"][1] or "not said", source_label(m, r["card"]), r["card"].id)) + " |")
         print()
-    if not rows: print("No card has a space_geometry:: line" + (f" for {place_text(want[0])}" if want else "") + " yet (brain-mesh FORMATS.md, Optional lines, under trial).")
+    if not rows: print("No card has a space_geometry:: line" + (f" for {place_text(want[0])}" if want else "") + " yet (brain-mesh FORMATS.md, Optional lines).")
     elif not want and sp and [s_ for s_ in sp if not any(r["place"][0] == s_ for r in rows)]: print("No measured property is recorded of: " + ", ".join(s_ for s_ in sp if not any(r["place"][0] == s_ for r in rows)) + ".")
     if bad: print(f"{bad} space_geometry:: line{'s' * (bad != 1)} left out as malformed: `mesh.py check` names them.")
 
@@ -19366,20 +19400,21 @@ def cmd_spaces_measured(m, args):
 
 
 def relations_beside_mentions(m, sm, only=None):
-    """The rows `spaces grid` prints for each pair of spaces: how many measured relations the cards report, beside how
-    many cards name a concept of each. A mention is not a relation."""
-    sp = list(spaces_declared(m)); both, bsrc, meas = Counter(), defaultdict(set), Counter()
+    """The rows `spaces grid` prints for each pair of spaces: how many measured relations the cards report, by typed
+    kind, beside how many cards name a concept of each; then the relations between two levels of one space. A mention is not a relation."""
+    sp = list(spaces_declared(m)); both, bsrc, meas = Counter(), defaultdict(set), defaultdict(list)
     for c in m.evidence():
         ss = [s_ for s_ in card_spaces(m, c, sm) if s_ in sp]
         for k, x in enumerate(ss):
             for y in ss[k + 1:]: both[frozenset((x, y))] += 1; bsrc[frozenset((x, y))].add(c.id[:4])
-    for r in measured_relations(m)[0]: meas[frozenset((r["a"][0], r["b"][0]))] += 1
-    out = []
+    for r in measured_relations(m)[0]: meas[frozenset((r["a"][0], r["b"][0]))].append(r)
+    out = []; said = lambda rs: f"{len(rs)} measured relation{'s' * (len(rs) != 1)}" + (f" ({kinds_text(rs)})" if rs else "")
     for k, x in enumerate(sp):
         for y in sp[k + 1:]:
             f = frozenset((x, y))
             if (only and f != only) or not (meas[f] or both[f]): continue
-            out.append(f"- {x} + {y}: {meas[f]} measured relation{'s' * (meas[f] != 1)}; {both[f]:,} cards in {len(bsrc[f])} sources name both")
+            out.append(f"- {x} + {y}: {said(meas[f])}; {both[f]:,} cards in {len(bsrc[f])} sources name both")
+    out += [f"- {x}, between its levels: {said(meas[frozenset((x,))])}" for x in sp if meas[frozenset((x,))] and (not only or only == {x})]
     return out
 
 
@@ -19539,7 +19574,7 @@ spaces doubts   the concepts typed as about a mapping to one space whose cards m
 spaces relations judge <concept> <concept> "<why>"   record that the cards show no relation between two concepts, so the worklist stops listing the pair until new cards name it; `spaces relations judged` lists what was judged and what came back
 spaces relations <from> to <to> [--all | --limit N]   the worklist for stating what the cards show between two spaces: pairs of concepts, one of each, that observation cards of two or more sources name together and no concept card relates, with the cards to read
 spaces colours   give each space a colour in Obsidian's graph view (.obsidian/graph.json; your own colour groups are kept), by the #space/<name> tag that build writes on every concept card
-spaces map [<space> <space>]   the measured relations between spaces (the cards' space_map:: lines): each pair with its kind, strength and source; what relates two spaces, where `spaces <space> <space>` only counts the cards that name both
+spaces map [<space> <space>]   the measured relations between spaces (the cards' space_map:: lines): a table of pairs by kind (decodes, preserves distances, correlates, manipulates, none found), then each pair's lines by kind with statistic, value, number of items and source; what relates two spaces, where `spaces <space> <space>` only counts the cards that name both
 spaces measured | spaces measured <space> [<level>] [--limit N] | spaces measured --unmeasured   what has been measured in each space (the cards' measured_in:: lines) beside what only mentions it; the measuring cards of one space or level by source, each with its quantity; the levels and spaces nothing, or little, is measured in
 spaces geometry [<space>]     the measured dimension, distance measure, clustering, sparseness or curvature of each space (space_geometry:: lines), in the order of the pathway
 spaces grid [<space> | <from> <to>] | spaces cell <space> <property> | spaces cell <from> to <to> [<property>] | spaces level <space> <level> "<what it holds>"   the grid: every space and every transformation between two, property by property (the same seven for a space, the same twelve for a transformation), with the cards of each cell as measured, asserted and open, and "nothing named" where the brain holds no concept
@@ -19791,7 +19826,7 @@ MARKERS = {
     "panel": dict(on=["evidence"], types=["method", "observation", "model", "oddity"], many=True, form="<number> <what the set is made of> — <its name or how it was chosen>[; list in [[D###]]]", means="One distinct stimulus or sample set of the paper, on the first method card that describes it; never written on a result card.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
     "tested": dict(on=["evidence"], types=["assumption"], many=True, form="in this paper by [[<card>]] | not in this paper | by [[<card of another source>]] | contested by [[<card>]] [— <what the test shows, one clause>]", means="Whether an assumption is tested, and by what.", reads=["check", "health"], writes=["split"] + _ADD),
     "measured_in": dict(on=["evidence"], types=["observation", "model"], form="<space>[ / <level>] — <the quantity measured or modelled>", means="The one space the measured or modelled quantity lives in, of those the vault declares.", reads=["check", "health", "spaces"], writes=["split"] + _ADD),
-    "space_map": dict(on=["evidence"], types=["observation", "model", "oddity"], many=True, form="<space>[ / <level>] -> <space>[ / <level>] — predicts | similar to | causes | no relation found; <strength as the card gives it, with its statistic>; <what was related>", values=SPACE_MAP_KINDS, means="Optional, under trial. A relation between two spaces that the card reports as its result.", reads=["check", "spaces"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
+    "space_map": dict(on=["evidence"], types=["observation", "model", "oddity"], form="<space>[ / <level>] -> <space>[ / <level>] — decodes | preserves distances | correlates | manipulates | none found; <statistic> = <value>; over <number> <items> | over not stated; <what was related, in a few words>; the older form, with predicts | similar to | causes | no relation found, is still read, and check warns of it", values=SPACE_MAP_KINDS, means="Optional. The one relation between two spaces, or two levels of a space, that the card reports with a statistic as its result.", reads=["check", "spaces"], writes=["split"] + _ADD),
     "space_geometry": dict(on=["evidence"], types=["observation", "model", "oddity"], many=True, form="<space>[ / <level>] — dimension | distance measure | clustering | sparseness | curvature = <value as the card gives it>; method <how it was estimated>; over <what set>", values=GEOMETRY_PROPERTIES, means="Optional, under trial. A measured property of a space, or of activity in it.", reads=["check", "spaces"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
     "commits": dict(on=["theory"], many=True, form="C<n> — <one proposition> [; rests on [[<assumption card>]], …]", means="One numbered commitment of the theory: a proposition an observation could contradict, and the assumptions it rests on.", reads=["check", "health"], writes=["brain-mesh-discover"]),
     "predicts": dict(on=["theory", "hypothesis"], many=True, form="[C<n> → ][[<variable>]] rises | falls | unchanged | = <value with unit> [— when [[<variable>]] = <value>, …] [; needs [[<assumption card>]]]; deduced | computed | plausible | speculative", values={"direction": PREDICTION_DIRECTIONS, "basis": PREDICTION_BASES}, means="A prediction: on a theory card from a numbered commitment, what a variable does under stated conditions, what it needs and how it was reached.", reads=["check", "routes", "health"], writes=["brain-mesh-discover", "brain-mesh-experiment"]),
@@ -19854,13 +19889,21 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping", "brain-mesh-access", "brain-mesh-gaps"], keyword="measured_in::",
          survives="a merge keeps the lines of the card kept; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads it: check, health and the spaces commands only",
          tested_by="measured_in, space_map and space_geometry name declared spaces, and nothing is said where none is declared"),
-    dict(name="measured relations between spaces and measured geometry", weekly="none needed: optional and under trial, since two independent readers did not yet agree on them reliably", since="2.3.0", lines=["space_map", "space_geometry"],
-         stored="`- space_map::` and `- space_geometry::` in the Codes of the result and model cards that report the relation or the property",
-         written_by="split (from a batch file); otherwise by hand where the vault owner wants them and in the form FORMATS.md gives",
-         checked_by="check, only where the vault declares spaces in MESH.json: every space and level is one the vault declares, a relation's kind is one of four, a property one of five; a malformed line is an error, a missing one is not",
-         reminded_by="none needed: no card owes one; `spaces grid` sets the measured relations of each pair beside the cards that merely name both", marks=["Measured relations beside mentions"],
-         documented_in=["brain-mesh-housekeeping"], keyword="space_map::",
-         survives="a merge keeps the lines of the card kept; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads them: check and the spaces commands only",
+    dict(name="measured relations between spaces", weekly="none needed: optional, and a card without one lacks nothing", since="2.3.0", lines=["space_map"],
+         stored="`- space_map::` in the Codes of the result or model card that reports the relation with a statistic, one a card, in the typed form of 2.3.2",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check, only where the vault declares spaces in MESH.json: both spaces and levels are ones the vault declares, the kind is one of five, then a statistic with its value, an over clause and what was related; a malformed line is an error, a missing one is not; a second line on a card and a line in the older form of 2.3.0 are warnings, the latter with the typed kind it most likely is",
+         reminded_by="none needed: no card owes one; check names each line of the older form until it is rewritten, and `spaces grid` counts the measured relations of each pair by kind beside the cards that merely name both", marks=["Measured relations beside mentions", "older form of space_map::"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping", "brain-mesh-gaps"], keyword="space_map",
+         survives="a merge keeps the lines of the card kept, and check warns where that leaves two; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone, so lines of the older form stay and are read under their mapped kind; no signal miner (routes, discover, gaps) reads it: check and the spaces commands only",
+         tested_by="each kind of space_map parses, an untyped line is an error and an older one a warning with its kind"),
+    dict(name="measured geometry of a space", weekly="none needed: optional and under trial, since two independent readers did not yet agree on it reliably", since="2.3.0", lines=["space_geometry"],
+         stored="`- space_geometry::` in the Codes of the result and model cards that report the property",
+         written_by="split (from a batch file); otherwise by hand where the vault owner wants it and in the form FORMATS.md gives",
+         checked_by="check, only where the vault declares spaces in MESH.json: the space and level are ones the vault declares, the property one of five; a malformed line is an error, a missing one is not",
+         reminded_by="none needed: no card owes one; `spaces geometry` ends with the spaces no property is recorded of", marks=["No measured property is recorded of"],
+         documented_in=["brain-mesh-housekeeping"], keyword="space_geometry::",
+         survives="a merge keeps the lines of the card kept; a space or level renamed in MESH.json makes check name every line still using the old name; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads it: check and the spaces commands only",
          tested_by="health owes the lines recorded at reading time and none of the optional ones"),
     dict(name="commitments and predictions", weekly="reports the predictions recorded and how many have no checked observation, from `routes --readiness`", since="2.0.0", lines=["commits", "predicts"],
          stored="`- commits::` lines on a theory card, numbered C1, C2 …; `- predicts::` lines on a theory card (each from a commitment) or a hypothesis card",

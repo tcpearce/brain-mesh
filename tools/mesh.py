@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.5"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.6"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -91,7 +91,7 @@ INVERSE = {"obtained_by": "used_to_obtain", "based_on": "basis_for", "qualifies"
            "cites": "cited_in", "see_also": "see_also", "main_claim": "main_claim_of", "sub_claim": "sub_claim_of",
            "resolved_by": "resolves", "explained_by": "explains_tension", "tension": "includes_contradiction"}
 BACK_RELS = {INVERSE[r]: r for r in EVIDENCE_RELS if r in INVERSE}  # the generated inverse of an evidence relation -> the forward name; never a key to write by hand (issue #138)
-BACKLABELS = set(INVERSE.values()) | {"mentioned_in", "in_source", "used_in_source", "cited_in_its_paragraph", "key_reference_for", "listed_in", "cited_as", "declared_independent_in"}
+BACKLABELS = set(INVERSE.values()) | {"mentioned_in", "in_source", "used_in_source", "cited_in_its_paragraph", "key_reference_for", "cited_beside_cards_of", "abstract_names", "listed_in", "cited_as", "declared_independent_in"}
 is_backlabel = lambda k: k in BACKLABELS or k.endswith("_of")  # labels of generated back-links; any other '- key::' line below '## Linked from' was written by hand
 STOP = set("a an the of in on at to for by with and or is are was were be as it its this that from into than not no does do did between about".split())
 MARK_COLOURS = {"method": (0.55, 0.75, 1.0), "observation": (1.0, 0.9, 0.2), "model": (0.55, 0.9, 0.9), "claim": (0.6, 0.9, 0.5), "assumption": (1.0, 0.7, 0.4),
@@ -3801,7 +3801,7 @@ BACK_CODES = {"held": "cited_as", "independent": "declared_independent_in"}  # b
 def backlinks(m):
     """Every link in the vault seen from its target: {target: [(label, linking card, reason)]}. Typed links in Codes
     take their inverse label; a link in the prose reads 'mentioned_in'; a link in a generated list reads as what the
-    list is ('in_source', 'cited_in_its_paragraph', 'key_reference_for', ...)."""
+    list is ('in_source', 'cited_in_its_paragraph', 'cited_beside_cards_of', 'abstract_names', ...)."""
     out = defaultdict(dict)
     for c in m.cards.values():
         if c.get("retired"): continue
@@ -3815,10 +3815,15 @@ def backlinks(m):
                     rows.append((t, INVERSE.get(k, k), one(v.split(" — ")[0], 120) if k in CLAIM_KEYS else reason(v), True))
                 else: rows.append((t, BACK_CODES.get(k, k + "_of"), "", False))
         rows += [(t, "mentioned_in", "", False) for t in m.ids(prose)[0]]
+        # 2.3.6: a work in a hub's generated lists is not a key reference of the concept. It is either cited in a
+        # paragraph where one of the concept's cards is anchored, or its indexed abstract names the concept; say which.
+        mo_ = re.search(r"\*\*Cited works about this, read only as abstracts.*?(?=\n\*\*|\Z)", gen, re.S) if c.fam == "concept" else None
+        from_abstract = set(m.ids(mo_.group(0))[0]) if mo_ else set()
         for t in m.ids(gen)[0]:
             tf = m.cards[t].fam
             lab = {("source", "evidence"): "in_source", ("source", "claims"): "in_source", ("source", "page"): "used_in_source",
-                   ("reference", "evidence"): "cited_in_its_paragraph", ("concept", "reference"): "key_reference_for"}.get((c.fam, tf), "listed_in")
+                   ("reference", "evidence"): "cited_in_its_paragraph",
+                   ("concept", "reference"): "abstract_names" if t in from_abstract else "cited_beside_cards_of"}.get((c.fam, tf), "listed_in")
             rows.append((t, lab, "", False))
         for t, lab, why, typed in rows:
             if t == c.id: continue

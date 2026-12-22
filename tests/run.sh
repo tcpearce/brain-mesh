@@ -1067,6 +1067,7 @@ python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" b
 printf -- '- see_also_note:: written at the very end\n- cites:: none — no work behind it\n' >> $S1/P001-006-*.md
 python3 tools/mesh.py build > build.txt; sed -n '/^## Codes/,/^## Linked from/p' $S1/P001-006-*.md | grep -q "^- cites:: none — no work behind it" && grep -q "moved 2 Codes lines" build.txt && pass "Codes lines written below the back-links are moved up, not lost" || { cat $S1/P001-006-*.md; fail "stray codes"; }
 grep -q "^- key_reference_for::\|^- mentioned_in::\|^- in_source::" concepts/*.md references/*.md 2>/dev/null; python3 tools/mesh.py build > /dev/null; cp -r . ../bl2; python3 tools/mesh.py build > /dev/null; diff -r -q . ../bl2 -x index > /dev/null && pass "back-links are stable from one build to the next" || { diff -r -q . ../bl2 | head; fail "back-links not idempotent"; }
+! grep -rq "^- key_reference_for::" concepts references sources 2>/dev/null && pass "a work in a hub's generated lists is not labelled a key reference of the concept (2.3.6)" || { grep -rn "^- key_reference_for::" concepts references | head -3; fail "key_reference_for label"; }
 # 16. the contradictions register; discovery respects the evidence (1.13.0)
 python3.11 -c "import ast; ast.parse(open('$MESH').read())" 2>/dev/null && pass "the tooling parses on Python 3.11" || { command -v python3.11 > /dev/null && fail "the tooling does not parse on Python 3.11" || echo "skip Python 3.11 check: not installed"; }
 cp -r "$ROOT/demo-vault" "$T/cx"; cd "$T/cx"; cp "$MESH" tools/mesh.py

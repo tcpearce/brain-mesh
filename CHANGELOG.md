@@ -2,6 +2,10 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.6 (2026-12-22)
+
+- Back-links from a concept hub to a cited work no longer read `key_reference_for`. The hub's generated lists hold every work cited in a paragraph where one of the concept's cards is anchored, and every work whose indexed abstract names the concept, so a methods paper came out as a "key reference" for whatever concept the citing passage was filed under. The link now reads `cited_beside_cards_of` or `abstract_names`; `build` rewrites the old lines.
+
 ## 2.3.5 (2026-12-22)
 
 - `literature judge --from` reads a verdict the reader qualified: `supports (the premise only)`, `answers (in part; 2003)`, `third result: a capacity in between`, `sides with P001-004 (weak)`, `near miss (same topic only)`. The qualifier is kept at the head of the note. On a first import of real reports, two fifths of the rows had been refused for such wording. Loose words after a verdict with no bracket, colon, comma, semicolon or dash are still refused.

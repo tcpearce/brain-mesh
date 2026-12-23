@@ -341,6 +341,8 @@ Both keep a session's context small however large the brain grows. The commands 
 
 ## What is here
 
+**What it is for.** `skills/brain-mesh/PRIORITIES.md` lists the functions a brain must be able to perform for discovery, in order of priority, and how far the tooling meets each: first, extracting the theories a field holds and saying how each stands against the evidence; second, proposing new hypotheses held to the same standard as predictions made from evidence. A change to the method says which function it serves.
+
 | Path | What it is |
 |---|---|
 | `skills/brain-mesh/SKILL.md` | The map: card families, ids, grades, links, navigation, rules. Read first, by every session. |

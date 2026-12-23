@@ -2,6 +2,18 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.11 (2026-12-23)
+
+**The priority functions of discovery, written down.** `skills/brain-mesh/PRIORITIES.md` is new: the functions a brain must be
+able to perform, in the vault owner's order, each with what it must do, when it counts as achieved and where the tooling stands.
+It opens with the principle the functions rest on (a theory and a hypothesis are contingent on the data: each carries a standing
+worked out from the evidence on a stated date, worked out again when evidence arrives, and the account is revised when the
+standing moves against it), says what a theory, a model and a hypothesis are here, and gives the one table of standings both are
+held to. The first two functions: (1) extract the theories the field holds, from experimental papers and from modelling studies,
+and say how each stands against the evidence; (2) propose new hypotheses held to the same standard as predictions made from
+evidence, scored against results held back. No command changes. The list and its order are the owner's statements; the map
+(`brain-mesh` SKILL.md) points to the file, and every change to the method is to say which function it serves.
+
 ## 2.3.10 (2026-12-23)
 
 - **`anchor P012 --si --add <files...>`** adds supplementary files that arrive after a source's supplement was anchored.

@@ -19412,7 +19412,7 @@ GEOMETRY_ESTIMATORS = {  # 2.3.7: the properties of a space, in order of precede
 }
 GEOMETRY_PROPERTIES = list(GEOMETRY_ESTIMATORS)
 GEOMETRY_SHAPES = ["Euclidean rejected", "Euclidean not rejected", "hyperbolic fits", "spherical fits"]
-OLD_GEOMETRY_PROPERTIES = {"dimension": "dimension", "distance measure": "", "clustering": "clustering", "sparseness": "sparseness", "curvature": "shape"}  # the free form of 2.3.0, and the typed property each most likely is ("": none, the line comes off)
+OLD_GEOMETRY_PROPERTIES = {"dimension": "dimension", "shape": "shape", "distance measure": "", "clustering": "clustering", "sparseness": "sparseness", "curvature": "shape"}  # the free form of 2.3.0, and the typed property each most likely is ("": none, the line comes off)
 GEOMETRY_TAIL = "<property> = <value>; estimator <estimator>; over <number> <items>[ x <number> <units>]"
 READING_LINES = {  # the evidence types each line sits on (None: any), in words
     "n": (None, "an evidence card with a value:: line"),
@@ -19584,6 +19584,13 @@ def space_map_parts(v):
 
 
 GEOMETRY_COUNT = r"(\d[\d,]*)\s+((?!x\b)[^\W\d_][\w'’-]*(?:\s+(?!x\b)[^\W\d_][\w'’-]*)?)"   # a number followed by a word or two
+GEOMETRY_NUMBER = r"[-−]?\d[\d,]*(?:\.\d+)?"
+def geometry_number(v, share=True):
+    """Whether a value is a number or a range as a source prints one: with <, >, ≤, ≥ or about before it, and, where
+    `share`, with % after either number; no other words."""
+    n = GEOMETRY_NUMBER + (r"(?:\s*%)?" if share else ""); return bool(re.fullmatch(r"(?:(?:[<>≤≥]|about\b)\s*)?" + n + r"(?:\s*(?:-|–|to)\s*" + n + ")?", v))
+
+
 def geometry_parts(v):
     """dict(place, prop, value, estimator, over, items, units, old, problem) of a `space_geometry::` line. `items` and
     `units` are the two counts of the over clause, None where not given. A line of the older free form (2.3.0) is read
@@ -19598,12 +19605,12 @@ def geometry_parts(v):
         return dict(out, old=out["prop"], prop=OLD_GEOMETRY_PROPERTIES[out["prop"]], estimator=get("method "))
     if out["prop"] not in GEOMETRY_ESTIMATORS: return say(f"its property '{out['prop'] or 'not given'}' is not one of {', '.join(GEOMETRY_PROPERTIES)}")
     if not eq or not out["value"]: return say("it gives no value: <property> = <value>")
-    if out["prop"] == "dimension" and not re.fullmatch(COUNT_NUMBER, out["value"]): return say(f"the value of dimension is a number or a range (8-10), not '{out['value']}'")
+    if out["prop"] == "dimension" and not geometry_number(out["value"], share=False): return say(f"the value of dimension is a number or a range (8-10), not '{out['value']}'")
     if out["prop"] == "shape":
         mo = re.fullmatch(r"([^()]+?)(?:\s*\(([^()]*\d[^()]*)\))?", out["value"]); k = next((x for x in GEOMETRY_SHAPES if mo and x.lower() == mo.group(1).lower()), "")
         if not k: return say(f"the value of shape is one of {', '.join(GEOMETRY_SHAPES)}, with a radius or P value in brackets where the card gives one, not '{out['value']}'")
         out["value"] = k + (f" ({mo.group(2)})" if mo.group(2) else "")
-    if out["prop"] in ("sparseness", "clustering") and not re.fullmatch(r"[-−]?\d[\d,]*(?:\.\d+)?", out["value"]): return say(f"the value of {out['prop']} is a number, not '{out['value']}'")
+    if out["prop"] in ("sparseness", "clustering") and not geometry_number(out["value"]): return say(f"the value of {out['prop']} is a number, a percentage or a range of either (3-15 %), not '{out['value']}'")
     if len(segs) != 3 or not segs[1].startswith("estimator ") or not segs[2].startswith("over "): return say("after the value come '; estimator <estimator>; over <number> <items>[ x <number> <units>]' and nothing else")
     est = out["estimator"].lower(); known = GEOMETRY_ESTIMATORS[out["prop"]]
     if out["prop"] == "dimension": est = re.sub(r"^(variance threshold)\s*\([^()]*\d[^()]*\)$", r"\1", est)
@@ -19627,7 +19634,8 @@ def geometry_range(x): return [float(n.replace(",", "")) for n in re.findall(r"\
 def geometry_over(x):
     """What `check` says of a dimension larger than its data can hold, or ""."""
     b = geometry_bound(x)
-    if b is None or max(geometry_range(x)) <= b: return ""
+    if b is None or x["value"][0] in "<≤": return ""   # an upper limit is no estimate, so it breaks no bound
+    if max(geometry_range(x)) + (x["value"][0] == ">") * 1e-9 <= b: return ""
     return f"dimension {x['value']} over {x['items']:,} items" + (f" x {x['units']:,} units" if x["units"] is not None else "") + f" cannot exceed {b:,}: check the estimate, the counts or the estimator"
 
 
@@ -20431,7 +20439,7 @@ MARKERS = {
     "tested": dict(on=["evidence"], types=["assumption"], many=True, form="in this paper by [[<card>]] | not in this paper | by [[<card of another source>]] | contested by [[<card>]] [— <what the test shows, one clause>]", means="Whether an assumption is tested, and by what.", reads=["check", "health"], writes=["split"] + _ADD),
     "measured_in": dict(on=["evidence"], types=["observation", "model"], form="<space>[ / <level>] — <the quantity measured or modelled>", means="The one space the measured or modelled quantity lives in, of those the vault declares.", reads=["check", "health", "spaces"], writes=["split"] + _ADD),
     "space_map": dict(on=["evidence"], types=["observation", "model", "oddity"], form="<space>[ / <level>] -> <space>[ / <level>] — decodes | preserves distances | correlates | manipulates | none found; <statistic> = <value>; over <number> <items> | over not stated; <what was related, in a few words>; the older form, with predicts | similar to | causes | no relation found, is still read, and check warns of it", values=SPACE_MAP_KINDS, means="Optional. The one relation between two spaces, or two levels of a space, that the card reports with a statistic as its result.", reads=["check", "spaces"], writes=["split"] + _ADD),
-    "space_geometry": dict(on=["evidence"], types=["observation", "model", "oddity"], form="<space>[ / <level>] — dimension = <number or range> | shape = Euclidean rejected | Euclidean not rejected | hyperbolic fits | spherical fits [(<radius or P value>)] | sparseness = <number> | clustering = <number>; estimator <one of the property's list, or not stated>; over <number> <items>[ x <number> <units>]; the older form, with method <how> in place of the estimator, is still read, and check warns of it", values=GEOMETRY_ESTIMATORS, means="Optional. The one measured property of a space, or of activity in it, that the card reports with a number or the outcome of a formal test.", reads=["check", "spaces"], writes=["split"] + _ADD),
+    "space_geometry": dict(on=["evidence"], types=["observation", "model", "oddity"], form="<space>[ / <level>] — dimension = <number or range> | shape = Euclidean rejected | Euclidean not rejected | hyperbolic fits | spherical fits [(<radius or P value>)] | sparseness | clustering = <number, percentage or range of either>; estimator <one of the property's list, or not stated>; over <number> <items>[ x <number> <units>]; the older form, with method <how> in place of the estimator, is still read, and check warns of it", values=GEOMETRY_ESTIMATORS, means="Optional. The one measured property of a space, or of activity in it, that the card reports with a number or the outcome of a formal test.", reads=["check", "spaces"], writes=["split"] + _ADD),
     "commits": dict(on=["theory"], many=True, form="C<n> — <one proposition> [; rests on [[<assumption card>]], …]", means="One numbered commitment of the theory: a proposition an observation could contradict, and the assumptions it rests on.", reads=["check", "health"], writes=["brain-mesh-discover"]),
     "predicts": dict(on=["theory", "hypothesis"], many=True, form="[C<n> → ][[<variable>]] rises | falls | unchanged | = <value with unit> [— when [[<variable>]] = <value>, …] [; needs [[<assumption card>]]]; deduced | computed | plausible | speculative", values={"direction": PREDICTION_DIRECTIONS, "basis": PREDICTION_BASES}, means="A prediction: on a theory card from a numbered commitment, what a variable does under stated conditions, what it needs and how it was reached.", reads=["check", "routes", "health"], writes=["brain-mesh-discover", "brain-mesh-experiment"]),
     "assumption": dict(on=["evidence"], types=["assumption"], form="<kind>; <standing> [— <note>]", values={"kind": ASSUMPTION_KINDS, "standing": ASSUMPTION_STANDINGS}, means="What sort of thing the assumption is and how far the evidence bears it out.", reads=["check", "routes", "health"], writes=["split"] + _ADD),

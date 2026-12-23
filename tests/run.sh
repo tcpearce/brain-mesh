@@ -6750,6 +6750,14 @@ response — shape = hyperbolic fits (radius 6.1); estimator embedding fit; over
 response — shape = spherical fits; estimator not stated; over 12 analytes
 response — sparseness = 0.35; estimator lifetime; over 12 analytes x 30 films
 response — clustering = 4; estimator cluster count; over 12 analytes
+response — sparseness = 35 %; estimator population; over 12 analytes x 30 films
+response — sparseness = 9.5%; estimator population; over 12 analytes x 30 films
+response — sparseness = 3-15 %; estimator population; over 12 analytes x 30 films
+response — sparseness = 0.1 to 0.3; estimator lifetime; over 12 analytes x 30 films
+response — sparseness = < 5 %; estimator population; over 12 analytes x 30 films
+response — clustering = about 0.4; estimator silhouette or index; over 12 analytes
+response — dimension = ≥ 3; estimator rank; over 12 analytes x 30 films
+response — dimension = < 20; estimator rank; over 12 analytes x 30 films
 response — clustering = -0.1; estimator silhouette or index; over 12 analytes x 30 films
 OK
 nog() { geo "$1" y.txt; grep "^ERROR P003-040: 'space_geometry:: " y.txt | grep -qF -- "$2" || { echo "not refused: $1"; cat y.txt; bad=1; }; }
@@ -6759,6 +6767,7 @@ nog "response — dimension = 3; estimator lifetime; over 12 analytes" "its esti
 nog "response — shape = hyperbolic fits; estimator rank; over 12 analytes" "its estimator 'rank' is not one of those for shape"; nog "response — sparseness = 0.3; estimator population (90 %); over 12 analytes" "is not one of those for sparseness"
 nog "response — dimension = low; estimator rank; over 12 analytes" "the value of dimension is a number or a range (8-10), not 'low'"; nog "response — shape = 3; estimator topological; over 12 analytes" "the value of shape is one of Euclidean rejected"
 nog "response — sparseness = Euclidean rejected; estimator lifetime; over 12 analytes" "the value of sparseness is a number"; nog "response — clustering = tight; estimator not stated; over 12 analytes" "the value of clustering is a number"
+for x in "2 films per analyte" "35 % of films" "nearly 0.3"; do nog "response — sparseness = $x; estimator population; over 12 analytes" "the value of sparseness is a number, a percentage or a range of either (3-15 %), not '$x'"; done; nog "response — dimension = 80 %; estimator rank; over 12 analytes" "the value of dimension is a number or a range"
 nog "elsewhere — dimension = 3; estimator rank; over 12 analytes" "'elsewhere' is not a space this vault names"; nog "response / colour — dimension = 3; estimator rank; over 12 analytes" "'colour' is not a level of the response space"
 nog "response — dimension; estimator rank; over 12 analytes" "it gives no value"
 for x in "over 12 analytes" "estimator rank" "estimator rank; over 12 analytes; and more"; do nog "response — dimension = 3; $x" "after the value come '; estimator <estimator>"; done
@@ -6773,10 +6782,17 @@ sparseness|is most likely 'sparseness'
 distance measure|has no typed property
 OLD
 [ $bad = 0 ] && pass "an older free-text line of space_geometry is a warning, and spaces geometry shows it, marked" || fail "the older form of space_geometry"
+bad=0; for l_ in "dimension = 3|participation ratio" "shape = hyperbolic fits|topological" "sparseness = 3-15 %|population"; do p_="${l_%%|*}"; e_="${l_##*|}"; for w_ in estimator method; do
+  geo "response — $p_; $w_ $e_; over 12 analytes x 30 films" y.txt; python3 tools/mesh.py spaces geometry > y3.txt; [ $w_ = estimator ] && n_=0 || n_=1
+  grep -q "^check: 0 errors, $n_ warning" y.txt && [ "$(grep -c "older form of space_geometry::" y.txt)" = $n_ ] && grep -qF "| ${p_#* = } | $e_ | 12 analytes x 30 films |" y3.txt || { echo "spelling $w_: $p_"; cat y.txt y3.txt; bad=1; }; done; done
+cp "$T/s40.md" sources/P003-*/P003-040-*.md; ed2 "sources/P001-*/P001-004-*.md" "difference = 4.2 ± 0.3 to 1.3 ± 0.2;" "difference = 4.1 to 2.6 nmol per g;"; ck y.txt; grep -q "^check: 0 errors, 0 warnings" y.txt || { cat y.txt; bad=1; }
+for f_ in "$ADDP" "$ROOT/skills/brain-mesh/FORMATS.md"; do grep -q "nothing is computed\*\*" "$f_" && grep -q "difference = 4.1 to 2.6 nmol per g" "$f_" || bad=1; done
+[ $bad = 0 ] && pass "the estimator is read under estimator and under the older word method, and a difference of two printed values is taken" || fail "the spellings of the estimator, and a difference of two printed values"
 bad=0; while IFS="|" read -r l_ w; do geo "response — $l_" y.txt; grep -q "^check: 0 errors, 1 warning" y.txt && grep "^warn  P003-040: " y.txt | grep -qF -- "$w: check the estimate, the counts or the estimator" || { echo "no bound: $l_"; cat y.txt; bad=1; }; done <<'OVER'
 dimension = 5; estimator participation ratio; over 4 analytes x 30 films|dimension 5 over 4 items x 30 units cannot exceed 3
 dimension = 6-8; estimator variance threshold (90 %); over 40 analytes x 7 films|dimension 6-8 over 40 items x 7 units cannot exceed 7
 dimension = 12; estimator embedding fit; over 12 analytes|dimension 12 over 12 items cannot exceed 11
+dimension = > 11; estimator embedding fit; over 12 analytes|dimension > 11 over 12 items cannot exceed 11
 OVER
 for l_ in "dimension = 3; estimator participation ratio; over 4 analytes x 30 films" "dimension = 6-7; estimator variance threshold; over 40 analytes x 7 films" "clustering = 5; estimator cluster count; over 4 analytes x 3 films"; do geo "response — $l_" y.txt; grep -q "cannot exceed" y.txt && { echo "bound where none is broken: $l_"; bad=1; }; done
 [ $bad = 0 ] && pass "a dimension larger than its data can hold is warned of with the bound, one within it is not" || fail "the bound on a dimension"

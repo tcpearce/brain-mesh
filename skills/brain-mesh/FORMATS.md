@@ -357,6 +357,8 @@ No card owes one of these three and `health` does not count them. `parameter::` 
   - `- space_map:: medium -> response — manipulates; difference = 4.2 to 1.3; over 3 films; heating in water against analyte bound`
   - `- space_geometry:: medium — dimension = 1; estimator not stated; over 2 temperatures`
 
+**The number on a typed line, `space_map::` or `space_geometry::`, is one the card or the paper prints; nothing is computed** (2.3.7). Where a manipulation is reported only as two values, control and changed, the statistic is `difference = <control value> to <changed value>`, both exactly as printed, with their unit: `difference = 4.1 to 2.6 nmol per g`. `fold change` is used only where the source prints that fold change. A percentage is not rewritten as a fraction. `<`, `>`, `≤`, `≥` or `about` may stand before the number of a `space_geometry::` line; no other words may stand beside it.
+
 **The typed form of `space_map::` (2.3.2).**
 
 | kind | when |
@@ -377,14 +379,14 @@ No card owes one of these three and `health` does not count them. `parameter::` 
 
 | property | what it is | value | estimator, one of |
 |---|---|---|---|
-| `dimension` | the number of axes or components needed | a number or a range (`8-10`) | `participation ratio`, `variance threshold` (the share may follow in brackets: `variance threshold (90 %)`), `intrinsic dimension`, `embedding fit`, `rank`, `topological`, `not stated` |
+| `dimension` | the number of axes or components needed | a number or a range (`8-10`), never a percentage | `participation ratio`, `variance threshold` (the share may follow in brackets: `variance threshold (90 %)`), `intrinsic dimension`, `embedding fit`, `rank`, `topological`, `not stated` |
 | `shape` | the outcome of a test of what kind of space fits, or a radius or curvature | `Euclidean rejected`, `Euclidean not rejected`, `hyperbolic fits` or `spherical fits`; a radius or P value may follow in brackets: `Euclidean rejected (P < 0.01)` | `topological`, `embedding fit`, `not stated` |
-| `sparseness` | how few units, or stimuli, carry the activity | a number | `population`, `lifetime`, `not stated` |
-| `clustering` | how far the items fall into groups | a number | `cluster count`, `silhouette or index`, `separation statistic`, `not stated` |
+| `sparseness` | how few units, or stimuli, carry the activity | a number, a percentage or a range of either (`3-15 %`) | `population`, `lifetime`, `not stated` |
+| `clustering` | how far the items fall into groups | a number, a percentage or a range of either (`3-15 %`) | `cluster count`, `silhouette or index`, `separation statistic`, `not stated` |
 
 - **The counts.** `over` gives the number of stimuli, then the number of units (films, sensors, subjects), each a number followed by a word or two: `over 12 analytes x 30 films`. The first count is always of the stimuli.
-- **The bound.** A dimension cannot exceed the smaller of the items less one and the units: `min(items - 1, units)`, or `items - 1` where only the items are counted. Points span at most one axis fewer than there are points, and no more axes than there are units measured. The rule is the same for every estimator, `variance threshold` included, and for a range it is applied to the upper end. `check` warns of a line over it ("dimension 5 over 4 items x 30 units cannot exceed 3: check the estimate, the counts or the estimator"), and `spaces geometry` flags the line and leaves it out of the range of dimensions.
-- **The older form** (2.3.0: `dimension`, `distance measure`, `clustering`, `sparseness` or `curvature`, with `method <how>` in place of the estimator) is still read: `check` warns of it and `spaces geometry` shows it, marked. Rewrite it from the card; `curvature` is now `shape`, and a `distance measure` has no typed property, so that line comes off. In a vault that declares spaces, any other departure from the form is an error, and a second line on a card a warning.
+- **The bound.** A dimension cannot exceed the smaller of the items less one and the units: `min(items - 1, units)`, or `items - 1` where only the items are counted. Points span at most one axis fewer than there are points, and no more axes than there are units measured. The rule is the same for every estimator, `variance threshold` included, and for a range it is applied to the upper end. `check` warns of a line over it ("dimension 5 over 4 items x 30 units cannot exceed 3: check the estimate, the counts or the estimator"), and `spaces geometry` flags the line and leaves it out of the range of dimensions. A value given with `<` or `≤` is a limit, not an estimate, and is not held to the bound.
+- **The older form** (2.3.0: `dimension`, `distance measure`, `clustering`, `sparseness` or `curvature`, with `method <how>` in place of `estimator <estimator>`) is still read, as is a line that differs from the typed form only in the word `method`: `check` warns of it and `spaces geometry` shows it, marked. Rewrite it from the card; `curvature` is now `shape`, and a `distance measure` has no typed property, so that line comes off. In a vault that declares spaces, any other departure from the form is an error, and a second line on a card a warning.
 
 ## Knowledge has a date
 

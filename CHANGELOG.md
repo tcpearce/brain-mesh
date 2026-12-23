@@ -19,6 +19,12 @@ is now the form of the line. It is no longer under trial and stays optional: no 
 - **`spaces geometry`** begins with a table of spaces by property and the range of dimensions, then gives each line with its
   value, estimator, counts and source, and flags those over the bound. **`spaces grid`** counts the typed lines of each space
   by property.
+- **The number on a typed line is one the card or the paper prints; nothing is computed.** FORMATS.md and
+  `brain-mesh-add-paper` say so for `space_map::` and `space_geometry::`: two reported values are written `difference =
+  <control value> to <changed value>`, `fold change` only where the source prints it, and a percentage stays a percentage.
+  The value of `sparseness` and `clustering` may be a number, a percentage or a range of either, with `<`, `>`, `≤`, `≥` or
+  `about` before it; that of `dimension` the same without the percentage.
+- `method` in place of `estimator` is still read, with the warning for the older form.
 - `parameter::` stays under trial.
 
 ## 2.3.6 (2026-12-22)

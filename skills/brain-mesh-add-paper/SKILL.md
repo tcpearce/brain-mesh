@@ -243,6 +243,36 @@ thickness` (`over not stated` where the paper gives no number).
 - No line where the card gives no statistic, nor for how a response depends on which stimulus is given or how much of it.
   At most one line a card.
 
+**Optional: a measured property of a space, `space_geometry::` (2.3.7).** No card owes one, and `health` does not count
+them. Where the vault declares spaces and an observation, model or oddity card gives, as a number or the outcome of a formal
+test, a property of a space itself or of activity in it, one line on that card may say so, and it must be typed:
+
+`- space_geometry:: <space>[ / <level>] — <property> = <value>; estimator <estimator>; over <number> <items> x <number> <units>`
+
+as in `- space_geometry:: response — dimension = 3; estimator participation ratio; over 12 analytes x 30 films` (`over
+<number> <items>` alone where the estimate has only stimuli).
+
+- The property is the first of these that the card gives, with its value and an estimator from its own list:
+
+  | property | value | estimator |
+  |---|---|---|
+  | `dimension`: the number of axes or components needed | a number or a range (`8-10`) | `participation ratio`, `variance threshold` (the share may follow in brackets), `intrinsic dimension`, `embedding fit`, `rank`, `topological`, `not stated` |
+  | `shape`: the outcome of a test of what kind of space fits, or a radius or curvature | `Euclidean rejected`, `Euclidean not rejected`, `hyperbolic fits` or `spherical fits`; a radius or P value may follow in brackets | `topological`, `embedding fit`, `not stated` |
+  | `sparseness` | a number, a percentage or a range of either (`3-15 %`) | `population`, `lifetime`, `not stated` |
+  | `clustering` | a number, a percentage or a range of either (`3-15 %`) | `cluster count`, `silhouette or index`, `separation statistic`, `not stated` |
+
+- The first count is of the stimuli, the second of the units measured (films, sensors, subjects), each a number followed by
+  a word or two. Take both from the paper, for the set the estimate was made on.
+- `check` warns of a dimension larger than the smaller of the stimuli less one and the units. Go back to the page: the
+  estimate, a count or the estimator was misread, or the paper has an oddity to card.
+- No line where the card gives neither a number nor a test. At most one line a card.
+
+**On both of these lines the number is one the card or the paper prints; nothing is computed** (2.3.7). Where a manipulation
+is reported only as two values, control and changed, write `difference = <control value> to <changed value>`, both exactly
+as printed, with their unit: `difference = 4.1 to 2.6 nmol per g`. Use `fold change` only where the source prints that fold
+change. Do not rewrite a percentage as a fraction. On a `space_geometry::` line `<`, `>`, `≤`, `≥` or `about` may
+stand before the number, and no other words beside it.
+
 Do not write `input::` or `output::` lines: two independent readers agreed on them less than half the time.
 
 ## 4. Concepts

@@ -2,6 +2,31 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.7 (2026-12-22)
+
+**The typed form of `space_geometry::`, and a bound the tool checks.** Two blind readers agreed on the free form of 2.3.0 on
+about a third of statements, and on a typed form on 17 of 18 cards and on all 7 facts stated for a whole paper. The typed form
+is now the form of the line. It is no longer under trial and stays optional: no card owes one.
+
+- **The form:** `<space>[ / <level>] — <property> = <value>; estimator <estimator>; over <number> <items>[ x <number>
+  <units>]`, at most one a card, on observation, model and oddity cards that give a number or the outcome of a formal test.
+  The property is `dimension`, `shape`, `sparseness` or `clustering`, the first of these that applies; each has its own kind
+  of value and its own list of estimators. FORMATS.md and `brain-mesh-add-paper` define them.
+- **`check`** (where the vault declares spaces) holds the line to that form. A line of the older form is a warning, "older
+  form of space_geometry::", so a vault that holds such lines still passes; so is a second line on a card.
+- **The bound:** `check` warns of a dimension larger than its data can hold, the smaller of the items less one and the units:
+  "dimension 5 over 4 items x 30 units cannot exceed 3".
+- **`spaces geometry`** begins with a table of spaces by property and the range of dimensions, then gives each line with its
+  value, estimator, counts and source, and flags those over the bound. **`spaces grid`** counts the typed lines of each space
+  by property.
+- **The number on a typed line is one the card or the paper prints; nothing is computed.** FORMATS.md and
+  `brain-mesh-add-paper` say so for `space_map::` and `space_geometry::`: two reported values are written `difference =
+  <control value> to <changed value>`, `fold change` only where the source prints it, and a percentage stays a percentage.
+  The value of `sparseness` and `clustering` may be a number, a percentage or a range of either, with `<`, `>`, `≤`, `≥` or
+  `about` before it; that of `dimension` the same without the percentage.
+- `method` in place of `estimator` is still read, with the warning for the older form.
+- `parameter::` stays under trial.
+
 ## 2.3.6 (2026-12-22)
 
 - Back-links from a concept hub to a cited work no longer read `key_reference_for`. The hub's generated lists hold every work cited in a paragraph where one of the concept's cards is anchored, and every work whose indexed abstract names the concept, so a methods paper came out as a "key reference" for whatever concept the citing passage was filed under. The link now reads `cited_beside_cards_of` or `abstract_names`; `build` rewrites the old lines.

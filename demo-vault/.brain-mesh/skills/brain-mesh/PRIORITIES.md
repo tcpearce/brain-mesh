@@ -24,21 +24,22 @@ Three rules from the trials of that programme bound how this is done:
 
 ## The owner's principles for theories, hypotheses and experiments
 
-Set by the owner on 23 December 2026. Everything below this section serves them; where a function and a principle disagree, the principle is right. The number after each names the function that carries it.
+Set by the owner on 23 December 2026. Everything below this section serves them; where a function and a principle disagree, the principle is right, and where a principle and the owner's own words (kept in the vault) disagree, the words are right. The number after each names the function that carries it.
 
 1. **Theories from the literature are never deleted.** They are the state of the field and the benchmark against which new hypotheses are developed, experiments designed and, in the end, new papers written. *(1)*
-2. **The brain's own work is kept apart from them.** Its hypotheses, its own accounts and its experiments never sit among the theories that stand for the state of the art. *(1, 2)*
-3. **Theories and their current state against the literature are central to discovery.** *(1, 3)*
+2. **The brain's own work is kept apart from them.** Its hypotheses, its own accounts, its experiments and their results never sit among the theories that stand for the state of the art, and a result of the brain's own never changes how a theory stands against the literature: that is shown on a line of its own. *(1, 2, 3)*
+3. **Theories and their current state against the literature are central to discovery.** Navigation, answers and the discovery tools start from the theories and how each stands. *(1, 3, 5)*
 4. **The reading queue is driven first by theories, hypotheses and experiments:** making the theory cards representative of the field, resolving tensions, sharpening new hypotheses and shaping new experiments rank above every other reason to read a paper. *(6)*
 5. **Consistency is checked** between theories and data, between theories and other theories, and between theories that compete to explain the same thing; what the checks find drives new hypotheses and experiments that seek a simpler account or one that connects more findings. *(5)*
 6. **The best hypotheses connect and account for more findings than the theories the field holds.** *(2, 4)*
 7. **The best theories and hypotheses account for findings across different spaces, and so unify.** The brain seeks hypotheses that unify more findings with a simpler account than the theory corpus has. *(2, 4)*
-8. **A theory or hypothesis must predict data that was not used to build it.** Such predictions are written on the card, tracked, and turned into experiments that generate and check them. *(1, 2, 7)*
+8. **A theory or hypothesis must predict data that was not used to build it.** Such predictions are written on the card, tracked, and turned into experiments: one kind generates the numbers the account predicts, another checks them. *(1, 2, 7)*
 9. **Inconsistencies between findings, and tensions, are where new hypotheses are proposed:** an account that explains both sides of a dichotomy. *(2, 5)*
-10. **Explanatory power is measured and counted, not described in words.** *(4)*
+10. **Explanatory power is measured and quantified, not described in words:** counts for every account, and for a mathematical model its error on data it was not fitted to. *(4)*
 11. **Assumptions are exposed, written down and tracked.** An account with fewer assumptions, or with assumptions better aligned with what is known, is preferred. *(1, 4)*
 12. **Some theories cannot both be true, and that is tracked;** the same for hypotheses and for findings. *(5)*
 13. **Mathematical models get particularly careful consistency checks,** against other models and against the evidence. *(5)*
+14. **The end of the chain is a new paper.** A hypothesis or own account that the sealed evidence puts ahead of the theory it set out to beat is a candidate for one, and the brain keeps the list. *(8)*
 
 ## What the words mean here
 
@@ -64,6 +65,10 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
    - **A theory card carries its mathematics:** numbered equations in one notation, each marked as printed in a named source or as formalised by the reader, with a map from each source's notation; every symbol with its unit; every parameter marked fitted, fixed or measured. An equation the reader formalised says what it adds beyond the source's words, is checked by a second reader before the card is proposed, and never comes from memory or from a work other than the one cited. (In the first trial every printed equation checked was exact, while three in ten of the formalised ones added a term or a generalisation the source did not state.)
    - **Its assumptions are premises:** what must be true for it to hold, each a link to a premise card where two or more accounts share it, so that evidence on a premise is judged once and moves every account resting on it.
    - **It is never deleted.** It is the benchmark. Nothing of the brain's own is written among the theories (principle 2).
+   - **It names the phenomenon it competes to explain,** as a link it shares with its rivals, so that every account of one phenomenon can be set against the same findings (function 5).
+   - **Where a model of it was scored, the card gives the numbers:** the data, the error, how many parameters were fitted, and whether the data had been used to fit.
+   - **It shows two standings, never mixed:** against the literature, and with the brain's own results, the second naming the experiments.
+   - **It is where discovery starts** (principle 3): the vault's map lists the theories with their standing, every concept lists the theories about it, an answer from the brain leads with the theories that bear on the question and how each stands, and the discovery tools read the corpus first.
 3. **State its commitments and predictions** in the checked forms.
 4. **List each prediction with its candidate observations** (the same variable, conditions that do not exclude it, sources other than those the commitment rests on), for a reader's verdict, recorded and reopened as the principle says.
 5. **Set rivals side by side:** what each explains, what none explains, and the predictions on which they differ.
@@ -90,7 +95,7 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 
 **What it must do**
 
-1. **State every proposed hypothesis as predictions in the form a theory's take,** with how each was reached (`deduced`, `computed`, `plausible`, `speculative`) and the assumptions it needs.
+1. **State every proposed hypothesis as predictions in the form a theory's take,** with how each was reached (`deduced`, `computed`, `plausible`, `speculative`) and the assumptions it needs. **A hypothesis card carries what a theory card carries**: its mathematics (numbered equations, symbols with units, parameters), its premises, including the premises of its rivals that it does without, and the phenomenon it competes to explain. Each prediction is typed: a **retrodiction** (the data was known or used when the card was written, which never counts as support), **out-of-sample on data the vault holds**, or **needing a new measurement**. The card also says what it **arises from** (a contradiction, a tension, an incompatible pair, an unexplained result or a chain), what it would **unify** and across which spaces, and which theory it **improves on**. It carries its origin (the owner or the brain) and the date it was sealed.
 2. **Check it against the brain before it is shown:** the observations that already bear on it; the rule that evidence and concept facts are constraints, except where a contradiction on the register frees them; whether it is already known, which takes a quotation and a second reader, or not known, which takes two independent searches.
 3. **Give it rivals** and the prediction on which each differs, and put it to an independent challenge before the owner sees it.
 4. **Judge it by the same verdicts and the same rule 3 above.** A hypothesis read from a pattern in some data is not supported by those data.
@@ -98,7 +103,8 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 6. **Say what it adds to the theory corpus.** A hypothesis or an own account names the theories it improves on and how: the findings it accounts for that they do not, the spaces it joins that they leave apart, the premises it does without. It is measured by the counts of function 4, the same ones the theories get, so that the two are ranked together (principles 6 and 7).
 7. **Start from what does not fit.** Every confirmed contradiction, every open tension and every finding no theory accounts for is a standing prompt for a hypothesis that would explain both sides or cover the gap; the list of those nothing works on is shown at every calibration run (principle 9).
 8. **Every calibration run may propose new theories, own accounts and hypotheses,** from the accounts of newly read sources and from evidence nothing accounts for. They wait in a numbered list, each with its mathematics, its sources, its nearest rival and the prediction that separates the two; the owner approves, files under an existing card or refuses each by number. Nothing proposed is a card until then.
-9. **Test its foresight forwards.** A lead is sealed with its date, a search of the brain, a search of the literature and a statement of what its writer already remembers, and is scored by the owner and against what is published later. Scoring leads against papers a model already knows cannot tell methods apart.
+9. **Promote, never overwrite.** A hypothesis that grows to cover several findings across spaces becomes an own account on the owner's word; a refuted hypothesis is kept and its narrower successor is a new card that names it.
+10. **Test its foresight forwards.** A lead is sealed with its date, a search of the brain, a search of the literature and a statement of what its writer already remembers, and is scored by the owner and against what is published later. Scoring leads against papers a model already knows cannot tell methods apart.
 
 **Achieved when**
 
@@ -157,23 +163,27 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
    - **coverage:** the findings and observations with a supporting judgement against one of its predictions, over those in its scope (the same variables, conditions that do not exclude them);
    - **reach:** how many of the vault's spaces its supported judgements span;
    - **out-of-sample support:** supporting judgements from evidence that was not used to build or fit it;
-   - **cost in premises:** how many premises it rests on, and how many of those are untested, contested or contradicted;
+   - **prediction error,** for a mathematical model: its error on data not used to fit it, with the data, the number of cases and the number of fitted parameters; where two models are scored on the same data, the two side by side. It is computed in a registered experiment and never estimated;
+   - **premises:** how many it rests on;
+   - **alignment with what is known:** its premises by standing (supported, untested, contested, contradicted) and its conflicts with findings graded probable or established;
    - **conflicts:** judgements that contradict it, and the accounts it is incompatible with that no evidence yet separates;
    - **independent groups** behind its support, by the vault's rule for independence.
-2. **Never add the counts into one score.** They are reported side by side and an account is ranked on one named count at a time. (Rule 2 of the trials stands.)
-3. **Show where one account does better than another on the same ground:** more coverage or reach at no more cost in premises, or the same at less. Such a pair is listed for the owner; where the better one is the brain's own, that is the case for a new paper.
-4. **Show what nothing explains:** findings in no account's coverage, by space.
+2. **Work each out twice for a theory:** against the literature, and with the brain's own results.
+3. **Never add the counts into one score.** They are reported side by side and an account is ranked on one named count at a time. (Rule 2 of the trials stands.)
+4. **Show where one account does better than another on the same ground:** more coverage or reach at no more cost in premises, or the same at less. Such a pair is listed for the owner; where the better one is the brain's own, that is the case for a new paper.
+5. **Show what nothing explains:** findings in no account's coverage, by space.
+6. **Seek the unifying account:** from chains that cross spaces, premises many accounts share and results nothing explains, propose accounts that cover more on fewer premises than the corpus, each saying what it joins and against which theories (principle 7). They go to the owner's numbered list.
 
 **Achieved when**
 
-- Every theory, own account and hypothesis shows the six counts, each traceable to the judgements behind it.
+- Every theory, own account and hypothesis shows the measures, each traceable to the judgements or the run behind it.
 - For a topic the owner chooses, the ranking by each count has been read by the owner and the cases where it disagrees with the owner's knowledge of the field have been traced to a cause.
 - Two accounts on the same ground can be compared in one table without reading either card.
 
 **What is built, and what is not**
 
 - *Built:* the theory × finding matrix written by hand (`explains::`, `conflicts_with::`); the rule for independent groups; spaces on concepts and on evidence.
-- *Not built:* scope of a prediction as a set of pairs; the six counts; the comparison table; the list of findings nothing explains by space. All rest on the judgement record of function 3.
+- *Not built:* scope of a prediction as a set of pairs; the measures; prediction error as a line on a card; the comparison table; the list of findings nothing explains by space; the generator of unifying accounts. All rest on the judgement record of function 3.
 
 ## 5. Keep the corpus consistent: theory against data, theory against theory, model against model
 
@@ -183,10 +193,12 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 
 1. **Theory against data, in both directions.** From the theory: every prediction against every measurement of its variable under compatible conditions (the pairing of function 3). **From the data, whenever new data arrives:** each new result is set against every account at once, and the record says which accounts predicted it, which forbid it and which are silent. That gives one of four outcomes, and each is reported: it **separates** accounts (one predicts it, a rival forbids it), which is flagged as decisive and moves their standings; **every account predicts it**, which is support that discriminates nothing; **an account forbids it**, a contradiction for the register; or **no account bears on it**, which puts it on the list of unexplained results, the first source of new hypotheses (principle 9). A new data set is set against the untested predictions it could test, and an experiment is proposed for each (function 7). The check runs while a source is being read and again at every calibration run, scheduled or on demand, for whatever has not been judged; the run's report says what the new data did to the theories.
 2. **Theory against theory, by logic:** two premises that cannot both hold are recorded once, on the premise cards, with why. Every account resting on one is then incompatible with every account resting on the other, and the tool works those pairs out. An incompatibility that does not run through a premise is recorded on the two cards, with the measurement that would decide it. The same line serves two hypotheses and two findings (principle 12).
-3. **Theory against theory, by structure:** where one account is another with a parameter at a limit, or the same equation in another notation, the cards say so. Rivals that are in fact nested are then compared by the one parameter that separates them.
-4. **Model against model, by number** (principle 13): the same quantity fitted in different sources, set side by side with its conditions; each equation checked for units; two models that predict the same variable under the same conditions with opposite signs; a model's printed equation against the same source's description of it in words. Computation is done in a registered experiment, never inside the tool.
-5. **Chains:** where the quantity one account predicts is the quantity another starts from, the two are linked. A chain that crosses spaces is the raw material of a unifying account (principle 7), and a break in one, where the upstream prediction and the downstream input disagree, is an inconsistency of its own.
-6. **Every inconsistency found is a prompt:** it is listed until a hypothesis, an experiment or a reading-queue entry works on it, or the owner sets it aside with a reason.
+3. **Accounts that compete for one phenomenon, side by side:** one table for each phenomenon, every theory, own account and hypothesis that names it against the same findings, with the measures of function 4 beside each. A cell nobody has judged is shown as such.
+4. **Theory against theory, by structure:** where one account is another with a parameter at a limit, or the same equation in another notation, the cards say so. Rivals that are in fact nested are then compared by the one parameter that separates them.
+5. **Mathematical models, by a checklist kept on the card** (principle 13): the printed equation against the same source's description of it in words; units; limiting cases, and whether a stated limit is the right one; whether the equation with the printed parameters reproduces the numbers the source prints; a derivation the source's argument rests on, checked; the same quantity fitted in different sources, side by side with its conditions; two models scored on the same data; a model's prediction against each measurement in numbers. An item that cannot be checked says why. Computation is done in a registered experiment, never inside the tool. (On the first eight sources checked by hand, this found a misprinted equation, a formula that returns the same value for any data, a limit stated wrongly on a card, and an argument that did not follow from the model it invoked.)
+6. **Chains:** where the quantity one account predicts is the quantity another starts from, the two are linked. A chain that crosses spaces is the raw material of a unifying account (principle 7), and a break in one, where the upstream prediction and the downstream input disagree, is an inconsistency of its own.
+7. **One register of what cannot both be true,** for theories, own accounts, hypotheses and findings alike: each pair, why, and either the evidence that separates it or the experiment proposed to.
+8. **Every inconsistency found is a prompt:** it is listed until a hypothesis, an experiment or a reading-queue entry works on it, or the owner sets it aside with a reason. The prompts aim at two things: a simpler account, and an account that connects more findings (principle 5).
 
 **Achieved when**
 
@@ -199,7 +211,7 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 
 - *Built:* the contradictions register for pairs of cards, with a second reader; `rivals::` between theories; the comparison of values of one quantity across sources.
 - *Tried by hand, not built (23 December 2026):* premises that cannot both hold (27 pairs in 20 sources); chains (63, of which 33 between sources); one account shown numerically to be the limit of its rival at one parameter value.
-- *Not built:* the check from the data (each new result against every account, with the four outcomes) and the list of unexplained results; the incompatibility line and its inheritance through premises; the limit line; the unit check; the chain line; the prompt list.
+- *Not built:* the check from the data (each new result against every account, with the four outcomes) and the list of unexplained results; the phenomenon line and its table; the incompatibility line, its inheritance through premises and the register; the limit line; the model checklist; the chain line; the prompt list.
 
 ## 6. Read what the theory corpus needs
 
@@ -213,8 +225,9 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
    - **Hypotheses and own accounts: sharpen them.** The work bears on a prediction of an open hypothesis, for or against; it may already have stated or answered the hypothesis, which decides whether it is new; it states or tests a rival explanation; it tests an assumption the hypothesis needs; it reports a finding, in another space, that the hypothesis could also account for.
    - **Experiments: shape them.** The work holds data a proposed experiment needs; it describes the method, the estimator or the control the experiment would use, or a known pitfall of it; it has already run the same experiment or one near it; it gives the size of effect or the noise that the rule for judging the outcome must be set by; it repeats or contradicts the result of an experiment already run.
 2. **Weight each by how much could move:** the number of theories, hypotheses, experiments and premises affected, whether a judgement could change a standing, and the owner's priority on the cards concerned. A work wanted by two drivers ranks above one wanted by either alone.
-3. **Judge abstracts against theories, premises and own accounts** as they are judged against findings, gaps, tensions, contradictions and hypotheses today; an abstract stays a lead until the work is read.
-4. **Say on every queue entry which card it would move and why,** so the owner can see the reason and overrule it.
+3. **Find, not only rank.** Each driver runs its own search, on a schedule and on demand: for each theory, the works citing the sources that state it and the rivals those sources name; for each contradiction, tension and incompatible pair, the measurement that would decide it; for each hypothesis and own account, whether it is already known and the evidence on each prediction; for each proposed experiment, earlier runs, data and method. The queue shows for every such card the works wanted or that the search found none.
+4. **Judge abstracts against theories, premises and own accounts** as they are judged against findings, gaps, tensions, contradictions and hypotheses today; an abstract stays a lead until the work is read.
+5. **Say on every queue entry which card it would move and why,** so the owner can see the reason and overrule it.
 
 **Achieved when**
 
@@ -234,10 +247,11 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 **What it must do**
 
 1. **For every prediction of a theory, own account or hypothesis that no evidence has tested,** the tool says whether data the vault holds could test it or a new measurement is needed, and drafts an experiment card, marked proposed. A theory card lists the experiments it proposes.
-2. **Prefer the experiment that decides most:** one whose outcomes differ between incompatible accounts, or that tests a premise many accounts rest on.
-3. **Nothing runs without the owner's approval.** On approval the plan, the predictions and the rule for judging the outcome are sealed before any data is read.
-4. **Theory and hypothesis cards change only after a run is sealed.**
-5. **A sealed run opens a judgement on every theory, premise, own account, hypothesis, finding, tension and gap it bears on,** through the pairing of function 3, and the counts of function 4 are worked out again.
+2. **Three kinds of experiment.** One **generates** a prediction: it computes the numbers an account gives for data it was not built on, and seals them before those data are looked at. One **checks** a prediction against data. One tests **consistency**: a model against another model, or against the numbers its own source prints. Each card says which, the prediction it came from, whether any account under test was built or fitted on the data it uses, and, before it runs, every card the outcome bears on and which way each outcome would move it.
+3. **Prefer the experiment that decides most:** one whose outcomes differ between incompatible accounts, or that tests a premise many accounts rest on.
+4. **Nothing runs without the owner's approval.** On approval the plan, the predictions and the rule for judging the outcome are sealed before any data is read.
+5. **Theory and hypothesis cards change only after a run is sealed.**
+6. **A sealed run opens a judgement on every theory, premise, own account, hypothesis, finding, tension and gap it bears on,** through the pairing of function 3, and the measures of function 4 are worked out again. Its result is the brain's own: it shows on a theory's second line and never moves its standing against the literature (principle 2).
 
 **Achieved when**
 
@@ -247,23 +261,51 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 **What is built, and what is not**
 
 - *Built:* the experiment card, registration that seals the plan, sealed runs kept as sources, result cards anchored to the run's output.
-- *Not built:* drafting from an untested prediction; the list of experiments a theory proposes; choosing by how much an experiment decides; judgements owed after a run.
+- *Not built:* drafting from an untested prediction; the list of experiments a theory proposes; the three kinds; what an experiment would move, stated before it runs; choosing by how much an experiment decides; judgements owed after a run.
+
+## 8. Carry what beats the benchmark to a new paper
+
+**The question it answers:** which of the brain's own results advances on what the field holds, and is ready to be written?
+
+**What it must do**
+
+1. **Mark the candidate.** A hypothesis or own account that sealed, out-of-sample evidence puts ahead of the theory it improves on, on measures it names, gains a line saying so: the claim, the benchmark, the evidence.
+2. **Keep the frontier list:** every such card, with what still stands between it and a paper (a rival not excluded, a premise untested, a search for prior work not done).
+3. **Hand it on** as claims with their evidence, in the form a paper is built from; the brain keeps the link from the paper back to the cards.
+
+**Achieved when**
+
+- Every own result that beats a theory is on the frontier list, and none is there on evidence the account was built from.
+- One candidate has been taken to a draft and the owner has judged whether the brain's record was enough to write from.
+
+**What is built, and what is not**
+
+- *Built:* claims cards per source; the report and writing skills.
+- *Not built:* the candidate line; the frontier list.
 
 ---
 
 ## The cards these functions need
 
-Designed on 23 December 2026 from the principles above; none of it is built, and `FORMATS.md` will carry the forms as each is released.
+Designed on 23 December 2026 from the principles above; none of it is built, and `FORMATS.md` will carry the forms as each is released. Every form is filled from real cards and judged by the owner before it is coded.
 
 | Card | Holds | New lines |
 |---|---|---|
-| **Theory** (the field's; never deleted) | The account; its mathematics in one notation; premises; commitments; predictions; standing; rivals; sources by role; the experiments it proposes | `rests_on::` a premise; `states::`, `restates::`, `assumes::`, `tests::`, `argues_against::` for sources by role; `notation_map::`; `limit_of::` and `special_case_of::` another theory at a stated value; `incompatible_with::` with the deciding measurement; `feeds::` the theory that starts from what this one predicts; `built_from::` the sources and data used to build it, which decides in-sample from out-of-sample; `proposes::` an experiment; `superseded_by::` |
-| **Premise** (new) | One thing that must be true; its formal statement; how it could fail | `held_by::` the accounts resting on it; `stated_by::`, `rejected_by::` sources; `excludes::` a premise that cannot hold with it; `expects::` what counts for and against it |
-| **Own account** (new; apart from the theories) | As a theory, plus what it is assembled from and what it predicts that no part predicts alone | `assembled_from::` theories and premises; `improves_on::` a theory, with what is gained |
-| **Hypothesis** | As now, plus its mathematics, what it would unify and what it improves on | `unifies::` findings across named spaces; `improves_on::`; `arises_from::` a contradiction, tension or unexplained finding |
-| **Experiment** | As now, plus where it came from and what it decides | `from_prediction::` the card and the prediction; `decides_between::` two incompatible accounts |
-| **Finding, tension, contradiction, gap** | As now | `expects::` (function 3); `incompatible_with::` |
-| **Source** | As now, plus its accounts | `accounts::` the per-source record of each account it proposes, adopts, tests or argues against |
+| **Theory** (the field's; never deleted) | Core claim; the phenomenon; its mathematics in one notation; premises; commitments; typed predictions; fit in numbers; standing against the literature; the brain's own results, apart; relations; model checks; sources by role; the experiments it proposes; the works it wants | `phenomenon::`; `rests_on::` a premise; `states::`, `restates::`, `assumes::`, `tests::`, `argues_against::` for sources by role; `built_from::` the sources and data used to build it, which decides what is out-of-sample; `notation_map::`; `fit::`; `limit_of::` and `special_case_of::` another theory at a stated value; `incompatible_with::` with the deciding measurement; `feeds::` the theory that starts from what this one predicts; `proposes::` an experiment; `superseded_by::` |
+| **Premise** (new) | One thing that must be true; its formal statement; how it could fail | `held_by::` the accounts resting on it; `stated_by::`, `rejected_by::` sources; `from_assumptions::` the sources' own assumption cards; `excludes::` a premise that cannot hold with it; `expects::` what counts for and against it |
+| **Hypothesis** (the brain's or the owner's) | Origin and date sealed; what it arises from; the phenomenon; mathematics; premises, and those of its rivals it does without; typed predictions; what it would unify; what it improves on; rivals and incompatibility; whether it is new; standing; experiments; the works it wants; the paper it would make | `origin`; `sealed`; `arises_from::`; `phenomenon::`; `rests_on::`, `does_without::`; `unifies::` findings, `across::` spaces; `improves_on::` a theory, with what is gained; `incompatible_with::`; `proposes::`; `paper::` |
+| **Own account** (new; apart from the theories) | As a hypothesis, at the size of a theory | `assembled_from::` theories and premises; `predicts_alone::` a prediction none of its parts makes |
+| **Experiment** | As now, plus where it came from and what it decides | `from_prediction::`; `kind::` generates, checks or consistency; `decides_between::`; `data_used_before::`; `would_move::`; `moved::` (generated) |
+| **Source** | As now, plus its accounts | `accounts::` the record of each account it proposes, adopts, tests or argues against, as it states it; `works_within::` a theory |
+| **Model card** (evidence) | As now, plus the checklist | `implements::` a theory; `units::`, `limits::`, `reproduces::`, `text_against_equation::`; a link to code that runs it; the fitting and testing lines the format already has |
+| **Assumption card** (evidence) | As now | `premise::` the shared premise it is an instance of |
+| **Observation, oddity, null result** (evidence) | Unchanged: nothing is written on evidence for the sake of an account. A null result states how small an effect it could have seen | none; they are paired in the judgement record |
+| **Finding** | As now | `expects::` (function 3); `incompatible_with::`; generated: the accounts that explain it, forbid it, or that none does |
+| **Tension, contradiction** | As now | `dichotomy::` the one question its sides answer differently; generated: what works on it |
+| **Data set** | As now | `used_to_build::` the accounts fitted on it; generated: the untested predictions it could test |
+| **Code** | As now | `runs::` the theory or model whose predictions it computes |
+| **Reference** (an unread work) | As now | `wanted_by::` one line for each card and reason, from the four drivers |
+| **Concept** | As now | generated: the theories about it with their standing; whether it names a phenomenon |
 
 ---
 

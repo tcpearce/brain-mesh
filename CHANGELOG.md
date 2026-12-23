@@ -4,9 +4,9 @@ Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py`
 
 ## 2.3.11 (2026-12-23)
 
-**The owner's principles for theories, hypotheses and experiments, and four more functions.** `skills/brain-mesh/PRIORITIES.md`
+**The owner's principles for theories, hypotheses and experiments, and five more functions.** `skills/brain-mesh/PRIORITIES.md`
 now opens by saying that all work on a brain aligns with it and is optimised against it: before a piece of work is proposed or
-done, the session says which function it serves, and work that serves none is not done. It carries thirteen principles the owner
+done, the session says which function it serves, and work that serves none is not done. It carries fourteen principles the owner
 set: theories from the literature are never deleted and stand as the benchmark; the brain's own hypotheses, accounts and
 experiments are kept apart from them; the reading queue is driven first by theories, hypotheses and experiments; consistency is
 checked between theories and data, between theories, and between models; the best account explains more findings across more
@@ -14,10 +14,12 @@ spaces on fewer and sounder assumptions; predictions must explain data not used 
 counted, not described; assumptions are exposed and tracked; incompatibility between accounts is tracked. Functions 1 and 2 say
 what follows for a theory card (one card for each account a measurement could tell apart, integrating every source that states,
 tests or disputes it, with its mathematics and its premises) and for a hypothesis (what it adds to the theory corpus, counted).
-Four functions are new: (4) measure explanatory power by six counts that are never added into one score; (5) keep the corpus
+Five functions are new: (4) measure explanatory power by counts, and for a mathematical model by its error on data it was not fitted to, never added into one score; (5) keep the corpus
 consistent, by logic, by structure and by number, and check data against theory whenever new data arrives (which accounts
 predicted each new result, which forbid it, which are silent, and what no account explains); (6) read what the theory corpus needs; (7) carry every prediction to an
-experiment. A last section lists the cards and lines these need. **No tooling changes:** everything new is marked designed or
+experiment; (8) carry what beats the benchmark to a new paper. A theory shows two standings, against the literature and
+with the brain's own results, never mixed. A last section lists the cards and lines these need, for theory, premise,
+hypothesis, own account, experiment and ten other kinds of card. **No tooling changes:** everything new is marked designed or
 tried by hand, with the figures from a first trial on twenty sources.
 
 ## 2.3.10 (2026-12-23)

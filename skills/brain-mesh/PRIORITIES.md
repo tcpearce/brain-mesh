@@ -207,25 +207,25 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 
 **What it must do**
 
-1. **Rank unread works first by what they would do for the corpus** (principle 4), above every other reason but the owner's own mark:
-   - its account is not yet in the corpus, so the corpus is not yet representative of the field;
-   - it bears on a premise that several accounts rest on and that is untested or contested;
-   - it could separate two incompatible accounts that nothing separates, or resolve a tension or a confirmed contradiction;
-   - it bears on a prediction nobody has tested, or would sharpen an open hypothesis;
-   - it holds data or a method that a proposed experiment needs.
-2. **Weight each by how much could move:** the number of accounts affected, and whether a judgement could change a standing.
+1. **Rank unread works first by what they would do for the theories, the tensions, the hypotheses and the experiments** (principle 4), above every other reason but the owner's own mark. Four drivers, each with its own reasons, and a work says which reason put it there:
+   - **Theories: make the corpus representative of the field, and know how each theory stands.** The work states an account the corpus lacks, or a rival that sources name and no card holds; it is the original statement of a theory the brain knows only through works that restate or dispute it; it tests a prediction nobody has tested, or tests one on data the theory was not built from; it bears on a premise that several accounts rest on and that is untested or contested.
+   - **Tensions, contradictions and incompatible accounts: resolve them.** The work could separate two incompatible accounts that nothing separates; it measures the condition a tension or a confirmed contradiction turns on, or repeats one of its sides; it bears on a result no account explains.
+   - **Hypotheses and own accounts: sharpen them.** The work bears on a prediction of an open hypothesis, for or against; it may already have stated or answered the hypothesis, which decides whether it is new; it states or tests a rival explanation; it tests an assumption the hypothesis needs; it reports a finding, in another space, that the hypothesis could also account for.
+   - **Experiments: shape them.** The work holds data a proposed experiment needs; it describes the method, the estimator or the control the experiment would use, or a known pitfall of it; it has already run the same experiment or one near it; it gives the size of effect or the noise that the rule for judging the outcome must be set by; it repeats or contradicts the result of an experiment already run.
+2. **Weight each by how much could move:** the number of theories, hypotheses, experiments and premises affected, whether a judgement could change a standing, and the owner's priority on the cards concerned. A work wanted by two drivers ranks above one wanted by either alone.
 3. **Judge abstracts against theories, premises and own accounts** as they are judged against findings, gaps, tensions, contradictions and hypotheses today; an abstract stays a lead until the work is read.
 4. **Say on every queue entry which card it would move and why,** so the owner can see the reason and overrule it.
 
 **Achieved when**
 
-- The first works on the queue are there because of a theory, a premise, an incompatible pair, a hypothesis or an experiment, and each says which.
-- After a batch is read, the number of untested premises, unseparated pairs and untested predictions has fallen, and the fall is reported.
+- The first works on the queue are there because of a theory, a premise, a tension, a contradiction, an incompatible pair, a hypothesis, an own account or an experiment, and each says which card and which reason.
+- Every open hypothesis and every proposed experiment has been searched for: the queue shows, for each, the works wanted for it or that none was found.
+- After a batch is read, the number of untested premises, unseparated pairs, untested predictions, open tensions and hypotheses not yet checked for novelty has fallen, and the fall is reported.
 
 **What is built, and what is not**
 
 - *Built:* one reading queue every skill feeds; the ranking of unread works by what their abstracts would change on findings, tensions, gaps, contradictions and hypotheses (`capture`); tiers for the owner's marks, research gaps and high-priority sources.
-- *Not built:* theories, premises, own accounts and experiments as requesters; the first tier above; the weighting by accounts affected; the report of what a batch moved.
+- *Not built:* theories, premises, own accounts and experiments as requesters; the four drivers as the first tier, with the reason on each entry; the weighting; the search for each hypothesis and each proposed experiment; the report of what a batch moved.
 
 ## 7. Carry every prediction to an experiment
 

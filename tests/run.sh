@@ -1498,9 +1498,9 @@ updated: 2026-11-22
 CON
 done
 python3 tools/mesh.py build > b.txt 2>&1; grep -q "concepts class-i-film and class-ii-film have near-identical names" b.txt && pass "check warns of two concepts with near-identical names" || { grep near-identical b.txt; fail "near-identical warned"; }
-sed -i 's/^\*\*Definition\.\*\* An imprinted film of class i\.$/**Definition.** An imprinted film of class i, cured at room temperature, unlike a [[class-ii-film]]./' concepts/class-i-film.md
+sed -i 's/^\*\*Definition\.\*\* An .*imprinted film.* of class i\.$/**Definition.** An imprinted film of class i, cured at room temperature, unlike a [[class-ii-film]]./' concepts/class-i-film.md
 python3 tools/mesh.py build > b.txt 2>&1; grep -q "concepts class-i-film and class-ii-film have near-identical names" b.txt && pass "one definition naming the other is not enough" || { grep -c near-identical b.txt; fail "near-identical one side"; }
-sed -i 's/^\*\*Definition\.\*\* An imprinted film of class ii\.$/**Definition.** An imprinted film of class ii, cured at 80 °C, unlike a [[class-i-film]]./' concepts/class-ii-film.md
+sed -i 's/^\*\*Definition\.\*\* An .*imprinted film.* of class ii\.$/**Definition.** An imprinted film of class ii, cured at 80 °C, unlike a [[class-i-film]]./' concepts/class-ii-film.md
 python3 tools/mesh.py build > b.txt 2>&1; ! grep -q "class-i-film and class-ii-film" b.txt && grep -q "check: 0 errors" b.txt && pass "two concepts whose definitions each link the other are told apart" || { grep near-identical b.txt; fail "near-identical told apart"; }
 # 27. routes to a contribution, the research profile, the lens, outside checks, and what new sources move (1.21.0)
 cp -r "$ROOT/demo-vault" "$T/rt"; cd "$T/rt"; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > /dev/null
@@ -3067,7 +3067,7 @@ grep -q "pertinent cards in" dp.txt && grep -q "How far the claim reaches" dp.tx
 grep -q "bears: ?" dp.txt && pass "every card it finds arrives unjudged, to be read and weighed" || { head -20 dp.txt; fail "deepen unjudged"; }
 python3 tools/mesh.py hypothesis deepen H002 --write > /dev/null
 grep -q "^## Connections" $H && grep -q "^- deepened:: " $H && grep -q "^## Codes" $H && pass "deepen --write puts the connections in the card and records that it was deepened" || { cat $H; fail "deepen write"; }
-awk '/^## Connections/{c=1} /^## Codes/{c=0} c' $H | grep -q "bears: ?" && pass "the written connections carry the unjudged mark until a reader replaces it" || fail "deepen write unjudged"
+awk '/^## Connections/{c=1} /^## Codes/{c=0} c' $H | grep "bears: ?" > /dev/null && pass "the written connections carry the unjudged mark until a reader replaces it" || fail "deepen write unjudged"
 python3 tools/mesh.py build > /dev/null; (python3 tools/mesh.py check || true) > chk.txt
 grep -q "H002: .* not yet judged" chk.txt && pass "check asks for the unjudged cards of a hypothesis under a registered experiment" || { grep H002 chk.txt | head -3; fail "deepen check"; }
 python3 - "$H" <<'PY2'
@@ -5428,6 +5428,7 @@ import re, sys
 t = open(sys.argv[1], encoding="utf-8").read()
 t = re.sub(r"(?ms)\n## (?:Housekeeping needs|Data-set cards that state nothing|Question cards that hold several questions|Reporting inconsistencies the reader caught|Oddity cards not yet sorted|Lines recorded at reading time|What was counted, and the panels)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)
 t = re.sub(r"(?m)^  Condition variables \(.*\n", "", t)
+t = re.sub(r"(?ms)\n## (?:Likely mentions of a concept in concept text|Names in concept text that are|Relations proposed between concepts|Pairs of concepts the cards or the facts join)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)  # 2.3.8
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
 find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|measured_in\|space_map\|space_geometry\|parameter\|fitted_on\|tested_on\):: /d' {} +  # the demo's 2.2.0 lines, which the older release does not know
@@ -5463,7 +5464,7 @@ open("ledger/migration.md", "w").write("# Migration\n\n- 2026-12-01 | P001 | rea
 PY
 python3 tools/mesh.py weekly > w2.txt 2>&1 || { cat w2.txt; fail "weekly failed in format 2"; }
 cp "$ROOT/demo-vault/MESH.json" MESH.json; rm -f ledger/migration.md
-[ "$(wc -l < w1.txt | tr -d ' ')" = 1 ] && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_awaiting_second_reader=[0-9]*; sources_in_no_conflict_pass=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; format=1$" w1.txt \
+[ "$(wc -l < w1.txt | tr -d ' ')" = 1 ] && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_awaiting_second_reader=[0-9]*; sources_in_no_conflict_pass=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; likely_mentions_waiting=[0-9]*; relations_with_no_proposal=[0-9]*; relations_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; format=1$" w1.txt \
   && grep -q "; format=2; migration_coded=1; migration_read=1$" w2.txt \
   && pass "weekly prints one line of counts with the date and the version" || { cat w1.txt w2.txt; fail "weekly prints one line of counts with the date and the version"; }
 python3 tools/mesh.py weekly --write > w3.txt 2>&1 || { cat w3.txt; fail "weekly --write failed"; }
@@ -6997,5 +6998,121 @@ LEDGER
 python3 tools/mesh.py sync --no-push > sy2.txt 2>&1 || bad=1; python3 tools/mesh.py health > h2.txt; ! grep -q "^Capture:" sy2.txt h2.txt || bad=1
 [ $bad = 0 ] && pass "sync and health end with the unread works that contradict or answer a card, and say nothing when there are none" || { tail -4 sy1.txt h1.txt sy2.txt h2.txt; fail "the capture line"; }
 cd "$ROOT"
+
+# 2.3.8: concepts linked where a concept card's text names them, and the maintained list of relations to state
+rm -rf "$T/il"; cp -r "$ROOT/demo-vault" "$T/il"; cd "$T/il"; cp "$MESH" tools/mesh.py; export BRAIN_MESH_NO_MARK=1
+python3 - <<'PY'
+def card(slug, title, aliases, body, kind="concept", more=""):
+    open(f"concepts/{slug}.md", "w", encoding="utf-8").write(f"---\ntype: concept\naliases: {aliases}\nupdated: 2026-11-20\n---\n# {title}\n\n{body}\n\n## Where it appears\n<!--AUTO:START-->\n<!--AUTO:END-->\n\n## Codes\n- id:: {slug}\n- kind:: {kind}\n{more}")
+card("film-colour", "Film colour", "[]", "**Definition.** The hue of a dry film.")
+card("film-stress", "Film stress", '["layer tension"]', "**Definition.** Force per area in a film.")
+card("layer-strain", "Layer strain", '["layer-tension"]', "**Definition.** Relative change in length of a layer.")
+card("edge-lift", "Edge lift", '["capacity of binding"]', "**Definition.** The rim of a film coming off.", more="- scan_names:: title\n")
+card("coating-notes", "Coating notes", "[]", """**Definition.** Notes on FILM-THICKNESS, on film thicknesses and on Film Color.
+
+## What is known
+- Water uptake is what filmthickness shows; the QCM agrees and the qcm does not.
+- Layer tension, a non-solvent and the water's pull are noted ([[P001-005]]).
+- Again water, and Water.
+
+## Relationships
+- Kept as is: [[swelling|water]], `solvent`, $temperature$, $$swelling$$ and https://example.org/solvent, [see](water.md).
+
+```
+acetonitrile
+```
+
+| what | film |
+|---|---|
+| x | equilibration time |
+
+## How it is measured
+The capacity of binding is read by a quartz crystal microbalence after it is swelled; the time of contact is noted.""")
+PY
+cp concepts/coating-notes.md "$T/il0.md"; python3 tools/mesh.py interlink --dry > d1.txt; cmp -s concepts/coating-notes.md "$T/il0.md" && grep -q "coating-notes, Definition: FILM-THICKNESS → \[\[film-thickness\]\]" d1.txt && grep -q "^- 'layer tension' is a name of film-stress and layer-strain: never linked; on 1 card (coating-notes)$" d1.txt && pass "interlink --dry shows what build would link and the ambiguous names, and writes nothing" || { cat d1.txt; fail "interlink --dry"; }
+python3 tools/mesh.py build > b1.txt 2>&1; N=concepts/coating-notes.md
+grep -Eq "^[0-9]+ mentions of concepts linked on [0-9]+ concept cards?$" b1.txt && grep -q "^check: 0 errors" b1.txt && grep -qF "**Definition.** Notes on [[film-thickness|FILM-THICKNESS]], on film thicknesses and on [[film-colour|Film Color]]." $N \
+  && grep -qF -- "the [[water|water]]'s pull are noted" $N && grep -qF -- "- Again water, and Water." $N && pass "build links the first sure mention of each concept in each section" || { cat b1.txt $N; fail "sure mentions"; }
+grep -qF -- "- [[swelling|Water uptake]] is what [[film-thickness|filmthickness]] shows; the [[quartz-crystal-microbalance|QCM]] agrees and the qcm does not." $N && grep -qF -- "- Layer tension, a non-solvent and the" $N && pass "the longest name wins, an acronym matches only in its case, and a name of two concepts is not linked" || { cat $N; fail "longest name, acronym, ambiguous name"; }
+grep -qF -- "- Kept as is: [[swelling|water]], \`solvent\`, \$temperature\$, \$\$swelling\$\$ and https://example.org/solvent, [see](water.md)." $N && grep -qx "acetonitrile" $N && grep -qF '| x | [[equilibration-time\|equilibration time]] |' $N \
+  && [ "$(sed -n '/^## Codes/,/^## Linked/p' $N | grep -c '\[\[')" = 0 ] && ! sed -n '/^## Codes/,$p' concepts/film-colour.md | grep -v "^- named_in_text_of" | grep -q "\[\[" && pass "nothing is linked inside a link, code, an equation, a URL, Codes or the generated parts, and a table keeps its columns" || { cat $N; fail "masked text"; }
+cp -r . ../il2; python3 tools/mesh.py build > b2.txt 2>&1; ! grep -q "mentions\? of concepts linked" b2.txt && diff -r -x b2.txt -x index . ../il2 > /dev/null && pass "a second build links nothing more and changes nothing" || { diff -rq . ../il2; fail "build twice"; }; rm -rf ../il2
+[ "$(grep -c "^- named_in_text_of::" concepts/water.md concepts/film-thickness.md | grep -c ":1$")" = 2 ] && grep -q "^- named_in_text_of:: .*\[\[coating-notes|Coating notes\]\]" concepts/film-thickness.md && ! grep -q "^- mentioned_in:: \[\[coating-notes" concepts/*.md && pass "the mentions of a concept in concept text come back as one line" || { tail -5 concepts/water.md concepts/film-thickness.md; fail "named_in_text_of"; }
+python3 - <<'PY' && pass "a mention link is counted nowhere as a stated relation" || fail "a mention link was counted as a relation"
+import sys; sys.path.insert(0, "tools"); import mesh as M
+m = M.Mesh("."); sm = M.space_map(m)[0]; pr = frozenset(("coating-notes", "film-thickness"))
+assert "film-thickness" in m.ids(m.cards["coating-notes"].prose())[0]
+assert pr not in M.relations_together(m, sm)[2] and not [e for e in m.edges() if set(e[::2]) == set(pr)] and not [k for k in M.effects(m) if set(k) == set(pr)] and not [a for a in M.space_arrows(m, sm) if "coating-notes" in a]
+PY
+cp $N "$T/il1.md"; python3 tools/mesh.py interlink > i1.txt; num() { awk -v c="[[$1]]" '/^[0-9]+\. /{n=$1; s=$0} index($0, "→ " c) && s ~ /coating-notes/ {sub(/\./, "", n); print n; exit}' i1.txt; }
+NB=$(num binding-capacity); NE=$(num equilibration-time); NS=$(num swelling); NQ=$(num quartz-crystal-microbalance)
+[ -n "$NB" ] && [ -n "$NE" ] && [ -n "$NS" ] && [ -n "$NQ" ] && cmp -s $N "$T/il1.md" && grep -q "The ==capacity of binding== is read" i1.txt && grep -q "the name's words in another order · 0.90" i1.txt && grep -q "an inflected form of the name" i1.txt && grep -q "'microbalence' is one letter off 'microbalance'" i1.txt && pass "words in another order, an inflected form and a misspelling are listed as likely and not written" || { cat i1.txt; fail "likely mentions"; }
+python3 tools/mesh.py interlink no "$NS" "the film is swelled by hand" > i2.txt; python3 tools/mesh.py interlink yes "$NE" --alias > i3.txt; python3 tools/mesh.py interlink yes "$NB" --alias > i4.txt
+grep -qF "[[equilibration-time|time of contact]]" $N && grep -q '^aliases: .*"time of contact"' concepts/equilibration-time.md && grep -q "1 mention linked on 1 concept card; 1 added as an alias" i3.txt && grep -qF "[[binding-capacity|capacity of binding]]" $N && ! grep -q "capacity of binding" concepts/binding-capacity.md && grep -q "'capacity of binding' is not made an alias of binding-capacity: it is already a name of edge-lift" i4.txt && pass "interlink yes writes the link, --alias makes the words a name, and a name of another concept is refused as one" || { cat i3.txt i4.txt $N; fail "interlink yes"; }
+grep -Eq "^- [0-9-]+ \| coating-notes \| swelled \| swelling \| no \| [0-9a-f]{8} \| the film is swelled by hand$" ledger/interlink.md && python3 tools/mesh.py interlink > i5.txt && [ "$(grep -c "→ \[\[swelling\]\]" i5.txt)" = 0 ] && grep -q "^$NQ\. coating-notes" i5.txt && sed -i 's/after it is swelled/once it is swelled/' $N && python3 tools/mesh.py interlink | grep -q "==swelled==" && pass "interlink no is not asked again until the sentence changes, and the others keep their numbers" || { cat ledger/interlink.md i5.txt; fail "interlink no"; }
+python3 tools/mesh.py interlink yes 999 > /dev/null 2>&1 && fail "interlink took a number that is not in the list" || true
+python3 tools/mesh.py health > h1.txt; grep -Eq "^## Likely mentions of a concept in concept text, waiting for a reader \(.mesh.py interlink.\) \([1-9][0-9]*\)$" h1.txt && grep -q "^  'layer tension' is a name of film-stress and layer-strain" h1.txt && pass "health lists the likely mentions waiting and the ambiguous names" || { grep -A3 "Likely\|Names in" h1.txt; fail "health: interlink"; }
+
+rm -rf "$T/rl"; cp -r "$ROOT/demo-vault" "$T/rl"; cd "$T/rl"; cp "$MESH" tools/mesh.py; git init -q . && git config user.email t@example.org && git config user.name t
+python3 - <<'PY'
+p = "concepts/acetonitrile.md"; t = open(p, encoding="utf-8").read(); open(p, "w", encoding="utf-8").write(t.replace("- kind:: entity", "- kind:: entity\n- broader:: [[solvent]]"))
+p = "concepts/equilibration-time.md"; t = open(p, encoding="utf-8").read(); open(p, "w", encoding="utf-8").write(t.replace("## Where it appears", "## What is known\n- Longer contact raises swelling ([[P001-007]]).\n\n## Where it appears"))
+PY
+python3 tools/mesh.py build > b1.txt 2>&1; python3 tools/mesh.py relations --all > r1.txt; n() { sed -n "s/^\([0-9]*\)\. \`$1\` .* · \`$2\` .*/\1/p" "${3:-r1.txt}"; }
+[ -n "$(n equilibration-time swelling)" ] && grep -A2 "\`equilibration-time\` .*\`swelling\`" r1.txt | grep -q "fact on equilibration-time: \"Longer contact raises swelling (P001-007).\" (P001-007)" && [ -n "$(n analyte-x solvent)" ] && grep -A1 "\`analyte-x\` .*\`solvent\`" r1.txt | grep -q "grounds: 9 observation cards from 3 sources name both; named together [0-9.]* times as often as chance" && [ -f ledger/relations.md ] \
+  && pass "relations lists a pair a fact joins, and a pair the cards join with neither concept placed in a space" || { cat r1.txt; fail "relations: grounds"; }
+[ -z "$(n acetonitrile solvent)$(n binding-capacity temperature)$(n film-thickness swelling)" ] && pass "a pair already related, and a parent and its child, are not listed" || { cat r1.txt; fail "relations: related pairs"; }
+python3 tools/mesh.py spaces define medium "What the film sits in while it is measured." > /dev/null; python3 tools/mesh.py spaces define material "What the film is made of." > /dev/null; python3 tools/mesh.py spaces define response "What the film does when it is measured." > /dev/null
+python3 tools/mesh.py spaces set solvent,temperature,water medium > /dev/null; python3 tools/mesh.py spaces set imprinted-polymer-film material > /dev/null; python3 tools/mesh.py spaces set binding-capacity response > /dev/null
+python3 tools/mesh.py spaces relations judge solvent binding-capacity "a condition of the assay here" > /dev/null; python3 tools/mesh.py relations --all > r2.txt; [ -z "$(n binding-capacity solvent r2.txt)" ] && [ "$(n equilibration-time swelling)" = "$(n equilibration-time swelling r2.txt)" ] || { cat r2.txt; fail "relations: judged pair"; }
+sed -i 's/| 3 | a condition of the assay/| 2 | a condition of the assay/' ledger/relations-judged.md; python3 tools/mesh.py relations --all | grep "\`binding-capacity\` (variable, response, no parent) · \`solvent\`" | grep -q "\[read again: judged unrelated " && pass "a judged pair leaves the list, comes back marked when new cards name it, and the others keep their numbers" || { python3 tools/mesh.py relations; fail "relations: read again"; }
+cat concepts/*.md > "$T/rl0"; A=$(n equilibration-time swelling); B=$(n binding-capacity water); C=$(n imprinted-polymer-film temperature); D=$(n analyte-x water); E=$(n analyte-x imprinted-polymer-film); F=$(n analyte-x temperature); bad=0
+no() { python3 tools/mesh.py relations suggest "$@" > no.txt 2>&1 && { echo "taken: $*"; bad=1; } || true; }
+no $A affects "tested: longer contact, [[P001-007]]"; grep -q "which way does 'affects' run" no.txt || bad=1
+no $A affects --on equilibration-time "raises it, [[P001-007]]"; grep -q "start the reason with its basis" no.txt || bad=1
+no $A affects --on equilibration-time "tested: longer contact"; grep -q "link the card it rests on" no.txt || bad=1
+no $A none; no $A broader; no $A causes; no 999 related; no $A related --on water; no temperature binding-capacity related; no $A affects --on swelling "tested: x, [[P009-001]]"
+[ $bad = 0 ] && pass "relations suggest refuses an affects without basis or card, a direction that is not plain, and a pair not on the list" || { cat no.txt; fail "relations suggest: refusals"; }
+python3 tools/mesh.py relations suggest $A affects --on equilibration-time "proposed, not tested, by [[swelling]] in water, [[P001-007]]" > s1.txt; python3 tools/mesh.py relations suggest water binding-capacity part-of --on water > s2.txt; python3 tools/mesh.py relations suggest $C related "the film is heated" > s3.txt
+python3 tools/mesh.py relations suggest $D broader --on analyte-x > s4.txt; python3 tools/mesh.py relations suggest $E none "the analyte is what the film was made for" > s5.txt; python3 tools/mesh.py relations suggest $F measured_by --on temperature > s6.txt; cat concepts/*.md | cmp -s - "$T/rl0" || bad=1
+python3 tools/mesh.py relations accept all > a0.txt; grep -q "^relations accept: 0 relations written, .*not shown since the proposal was made, so left: " a0.txt && cat concepts/*.md | cmp -s - "$T/rl0" || bad=1
+python3 tools/mesh.py relations drop $D > a1.txt; python3 tools/mesh.py relations --waiting > w1.txt; [ "$(grep -c "^   proposed " w1.txt)" = 5 ] && ! grep -q "^$D\. " w1.txt && python3 tools/mesh.py relations --all | grep "^$D\. " > /dev/null || bad=1
+[ $bad = 0 ] && pass "a proposal is written on no card before it is accepted, accept leaves one the list has not shown, and drop clears one without judging the pair" || { cat s?.txt a0.txt a1.txt w1.txt; fail "relations suggest and drop"; }
+python3 tools/mesh.py sync --no-push > sy1.txt 2>&1; grep -q "^Relations proposed between concepts, waiting for the user: 5\. " sy1.txt && python3 tools/mesh.py health > h1.txt && grep -q "^## Relations proposed between concepts, waiting for the user (.*) (5)$" h1.txt && grep -Eq "^## Pairs of concepts the cards or the facts join, with no relation and no proposal \(.*\) \([1-9][0-9]*\)$" h1.txt && python3 tools/mesh.py weekly | grep -q "relations_waiting=5" \
+  && python3 tools/mesh.py structures --weekly > sw.txt && grep -q "^- \*\*the list of relations between concepts to state\*\*: reports the pairs with no proposal" sw.txt && grep -q "^- \*\*mention links in concept text, and the likely mentions judged\*\*: reports the likely mentions waiting" sw.txt && pass "sync, health, weekly and structures --weekly report the proposals waiting and the pairs with none" || { tail -8 sy1.txt; grep -A6 "elations" h1.txt; fail "relations: reminders"; }
+python3 tools/mesh.py relations accept all --except $F > a2.txt; grep -q "^relations accept: 3 relations written, 1 pair recorded as unrelated\. " a2.txt && grep -q "^- affects:: \[\[swelling\]\] — proposed, not tested, by swelling in water, \[\[P001-007-swelling-distorts-cavities\]\]$" concepts/equilibration-time.md && grep -q "^- part_of:: \[\[binding-capacity\]\]$" concepts/water.md && grep -q "^- related:: \[\[temperature\]\] — the film is heated$" concepts/imprinted-polymer-film.md \
+  && grep -Eq "^- [0-9-]+ \| analyte-x \| imprinted-polymer-film \| 9 \| 3 \| the analyte is what the film was made for$" ledger/relations-judged.md && ! grep -q "^- measured_by" concepts/temperature.md && pass "relations accept writes each proposal on the right card, and none to the judged record" || { cat a2.txt ledger/relations-judged.md; fail "relations accept"; }
+python3 tools/mesh.py relations accept $F > /dev/null; python3 tools/mesh.py build > b2.txt 2>&1; python3 tools/mesh.py relations --all > r3.txt; grep -q "^- measured_by:: \[\[analyte-x\]\]$" concepts/temperature.md && grep -q "^check: 0 errors" b2.txt && [ -z "$(n equilibration-time swelling r3.txt)$(n analyte-x imprinted-polymer-film r3.txt)" ] && [ "$(n analyte-x solvent)" = "$(n analyte-x solvent r3.txt)" ] && [ "$(n analyte-x water r3.txt)" = "$D" ] && pass "an accepted or judged pair leaves the list and the rest keep their numbers" || { cat b2.txt r3.txt; fail "relations: numbers"; }
+python3 tools/mesh.py relations --all --source P002 --top 1 | grep -q "^… [0-9]* more" && python3 tools/mesh.py relations --all --concept swelling | grep -c "^[0-9]*\. " | grep -qv "^0$" && ! python3 tools/mesh.py relations --all --concept swelling | grep "^[0-9]*\. " | grep -vq swelling && [ "$(python3 tools/mesh.py relations --all --budget 40 | grep -c "^[0-9]*\. ")" = 1 ] && pass "relations is narrowed by source, by concept and to a budget" || fail "relations: narrowing"
+# 2.3.8: ranked by association, with settings, bare methods and pairs near chance left out of the default list
+rm -rf "$T/rs"; cp -r "$ROOT/demo-vault" "$T/rs"; cd "$T/rs"; cp "$MESH" tools/mesh.py
+python3 - <<'PY'
+import glob, re
+def card(slug, title, body, more=""):
+    open(f"concepts/{slug}.md", "w", encoding="utf-8").write(f"---\ntype: concept\naliases: []\nupdated: 2026-11-20\n---\n# {title}\n\n**Definition.** {body}\n\n## Where it appears\n<!--AUTO:START-->\n<!--AUTO:END-->\n\n## Codes\n- id:: {slug}\n- kind:: concept\n{more}")
+card("film-stress", "Film stress", "Force per area inside the layer."); card("edge-lift", "Edge lift", "The rim coming off its support.")
+card("bath-heating", "Bath heating", "Warming of the bath.", "- broader:: [[temperature]]\n")
+obs = sorted(p for p in glob.glob("sources/*/P*-0*.md") if "type: observation" in open(p, encoding="utf-8").read())
+take = [p for p in obs if "/P001-" in p][:2] + [p for p in obs if "/P002-" in p][:1]
+for p in take:
+    t = open(p, encoding="utf-8").read(); t = t.replace("\n## Codes\n", "\n## Codes\n- concepts:: [[film-stress]], [[edge-lift]], [[bath-heating]], [[quartz-crystal-microbalance]]\n", 1); open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py build > b1.txt 2>&1; python3 tools/mesh.py relations > q1.txt; python3 tools/mesh.py relations --all > q2.txt; m() { grep "^[0-9]*\. \`$1\` .* · \`$2\` " "$3"; }
+L=$(python3 - <<'PY'
+import sys; sys.path.insert(0, "tools"); import mesh as M
+m = M.Mesh("."); ob = [c for c in m.evidence() if c.type == "observation"]; print(f"{len(ob) / 3:.1f}")
+PY
+); m edge-lift film-stress q1.txt > /dev/null && grep -A1 "^[0-9]*\. \`edge-lift\` .*\`film-stress\`" q1.txt | grep -q "3 observation cards from 2 sources name both; named together $L times as often as chance$" && [ "$(grep "^[0-9]*\. " q1.txt | grep -n "\`edge-lift\` .*\`film-stress\`" | cut -d: -f1)" -lt "$(grep "^[0-9]*\. " q2.txt | grep -n "\`analyte-x\` .*\`binding-capacity\`" | cut -d: -f1)" ] \
+  && pass "relations ranks a pair by how far above chance the cards name it, and says so on the entry" || { cat q1.txt; fail "relations: lift"; }
+bad=0; for x in "binding-capacity solvent" "binding-capacity water" "binding-capacity temperature" "bath-heating film-stress"; do set -- $x; m $1 $2 q1.txt && bad=1; done; m binding-capacity water q2.txt | grep -q "\[a setting: water\]$" && m bath-heating film-stress q2.txt | grep -q "\[a setting: bath-heating\]$" && grep -q "^Left out: [0-9]* with a concept that is a setting " q1.txt && [ $bad = 0 ] \
+  && pass "a condition variable, a concept under one and a value of when:: lines are settings, left out and shown by --all" || { cat q1.txt q2.txt; fail "relations: settings"; }
+! m film-stress quartz-crystal-microbalance q1.txt && m film-stress quartz-crystal-microbalance q2.txt | grep -q "\[a technique, and no fact joins the two\]$" && sed -i 's/^\*\*Definition\.\*\* Force per area inside the layer\./& Read with a quartz crystal microbalance./' concepts/film-stress.md && python3 tools/mesh.py relations > q3.txt && m film-stress quartz-crystal-microbalance q3.txt > /dev/null \
+  && pass "a technique and another concept are listed only where a fact joins them" || { cat q1.txt q2.txt; fail "relations: technique"; }
+! m analyte-x binding-capacity q1.txt && m analyte-x binding-capacity q2.txt | grep -q "\[below the floor of 2\]$" && grep -q "less than 2 times as often as chance (\`relations_min_lift\` in MESH.json)" q1.txt || bad=1
+python3 tools/mesh.py health | grep "^## Pairs of concepts the cards or the facts join, .* ($(python3 tools/mesh.py relations --top 999 | grep -c "^[0-9]*\. "))$" > /dev/null || bad=1
+sed -i 's/^ "schema": 1,/ "schema": 1,\n "relations_min_lift": 99,/' MESH.json; python3 tools/mesh.py relations > q4.txt; ! m edge-lift film-stress q4.txt && m film-stress quartz-crystal-microbalance q4.txt > /dev/null || bad=1
+sed -i 's/"relations_min_lift": 99/"relations_min_lift": 0/' MESH.json; python3 tools/mesh.py relations > q5.txt; m analyte-x binding-capacity q5.txt > /dev/null || bad=1
+[ $bad = 0 ] && pass "a pair with no fact needs relations_min_lift, a fact needs none, and health counts the default list" || { cat q1.txt q4.txt q5.txt; fail "relations: floor"; }
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 
 echo "ALL TESTS PASSED"

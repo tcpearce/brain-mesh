@@ -142,7 +142,7 @@ For the cards that state an open question (a gap, an experiment not yet run, an 
 
 ## 2. The miners
 
-Each miner reads only the Codes. Scores rank signals within one miner, never across miners.
+Each miner reads only the Codes. Those that chain effects and look for what tests them read only stated `affects::` lines, so a relation that stands only in a hub's prose is invisible to them: `mesh.py relations` is what feeds them (2.3.8). Scores rank signals within one miner, never across miners.
 
 | Miner | What it finds | What a good proposal from it usually becomes |
 |---|---|---|

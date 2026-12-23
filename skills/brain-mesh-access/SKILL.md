@@ -168,6 +168,8 @@ The parent is the part the tool cannot know. For each entry marked NEEDS A PAREN
 
 Concepts already in the brain get their parents the same way, by number (1.39.6): `mesh.py parents` lists those with none, `parents suggest <n> <concept> ...` proposes, and `parents accept <numbers|all>` writes the links the user approves (`brain-mesh-housekeeping`, step 24).
 
+Relations between concepts go the same way (2.3.8). `mesh.py relations` lists the pairs a fact or the cards join and no concept card relates; a session reads a pair's fact and cards and records what they show (`relations suggest <n> <relation> [--on <concept>] "<basis and reason>"`). When `sync` ends with relations waiting for the user, show them `mesh.py relations --waiting`, with the fact and cards of each, and act on the numbers they give: `relations accept <numbers|all> [--except <numbers>]` writes each line on its concept card, or a `none` in the judged record; `relations drop <numbers>` clears a proposal and judges nothing. `accept` leaves a proposal the list has not shown since it was made. Nothing reaches a concept card without their word.
+
 Two concepts never answer to one name (1.39.3). When a proposal's name is already an alias of a concept, the list shows a merge. If the user says they are different things, `adopt <n> --broader <concept> --take-name` adopts it and takes that name off the other concept; without `--take-name` the adoption is refused. Do not edit the other concept's aliases by hand to get past it.
 
 Every fact entered from a source carries the works the source cites for it (`cites::`), and a hub line stating it cites them too (`brain-mesh` FORMATS.md, **Citations in cards**).

@@ -5,7 +5,7 @@ updated: 2026-11-20
 ---
 # Water
 
-**Definition.** Water as the binding medium.
+**Definition.** Water as the binding [[solvent|medium]].
 
 ## Where it appears
 <!--AUTO:START-->

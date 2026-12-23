@@ -4357,7 +4357,7 @@ if command -v git > /dev/null; then
   rm -f h0.txt h1.txt h1a.txt h2.txt h2a.txt st0.txt st.txt st1.txt st2.txt st3.txt g*.txt a*.txt p*.txt t1.txt u1.txt bb.txt r1.txt new.txt b4.md; rm -rf sources/P004  # the paper anchored above has no source card, which a sync refuses
   git init -q -b main . ; git config user.email t@t; git config user.name t
   python3 tools/mesh.py sync "proposals test" > "$T/sy.txt" 2>&1 || { cat "$T/sy.txt"; fail "sync failed in the proposals test"; }
-  tail -1 "$T/sy.txt" > "$T/sy1.txt"; grep -q "^Proposals waiting for the user: 1 proposed concept, linked by 0 cards in 0 sources\. Show the user the numbered review list" "$T/sy1.txt" && pass "sync ends with the proposals that wait for the user" || { tail -6 "$T/sy.txt"; fail "sync closing line"; }
+  grep -v "^Calibration owed: " "$T/sy.txt" | tail -1 > "$T/sy1.txt"; grep -q "^Proposals waiting for the user: 1 proposed concept, linked by 0 cards in 0 sources\. Show the user the numbered review list" "$T/sy1.txt" && pass "sync ends with the proposals that wait for the user" || { tail -6 "$T/sy.txt"; fail "sync closing line"; }
 fi
 cd "$ROOT"
 
@@ -5480,14 +5480,14 @@ cd "$ROOT"
 cd "$ROOT"
 rm -rf "$T/wk"; cp -r "$ROOT/demo-vault" "$T/wk"; cd "$T/wk"; cp "$MESH" tools/mesh.py
 D=$(python3 -c "import datetime; print(datetime.date.today().isoformat())"); V=$(python3 tools/mesh.py version)
-python3 tools/mesh.py weekly > w1.txt 2>&1 || { cat w1.txt; fail "weekly failed"; }
+python3 tools/mesh.py weekly > w1f.txt 2>&1 || { cat w1f.txt; fail "weekly failed"; }; head -1 w1f.txt > w1.txt  # 2.3.12: the line of counts comes first, and the calibration section under it
 python3 - <<'PY'
 import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
 open("ledger/migration.md", "w").write("# Migration\n\n- 2026-12-01 | P001 | read | x\n- 2026-12-03 | P001 | coded | y\n- 2026-12-02 | P002 | read | z\nnot a line\n")
 PY
 python3 tools/mesh.py weekly > w2.txt 2>&1 || { cat w2.txt; fail "weekly failed in format 2"; }
 cp "$ROOT/demo-vault/MESH.json" MESH.json; rm -f ledger/migration.md
-[ "$(wc -l < w1.txt | tr -d ' ')" = 1 ] && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_awaiting_second_reader=[0-9]*; sources_in_no_conflict_pass=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; likely_mentions_waiting=[0-9]*; relations_with_no_proposal=[0-9]*; relations_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; format=1$" w1.txt \
+[ "$(grep -c '^date=' w1f.txt)" = 1 ] && sed -n 3p w1f.txt | grep -q "^## Calibration" && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_awaiting_second_reader=[0-9]*; sources_in_no_conflict_pass=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; likely_mentions_waiting=[0-9]*; relations_with_no_proposal=[0-9]*; relations_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; conclusions_with_no_expectation_line=[0-9]*; calibration_pairs_owed=[0-9]*; theories_and_hypotheses_with_no_mathematics=[0-9]*; format=1$" w1.txt \
   && grep -q "; format=2; migration_coded=1; migration_read=1$" w2.txt \
   && pass "weekly prints one line of counts with the date and the version" || { cat w1.txt w2.txt; fail "weekly prints one line of counts with the date and the version"; }
 python3 tools/mesh.py weekly --write > w3.txt 2>&1 || { cat w3.txt; fail "weekly --write failed"; }
@@ -6157,7 +6157,7 @@ grep -q "the latest pass, C003: 0 proposals: 0 confirmed, 0 retired, 0 awaiting 
 cd "$ROOT"; python3 "$MESH" structures --verify > "$T/st210.txt" 2>&1 && python3 "$MESH" schema --markers > "$T/mk210.txt" 2>&1 && python3 -c "import json,sys; d = json.load(open(sys.argv[1])); assert {'grade', 'condition', 'confirmed', 'found_again'} <= set(d) and 'contradiction' in d['proposed']['on']" "$T/mk210.txt" && pass "structures --verify and schema --markers pass with the new lines and file" || { cat "$T/st210.txt"; fail "structures and markers"; }
 rm -rf "$T/old210"; mkdir -p "$T/old210"; git -C "$ROOT" archive 06e920d demo-vault | tar -x -C "$T/old210" || fail "the demo vault of release 2.0.2 (06e920d) is not in this clone's history: fetch the full history"
 cd "$T/old210/demo-vault"; python3 tools/mesh.py build > ob0.txt 2>&1; cp "$MESH" tools/mesh.py; python3 tools/mesh.py build > ob1.txt 2>&1
-grep -q "check: 0 errors" ob0.txt && grep -q "check: 0 errors" ob1.txt && [ "$(grep -c '^ERROR\|^warn' ob1.txt)" = "$(grep -c '^ERROR\|^warn' ob0.txt)" ] && pass "an old vault (the demo vault of 2.0.2) builds with the new tooling with no new error or warning" || { cat ob0.txt ob1.txt; fail "old vault"; }
+grep -q "check: 0 errors" ob0.txt && grep -q "check: 0 errors" ob1.txt && [ "$(grep '^ERROR\|^warn' ob1.txt | grep -vc ': states no mathematics: ')" = "$(grep -c '^ERROR\|^warn' ob0.txt)" ] && [ "$(grep -c '^warn  H001: states no mathematics: ' ob1.txt)" = 1 ] && pass "an old vault (the demo vault of 2.0.2) builds with the new tooling with no new error or warning" || { cat ob0.txt ob1.txt; fail "old vault"; }
 cd "$ROOT"
 
 # 2.1.0, after a first trial: the second reader sees each side whole; conditions resolve to concepts; the estimate of
@@ -7229,7 +7229,7 @@ PY
 cq() { python3 - "$@" <<'PY'
 import sys; sys.path.insert(0, "tools"); import mesh as M
 m = M.Mesh("."); V = M.calib_view(m); B = V.B; a = sys.argv[1:]
-if a[0] == "pairs": print(" ".join(f"{e}{'*' if w else ''}" for e, w in sorted(B.pairs(a[1], int(a[2])).items())))
+if a[0] == "pairs": print(" ".join(f"{e}{'*' if 'condition not stated' in w or 'sealed run' in w else ''}" for e, w in sorted(B.pairs(a[1], int(a[2])).items())))
 elif a[0] == "label": print(V.label(a[1], int(a[2]) if len(a) > 2 else None))                 # against the literature
 elif a[0] == "labelown": print(V.label(a[1], int(a[2]) if len(a) > 2 else None, lit=False))    # with the brain's own results
 elif a[0] == "sig": print(V.signature(a[1], int(a[2]) if len(a) > 2 else None))
@@ -7275,7 +7275,7 @@ python3 tools/mesh.py build > b1.txt 2>&1; P=" $(cq pairs K001 1) "; has() { cas
 has P001-003; has P001-004; has P003-002; [ ! -e ledger/calibration-moves.md ] || bad=1   # writing a line moves the card's own judgements to it, and moves no standing
 case "$P" in *"P002-002"*|*"P002-003"*|*"P003-004"*|*"P001-005"*) bad=1;; esac   # acetonitrile, and a card of another variable
 has "P003-040*"                                                                 # the model states no solvent: kept, and marked
-python3 tools/mesh.py calibrate pairs K001 --n 50 > p1.txt; grep -A2 "^  [0-9]*\. P003-040 \[model\]" p1.txt | grep -q "note: condition not stated: solvent" && grep -q "^  line 1 (expects): binding-capacity | solvent = water — for: the capacity at 45 °C" p1.txt \
+python3 tools/mesh.py calibrate pairs K001 --n 50 > p1.txt; grep -A2 "^  [0-9]*\. P003-040 \[model\]" p1.txt | grep -q "note: it names binding-capacity on its concepts line only, with no value of it; condition not stated: solvent" && grep -A2 "^  1\. P003-003 \[observation\]" p1.txt | grep -q "note: its value is of binding-capacity$" && [ "$(grep -c '^  [23]\. P00[13]-0[04][06] ' p1.txt)" = 2 ] && grep -q "^  line 1 (expects): binding-capacity | solvent = water — for: the capacity at 45 °C" p1.txt \
   && grep -q "value:: binding-capacity = " p1.txt && grep -Eq "^Size of this list: [0-9]+ characters, about [0-9]+ tokens\.$" p1.txt || bad=1
 grep -q "^- [0-9-]* | K001 | 1 | [0-9a-f]\{8\} | P001-003 | literature | supports | card | card | " $L || bad=1   # with a line, the card's own judgement belongs to the line its evidence is paired with
 [ $bad = 0 ] && pass "a pair forms by variable, is dropped by a conflicting when and kept with condition not stated" || { echo "$P"; cat p1.txt; fail "calibration: pairs"; }

@@ -101,7 +101,7 @@ At least one numbered equation, each marked `— printed in <card or source>` or
 - expects:: [[binding-capacity]] | [[solvent]] = [[water]]; [[temperature]] = 25 degC — for: after heating and cooling the capacity is back at its starting value; against: it stays near the value at 45 °C; from E2
 ```
 
-In a format-2 vault a `predicts::` line that names its variable is read as such a line, so write `expects::` only for what `predicts::` cannot say. `; from E<n>` names the equation the line follows from.
+In a format-2 vault a `predicts::` line that names its variable is read as such a line, so write `expects::` only for what `predicts::` cannot say. Name the concepts of the phenomenon as well as the quantity predicted (`- expects:: [[binding-capacity]], [[swelling]] | …`): evidence is paired with the line by any one of its variables, and the predicted quantity alone misses most of what bears on a claim. `; from E<n>` names the equation the line follows from.
 
 A hypothesis with no rival cannot be tested informatively, so write the rivals even when they seem unlikely. A rival worth its own card gets one and is linked with `rivals::`. Status: `open`, `supported`, `refuted`, `retired`.
 

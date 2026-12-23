@@ -3099,7 +3099,7 @@ t = re.sub(r" · bears: \?$", " · bears: the mechanism of the swelling step", t
 open(p, "w").write(t)
 PY2
 python3 tools/mesh.py hypothesis deepen H002 --write > /dev/null
-awk '/^## Connections/{c=1} /^## Codes/{c=0} c' $H | grep -q "bears: the mechanism of the swelling step" && pass "a judgment already written survives the next deepen" || fail "judgments lost"
+awk '/^## Connections/{c=1} /^## Codes/{c=0} c' $H | grep "bears: the mechanism of the swelling step" > /dev/null && pass "a judgment already written survives the next deepen" || fail "judgments lost"  # not grep -q: it leaves at the first match, and under pipefail awk's broken pipe then failed the test now and then
 (python3 tools/mesh.py check || true) > chk.txt; grep -q "H002: .* not yet judged" chk.txt && fail "check still asks for judgments that are written" || pass "check is satisfied once every card is weighed"
 python3 tools/mesh.py hypothesis deepen --text "solvent uptake sets the capacity lost on heating" > dp.txt
 grep -q "pertinent cards in" dp.txt && pass "deepen also works on a claim that has no card yet" || { head -5 dp.txt; fail "deepen --text"; }

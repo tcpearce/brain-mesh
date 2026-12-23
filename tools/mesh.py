@@ -303,6 +303,11 @@ def csv_cells(path):
 # needed or "2.56E-08" in a cell is read as the two numbers 2.56 and 8, and the value that is there is reported missing
 # (issue #120)
 NUMBER_IN_TEXT = r"\d+(?:\.\d+)?(?:[eE][-+]?\d+)?"
+WORD_VALUES = {w: float(n) for n, w in enumerate("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty".split())}
+WORD_VALUES.update({"thirty": 30.0, "forty": 40.0, "fifty": 50.0, "sixty": 60.0, "seventy": 70.0, "eighty": 80.0, "ninety": 90.0, "hundred": 100.0, "thousand": 1000.0, "million": 1e6, "billion": 1e9, "trillion": 1e12, "twice": 2.0, "half": 0.5})  # a count the paper writes as a word ("three cohorts") is found (2.3.12)
+def text_numbers(t):
+    """The numbers a passage gives, in digits or as words, sorted."""
+    return sorted([float(x) for x in re.findall(NUMBER_IN_TEXT, strip_thousands(t))] + [WORD_VALUES[w.lower()] for w in re.findall(r"\b(" + "|".join(WORD_VALUES) + r")\b", t, re.I)])
 def file_numbers(path):
     """The numbers of a data file, sorted and kept between runs: a workbook's numeric cells, or every number in a .csv or .tsv."""
     return kept(path, "numbers", lambda: sorted(sheet_cells(path)[1] if path.lower().endswith((".xlsx", ".xlsm")) else csv_numbers(path)), floats=True)
@@ -1389,12 +1394,12 @@ class Mesh:
         if key not in s._parts:
             text = lambda: s.blocks(key[1])[key[2]][1] if key[0] == "b" else sheet_text(key[1]) if key[0] == "x" else rd(key[1])
             sq = lambda t: [bool(t.strip()), squeeze(t)]
-            prose = lambda t: sorted(float(x) for x in re.findall(NUMBER_IN_TEXT, strip_thousands(t)))
+            prose = text_numbers  # digits and number words (2.3.12)
             # a delimited file is read cell by cell, or its field separator is taken for a thousands separator and two
             # fields join into one number: "pCI,3637.33,898.23" would hold 3637.33898 and not 3637.33 (issue #78)
             nm = (lambda t: sorted(float(x) for c in csv_cells(key[1]) for x in re.findall(NUMBER_IN_TEXT, strip_thousands(c)))) if key[0] == "f" and key[1].lower().endswith((".csv", ".tsv")) else prose
             if key[0] == "b" or os.path.getsize(key[1]) < 200000: t = text(); s._parts[key] = sq(t) + [nm(t)]
-            else: s._parts[key] = list(kept(key[1], "squeezed-" + key[0], lambda: sq(text()))) + [kept(key[1], "textnumbers-" + key[0], lambda: nm(text()), floats=True)]
+            else: s._parts[key] = list(kept(key[1], "squeezed-" + key[0], lambda: sq(text()))) + [kept(key[1], "textnumbers2-" + key[0], lambda: nm(text()), floats=True)]
         return s._parts[key]
     def data_numbers(s, dfiles):
         """The numbers of the data files a card anchors, sorted; worked out once for each set of files."""
@@ -1755,7 +1760,7 @@ class Mesh:
                     if len(own) < len(ev): E.append(f"{i}: {lab} links evidence of another source ({', '.join(sorted(set(ev) - set(own)))}); a claims card speaks for its own source")
                     if not own: E.append(f"{i}: {lab} links no evidence card of {pid}"); continue
                     if lab == "main claim" and not any(s.cards[t].type == "claim" for t in own): W.append(f"{i}: the main claim links no claim card of {pid} that states it")
-                    if not any(s.cards[t].type in ("observation", "model") for t in own) and not (lab != "main claim" and any(s.cards[t].type == "claim" for t in own)):
+                    if not any(s.cards[t].type in ("observation", "model") for t in own) and not (lab != "main claim" and any(s.cards[t].type == "claim" for t in own)) and any(e.type in ("observation", "model") for e in s.evidence(pid)):  # a review or Preview that reports no result of its own has none to link (2.3.12)
                         W.append(f"{i}: {lab} links no observation or model of {pid} that it rests on")
                     syn = [t for t in ids_ if s.cards[t].fam == "page" and t[0] in "KXGH"]
                     hot = sorted({t for e in own for t in s.terms(s.cards[e]) if s.cards[t].priority == "high"})
@@ -3427,6 +3432,29 @@ def fixlinks(m):
     if moved: print(f"{moved} links to {len(hit)} reference cards retired by merge redirected to the cards that replace them (issue #140)")
     return n
 
+def label_spot(fitz, doc, names, pages, flags):
+    """A figure or table label goes on its caption, a block that opens with the label, before any mention of it in
+    the text; a mention is taken only when it is not part of a longer label ("Supplementary Figure 2", "Figure 21") (2.3.12)."""
+    pages = [p for p in dict.fromkeys(pages) if 1 <= p <= len(doc)]
+    for p in pages:
+        pg = doc[p - 1]
+        for nm in names:
+            for b in pg.get_text("blocks"):
+                if b[6] == 0 and re.match(re.escape(nm) + r"(?![0-9A-Za-z])", b[4].strip()):
+                    q = pg.search_for(nm, quads=True, flags=flags, clip=fitz.Rect(b[:4]))
+                    if q: return (p, q)
+    for p in pages:
+        pg = doc[p - 1]
+        for nm in names:
+            for q in pg.search_for(nm, quads=True, flags=flags):
+                r = q.rect
+                before = pg.get_textbox(fitz.Rect(r.x0 - 90, r.y0, r.x0 - 0.5, r.y1)).strip().lower()
+                after = pg.get_textbox(fitz.Rect(r.x1 + 0.1, r.y0, r.x1 + 7, r.y1)).strip()
+                if not nm.startswith("Supplementary") and before.endswith("supplementary"): continue
+                if after[:1].isalnum(): continue
+                return (p, [q])
+    return None
+
 def textlines(page):
     """Horizontal text lines of a page, each with the box of the paragraph it belongs to."""
     return [(l["bbox"], b["bbox"]) for b in page.get_text("dict")["blocks"] if b.get("type") == 0 for l in b["lines"] if abs(l["dir"][0]) > 0.9 and l["bbox"][2] - l["bbox"][0] > 3]
@@ -3707,7 +3735,7 @@ def mark(m, only=None, force=False):
                         n_ = ("S" if part == "_SI" else "") + n
                         names = [f"Table {n_}"] if T else [f"Figure {n_}", f"Fig. {n_}", f"Fig {n_}"]
                         if part == "_SI": names += [f"Supplementary Table {n}"] if T else [f"Supplementary Figure {n}", f"Supplementary Fig. {n}", f"Supplementary Fig {n}"]  # as many supplements print it (issue #18)
-                        hit = find(names, stated + every)
+                        hit = label_spot(fitz, doc, names, stated + every, flags)
                         spots.append((2, hit[0], hit[1][:1]) if hit else (3, (stated or [1])[0], None))
                 spots = spots or [(3, p, None) for p in stated if 1 <= p <= len(doc)] or [(3, 1, None)]
                 lit = {p for _r, p, q in spots if q}

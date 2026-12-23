@@ -27,6 +27,15 @@ of these was a step the method asked for and the session skipped, and nothing in
 - `brain-mesh-add-paper` opens with the pipeline and closes with `ingest P### finish`; `brain-mesh-batch` drives its
   merge with it and gives every paper a verifying agent, not only the high-priority ones.
 
+Three gates that no reader could clear truthfully, found by the verifying readers of the same batch, no longer stand:
+
+- A claims card was asked to link an observation or model of its source even when the source reports none (a review,
+  a Preview): the request now stands only when the source has one.
+- `check` found a value only when the passage gives it in digits, so a count the paper writes as a word ("three
+  studies") could never be found; number words now count.
+- `mark` put a figure or table label on the first match on the page, which could be inside "Supplementary Figure 2"
+  or an in-text mention: it now goes on the caption, a block that opens with the label, and never inside a longer label.
+
 Two faults found on the same run are mended:
 
 - `cite --update` rewrote a reference card cited only by the paper from its checked list entry and dropped every

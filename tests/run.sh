@@ -7216,5 +7216,35 @@ git merge -q --no-ff -m "joined by hand" side; python3 tools/mesh.py sync "after
 git log --merges --format=%s | grep -q "^joined by hand$" && [ -f notes-other.md ] && [ -f notes-side.md ] && git -C "$T/igr.git" log main --format=%s | grep -q "^joined by hand$" || bad=1
 [ $bad = 0 ] && pass "sync merges GitHub's work into a local history holding a merge commit, and keeps the merge" || { cat s1.txt; git log --oneline --graph | head -12; fail "sync rebased a merge"; }
 cd "$ROOT"
+# 2.3.12: a gate that cannot be cleared truthfully does not stand: a count written as a word, a review with no result of its own, a label on its caption
+rm -rf "$T/ig2"; cp -r "$ROOT/demo-vault" "$T/ig2"; cd "$T/ig2"; cp "$MESH" tools/mesh.py; bad=0
+python3 -c "import sys; sys.path.insert(0, 'tools'); import mesh; n = mesh.text_numbers('three cohorts of 1,200 mice and Twelve rats'); assert 3.0 in n and 12.0 in n and 1200.0 in n, n" || bad=1
+[ $bad = 0 ] && pass "a count the paper writes as a word is among the numbers check finds in its passage" || fail "number words"
+CL=$(ls sources/P001-*/P001-claims.md)
+python3 - $CL <<'PY'
+import sys, re
+p = sys.argv[1]; t = open(p, encoding="utf-8").read()
+t = re.sub(r"(?m)^- main_claim:: (.*?) — .*$", r"- main_claim:: \1 — [[P001-007-swelling-distorts-cavities]] states it", t, count=1); open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py check > r1.txt 2>&1 || true; grep -q "P001-claims: main claim links no observation or model of P001" r1.txt || bad=1
+for f in sources/P001-*/P001-0*.md; do sed -i 's/^type: \(observation\|model\)$/type: claim/' $f; done
+python3 tools/mesh.py check > r2.txt 2>&1 || true; ! grep -q "main claim links no observation or model" r2.txt || bad=1
+[ $bad = 0 ] && pass "a claims card is asked for an observation or model only when its source reports one of its own" || { grep -i "claims" r1.txt r2.txt | head; fail "review with no results"; }
+if python3 -c "import pymupdf" 2> /dev/null || python3 -c "import fitz" 2> /dev/null; then
+  python3 - <<'PY' || bad=1
+import sys; sys.path.insert(0, "tools"); import mesh, fitz
+d = fitz.open(); p = d.new_page()
+p.insert_text((40, 60), "The counts are in Supplementary Figure 2 and in Table 2 below; see Figure 21 too.", fontsize=9)
+p.insert_text((40, 300), "Figure 2 | The bars.", fontsize=8)
+p.insert_text((40, 400), "Table 2 | The counts.", fontsize=8)
+q = d.new_page(); q.insert_text((40, 60), "As in Supplementary Figure 2 and Figure 21, nothing else.", fontsize=9)
+fl = fitz.TEXT_DEHYPHENATE | fitz.TEXT_PRESERVE_WHITESPACE
+for names, y in ((["Figure 2", "Fig. 2"], 300), (["Table 2"], 400)):
+    hit = mesh.label_spot(fitz, d, names, [1], fl); assert hit and hit[0] == 1 and abs(hit[1][0].rect.y1 - y) < 8, (names, hit and hit[1][0].rect)
+assert mesh.label_spot(fitz, d, ["Figure 2"], [2], fl) is None
+PY
+  [ $bad = 0 ] && pass "a figure or table label goes on its caption, never inside a longer label" || fail "label placement"
+else echo "skip PyMuPDF is not installed: label placement is not tested"; fi
+cd "$ROOT"
 
 echo "ALL TESTS PASSED"

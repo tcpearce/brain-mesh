@@ -76,6 +76,33 @@ The findings, tensions and evidence that suggest it, with links.
 - concepts:: [[binding-capacity]], [[swelling]], [[temperature]]
 ```
 
+**A hypothesis carries its mathematics (2.3.12).** Between **Predictions** and Codes the card has a section that states the claim exactly:
+
+```markdown
+## Mathematical statement
+
+E1: $Q(T) = Q_0 (1 - \alpha s(T))$ — formalised here
+E2: $s(T_1 \to T_2 \to T_1) = s(T_1)$ — formalised here
+
+Symbols:
+- $Q(T)$: binding capacity at temperature $T$, in µmol per g of dry film
+- $s(T)$: fractional thickening of the film at $T$ (dimensionless)
+
+Parameters:
+- $Q_0$: measured, the capacity at 25 °C
+- $\alpha$: fitted
+```
+
+At least one numbered equation, each marked `— printed in <card or source>` or `— formalised here`; a `Symbols:` list giving every symbol its unit; a `Parameters:` list marking each fitted, fixed or measured, or the words "no free parameter". `check` warns that a hypothesis **states no mathematics** without them, and `health` counts it as owed. An equation is never written from memory.
+
+**What would count for and against it (2.3.12).** Every hypothesis says, in Codes, what a measurement of which variables would show if it holds and if it does not; this is the line new evidence is paired with (`mesh.py calibrate`):
+
+```markdown
+- expects:: [[binding-capacity]] | [[solvent]] = [[water]]; [[temperature]] = 25 degC — for: after heating and cooling the capacity is back at its starting value; against: it stays near the value at 45 °C; from E2
+```
+
+In a format-2 vault a `predicts::` line that names its variable is read as such a line, so write `expects::` only for what `predicts::` cannot say. Name the concepts of the phenomenon as well as the quantity predicted (`- expects:: [[binding-capacity]], [[swelling]] | …`): evidence is paired with the line by any one of its variables, and the predicted quantity alone misses most of what bears on a claim. `; from E<n>` names the equation the line follows from.
+
 A hypothesis with no rival cannot be tested informatively, so write the rivals even when they seem unlikely. A rival worth its own card gets one and is linked with `rivals::`. Status: `open`, `supported`, `refuted`, `retired`.
 
 **Predictions in Codes, in a format-2 vault** (2.0.0). Each prediction under **Predictions** that names a variable also goes into Codes as a `predicts::` line, so it can be checked against observations as they arrive: the variable as a link, then `rises`, `falls`, `unchanged` or `= <value with unit>`, the conditions after ` — when `, the assumption cards it needs after `; needs` if any, and last how it was reached (`deduced`, `computed`, `plausible` or `speculative`). A hypothesis has no numbered commitments, so its lines carry no `C<n> → ` (a theory's do: `brain-mesh-discover`).
@@ -308,6 +335,10 @@ One observation card per result, in the run's own folder, as for any source (`br
 
 `check` then verifies that each number really appears in the sealed output, exactly as it does for a number read off a
 figure or a page. A number that is not in the log is not in the brain: rerun, or correct the card.
+
+**Then judge them (2.3.12).** `experiment run` ends by saying so: once the result cards are written and built, `python3 tools/mesh.py calibrate digest <P###>` lists every conclusion line the run's cards are paired with, and the hypothesis (or theory) the experiment `tests::` is always among them, whatever the cards measure. Judge each pair and record it (`mesh.py calibrate judge`), then read `mesh.py calibrate data <P###>`: what each result did to the accounts. A result of the brain's own moves only the second standing line, "with the brain's own results"; a theory's standing against the literature is never moved by it. The hypothesis card's status and text change only now, after the run is sealed and judged.
+
+**More than one experiment.** `mesh.py calibrate untested` lists the expectation lines of theories and hypotheses that no judgement supports or contradicts, each with the data-set cards that state one of its variables; `mesh.py experiment new <T###|H###> --expects <n>` drafts an experiment card for one such line, with its question and registered prediction taken from the line's `for:` and `against:` and the data sets named. The card is marked `proposed`: nothing is registered and nothing is run until the owner approves (sections 4 and 4a). A hypothesis with several lines gets an experiment for each.
 
 ## 5. Assess the outcome
 

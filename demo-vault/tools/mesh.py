@@ -4385,7 +4385,7 @@ def cmd_ask(m, args):
     pg = sorted([r for r in pg if r[0] > 0], key=lambda r: (-r[0], r[1].id))
     pg = [r for r in pg if r[0] >= 0.3 * pg[0][0]] if pg else pg  # well below the best match is noise
     secs.append(("The brain's conclusions: findings, tensions, contradictions, gaps, hypotheses, theories (graded; open each with `show`)",
-                 [x for _sc, p in pg[:20] for x in [f"{p.id} [{p.type}, {p.status}] {one(plain(p.title), 150)}"] + ([f"  standing {y}" for y in calib_view(m).short(p.id)] if p.id in calib_base(m).concl else [])], len(pg), 0.25))
+                 ["\n".join([f"{p.id} [{p.type}, {p.status}] {one(plain(p.title), 150)}"] + ([f"  standing {y}" for y in calib_view(m).short(p.id)] if p.id in calib_base(m).concl else [])) for _sc, p in pg[:20]], len(pg), 0.25))  # 2.3.12: each conclusion with its standing, against the literature and apart from it with the brain's own results
     near = {t for c in named for k_, v in m.cards[c].codes for t in m.ids(v)[0]}  # what a named card links: its sides, its support
     ev = [(card_score(m, c, Q, w, kw) + (0.01 if c.id in near else 0.0), c) for c in m.evidence(src) if c.id not in named]
     ev = sorted([r for r in ev if r[0] > 0], key=lambda r: (r[1].id not in near, -r[0], r[1].id))  # a named card's own sides and support come first
@@ -4750,7 +4750,7 @@ def zoom_card(m, c, budget):
     hist = [f"{k_}: {one(plain(v), 200)}" for k_ in ("graded", "reviewed", "explained_by", "resolved_by") for v in c.all(k_)][-4:]
     sg = sorted({r[1]: r for t in m.terms(c) for r in sig.get(t, []) if c.id in r[1] or c.id in r[2]}.values(), key=lambda r: -r[0])
     head = [f"{c.id} [{c.type}, {c.status}] {one(plain(c.title), 200)}", f"  topic:{page_topic(m, c) or '-'} · concepts: {', '.join(sorted(m.terms(c))[:10])}" + (f" · working on it: {', '.join(wk)}" if wk else " · nothing works on it")]
-    if c.id in calib_base(m).concl: head += [f"  standing {x}" for x in calib_view(m).short(c.id)]  # 2.3.12: against the literature, and apart from it with the brain's own results
+    if c.id[:1] in CALIB_PAGES and c.id in calib_base(m).concl: head += [f"  standing {x}" for x in calib_view(m).short(c.id)]  # 2.3.12: against the literature, and apart from it with the brain's own results
     foot = [f"Go down: `zoom <evidence id>`. The evidence side by side: `table {c.id}`." + (f" The full dossier: `report contradictions {c.id}`." if c.id[0] in "VX" else "") + f" Afterwards: `zoom {c.id} --explored \"<what was done or found>\"`."]
     emit(head, [("What it says", opening, 0.2), ("What it rests on and sets against each other", links, 0.3), ("Ways out, and what would settle it", settle, 0.25),
                 ("Signals that name it", [sig_line(r) for r in sg[:5]], 0.1), ("History", hist, 0.15)], foot, budget)
@@ -4827,7 +4827,7 @@ def cmd_show(m, i, every=False):
             print(f"USED BY {len(hits)} cards" + (f" ({len(top)} shown: synthesis first, then the evidence most relied on; `ask` for a question, `show {c.id} --all` for every card)" if len(hits) > len(top) else "") + ":")
             for x in top: print(f"  {x.id}\t{x.type}/{x.status}\t{one(x.title, 110)}")
     if c.fam == "source": print("EVIDENCE BY TYPE:", dict(Counter(x.type for x in m.evidence(c.id))))
-    if c.id in calib_base(m).concl: print("\n".join(f"STANDING {x}" for x in calib_view(m).short(c.id)) + f"\n(`mesh.py calibrate standing {c.id}` shows every judgement with its reason)")  # 2.3.12
+    if c.fam == "page" and c.id[:1] in CALIB_PAGES and c.id in calib_base(m).concl: print("\n".join(f"STANDING {x}" for x in calib_view(m).short(c.id)) + f"\n(`mesh.py calibrate standing {c.id}` shows every judgement with its reason)")  # 2.3.12
     inbound = [(s_, r) for s_, r, d in m.edges() if d == c.id]
     if inbound:
         cut = inbound if every or len(inbound) <= 20 else inbound[:20]
@@ -5118,7 +5118,7 @@ def weekly_counts(m):
            ("likely_mentions_waiting", len(interlink_waiting(m))), ("relations_with_no_proposal", sum(1 for r in relations_listed(relations_rows(m)[0]) if not r["sug"])), ("relations_waiting", sum(1 for r in relations_rows(m)[0] if r["sug"])),
            ("after_paper_undecided", len(review_due(m))), ("reading_queue", len(queue_rows_suggested(m))), ("format", 2 if format2(m) else 1)]
     co = calib_owed(m)  # 2.3.12
-    out += [("conclusions_with_no_expectation_line", co["no_line"]), ("calibration_pairs_owed", co["never"] + co["reopened"]), ("theories_and_hypotheses_with_no_mathematics", len(mathematics_owed(m)[0]))]
+    out[-1:-1] = [("conclusions_with_no_expectation_line", co["no_line"]), ("calibration_pairs_owed", co["never"] + co["reopened"]), ("theories_and_hypotheses_with_no_mathematics", len(mathematics_owed(m)[0]))]
     mp = J(m.root, "ledger", MIGRATION_LEDGER)
     if format2(m) and os.path.exists(mp):  # read defensively: a line it cannot read is left out, the newest line of a source stands
         last = {}
@@ -14357,7 +14357,7 @@ def cmd_sync(root, msg=None, push=True):
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
         for x in calib_take_in(m): print(x)  # 2.3.12: each paper's P###_calibration.md, once
-        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [conflicts_line(m), relations_line(m), migration_line(m), tooling_line(), capture_line(m), calibration_line(m), plan_line(m)] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [conflicts_line(m), relations_line(m), migration_line(m), tooling_line(), calibration_line(m), plan_line(m), capture_line(m)] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -20786,6 +20786,7 @@ def relations_beside_mentions(m, sm, only=None):
 # records without a reader is the card's own, where the card already cites an evidence card for or against itself.
 CALIB_LEDGER = "calibration.md"   # ledger/: one line a judgement of one conclusion's line against one evidence card; append-only
 CALIB_MOVES = "calibration-moves.md"   # ledger/: one dated line each time a judgement moves a standing
+CALIB_RUNS = "calibration-runs.md"   # ledger/: one line each calibration run that was closed, with what it worked and what it left owed
 CALIB_PAGES = "THKXVG"   # the conclusions: theory, hypothesis, finding, tension, contradiction, gap
 CALIB_VERDICTS = ["supports", "contradicts", "narrows", "outside", "unclear"]
 CALIB_ALIASES = {"supported": "supports", "contradicted": "contradicts", "outside scope": "outside", "cannot tell": "unclear", "narrowed": "narrows"}
@@ -20823,6 +20824,15 @@ brain's own never moves the first. Written by the tooling when the judgement is 
 date | conclusion | which standing | what moved, from what to what | the lines that moved | the judgement that moved it.
 
 """
+CALIB_RUNS_HEAD = """# Calibration runs
+
+One line each calibration run that was closed (`mesh.py calibrate run --close`), never edited by hand: date | since
+when | what was new | what was worked and what was left owed | moves logged | tokens, as the session reported them |
+who closed it. The next run, and `mesh.py calibrate report` with no date, start from the last line.
+
+"""
+CALIB_STAGES = ["Take stock", "New sources into the corpus", "New data against theory", "New data sets", "What changed underneath", "Premises", "Standings and measures", "Consistency",
+                "Proposals", "Experiments", "Reading", "Sweep", "Text", "Frontier", "Report"]   # the stages of a calibration run, in the order PRIORITIES.md gives them (function 3, item 11)
 CALIB_TABLE = "| conclusion | evidence | verdict | reason | line | by |"
 CALIB_OUTCOMES = ("separates", "forbidden", "predicted by all", "unexplained", "not judged yet", "decides nothing")   # what one result did to the accounts
 EXPECT_FROM = re.compile(r";\s*from\s+E(\d+)\s*$")
@@ -20931,9 +20941,16 @@ class Calib:
         s.ev = {c.id: c for c in m.evidence() if c.type in CALIB_EVIDENCE}
         s.by_var, s.by_src = defaultdict(list), defaultdict(list)
         concept = lambda t: m.cards[t].fam == "concept"
+        s.named = {}   # evidence card -> {concept: where the card names it: "value" (its value is of it), "concepts" or "space"}
         for c in s.ev.values():
-            s.by_src[c.id[:4]].append(c.id)
-            for t in sorted({t for k, v in c.codes if k in CALIB_NAMES for t in m.ids(v)[0] if concept(t)}): s.by_var[t].append(c.id)
+            s.by_src[c.id[:4]].append(c.id); keys = defaultdict(set)
+            for k, v in c.codes:
+                if k not in CALIB_NAMES: continue
+                var = m.pair(v)[0] if k == "value" else None
+                for t in m.ids(v)[0]:
+                    if concept(t): keys[t].add("value" if t == var else "concepts" if k in ("value", "concepts") else "space")
+            s.named[c.id] = keys
+            for t in sorted(keys): s.by_var[t].append(c.id)
         runs = defaultdict(set)   # experiment -> the sources that are its sealed runs
         for e in m.pages("E"):
             if not e.get("retired"): runs[e.id] |= {t for v in e.all("results") for t in m.ids(v)[0] if m.cards[t].fam == "source"}
@@ -20952,7 +20969,7 @@ class Calib:
                 if t in s.concl:
                     for p in sorted(srcs):
                         for x in s.by_src.get(p, []): s.runs[t].setdefault(x, eid)
-        s._pairs, s._whens, s._state, s._seeds = {}, {}, {}, None
+        s._pairs, s._whens, s._state, s._seeds, s._how = {}, {}, {}, None, {}
 
     def whens(s, eid):
         if eid not in s._whens:
@@ -20986,11 +21003,20 @@ class Calib:
                 for eid in s.by_var.get(v, ()):
                     if eid in out: continue
                     miss = s.condition(line, eid)
-                    if miss is not None: out[eid] = "condition not stated: " + ", ".join(miss) if miss else ""
+                    if miss is None: continue
+                    mine = [x for x in line["vars"] if x in s.named[eid]]; val = [x for x in mine if "value" in s.named[eid][x]]
+                    s._how[(cid, n, eid)] = 0 if val else 1
+                    out[eid] = (f"its value is of {val[0]}" if val else f"it names {mine[0]} on its {'concepts' if 'concepts' in s.named[eid][mine[0]] else 'space'} line only, with no value of it") + ("; condition not stated: " + ", ".join(miss) if miss else "")
             for eid, exp in s.runs.get(cid, {}).items():
-                out.setdefault(eid, f"from a sealed run of {exp}, which tests {cid}")
+                if eid not in out: s._how[(cid, n, eid)] = 2; out[eid] = f"from a sealed run of {exp}, which tests {cid}"
             s._pairs[(cid, n)] = out
         return s._pairs[(cid, n)]
+
+    def how(s, cid, n, eid):
+        """0 where the card's value is of one of the line's variables, 1 where it only names one, 2 where it is paired as a
+        run's card and names none. A trial found that the first alone misses most of the cards a reader would use."""
+        s.pairs(cid, n)
+        return s._how.get((cid, n, eid), 1)
 
     def state(s, eid):
         """A short hash of what an evidence card reports: its title, its prose, its value, statistic, condition and
@@ -21337,7 +21363,7 @@ def plan_line(m):
 def calib_scope(m, args, cmd):
     """The conclusions a `calibrate` command is asked about: one card, those that name a concept, or every one.
     Returns (ids, the source asked for or '', the other arguments)."""
-    o, rest = opts_any(args, ("--concept", "--source", "--n", "--by", "--since", "--line", "--from"), (), f"calibrate {cmd}")
+    o, rest = opts_any(args, ("--concept", "--source", "--n", "--by", "--since", "--line", "--from", "--budget"), (), f"calibrate {cmd}")
     V = calib_view(m); B = V.B
     if o.get("concept"):
         c = concept_arg(m, o["concept"])
@@ -21367,6 +21393,7 @@ def calib_line_text(m, l): return f"line {l['n']} ({l['key']}): {one(plain(l['te
 def calib_shortlist(m, ids, source=""):
     """The pairs owed, in the order a judgement could move a standing: reopened first; then pairs on lines no
     judgement yet supports or contradicts; then pairs from a source not yet counted on that line; then the rest.
+    Within each, a card whose value is of one of the line's variables comes before a card that only names one.
     [(rank, conclusion, line, evidence card, note)]."""
     V = calib_view(m); B = V.B; out = []
     for cid in ids:
@@ -21379,11 +21406,17 @@ def calib_shortlist(m, ids, source=""):
             for eid in V.open(cid, n):
                 if source and eid[:4] != source: continue
                 out.append((1 if not tested else 2 if eid[:4] not in counted else 3, cid, n, eid, prs[eid]))
-    return sorted(out, key=lambda r: (r[0], PRANK[m.level(r[1])], r[1], r[2], r[3]))
+    return sorted(out, key=lambda r: (r[0], B.how(r[1], r[2], r[3]), PRANK[m.level(r[1])], r[1], r[2], r[3]))
 
 
 def calib_print_pairs(m, rows, cap, head, tail=()):
     """Print a shortlist grouped by conclusion and line, each line in full once, and end with its size."""
+    text = calib_pairs_text(m, rows, cap, head, tail); print(text)
+    print(f"\nSize of this list: {len(text)} characters, about {len(text) // 4} tokens.")
+
+
+def calib_pairs_text(m, rows, cap, head, tail=(), how=True):
+    """A shortlist as text: grouped by conclusion and line, each line in full once."""
     V = calib_view(m); B = V.B; L = [head, ""] if head else []
     shown = rows[:cap]; groups = {}
     for r in shown: groups.setdefault((r[1], r[2]), []).append(r)
@@ -21395,14 +21428,13 @@ def calib_print_pairs(m, rows, cap, head, tail=()):
             k += 1; h, codes = calib_card_lines(m, eid)
             L.append(f"  {k}. {h}"); L += [f"     {codes}"] * bool(codes) + [f"     note: {note}"] * bool(note)
         L.append("")
-    if len(rows) > cap: L.append(f"… {len(rows) - cap} more pairs owed in this scope (`--n {len(rows)}` prints every one).")
-    if shown:
+    if len(rows) > cap and how: L.append(f"… {len(rows) - cap} more pairs owed in this scope (`--n {len(rows)}` prints every one).")
+    if shown and how:
         L += ["Judge each from the list where it can be judged, and open the card where it cannot (`mesh.py show <id>`):",
               "  mesh.py calibrate judge <conclusion> <evidence> supports|contradicts|narrows|outside|unclear \"<reason>\" [--line <n>] --by <who>",
               "  or many at once from a table: mesh.py calibrate judge --from <file>, with the columns " + CALIB_TABLE,
               "narrows: it holds only under a condition the line does not state (name the condition). outside: the card does not test the line. unclear: it cannot be told from the card."]
-    text = "\n".join(L + list(tail)); print(text)
-    print(f"\nSize of this list: {len(text)} characters, about {len(text) // 4} tokens.")
+    return "\n".join(L + list(tail))
 
 
 def calib_verdict(t):
@@ -21707,6 +21739,79 @@ def calib_report(m, since="", cap=10):
     return L
 
 
+def calib_runs(m):
+    """[{date, since, ...}] of ledger/calibration-runs.md, oldest first."""
+    p = J(m.root, "ledger", CALIB_RUNS); out = []
+    for l in (rd(p).splitlines() if os.path.exists(p) else []):
+        x = [y.strip() for y in l[2:].split(" | ")] if l.startswith("- ") else []
+        if len(x) >= 2 and re.fullmatch(r"\d{4}-\d\d-\d\d", x[0]): out.append(dict(date=x[0], since=x[1], line=l[2:]))
+    return out
+
+
+def calib_last_run(m):
+    """The date of the last calibration run that was closed, or ''."""
+    r = calib_runs(m)
+    return r[-1]["date"] if r else ""
+
+
+def calib_new(m, since, source=""):
+    """What is new since a date, for the first stage of a run: {sources, datasets, runs, changed, conclusions}, each a list
+    of ids. A card counts by its `updated:` date, the day included, so nothing of the closing day is missed."""
+    B = calib_base(m); day = lambda c: str(c.fm.get("updated", ""))[:10]; new = lambda c: day(c) >= since
+    ev = [c for c in m.evidence() if new(c) and (not source or c.id[:4] == source)]
+    srcs = sorted({c.id[:4] for c in ev} | {c.id for c in m.cards.values() if c.fam == "source" and not c.get("retired") and new(c) and (not source or c.id == source)})
+    return dict(sources=[s for s in srcs if s not in B.run_srcs and not (s in m.cards and m.cards[s].get("run_of"))],
+                runs=[s for s in srcs if s in B.run_srcs or (s in m.cards and m.cards[s].get("run_of"))],
+                datasets=sorted(d.id for d in m.pages("D") if not d.get("retired") and new(d)) if not source else [],
+                changed=sorted(c.id for c in m.cards.values() if c.fam == "evidence" and new(c) and (c.get("corrected") or c.get("retired") or c.get("retracted")) and (not source or c.id[:4] == source)),
+                conclusions=sorted(c for c, x in B.concl.items() if new(x)) if not source else [])
+
+
+def calib_run_lines(m, since, ids, source="", budget=0, scope=""):
+    """The worklist of a calibration run, in the order of the stages PRIORITIES.md gives (function 3, item 11): each stage
+    with its count and the command that works it. With a budget in tokens, the pairs themselves are printed, the ones
+    that could most move a standing first, until their estimated size reaches it; the rest are counted as owed."""
+    V = calib_view(m); B = V.B; new = calib_new(m, since, source); when = f"since {since}" if since else "since calibration began"
+    rows = calib_shortlist(m, ids, source); fresh = [r for r in rows if r[0] > 0]; again = [r for r in rows if r[0] == 0]
+    names = lambda xs, k=8: (": " + ", ".join(xs[:k]) + (" …" if len(xs) > k else "")) if xs else ""
+    nb = "not built in this version"; left = [budget]; out = []
+    def stage(k, text): out.append(f"{k}. {CALIB_STAGES[k]}: {text}")
+    def pairs(rs, what):
+        """The pairs of one stage: counted with their size, or with a budget printed until it is spent."""
+        size = len(calib_pairs_text(m, rs, len(rs), "", how=False)) // 4 if rs else 0
+        if not budget or not rs: return [f"   {len(rs)} {what}, about {size} tokens to print (`mesh.py calibrate pairs{scope}`; judged with `mesh.py calibrate judge`)"] if rs else [f"   0 {what}"]
+        k = 0
+        while k < len(rs) and len(calib_pairs_text(m, rs[:k + 1], k + 1, "", how=False)) // 4 <= left[0]: k += 1
+        text = calib_pairs_text(m, rs[:k], k, "", how=False) if k else ""; left[0] -= len(text) // 4
+        return ([f"   {len(rs)} {what}; {k} printed within the budget of {budget} tokens, {len(rs) - k} left as owed and carried to the next run:"] + ["   " + l for l in text.splitlines()]) if k else [f"   {len(rs)} {what}; none fits what is left of the budget of {budget} tokens, so {len(rs)} are left as owed and carried to the next run"]
+    stage(0, f"what is new {when}")
+    out += [f"   sources carded: {len(new['sources'])}{names(new['sources'])}" + (f" (each: `mesh.py calibrate digest <P###>`)" if new["sources"] else ""),
+            f"   data-set cards added: {len(new['datasets'])}{names(new['datasets'])}",
+            f"   runs sealed: {len(new['runs'])}" + names([f"{s} (of {B.run_srcs.get(s) or 'an experiment'})" for s in new["runs"]]) + (f" (each: `mesh.py calibrate data <P###>`)" if new["runs"] else ""),
+            f"   evidence cards corrected, retracted or retired: {len(new['changed'])}{names(new['changed'])}",
+            f"   conclusion cards changed: {len(new['conclusions'])}{names(new['conclusions'])}"]
+    stage(1, f"{nb} (a new source's accounts are not yet set against the theory cards)")
+    stage(2, "evidence nobody has judged against the lines it is paired with"); out += pairs(fresh, "pairs never judged")
+    ut = [(cid, l, [d for d in ds if d.id in new["datasets"]]) for cid, l, ds in calib_untested(m, ids)]; ut = [r for r in ut if r[2]]
+    stage(3, f"{len(new['datasets'])} added {when}; untested lines of theories and hypotheses they could test: {len(ut)}" + (f" (`mesh.py calibrate untested --since {since or '<date>'}`; a proposed experiment for each: `mesh.py experiment new <card> --expects <n>`)" if ut else ""))
+    out += [f"   {', '.join(d.id for d in ds)}: {cid} line {l['n']}: {one(plain(l['text']), 110)}" for cid, l, ds in ut[:10]] + [f"   … {len(ut) - 10} more"] * (len(ut) > 10)
+    stage(4, "judgements reopened because a line was reworded or an evidence card changed in what it reports"); out += pairs(again, "pairs reopened")
+    gone = calib_owed(m)["withdrawn"]
+    if gone: out.append(f"   judgements withdrawn with their evidence: {len(gone)} (`mesh.py calibrate`)")
+    stage(5, f"{nb} (there is no premise card yet)")
+    mv = calib_moves_read(m, since)
+    stage(6, f"the standing of every one of the {len(B.concl)} conclusions is worked out again at each command, from the judgements on record; moves logged {when}: {len(mv)} (`mesh.py calibrate moved" + (f" --since {since}" if since else "") + "`)")
+    for k in (7, 8): stage(k, nb + (" (the results no account bears on, and the contradictions and tensions nothing works on, are listed by `mesh.py calibrate unexplained`)" if k == 8 else ""))
+    stage(9, f"{nb} (by role, each checked for earlier runs); a proposed experiment is drafted from an untested line under stage 3")
+    stage(10, nb)
+    due = sorted((c for c in (ids if ids else B.concl) if c not in V.swept or V.swept[c][0] < since), key=lambda c: (V.swept.get(c, ("",))[0], PRANK[m.level(c)], c))
+    stage(11, f"{len(due)} of {len(ids)} conclusions due, never swept or not swept {when}{names(due, 6)} (`mesh.py calibrate sweep --n 1`, then `mesh.py calibrate swept <card> --by <who>`)")
+    stage(12, f"{nb} (a reader revises it; the cards whose standing moved since their `updated:` date: {len(calib_revise(m))}, `mesh.py calibrate moved`)")
+    stage(13, nb)
+    stage(14, "`mesh.py calibrate report" + (f" --since {since}" if since else "") + "`, then close the run: `mesh.py calibrate run --close --tokens <what the session used> --by <who>`")
+    return out
+
+
 def cmd_calibrate(m, args):
     """`calibrate` prints what is owed. `standing`, `pairs`, `digest`, `moved`, `sweep` and `untested` read; `judge`,
     `reopen` and `swept` write to ledger/calibration.md. The tool shortlists and a reader judges: no command here
@@ -21715,7 +21820,8 @@ def cmd_calibrate(m, args):
     use = ("calibrate | calibrate standing [<card>|--concept <c>] | calibrate pairs [<card>|--concept <c>|--source <P###>] [--n <k>] | calibrate digest <P###> | "
            "calibrate judge <conclusion> <evidence> <verdict> \"<reason>\" [--line <n>] [--by <who>] | calibrate judge --from <file> [--by <who>] | calibrate moved [--since <date>] | "
            "calibrate reopen <card>|--concept <c> | calibrate sweep [--n <k>] | calibrate swept <card> --by <who> | calibrate untested [--data <D###>|--since <date>] | "
-           "calibrate data [<P###> ...|--since <date>|--unjudged] [--n <k>] | calibrate unexplained [--concept <c>] [--space <s>] | calibrate report [--since <date>] [--n <k>]")
+           "calibrate data [<P###> ...|--since <date>|--unjudged] [--n <k>] | calibrate unexplained [--concept <c>] [--space <s>] | calibrate report [--since <date>] [--n <k>] | "
+           "calibrate run [--since <date>] [<card>|--concept <c>|--source <P###>] [--budget <tokens>] | calibrate run --close [--tokens <n>] [--by <who>]")
     V = calib_view(m); B = V.B
     if sub == "":
         if rest: sys.exit(f"calibrate: unknown option '{rest[0]}'\n{use}")
@@ -21761,8 +21867,8 @@ def cmd_calibrate(m, args):
             done = sum(1 for (cid, n), es in V.entries.items() for e in es if e["eid"][:4] == src and e["status"] == "stands")
             head = (f"Digest for {src} ({short_cite(m.cards[src])}): the expectation lines its {len(B.by_src.get(src, []))} observation, model and oddity cards bear on, by conclusion. "
                     f"{len(rows)} pair{'s' * (len(rows) != 1)} to judge; {done} already judged. A reader in a batch writes the judgements to {src}_calibration.md in the paper's own folder, as the table {CALIB_TABLE}, and the launching session's sync takes it in.")
-            rows = sorted(rows, key=lambda r: (r[1], r[2], r[0], r[3]))
-        else: head = f"Pairs owed: {len(rows)} in this scope, the ones a judgement could most move first (reopened; then lines nothing yet supports or contradicts; then a source not yet counted on the line; then the rest)."
+            rows = sorted(rows, key=lambda r: (r[1], r[2], r[0], B.how(r[1], r[2], r[3]), r[3]))
+        else: head = f"Pairs owed: {len(rows)} in this scope, the ones a judgement could most move first (reopened; then lines nothing yet supports or contradicts; then a source not yet counted on the line; then the rest; within each, a card whose value is of the line's variable before one that only names it)."
         tail = calib_outcome_tail(m, B.by_src.get(src, []), f"What the results of {src} did to the theories and hypotheses, as judged so far (`mesh.py calibrate data {src}` sets each beside every account):") if sub == "digest" else []
         if not rows: print(head + "\n\nNothing is owed here." + "\n".join([""] + tail)); return
         calib_print_pairs(m, rows, cap, head, tail)
@@ -21880,8 +21986,34 @@ def cmd_calibrate(m, args):
     if sub == "report":
         o, pos = opts_any(rest, ("--since", "--n"), (), "calibrate report")
         if o.get("since") and not re.fullmatch(r"\d{4}-\d\d-\d\d", o["since"]): sys.exit("calibrate report: --since takes a date, as in 2026-12-01")
-        print(f"Calibration report{' since ' + o['since'] if o.get('since') else ''}: what the data did to the theories and hypotheses, and what is owed\n")
-        print("\n".join(calib_report(m, o.get("since", ""), int(o["n"]) if o.get("n", "").isdigit() and int(o["n"]) else 10)))
+        since = o.get("since") or calib_last_run(m)
+        print("Calibration report" + (f" since {since}" if o.get("since") else f" since the last closed run ({since})" if since else "") + ": what the data did to the theories and hypotheses, and what is owed\n")
+        print("\n".join(calib_report(m, since, int(o["n"]) if o.get("n", "").isdigit() and int(o["n"]) else 10)))
+        return
+    if sub == "run":
+        if "--close" in rest:
+            o, pos = opts_any(rest, ("--tokens", "--by"), ("--close",), "calibrate run --close")
+            if pos: sys.exit("calibrate run --close [--tokens <n>] [--by <who>]: records the run; it takes no card")
+            if o.get("tokens") and not o["tokens"].isdigit(): sys.exit("calibrate run --close: --tokens takes the number of tokens the session reports it used")
+            calib_settle(m); V = calib_view(m); since = calib_last_run(m); new = calib_new(m, since); ow = calib_owed(m)
+            judged = sum(1 for r in V.all_rows if r["verdict"] in CALIB_VERDICTS and r["by"] != "card" and r["date"] >= since)
+            swept = sum(1 for r in V.all_rows if r["verdict"] == "swept" and r["date"] >= since)
+            line = (f"- {TODAY} | since {since or 'calibration began'} | new: sources {len(new['sources'])}, data sets {len(new['datasets'])}, runs sealed {len(new['runs'])}, evidence corrected or retired {len(new['changed'])}, conclusions changed {len(new['conclusions'])}"
+                    f" | worked: judgements recorded {judged}, sweeps closed {swept}; left owed: never judged {ow['never']}, reopened {ow['reopened']}, conclusions with no expectation line {ow['no_line']}, not yet swept {sum(1 for c in B.concl if c not in V.swept)}"
+                    f" | moves logged {len(calib_moves_read(m, since))} | tokens {o.get('tokens') or 'not reported'} | by {' '.join(o.get('by', 'not named').replace('|', '/').split())}")
+            p = J(m.root, "ledger", CALIB_RUNS)
+            wr(p, (rd(p) if os.path.exists(p) else CALIB_RUNS_HEAD).rstrip("\n") + ("\n" if os.path.exists(p) and "\n- " in rd(p) else "\n\n") + line + "\n")
+            print(f"calibrate run: closed and recorded in ledger/{CALIB_RUNS}:\n{line[2:]}\nThe next run, and `mesh.py calibrate report` with no date, start from {TODAY}.")
+            return
+        ids, o, extra = calib_scope(m, rest, "run"); src = o.get("source", "")
+        if src and (not re.fullmatch(r"P\d{3}", src) or src not in m.cards): sys.exit(f"calibrate run: no source {src}")
+        if o.get("since") and not re.fullmatch(r"\d{4}-\d\d-\d\d", o["since"]): sys.exit("calibrate run: --since takes a date, as in 2026-12-01")
+        if o.get("budget") and not (o["budget"].isdigit() and int(o["budget"])): sys.exit("calibrate run: --budget takes a number of tokens")
+        since = o.get("since") or calib_last_run(m); last = calib_last_run(m)
+        scope = (f" {rest[0]}" if rest and not rest[0].startswith("--") else "") + (f" --concept {o['concept']}" if o.get("concept") else "") + (f" --source {src}" if src else "")
+        print("Calibration run: the worklist, in the order of its stages" + (f", for{scope}" if scope else "") + ". " + (f"The last run was closed on {last}." if last else "No run has been closed yet.")
+              + " A run records judgements and works out standings without the owner; a new theory, hypothesis or premise, a placement in the spaces, an experiment's run and the superseding of a theory wait for the owner.\n")
+        text = "\n".join(calib_run_lines(m, since, ids, src, int(o["budget"]) if o.get("budget") else 0, scope)); print(text)
         return
     if sub == "untested":
         o, pos = opts_any(rest, ("--data", "--since"), (), "calibrate untested")
@@ -21922,6 +22054,8 @@ def calibration_weekly(m):
     L = ["", "## Calibration" + (f" (since the weekly line of {since})" if since else " (since calibration began)")] + calib_report(m, since)
     L.append(f"Text to be revised by a reader: {len(owe)}" + (": " + ", ".join(c for c, _d in owe) if owe else "") + ". Miss rate of the pairing: " + (f"{miss} of {of} ({round(100 * miss / of)}%)" if of else "not measured yet")
              + f". Not yet swept: {sum(1 for c in V.B.concl if c not in V.swept)} of {len(V.B.concl)} conclusions (`mesh.py calibrate sweep --n 1`, one a week).")
+    last = calib_last_run(m)
+    L.append((f"The last calibration run was closed on {last}" if last else "No calibration run has been closed yet") + f" (`mesh.py calibrate run` prints the worklist in stage order; `--close` records it in ledger/{CALIB_RUNS}).")
     ml = mathematics_line(m)
     if ml: L.append(ml)
     return L
@@ -21968,7 +22102,7 @@ WRITES_WHEN = {  # command: the subcommands or options that write; any other use
     "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
     "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
     "queue": ("add", "mark"), "literature": ("judge", "record"), "capture": ("--apply",), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
-    "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",),
+    "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",),
 }
 DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
            "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry", "literature": "literature judge|record", "capture": "capture"}
@@ -22186,7 +22320,13 @@ calibrate judge <conclusion> <evidence> supports|contradicts|narrows|outside|unc
 calibrate moved [--since <date>]   every standing a judgement moved, and the cards whose text a reader now revises
 calibrate reopen <card>|--concept <c>   reopen every judgement of those conclusions, for a full reassessment
 calibrate sweep [--n <k>] | calibrate swept <card> --by <who>   the conclusions least recently swept, each with the evidence the pairing did not propose; close a sweep
-calibrate untested            expectation lines of theories and hypotheses that nothing supports or contradicts, with the held data that could test each
+calibrate untested [--data <D###>|--since <date>]   expectation lines of theories and hypotheses that nothing supports or contradicts, with the held data that could test each; for one data set, or those carded since a date
+calibrate data [<P###> ...|--since <date>|--unjudged] [--n <k>]   data against theory: each result of those sources set beside every line of a theory or hypothesis it is paired with, and what it did:
+                              it separates two rivals, every account predicts it, an account forbids it, no account bears on it, or it is not judged yet
+calibrate unexplained [--concept <c>] [--space <s>]   the observation and oddity cards no theory or hypothesis line is paired with, by space and variable, and the contradictions and tensions nothing works on
+calibrate report [--since <date>] [--n <k>]   what the data did to the theories since the last closed run: standings moved, results that separate or are forbidden, the unexplained, what is owed, untested lines held data could test
+calibrate run [--since <date>] [<card>|--concept <c>|--source <P###>] [--budget <tokens>]   the worklist of a calibration run in stage order, each stage with its count and command; with a budget, the pairs that fit it
+calibrate run --close [--tokens <n>] [--by <who>]   record the run in ledger/calibration-runs.md: what was new, what was worked, what is left owed, the moves, the tokens
 tidy [P###|<id>]              keep each link once and drop empty items on the link lists in Codes (a fold or a hand edit can leave them)
 tidy --facts [<concept> ...]  put each hub's 'What is known' oldest first, by the year of the evidence each fact links (issue #146)
 log <message>                 append a dated changelog line          schema   print the enforced sets
@@ -22774,9 +22914,9 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="oddity_kind::",
          survives="a merge keeps the line of the card kept, as any Codes line; upgrade leaves cards alone",
          tested_by="an oddity enters the ranked list only when it says it is unexplained"),
-    dict(name="the line a conclusion states of what would count for and against it", weekly="reports the conclusions that state no expectation line, in the calibration section `weekly` prints", since="2.3.12", lines=["expects"],
-         stored="`- expects::` lines in the Codes of a theory, hypothesis, finding, tension, contradiction or gap card, any number, numbered in order; in a format-2 vault a theory's or hypothesis's `predicts::` line that names its variable is read as one too",
-         written_by="build (it keeps them in Codes and moves one written below Linked from back up); otherwise by hand as the skills that write each kind of conclusion say",
+    dict(name="the line a conclusion states of what would count for and against it", weekly="reports the conclusions that state no expectation line, in the calibration section `weekly` prints", since="2.3.12", lines=["expects", "drafted_from"],
+         stored="`- expects::` lines in the Codes of a theory, hypothesis, finding, tension, contradiction or gap card, any number, numbered in order; in a format-2 vault a theory's or hypothesis's `predicts::` line that names its variable is read as one too; `- drafted_from::` on an experiment card records the line it was drafted from (`experiment new --expects`)",
+         written_by="build (it keeps them in Codes and moves one written below Linked from back up), experiment (the drafted_from:: record); otherwise by hand as the skills that write each kind of conclusion say",
          checked_by="check, in either format: a line on a card that is no conclusion, with no variable, with a variable or condition that is not a concept, or with no for: part is an error; a theory or hypothesis line with no against: part, and a line that follows from an equation its card does not state, are warnings",
          reminded_by="calibrate, health and sync count the conclusions that state no expectation line", marks=["conclusions state no expectation line"],
          documented_in=["brain-mesh-discover", "brain-mesh-experiment", "brain-mesh-gaps", "brain-mesh-housekeeping"], keyword="expects::",
@@ -22800,6 +22940,15 @@ STRUCTURES = [
          documented_in=["brain-mesh-housekeeping", "brain-mesh-access"], keyword="calibrate moved",
          survives="a card folded into another is followed to the one kept; nothing is ever rewritten; the first run sets the starting position and logs no move; upgrade leaves the file alone",
          tested_by="a move is logged once"),
+    dict(name="the record of calibration runs", weekly="reports when the last calibration run was closed, in the calibration section `weekly` prints", since="2.3.12",
+         files=["ledger/calibration-runs.md"],
+         stored="ledger/calibration-runs.md, append-only: date | since when | what was new (sources, data sets, runs sealed, evidence corrected or retired, conclusions changed) | what was worked and what was left owed | moves logged | tokens as the session reported them | who closed it",
+         written_by="calibrate run --close",
+         checked_by="calibrate run --close refuses a token count that is not a number; a line that cannot be read is left out, and the run before it stands as the last",
+         reminded_by="`calibrate run` opens with the date the last run was closed, or says that none has been; `calibrate report` with no date reports since it", marks=["The last run was closed on", "No run has been closed yet"],
+         documented_in=["brain-mesh-housekeeping"], keyword="calibrate run",
+         survives="nothing is ever rewritten; a merge or a retirement changes no line, since a line holds counts and no card; upgrade leaves the file alone",
+         tested_by="calibrate run prints the worklist in stage order"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.

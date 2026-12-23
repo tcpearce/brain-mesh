@@ -8328,6 +8328,987 @@ def scan_todo(m, pid):
     return [(cid, unc) for cid, (_h, unc) in sorted(scan_state(m, pid).items()) if unc and cid not in dec and m.cards[cid].priority != "low"]
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# 2.3.13, WORK IN PROGRESS: written and not yet wired in or tested. No command, `check` or `build` calls anything in
+# this block yet (see the commit message for what is left). Equations and figures reach the concept cards; every
+# symbol of an equation is linked to its concept; and what a source owes of these is a worklist the tool lays out
+# (`owed`), a gate when the source is integrated, and a debt that is counted. The tool does the mechanical part
+# (finds, lays out, checks, refuses or counts); a reader or an agent judges. Everything is worked out from the cards
+# and the sources' files once per run (`once`).
+
+CONCEPT_EQUATIONS_SHOWN = 6   # equations a concept card shows in its generated block (MESH.json `concept_equations_shown`); the whole list is on its page of every card
+CONCEPT_FIGURES_SHOWN = 6     # figure and table crops it shows (MESH.json `concept_figures_shown`)
+KEY_FIGURE_WIDTH = 400        # the width at which the hand-kept '## Key equations and figures' section embeds a panel
+EQ_TAIL = re.compile(r"\s*\((?:eq\.?|equation)\s*([0-9A-Za-z]+)\)\s*$")   # the equation's own number at the end of an equation line
+EMBED_CROP = re.compile(r"!\[\[(" + CROP_NAME + r")\.(?:webp|png)(?:\|[^\]]*)?\]\]")
+CAPTION = re.compile(r"\s*(Supplementary\s+)?(Fig(?:ure)?\.?|Table)\s*(S?)(\d+)", re.I)   # a caption at the start of a paragraph, as `figure` reads one off a page
+SYMBOL_LINE = re.compile(r"^\s*(.+?)\s*=\s*(\[\[[^\]]+\]\]|none\b)\s*(?:[—–]\s*(.*))?$")
+GREEK_LETTERS = frozenset("alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa varkappa lambda mu nu xi omicron pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega ell hbar".split())
+# The names `check` never asks a symbol line for, in one place. `e` and `\pi` are the constants; `d` is the d of a
+# derivative or an integral (dq/dt, \frac{dq}{dt}, \int … dt, an upright \mathrm{d}), and a d that stands alone is a
+# symbol like any other; the rest are operators and functions, with or without their backslash. An index of summation
+# is found in the equation itself (the letters under a \sum or a \prod) and is not listed here.
+SYMBOL_EXEMPT = frozenset(["e", "\\pi", "d", "\\sum", "\\prod", "\\int", "\\oint", "\\log", "\\ln", "\\lg", "\\exp", "\\sin", "\\cos", "\\tan", "\\cot", "\\sec", "\\csc", "\\sinh", "\\cosh", "\\tanh",
+                           "\\arcsin", "\\arccos", "\\arctan", "\\max", "\\min", "\\sup", "\\inf", "\\lim", "\\arg", "\\argmax", "\\argmin", "\\det", "\\dim", "\\ker", "\\gcd", "\\deg", "\\Pr", "\\sgn", "\\erf",
+                           "\\partial", "\\nabla", "\\infty"])
+SYM_FONTS = ("mathrm", "mathbf", "mathit", "boldsymbol", "bm", "text", "textrm", "textit", "textbf", "mathsf", "mathtt", "operatorname", "mbox", "mathnormal")   # type that does not change which symbol a letter is
+SYM_ACCENTS = ("hat", "widehat", "bar", "overline", "tilde", "widetilde", "dot", "ddot", "vec", "check", "breve", "mathcal", "mathbb", "mathfrak", "mathscr")  # marks and alphabets that do
+SYM_BOUND = ("sum", "prod", "coprod", "bigcup", "bigcap", "bigoplus", "bigotimes", "bigvee", "bigwedge", "max", "min", "sup", "inf", "lim", "argmax", "argmin")  # what stands under these is an index, not a symbol
+SYM_SKIP = ("begin", "end", "label", "tag", "ref", "eqref", "cite", "color", "textcolor", "hspace", "vspace", "phantom", "hphantom", "vphantom")  # their argument is not mathematics
+SYM_MARKS = ("*", "\\ast", "\\star", "\\prime", "\\dagger", "'")   # a superscript that is part of a symbol's name, not an exponent
+OWED_KINDS = ("equations", "symbols", "figures", "shown")
+OWED_WORDS = {"equations": "equation", "symbols": "symbol", "figures": "figure", "shown": "not shown"}
+GATE_LEDGER = "integrated.md"   # ledger/: the sources that hold the status integrated, and how each took it
+
+
+def once(m, key, make):
+    """A value worked out once in a run of the tool for this vault (kept on the Mesh that was opened)."""
+    d = m.__dict__.setdefault("_once", {})
+    if key not in d: d[key] = make()
+    return d[key]
+
+
+def equation_parts(v):
+    """An equation line in parts: (its LaTeX, the equation's own number or '')."""
+    mo = EQ_TAIL.search(v)
+    return (v[:mo.start()].strip() if mo else v.strip()), (mo.group(1) if mo else "")
+
+
+def card_equations(c): return [equation_parts(v) for v in c.all("equation")]
+def tex_key(tex): return re.sub(r"\s+", "", tex)
+def eq_anchors(m, c): return [a[3:] if a.startswith("SI-") else a for a in m.anchors(c) if re.fullmatch(r"(SI-)?eq[0-9a-z]+", a)]
+
+
+# ---- the symbols of an equation ----
+
+def sym_clean(tex):
+    """An equation's LaTeX made ready to be read for its symbols: no `$`, no spacing or sizing commands, and the d of
+    a derivative written dq/dt or under an integral taken out (the d of \\frac{dq}{dt} and an upright d are met as the
+    equation is read)."""
+    s = str(tex).replace("$", " ")
+    s = re.sub(r"\\\\|&", " ", s)   # the row and column breaks of an aligned equation
+    s = re.sub(r"\\(?:left|right|bigg?|Bigg?|displaystyle|textstyle|scriptstyle|limits|nolimits|quad|qquad)(?![A-Za-z])", " ", s)
+    s = re.sub(r"\\[,;:! ]", " ", s)
+    if "d" in SYMBOL_EXEMPT:
+        D, V = r"(?:\\mathrm\s*\{\s*d\s*\}|d)", r"(?:\\[A-Za-z]+|[A-Za-z])"
+        s = re.sub(r"(?<![A-Za-z\\])" + D + r"\s*(" + V + r")\s*/\s*" + D + r"\s*(" + V + r")", lambda mo: " " + mo.group(1) + " / " + mo.group(2) + " ", s)
+        cut = re.search(r"\\o?i{0,2}nt(?![A-Za-z])", s)
+        if cut: s = s[:cut.end()] + re.sub(r"(?<![A-Za-z\\])" + D + r"(?=\s*" + V + r")", " ", s[cut.end():])
+    return s
+
+
+def _tex_group(s, i):
+    """The brace group that opens at s[i]: (its content, the index after its closing brace)."""
+    depth, j = 0, i
+    while j < len(s):
+        if s[j] == "\\": j += 2; continue
+        if s[j] == "{": depth += 1
+        elif s[j] == "}":
+            depth -= 1
+            if depth == 0: return s[i + 1:j], j + 1
+        j += 1
+    return s[i + 1:], len(s)
+
+
+def _tex_atom(s, i):
+    """What a `_` or a `^` takes at s[i]: a brace group, a command (with the group it wraps), or one character."""
+    while i < len(s) and s[i] == " ": i += 1
+    if i >= len(s): return "", i
+    if s[i] == "{": return _tex_group(s, i)
+    if s[i] == "\\":
+        mo = re.match(r"\\[A-Za-z]+|\\.", s[i:])
+        if not mo: return "", i + 1
+        j = k = i + mo.end()
+        while k < len(s) and s[k] == " ": k += 1
+        if mo.group(0)[1:] in SYM_FONTS + SYM_ACCENTS and k < len(s) and s[k] == "{":
+            g, k2 = _tex_group(s, k)
+            return mo.group(0) + "{" + g + "}", k2
+        return mo.group(0), j
+    return s[i], i + 1
+
+
+def _sub_text(a):
+    """A subscript as part of a symbol's name: its roman type and its spaces dropped, so q_{\\mathrm{max}} and q_{max}
+    are one symbol."""
+    a = re.sub(r"\\(?:" + "|".join(SYM_FONTS) + r")\s*\{([^{}]*)\}", lambda mo: mo.group(1), a)
+    return re.sub(r"\s+", "", a)
+
+
+def eq_symbols(tex):
+    """The letter-like symbols of an equation, each once in the order met, and its indices: (['Q', 'Q_0', 'k', 'T',
+    'T_0'], {'i'}). A symbol is a Latin or a Greek letter with any subscript (and a prime or a star); an accent or
+    another alphabet makes another symbol (\\hat{y}, \\mathcal{L}), roman or bold type does not. Operators, numerals,
+    functions, words in roman type and the names in SYMBOL_EXEMPT are not symbols; the letters under a sum or a product
+    are indices, and a letter that is only an index is left out."""
+    out, idx = [], set()
+    def add(tok):
+        if tok and tok not in out: out.append(tok)
+    def tail(s, i, base):
+        """Read the subscript, the marks and the exponents that follow a base: (the symbol, the next index, the exponents)."""
+        sub, mark, exps = None, "", []
+        while True:
+            j = i
+            while j < len(s) and s[j] == " ": j += 1
+            if j < len(s) and s[j] == "_" and sub is None: sub, i = _tex_atom(s, j + 1); continue
+            if j < len(s) and s[j] == "'": mark += "'"; i = j + 1; continue
+            if j < len(s) and s[j] == "^":
+                a, i = _tex_atom(s, j + 1)
+                if a.strip() in SYM_MARKS: mark += "^" + a.strip()
+                else: exps.append(a)
+                continue
+            break
+        st = _sub_text(sub) if sub is not None else ""
+        return (base + mark + ("_" + (st if len(st) == 1 or re.fullmatch(r"\\[A-Za-z]+", st) else "{" + st + "}") if st else "")) if base else "", i, exps
+    def scan(s):
+        i = 0
+        while i < len(s):
+            ch = s[i]
+            if ch == "\\":
+                mo = re.match(r"\\([A-Za-z]+)\*?", s[i:])
+                if not mo: i += 2; continue
+                name, j = mo.group(1), i + mo.end(); k = j
+                while k < len(s) and s[k] == " ": k += 1
+                braced = k < len(s) and s[k] == "{"
+                if name in SYM_SKIP and braced: i = _tex_group(s, k)[1]; continue
+                if name in ("frac", "dfrac", "tfrac") and braced and "d" in SYMBOL_EXEMPT:  # the d of \frac{dq}{dt}
+                    g1, k1 = _tex_group(s, k); k1s = k1
+                    while k1s < len(s) and s[k1s] == " ": k1s += 1
+                    if k1s < len(s) and s[k1s] == "{":
+                        g2, k2 = _tex_group(s, k1s)
+                        D = r"\s*(?:\\mathrm\s*\{\s*d\s*\}|d)\s*(?:\^\s*(?:\{\s*\d+\s*\}|\d))?"
+                        m1, m2 = re.match(D + r"(?=\s*(?:\\[A-Za-z]+|[A-Za-z]|$))", g1), re.match(D + r"(?=\s*(?:\\[A-Za-z]+|[A-Za-z]))", g2)
+                        if m1 and m2: scan(g1[m1.end():]); scan(g2[m2.end():]); i = k2; continue
+                    i = j; continue
+                if name in SYM_FONTS or name in SYM_ACCENTS:
+                    if not braced: i = j; continue
+                    g, k2 = _tex_group(s, k); inner = g.strip()
+                    one_ = re.fullmatch(r"[A-Za-z]|\\([A-Za-z]+)", inner)
+                    if one_ and (not one_.group(1) or one_.group(1) in GREEK_LETTERS):
+                        plain_ = name in SYM_FONTS
+                        tok, i, exps = tail(s, k2, inner if plain_ else "\\" + name + "{" + inner + "}")
+                        if not (plain_ and tok in SYMBOL_EXEMPT): add(tok)   # an upright d or e is the differential or the constant
+                        for a in exps: scan(a)
+                        continue
+                    if name in SYM_ACCENTS: scan(g)   # \overline{x + y}: the letters under the mark
+                    _t, i, exps = tail(s, k2, "")     # a word in roman type is not a letter; its subscript goes with it
+                    for a in exps: scan(a)
+                    continue
+                if name in SYM_BOUND:
+                    lims, i2 = [], j
+                    while True:
+                        k = i2
+                        while k < len(s) and s[k] == " ": k += 1
+                        if k < len(s) and s[k] in "_^": a, i2 = _tex_atom(s, k + 1); lims.append((s[k], a)); continue
+                        break
+                    for kind, a in lims:
+                        if kind == "_":
+                            head = re.split(r"=|<|>|:|\\(?:in|le|leq|ge|geq|ne|neq|to|subset|subseteq|rightarrow)(?![A-Za-z])", a, maxsplit=1)[0]
+                            idx.update(re.findall(r"(?<![\\A-Za-z])[A-Za-z](?![A-Za-z])", head))
+                            scan(a[len(head):])
+                        else: scan(a)
+                    i = i2; continue
+                if name in GREEK_LETTERS:
+                    tok, i, exps = tail(s, j, "\\" + name)
+                    if tok not in SYMBOL_EXEMPT: add(tok)
+                    for a in exps: scan(a)
+                    continue
+                i = j; continue   # any other command is an operator or a function: its arguments are read as the scan goes on
+            if ch.isascii() and ch.isalpha():
+                word = re.match(r"[A-Za-z]{2,}", s[i:])
+                if word and (len(word.group(0)) > 2 or word.group(0) in ("ln", "lg")) and "\\" + word.group(0) in SYMBOL_EXEMPT: i += word.end(); continue   # log, exp, max written without the backslash
+                tok, i, exps = tail(s, i + 1, ch)
+                if not (tok in SYMBOL_EXEMPT and tok != "d"): add(tok)
+                for a in exps: scan(a)
+                continue
+            i += 1
+    scan(sym_clean(tex))
+    return [t for t in out if t not in idx], idx
+
+
+def sym_flat(s):
+    """A symbol or an equation as one string to look in: cleaned, roman type and spaces dropped, a one-letter group opened."""
+    return re.sub(r"([_^])\{([A-Za-z0-9])\}", lambda mo: mo.group(1) + mo.group(2), _sub_text(sym_clean(s)))
+
+
+def sym_covers(named, tok, idx):
+    """Whether a symbol line that names `named` accounts for the equation's symbol `tok`: the same symbol, or its
+    letter where the subscript is only indices (a line for x covers x_i under a sum over i)."""
+    if named == tok: return True
+    if not tok.startswith(named + "_"): return False
+    sub = tok[len(named) + 1:].strip("{}")
+    letters = re.findall(r"[A-Za-z]", sub)
+    return bool(letters) and "\\" not in sub and all(l in idx for l in letters)
+
+
+def symbol_lines(m, c):
+    """A card's symbol lines read: one dict each with the symbol's LaTeX, the symbols it names, the concept (None
+    for `none` or a link that is no card), the link as written, what it is here, the unit, and `bad` where the line is
+    not in the form."""
+    out = []
+    for v in c.all("symbol"):
+        mo = SYMBOL_LINE.match(v)
+        lk_ = WIKI.search(mo.group(2)) if mo and mo.group(2).startswith("[[") else None
+        if not mo or (mo.group(2).startswith("[[") and not lk_) or not mo.group(1).strip().strip("$").strip():
+            out.append(dict(raw=v, sym="", tokens=[], concept=None, link="", what="", unit="", bad=True)); continue
+        sym, what = mo.group(1).strip().strip("$").strip(), (mo.group(3) or "").strip()
+        um = re.search(r";\s*unit\s+(.+?)\s*$", what)
+        unit = um.group(1).strip() if um else ""
+        if um: what = what[:um.start()].strip()
+        link = lk_.group(1).strip() if lk_ else ""
+        out.append(dict(raw=v, sym=sym, tokens=eq_symbols(sym)[0], concept=m.resolve(link) if link else None, link=link, what=what, unit=unit, bad=False))
+    return out
+
+
+def card_symbols(m, c):
+    """What `check`, `symbols`, `owed` and the concept cards read of one evidence card's equations: `eqs`, each
+    (LaTeX, its own number, its symbols); `lines`, the symbol lines read; `owed`, the symbols no line names; `idx`."""
+    def make():
+        eqs, idx = [], set()
+        for tex, no in card_equations(c):
+            syms, ix = eq_symbols(tex); eqs.append((tex, no, syms)); idx |= ix
+        lines = symbol_lines(m, c)
+        named = [t for l in lines for t in l["tokens"]]
+        owed = []
+        for _tex, _no, syms in eqs:
+            for t in syms:
+                if t not in owed and not any(sym_covers(n, t, idx) for n in named): owed.append(t)
+        return dict(eqs=eqs, lines=lines, owed=owed, idx=idx)
+    return once(m, ("symbols", c.id), make)
+
+
+def symbol_candidates(m, c):
+    """The concepts a card already names that are of kind variable: candidates for a reader who links its symbols.
+    The tool lists them and never writes one."""
+    return sorted(t for t in m.terms(c) if m.cards[t].get("kind") == "variable" and not m.cards[t].get("retired"))
+
+
+def candidates_text(m, c):
+    cand = symbol_candidates(m, c)
+    return "candidates for each, from the variables this card names: " + (", ".join(f"[[{t}]] ({m.cards[t].get('unit') or 'no unit'})" for t in cand) if cand else "none; `mesh.py concept \"<name>\"` finds a concept by name")
+
+
+def symbol_here(m, c, con, tex):
+    """The symbols that stand for a concept in one equation of a card, as its symbol lines give them."""
+    st = card_symbols(m, c); toks, flat = set(eq_symbols(tex)[0]), sym_flat(tex)
+    return [l["sym"] for l in st["lines"] if l["concept"] == con and not l["bad"]
+            and (any(sym_covers(n, t, st["idx"]) for n in l["tokens"] for t in toks) or (sym_flat(l["sym"]) and sym_flat(l["sym"]) in flat))]
+
+
+def symbols_owing(m, cards):
+    """How many equations on these cards have a symbol that no symbol line names."""
+    return sum(1 for c in cards for _t, _n, syms in card_symbols(m, c)["eqs"] if any(t in card_symbols(m, c)["owed"] for t in syms))
+
+
+def check_symbols(m, c, E, W):
+    """`check` on one evidence card, in a vault of either format: a symbol line in the form, on a card with an
+    equation, naming a symbol its equations hold and a concept card; the unit it gives against the concept's; and a
+    warning that lists the symbols no line names."""
+    i, st = c.id, card_symbols(m, c)
+    if st["lines"] and not st["eqs"]: E.append(f"{i}: a 'symbol::' line says what a symbol of the card's equation stands for, and this card has no '- equation::' line")
+    held = [t for _tex, _no, syms in st["eqs"] for t in syms]; flat = [sym_flat(e[0]) for e in st["eqs"]]
+    for l in st["lines"]:
+        if l["bad"]:
+            E.append(f"{i}: 'symbol:: {one(l['raw'], 60)}' is not in the form '<LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>]' or '<LaTeX of the symbol> = none — <what it is, and why no concept>'"); continue
+        if l["concept"] and m.cards[l["concept"]].fam != "concept":
+            E.append(f"{i}: 'symbol:: {l['sym']}' links {l['concept']}, which is not a concept: a symbol stands for a concept card, or for none with the reason"); continue
+        if len(l["what"].split()) < 2: W.append(f"{i}: 'symbol:: {l['sym']}' does not say what the symbol is here: add ' — ' and a few words" + ("" if l["link"] else ", and why no concept holds it"))
+        if st["eqs"]:
+            toks, fl = l["tokens"], sym_flat(l["sym"])
+            if not ((len(toks) == 1 and (toks[0] in st["idx"] or any(sym_covers(toks[0], t, st["idx"]) for t in held))) or (len(toks) != 1 and fl and any(fl in x for x in flat))):
+                E.append(f"{i}: 'symbol:: {l['sym']}' names a symbol the card's equations do not contain" + (f" (they hold {', '.join(held[:12])})" if held else ""))
+        con = m.cards.get(l["concept"]) if l["concept"] else None
+        if con is not None and l["unit"] and con.get("kind") == "variable":
+            cu = con.get("unit")
+            if cu and cu != "categorical" and unit_key(cu) != unit_key(l["unit"]) and unit_base(m, cu)[0] != unit_base(m, l["unit"])[0]:
+                W.append(f"{i}: 'symbol:: {l['sym']}' gives the unit {l['unit']}, and [[{con.id}]] is a variable in {cu}, another unit: check that the symbol stands for this concept, or declare the conversion (`mesh.py units set`)")
+    if st["owed"]:
+        W.append(f"{i}: equation with symbols not linked: {', '.join(st['owed'])} — write one '- symbol:: <LaTeX of the symbol> = [[<concept>]] — <what it is here>' line for each, or '= none — <what it is, and why no concept>' (`mesh.py symbols {i}` lists the candidates)")
+
+
+def cmd_symbols(m, args):
+    """`symbols [<P###>|<card>]`: the equations with symbols not yet linked to a concept, each with its LaTeX, the
+    symbols owed and the variables its card already names, which are candidates for a reader and are never written
+    by the tool. `symbols --concept <c>`: every equation in which a symbol stands for that concept, with the symbol
+    each source uses for it: the map between notations."""
+    o, rest = opts_any(args, ("--concept",), (), "symbols")
+    use = "symbols: symbols [<P###>|<card>] | symbols --concept <concept>"
+    if o.get("concept"):
+        if rest: sys.exit(use)
+        con = need(m, o["concept"])
+        if con.fam != "concept": sys.exit(f"symbols --concept: {con.id} is not a concept")
+        rows = []
+        for c in sorted(m.evidence(), key=lambda c: c.id):
+            if not c.all("symbol"): continue
+            st = card_symbols(m, c)
+            for tex, no, _syms in st["eqs"]:
+                for sym in symbol_here(m, c, con.id, tex): rows.append((c, tex, no, sym, next(x for x in st["lines"] if x["sym"] == sym and x["concept"] == con.id)))
+        if not rows:
+            print(f"{con.id}: no symbol of any equation stands for it yet. `mesh.py symbols` lists the equations whose symbols are not linked."); return
+        srcs = sorted({r[0].id[:4] for r in rows})
+        print(f"{con.id} ({con.title}): a symbol stands for it in {len(rows)} equation{'s' * (len(rows) != 1)} from {len(srcs)} source{'s' * (len(srcs) != 1)}")
+        note = defaultdict(list)
+        for pid in srcs:
+            print(f"\n{pid} {short_cite(m.cards[pid]) if pid in m.cards else ''}".rstrip())
+            for c, tex, no, sym, l in [r for r in rows if r[0].id[:4] == pid]:
+                if sym not in note[pid]: note[pid].append(sym)
+                print(f"  ${sym}$ in {c.id} [{c.type}]" + (f", eq. {no}" if no else "") + f": $${tex}$$" + (f"\n      {l['what']}" + (f"; unit {l['unit']}" if l["unit"] else "") if l["what"] or l["unit"] else ""))
+        print("\nNotation by source: " + "; ".join(pid + " " + ", ".join(f"${x}$" for x in v) for pid, v in sorted(note.items())))
+        return
+    if len(rest) > 1: sys.exit(use)
+    cards = sorted(m.evidence(), key=lambda c: c.id)
+    if rest:
+        if re.fullmatch(r"P\d{3}", rest[0]): cards = [c for c in cards if c.id.startswith(rest[0] + "-")]
+        else:
+            c0 = need(m, rest[0])
+            if c0.fam != "evidence": sys.exit(f"symbols: {c0.id} is not an evidence card (give a source, an evidence card, or --concept <concept>)")
+            cards = [c0]
+    eqc, shown = [c for c in cards if c.all("equation")], 0
+    for c in eqc:
+        st = card_symbols(m, c)
+        if not st["owed"]: continue
+        shown += 1
+        print(f"{c.id} [{c.type}] {one(plain(c.title), 100)}")
+        for tex, no, syms in st["eqs"]:
+            ow = [t for t in syms if t in st["owed"]]
+            print(f"  $${tex}$$" + (f" (eq. {no})" if no else "") + ("\n  owed: " + ", ".join(ow) if ow else "\n  every symbol linked"))
+        print("  " + candidates_text(m, c))
+    n_eq, n_ow = sum(len(card_symbols(m, c)["eqs"]) for c in eqc), symbols_owing(m, eqc)
+    if shown: print("\nFor each symbol owed a reader writes one line on the card, choosing the concept from the page and the card; the tool never writes one:\n  - symbol:: <LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>]\n  - symbol:: <LaTeX of the symbol> = none — <what it is, and why no concept>")
+    print(f"{n_ow} of {n_eq} equation{'s' * (n_eq != 1)} on {len(eqc)} card{'s' * (len(eqc) != 1)} {'has' if n_ow == 1 else 'have'} symbols not linked to a concept" + (f" ({rest[0]})" if rest else "") + ".")
+
+
+# ---- the crops a card shows, and the equations and figures of a concept ----
+
+def crops_of(m, pid):
+    """{stem: file name} of the figure, table and equation crops in a source's folder, listed once per run."""
+    def make():
+        out = {}
+        try: names = sorted(os.listdir(SRC(m.root, pid)))
+        except OSError: names = []
+        for f in names:
+            st, ext = os.path.splitext(f)
+            if ext in CROP_EXT and re.fullmatch(CROP_NAME, st) and (st not in out or ext == ".webp"): out[st] = f
+        return out
+    return once(m, ("crops", pid), make)
+
+
+def figure_keys(m, c):
+    """The figures and tables of the main text an evidence card's anchors name, as F2 and T1 (the panel dropped)."""
+    return [mo.group(1) + str(int(mo.group(2))) for a in m.anchors(c) for mo in [re.fullmatch(r"([TF])(\d+)[a-z]*", a)] if mo]
+
+
+def card_crops(m, c):
+    """The figure and table crops an evidence card shows, each once as (source, stem): those its text embeds, and
+    those its anchors name (F2c, T2, SI-F3): the crop of that name or of a part of it (F2c-left); where the anchor
+    names a whole figure, the crops of its panels; where it names a panel with no crop of its own, the crop of the
+    whole figure. A crop of an equation is not a figure. Only crops that are in the source's folder count."""
+    def make():
+        out, pid = [], c.id[:4]
+        for mo in EMBED_CROP.finditer(c.human):
+            st = mo.group(1)
+            if not re.match(r"P\d{3}-eq", st) and st in crops_of(m, st[:4]) and (st[:4], st) not in out: out.append((st[:4], st))
+        have = [st for st in crops_of(m, pid) if not st.startswith(pid + "-eq")]
+        for a in m.anchors(c) if have else []:
+            mo = re.fullmatch(r"(SI-)?([TF])(\d+)([a-z]*)", a)
+            if not mo: continue
+            whole = f"{pid}-{'S' if mo.group(1) else ''}{mo.group(2)}{mo.group(3)}"; exact = whole + mo.group(4)
+            hits = [st for st in have if st == exact or st.startswith(exact + "-")]
+            if not hits and not mo.group(4): hits = [st for st in have if re.fullmatch(re.escape(whole) + r"[a-z]+(?:-[a-z0-9]+)?", st)]
+            if not hits and mo.group(4): hits = [st for st in have if st == whole or st.startswith(whole + "-")]
+            out += [(pid, st) for st in hits if (pid, st) not in out]
+        return out
+    return once(m, ("cardcrops", c.id), make)
+
+
+def card_named(m, c):
+    """The concepts an evidence card names on its own hand-kept lines, which are the concept cards its equations and
+    figures are shown on: every link of a concepts line and of a symbol line, the variable of a value or a when line
+    (a concept given as a condition's value is a level of that variable, not what the card is about), and in a
+    format-2 vault a model's interface."""
+    out, f2 = set(), format2(m)
+    for k, v in c.codes:
+        if k in ("concepts", "symbol") or (f2 and k in ("input", "output", "parameter")): out.update(m.ids(v)[0])
+        elif k in ("value", "when"):
+            t = m.pair(v)[0]
+            if t: out.add(t)
+    return {t for t in out if m.cards[t].fam == "concept"}
+
+
+def concept_media(m):
+    """({concept: {key: equation}}, {concept: {stem: figure}}), indexed once per run from the live evidence cards. An
+    equation is its LaTeX with the cards that carry it (identical LaTeX from several cards is one equation); a figure
+    is a crop with the cards that embed or anchor it."""
+    def make():
+        eq, fig = defaultdict(dict), defaultdict(dict)
+        for c in sorted(m.evidence(), key=lambda c: c.id):
+            eqs = card_equations(c) if c.all("equation") else []
+            crops = card_crops(m, c) if ("![[" in c.human or c.get("anchor")) else []
+            if not eqs and not crops: continue
+            for con in card_named(m, c):
+                for tex, no in eqs:
+                    it = eq[con].setdefault(tex_key(tex), dict(key=tex_key(tex), tex=tex, src=c.id[:4], cards=[]))
+                    if c.id not in [x[0].id for x in it["cards"]]: it["cards"].append((c, no))
+                for pid, st in crops:
+                    it = fig[con].setdefault(st, dict(key=st, file=crops_of(m, pid)[st], src=pid, cards=[]))
+                    if c not in it["cards"]: it["cards"].append(c)
+        return eq, fig
+    return once(m, "media", make)
+
+
+def media_order(items):
+    """The order a concept card lists its equations or its figures in: by the number of cards that use the item, then
+    one from each source before a second from the same source."""
+    items = sorted(items, key=lambda it: (-len(it["cards"]), it["key"])); seen = Counter()
+    for it in items: it["round"] = seen[it["src"]]; seen[it["src"]] += 1
+    return sorted(items, key=lambda it: (-len(it["cards"]), it["round"], it["src"], it["key"]))
+
+
+def concept_media_state(m, con):
+    """A concept's equations and figures in the order its card lists them, each marked `chosen` where a reader has
+    already put it in the card's hand-kept '## Key equations and figures' section: an equation by its LaTeX, its
+    cropped image or its card; a figure by its image."""
+    eq, fig = concept_media(m)
+    E, F = media_order(list(eq.get(con.id, {}).values())), media_order(list(fig.get(con.id, {}).values()))
+    if not E and not F: return [], []
+    key = hub_key_section(con)
+    ktex, klinks = {tex_key(x) for x in re.findall(r"\$\$(.*?)\$\$", key, re.S)}, set(m.ids(key)[0]) if key else set()
+    for it in E:
+        it["chosen"] = bool(key) and (it["key"] in ktex or any(c.id in klinks for c, _no in it["cards"]) or any(f"{c.id[:4]}-{a}{e}" in key for c, _no in it["cards"] for a in eq_anchors(m, c) for e in CROP_EXT))
+    for it in F: it["chosen"] = bool(key) and any(it["key"] + e in key for e in CROP_EXT)
+    return E, F
+
+
+def media_counts(n_eq, n_fig):
+    return " and ".join(x for x in (f"{n_eq} equation{'s' * (n_eq != 1)}" if n_eq else "", f"{n_fig} figure{'s' * (n_fig != 1)}" if n_fig else "") if x)
+
+
+def media_heads(n_eq, n_fig):
+    """The headings a concept card's generated block carries for its equations and figures; `check` looks for them."""
+    return ([f"**Equations ({n_eq})**"] if n_eq else []) + ([f"**Figures ({n_fig})**"] if n_fig else [])
+
+
+def concept_media_lines(m, con):
+    """(the lines of a concept card's generated block for its equations and figures, the sections for its page of
+    every card, or [] where the card shows them all). Nothing is written for a concept with neither. An item a reader
+    chose is not repeated; a low-priority concept gets the count and the link only."""
+    E, F = concept_media_state(m, con)
+    if not E and not F: return [], []
+    cite = lambda pid: short_cite(m.cards[pid]) if pid in m.cards else pid
+    def eq_lines(it):
+        L = ["$$" + it["tex"] + "$$"]
+        for c, no in it["cards"]:
+            sy = symbol_here(m, c, con.id, it["tex"]) if c.all("symbol") else []
+            L.append(f"- [[{c.name}|{c.id}]] · {cite(c.id[:4])}" + (f", eq. {no}" if no else "") + f" · {c.type}" + (" · here this concept is " + ", ".join(f"${x}$" for x in sy) if sy else ""))
+        return L
+    def fig_lines(it):
+        first, rest = it["cards"][0], it["cards"][1:]
+        return [f"![[{it['file']}|{KEY_FIGURE_WIDTH}]]", f"- {lk(first, first.id + ' ' + one(plain(first.title), 110))} · {cite(it['src'])}" + (" · also " + ", ".join(f"[[{c.name}|{c.id}]]" for c in rest) if rest else "")]
+    try: cap_e, cap_f = max(0, int(m.cfg.get("concept_equations_shown", CONCEPT_EQUATIONS_SHOWN))), max(0, int(m.cfg.get("concept_figures_shown", CONCEPT_FIGURES_SHOWN)))
+    except (TypeError, ValueError): cap_e, cap_f = CONCEPT_EQUATIONS_SHOWN, CONCEPT_FIGURES_SHOWN
+    gen_e, gen_f = [it for it in E if not it["chosen"]], [it for it in F if not it["chosen"]]
+    low = con.priority == "low"
+    link = f"[[{con.id}--all|all {media_counts(len(E), len(F))}]]"
+    L = []
+    if low: L += [" · ".join(media_heads(len(E), len(F))) + f" on the evidence cards that name this concept: {link} (a low-priority concept gets the count and the link only)", ""]
+    else:
+        for head, items, gen, cap, lines in ((media_heads(len(E), 0), E, gen_e, cap_e, eq_lines), (media_heads(0, len(F)), F, gen_f, cap_f, fig_lines)):
+            if not items: continue
+            L.append(head[0] + (" on the evidence cards that name this concept, the most used first" if gen else ""))
+            for n_, it in enumerate(gen[:cap]): L += ([""] if n_ else []) + lines(it)
+            chosen = len(items) - len(gen)
+            if chosen: L.append(f"- {chosen} {'more ' if gen else ''}chosen by a reader above, under Key equations and figures")
+            if len(gen) > cap: L.append(f"- … and {len(gen) - cap} more: {link}")
+            L.append("")
+    page = []
+    if low or len(gen_e) > cap_e or len(gen_f) > cap_f:
+        for title, items, lines in ((f"## Equations ({len(E)})", E, eq_lines), (f"## Figures ({len(F)})", F, fig_lines)):
+            if not items: continue
+            page += [title, ""]
+            for it in items: page += lines(it) + (["- on the concept card, chosen by a reader"] if it["chosen"] else []) + [""]
+    return L, page
+
+
+def media_stale(m):
+    """The concept cards with equations or figures on their evidence cards whose generated block does not show them
+    as the cards now stand: after a build, none. So a build that was not run is visible."""
+    eq, fig = concept_media(m); out = []
+    for cid in sorted(set(eq) | set(fig)):
+        con = m.cards.get(cid)
+        if con is None or con.fam != "concept": continue
+        gen = card_parts(con)[1]
+        if any(h not in gen for h in media_heads(len(eq.get(cid, {})), len(fig.get(cid, {})))): out.append(cid)
+    return out
+
+
+# ---- what a source owes: displayed equations, captions, and what its card accounts for ----
+
+def equations_found(fitz, pdf):
+    """The displayed equations of a PDF by the rule `equations` prints them by (that command still has its own copy
+    of the rule; it is to read this list): [[page, x0, y0, x1, y1, text, its number in brackets or '', the name its
+    crop takes]]. A line set mostly in mathematical fonts, or carrying an equation number such as (3) with an operator."""
+    out, found = [], 0
+    for pno, page in enumerate(fitz.open(pdf), 1):
+        lines_ = []
+        for bk in page.get_text("dict")["blocks"]:
+            if bk.get("type") != 0: continue
+            for ln in bk["lines"]:
+                spans = [sp for sp in ln["spans"] if sp["text"].strip()]
+                text = "".join(sp["text"] for sp in spans).strip()
+                if text: lines_.append([fitz.Rect(ln["bbox"]), text, spans])
+        for ln in [l for l in lines_ if re.fullmatch(r"\(\s*S?\d{1,3}[a-z]?\s*\)", l[1])]:  # an equation number set apart on the same baseline
+            mid = (ln[0].y0 + ln[0].y1) / 2
+            left = [l for l in lines_ if l is not ln and l[0].x1 <= ln[0].x0 + 1 and abs((l[0].y0 + l[0].y1) / 2 - mid) < 3]
+            if left:
+                o = max(left, key=lambda l: l[0].x1); o[0] = o[0] | ln[0]; o[1] = o[1] + " " + ln[1]; ln[1] = ""
+        cand = []
+        for r, text, spans in lines_:
+            if not text or len(text) > 220: continue
+            mathc = sum(len(sp["text"].strip()) for sp in spans if MATHFONT.search(sp["font"]))
+            share = mathc / max(1, sum(len(sp["text"].strip()) for sp in spans))
+            numbered = re.search(r"\(\s*(S?\d{1,3}[a-z]?)\s*\)\s*$", text) and len(MATHCHAR.findall(text)) >= 1 and len(text.split()) <= 25
+            if share >= 0.4 or numbered: cand.append((r, text, numbered))
+        cand.sort(key=lambda c: (c[0].y0, c[0].x0)); groups = []
+        for r, t, num in cand:  # lines of one displayed equation sit close together in the same column
+            if groups and r.y0 - groups[-1][0].y1 < 6 and abs(r.x0 - groups[-1][0].x0) < 120: groups[-1] = (groups[-1][0] | r, groups[-1][1] + " " + t, groups[-1][2] or num)
+            else: groups.append((fitz.Rect(r), t, num))
+        for r, t, num in groups:
+            if r.width < 25: continue
+            found += 1; tag = re.search(r"\(\s*(S?\d{1,3}[a-z]?)\s*\)\s*$", t)
+            out.append([pno, r.x0, r.y0, r.x1, r.y1, t, tag.group(0).strip() if tag else "", f"eq{tag.group(1).lower()}" if tag else f"eq{found}"])
+    return out
+
+
+def displayed_equations(m, pid):
+    """A source's displayed equations as `equations` lists them, or None where its PDF or PyMuPDF is not here. The PDF
+    is sealed, so the list is kept on this computer between runs (`kept`), until the PDF or the tooling changes."""
+    def make():
+        pdf = J(SRC(m.root, pid), pid + ".pdf")
+        if not os.path.exists(pdf): return None
+        try:
+            try: import pymupdf as fitz
+            except ImportError: import fitz
+        except ImportError: return None
+        return kept(pdf, "displayed-equations", lambda: equations_found(fitz, pdf))
+    return once(m, ("displayed", pid), make)
+
+
+def displayed_state(m, pid):
+    """What has become of each displayed equation of a source: {'carded': [...], 'waived': [...], 'owed': [...]}, or
+    None where they cannot be listed. One is on a card where an equation line carries its own number or a card
+    anchors its crop's name; one with no number, by its place: an equation line with no number on a card anchored
+    to that page. One the source card says is not needed is waived."""
+    def make():
+        de = displayed_equations(m, pid)
+        if de is None: return None
+        ev, bl, eqs_nn = [c for c in m.evidence(pid) if c.all("equation")], m.blocks(pid), not_needed(m, pid)[1]
+        nums = {no.lower() for c in ev for _t, no in card_equations(c) if no}; names = {a for c in ev for a in eq_anchors(m, c)}
+        loose = Counter()   # equation lines with no number of their own, by the page their card is anchored on
+        for c in ev:
+            n_ = sum(1 for _t, no in card_equations(c) if not no)
+            for p in {int(a[1:]) for a in m.anchors(c) if re.fullmatch(r"p\d+", a)} | {bl[a][0] for a in m.anchors(c) if a in bl}: loose[p] += n_
+        st = dict(carded=[], waived=[], owed=[])
+        for row in de:
+            pno, tag, name = row[0], row[6], row[7]
+            if name in names or (tag and name[2:] in nums): st["carded"].append(row)
+            elif not tag and loose[pno] > 0: loose[pno] -= 1; st["carded"].append(row)
+            elif "all" in eqs_nn or name in eqs_nn or f"p{pno}" in eqs_nn: st["waived"].append(row)
+            else: st["owed"].append(row)
+        return st
+    return once(m, ("dstate", pid), make)
+
+
+def captioned(m, pid):
+    """The figures and tables of the main text that a source's anchored text captions, by a caption at the start of a
+    paragraph: {'F2': page, 'T1': page}. Supplementary items are left out."""
+    def make():
+        out = {}
+        for b, (page, text) in sorted(m.blocks(pid).items()):
+            mo = CAPTION.match(text) if b.startswith("b") else None
+            if mo and not mo.group(1) and not mo.group(3): out.setdefault(("T" if mo.group(2).lower().startswith("t") else "F") + str(int(mo.group(4))), page)
+        return out
+    return once(m, ("captions", pid), make)
+
+
+def has_crop(m, pid, key):
+    """Whether a figure or table of the main text (F2, T1) has at least one crop: of the whole, a panel or a part."""
+    return any(re.fullmatch(re.escape(f"{pid}-{key}") + r"[a-z]*(?:-[a-z0-9]+)?", st) for st in crops_of(m, pid))
+
+
+def not_needed(m, pid):
+    """What a source card accounts for without carding it, from its figures_not_needed and equations_not_needed
+    lines: ({'F3', 'T1', 'allF', 'allT'}, {'eq3', 'p4', a card's id, 'all'}). The part before ' — ' says which:
+    figures and tables by number (Fig. 3, F3, Table 1, T1, Figures 2 to 4), equations by their own number (eq. 3),
+    by page for those without one (p4) or by the card (P012-031); `all` for every one."""
+    def make():
+        figs, eqs, src = set(), set(), m.cards.get(pid)
+        for v in (src.all("figures_not_needed") if src else []):
+            which, kind = v.split(" — ", 1)[0], "F"
+            al = re.search(r"\ball\b(?:\s+(?:the\s+)?(figures?|tables?))?", which, re.I)
+            if al: figs.update(["allT"] if (al.group(1) or "").lower().startswith("t") else ["allF"] if al.group(1) else ["allF", "allT"])
+            for mo in re.finditer(r"(Fig(?:ure)?s?\.?|Tables?|\b[FT](?=\d))|(\d+)\s*(?:[-–]|to)\s*(\d+)|(\d+)", which, re.I):
+                if mo.group(1): kind = "T" if mo.group(1).lower().startswith("t") else "F"
+                elif mo.group(2): figs.update(kind + str(n) for n in range(int(mo.group(2)), min(int(mo.group(3)), int(mo.group(2)) + 200) + 1))
+                else: figs.add(kind + str(int(mo.group(4))))
+        for v in (src.all("equations_not_needed") if src else []):
+            which, kind = v.split(" — ", 1)[0], "eq"
+            if re.search(r"\ball\b", which, re.I): eqs.add("all")
+            eqs.update(re.findall(r"\bP\d{3}-\d{3}\b", which)); which = re.sub(r"\bP\d{3}-\d{3}\b", " ", which)
+            for mo in re.finditer(r"(equations?|eqs?\.?)|(pages?|pp?\.?)(?=\s*\d)|(\d+)\s*(?:[-–]|to)\s*(\d+)|(\d+[a-z]?)", which, re.I):
+                if mo.group(1): kind = "eq"
+                elif mo.group(2): kind = "p"
+                elif mo.group(3): eqs.update(kind + str(n) for n in range(int(mo.group(3)), min(int(mo.group(4)), int(mo.group(3)) + 200) + 1))
+                else: eqs.add(kind + mo.group(5).lower())
+        return figs, eqs
+    return once(m, ("notneeded", pid), make)
+
+
+def figure_waived(figs, key): return key in figs or "all" + key[0] in figs
+
+
+def unshown(m, c):
+    """Whether a card's result was read off a figure or a table (via figure, via table) and the card neither embeds
+    a crop nor anchors one. A figure the source card says needs no crop is not asked for."""
+    if c.get("via") not in ("figure", "table") or card_crops(m, c): return False
+    keys, figs = figure_keys(m, c), not_needed(m, c.id[:4])[0]
+    return not (keys and all(figure_waived(figs, k) for k in keys))
+
+
+def source_owed(m, pid):
+    """What one source owes, by kind, as the worklist `owed` lays out: {'equations': [item], 'symbols': [...],
+    'figures': [...], 'shown': [...], 'notes': [text]}. An item is (what it is, the lines under it, how many it
+    counts for). The source card's not-needed lines take items off."""
+    def make():
+        out = {k: [] for k in OWED_KINDS}; out["notes"] = []
+        src, ev = m.cards.get(pid), sorted(m.evidence(pid), key=lambda c: c.id)
+        figs_nn, eqs_nn = not_needed(m, pid); have = crops_of(m, pid); tool = "python3 tools/mesh.py"
+        eqcards = [c for c in ev if c.all("equation")]
+        if "all" not in eqs_nn:
+            ds = displayed_state(m, pid)   # 1a. a displayed equation that no equation line carries
+            if ds is None and os.path.exists(J(SRC(m.root, pid), pid + ".pdf")): out["notes"].append("its displayed equations are not listed here: PyMuPDF is not installed (pip install pymupdf)")
+            for pno, x0, y0, x1, y1, text, tag, name in (ds["owed"] if ds else []):
+                out["equations"].append((f"displayed equation {tag or 'with no number'} on page {pno}, on no card: {one(text, 90)}",
+                                         [f"crop it: {tool} figure {pid} {pno} {x0 - 4:.0f},{y0 - 4:.0f},{x1 + 4:.0f},{y1 + 4:.0f} {name}",
+                                          "then read the crop and card it: the LaTeX in the prose as a $$ block with the crop under it; in Codes the equation line with the same LaTeX" + (f" and (eq. {name[2:]})" if tag else "") + f", the anchor '{name}, p{pno}', and one symbol line for each symbol"], 1))
+            for c in eqcards:   # 1b. an equation whose printed original has no crop, or that has no anchor at all
+                if c.id in eqs_nn: continue
+                an, para = eq_anchors(m, c), any(re.fullmatch(r"[bsc]\d{4}", a) for a in m.anchors(c))
+                if an and not any(f"{pid}-{a}" in have for a in an):
+                    out["equations"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: its equation is anchored as {', '.join(an)} and the printed original has no crop",
+                                             [f"`{tool} equations {pid}` gives the box; `{tool} figure {pid} <page> <x0,y0,x1,y1> {an[0]}` crops it; `{tool} latex {c.id}` then sets the transcription beside it"], 1))
+                elif not an and not para:
+                    out["equations"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: its equation has no crop and no anchor",
+                                             ["a printed equation is cropped and anchored as 'eq4, p3'; one the source gives only in words is anchored to the paragraph that defines it, and the prose says that the source prints none"], 1))
+            bare = [c for c in ev if c.type == "model" and not c.all("equation") and c.id not in eqs_nn]   # 1c. a model card with no equation
+            for c in bare:
+                out["equations"].append((f"{c.id} [model] {one(plain(c.title), 90)}: a model card with no equation line",
+                                         ["write the relation the source states as LaTeX, read from the page image; an equation the source gives only in words is written out too, anchored to its paragraph, and the prose says that the source prints none"], 1))
+            if src is not None and not eqcards and not [c for c in ev if c.type == "model"] and any(d == "computational-model" for d, _w in study(src)["designs"]):
+                out["equations"].append((f"{pid}: a computational-model study, and none of its cards carries an equation line",
+                                         ["card the model with its equation on a card of type model, or say on the source card why none is needed: '- equations_not_needed:: all — <why>'"], 1))
+        for c in eqcards:   # 2. an equation whose symbols are not linked to a concept
+            st = card_symbols(m, c)
+            if not st["owed"]: continue
+            L = []
+            for tex, no, syms in st["eqs"]:
+                ow = [t for t in syms if t in st["owed"]]
+                if ow: L += ["$$" + tex + "$$" + (f" (eq. {no})" if no else ""), "owed: " + ", ".join(ow)]
+            L += [candidates_text(m, c), "for each write '- symbol:: <LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>]', or '- symbol:: <LaTeX of the symbol> = none — <what it is, and why no concept>'"]
+            out["symbols"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}", L, len(st["owed"])))
+        caps = captioned(m, pid)   # 3. a captioned figure or table with no crop
+        for key in sorted(caps, key=lambda k: (k[0] != "F", int(k[1:]))):
+            if has_crop(m, pid, key) or figure_waived(figs_nn, key): continue
+            out["figures"].append((("Figure " if key[0] == "F" else "Table ") + f"{key[1:]}, captioned on page {caps[key]}, has no crop",
+                                   [f"`{tool} figure {pid} {caps[key]}` draws the page with a grid; choose the box, then `{tool} figure {pid} {caps[key]} <x0,y0,x1,y1> {key}` (for one panel: {key}a)",
+                                    f"a card that reads a result off it anchors '{key}, p{caps[key]}' and embeds the crop; or say on the source card why it needs none: '- figures_not_needed:: {key} — <why>'"], 1))
+        for c in ev:   # 4. a result read off a figure or a table that does not show it
+            if not unshown(m, c): continue
+            fa = [a for a in m.anchors(c) if re.fullmatch(r"(SI-)?[TF]\d+[a-z]*", a)]
+            out["shown"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: read off a {c.get('via')}" + (f" ({', '.join(fa)})" if fa else ", and anchors none") + " and shows no crop of it",
+                                 [f"crop the panel (`{tool} figure {pid} <page> <x0,y0,x1,y1> " + (fa[0].replace("SI-", "S") if fa else "<F2c>") + "`) and embed it in the card's prose; a crop named as the anchor is found without the embed"], 1))
+        return out
+    return once(m, ("owed", pid), make)
+
+
+def owed_counts(m, pid):
+    o = source_owed(m, pid)
+    return {k: sum(n for _h, _l, n in o[k]) for k in OWED_KINDS}
+
+
+def owed_words(cnt, every=False):
+    """'3 equations, 5 symbols, 2 figures, 1 not shown' from the counts by kind; without `every`, only the kinds owed."""
+    return ", ".join(f"{cnt[k]} {OWED_WORDS[k]}{'s' * (cnt[k] != 1 and k != 'shown')}" for k in OWED_KINDS if every or cnt[k])
+
+
+def owed_sources(m, every=False):
+    """The sources that can owe: those whose extraction is finished (extracted or integrated), or every source."""
+    return sorted(c.id for c in m.cards.values() if c.fam == "source" and not c.get("retired") and (every or c.status in ("extracted", "integrated")))
+
+
+def owed_text(m, pid, kinds=OWED_KINDS, top=None):
+    """One source's worklist as `owed` prints it, for a reader or an agent to work from top to bottom."""
+    o, cnt, src = source_owed(m, pid), owed_counts(m, pid), m.cards.get(pid)
+    L = [f"## {pid} {short_cite(src) if src else ''}".rstrip() + (f" [{src.status}]" if src else "") + ": " + (("owes " + owed_words(cnt)) if sum(cnt.values()) else "owes nothing")]
+    if sum(cnt[k] for k in kinds): L.append(f"Work it from top to bottom, inside {relp(SRC(m.root, pid), m.root)}/ and nowhere else. Transcribe an equation from its crop, never from the text layer or from memory; choose a symbol's concept from the candidates, or say none and why.")
+    titles = {"equations": "Equations", "symbols": "Symbols not linked to a concept", "figures": "Figures and tables with no crop", "shown": "Results read off a figure or a table that do not show it"}
+    for n_, k in enumerate(OWED_KINDS, 1):
+        if k not in kinds or not o[k]: continue
+        L += ["", f"{n_}. {titles[k]} ({cnt[k]}" + (f", on {len(o[k])} card{'s' * (len(o[k]) != 1)}" if k == "symbols" else "") + ")"]
+        for head, more, _n in (o[k] if top is None else o[k][:top]):
+            L.append(f"- {head}"); L += ["    " + x for x in more]
+        if top is not None and len(o[k]) > top: L.append(f"- … {len(o[k]) - top} more (`mesh.py owed {pid} --all`)")
+    for x in o["notes"]: L += ["", f"Note: {x}."]
+    acc = [f"{k}:: {v}" for k in ("equations_not_needed", "figures_not_needed", "owes") for v in (src.all(k) if src else [])]
+    if acc: L += ["", "On the source card: " + "; ".join(acc)]
+    return "\n".join(L)
+
+
+def completeness_counts(m):
+    """(the counts owed by kind over the sources whose extraction is finished, the sources that owe)."""
+    def make():
+        tot, who = Counter({k: 0 for k in OWED_KINDS}), []
+        for pid in owed_sources(m):
+            cnt = owed_counts(m, pid)
+            if sum(cnt.values()): who.append(pid); tot.update(cnt)
+        return tot, who
+    return once(m, "completeness", make)
+
+
+def completeness_ceiling(m):
+    """MESH.json `completeness_ceiling`: unset by default, and then nothing is stopped. Only the user sets the number."""
+    try: return max(0, int(m.cfg.get("completeness_ceiling") or 0))
+    except (TypeError, ValueError): return 0
+
+
+def completeness_line(m):
+    """To be said in `health` and at the end of every `sync` while anything is owed, so the debt cannot grow unseen."""
+    tot, who = completeness_counts(m); n = sum(tot.values())
+    if not n: return ""
+    cap = completeness_ceiling(m)
+    return (f"Completeness owed: {owed_words(tot, every=True)}, in {len(who)} source{'s' * (len(who) != 1)} (mesh.py owed)"
+            + (f". OVER THE CEILING of {cap} (`completeness_ceiling` in MESH.json): no new paper can be started until it is worked down (`mesh.py owed --run`)." if cap and n > cap else ""))
+
+
+def completeness_gate(m, what):
+    """Refuse to start a new paper while more is owed than the ceiling the user set, by the mechanism of
+    `proposal_ceiling`. With no ceiling set nothing is refused."""
+    cap = completeness_ceiling(m)
+    if not cap: return
+    tot, who = completeness_counts(m); n = sum(tot.values())
+    if n > cap:
+        sys.exit(f"{what}: stopped. The sources already in the brain owe {owed_words(tot, every=True)}, in {len(who)} source{'s' * (len(who) != 1)}: {n} in all, over the ceiling of {cap} "
+                 "(`completeness_ceiling` in MESH.json). No new paper is started until it is worked down: `mesh.py owed --run` gives the sources most worth working first, "
+                 "and `mesh.py owed <P###>` each one's worklist. Only the user changes the ceiling.")
+
+
+def owes_form(v):
+    """Whether an owes line reads '<date> — <what, by kind and count> — <why it is left>', the why in three words or more."""
+    return bool(re.match(r"\s*\d{4}-\d\d-\d\d\s+—\s+\S.*?\s+—\s+\S", v)) and len(v.rsplit(" — ", 1)[1].split()) >= 3
+
+
+def owes_ok(src): return next((v for v in src.all("owes") if owes_form(v)), "")
+
+
+def gate_read(root):
+    """{source: (date, how it took the status)} from ledger/integrated.md, or None where the vault has no record yet."""
+    p = J(root, "ledger", GATE_LEDGER)
+    if not os.path.exists(p): return None
+    return {mo.group(1): (mo.group(2), mo.group(3).strip()) for mo in re.finditer(r"^- (P\d{3}) \| (\d{4}-\d\d-\d\d) \| (.+)$", rd(p), re.M)}
+
+
+def gate_write(root, rows):
+    head = ("# Sources that hold the status integrated\n\nKept by `mesh.py build` and never edited by hand. From brain-mesh 2.3.13 a source takes the status integrated only when\n"
+            "`mesh.py owed <P###>` lists nothing for it, or when its card says what is left and why on an owes line. A source that held\n"
+            "the status before that is listed as before the gate: it is not demoted and nothing is refused it, and what it owes is\n"
+            "counted as debt (the Completeness owed line of `health` and `sync`). A source that loses the status leaves this list.\n\n")
+    text, p = head + "".join(f"- {pid} | {d} | {how}\n" for pid, (d, how) in sorted(rows.items())), J(root, "ledger", GATE_LEDGER)
+    if not os.path.exists(p) or rd(p) != text: wr(p, text)
+
+
+def gate_seed(root):
+    """Where a vault has no record yet (it was made before 2.3.13), list every source that already holds the status
+    as before the gate. To be run by `upgrade` and by the first `build`; it reads the source cards' front matter only."""
+    if gate_read(root) is not None: return
+    rows = {}
+    for pid, d in source_dirs(root):
+        for f in sorted(glob.glob(J(d, pid + "-*.md"))):
+            fm = re.match(r"---\n(.*?)\n---", rd(f).replace("\r\n", "\n"), re.S) if re.fullmatch(pid + r"-[a-z][a-z0-9-]*", os.path.basename(f)[:-3]) and not f.endswith("-claims.md") else None
+            if fm and re.search(r"^status:\s*[\"']?integrated[\"']?\s*$", fm.group(1), re.M): rows[pid] = (TODAY, "before the gate")
+    gate_write(root, rows)
+
+
+def gate_refused(m, only=None):
+    """The sources set to integrated that may not take the status: not on the record, owing something, and with no
+    owes line on their card. [(source, counts)]. Empty while the vault has no record, which the next build makes."""
+    rec = gate_read(m.root)
+    if rec is None: return []
+    out = []
+    for src in sorted((c for c in m.cards.values() if c.fam == "source" and c.status == "integrated" and not c.get("retired") and c.id not in rec and (not only or c.id == only)), key=lambda c: c.id):
+        cnt = owed_counts(m, src.id)
+        if sum(cnt.values()) and not owes_ok(src): out.append((src.id, cnt))
+    return out
+
+
+def gate_keep(m):
+    """For `build`, after its check: keep the record. A source newly set to integrated is entered when it owes nothing
+    or its card carries an owes line; one that is refused is left off, and `check` holds it as an error until worked."""
+    gate_seed(m.root)
+    rec = gate_read(m.root) or {}
+    now = {c.id: c for c in m.cards.values() if c.fam == "source" and c.status == "integrated" and not c.get("retired")}
+    rows = {p: v for p, v in rec.items() if p in now}
+    for p, src in sorted(now.items()):
+        if p in rows: continue
+        cnt = owed_counts(m, p)
+        if not sum(cnt.values()): rows[p] = (TODAY, "owed nothing")
+        elif owes_ok(src): rows[p] = (TODAY, "with an owes line, for " + owed_words(cnt))
+    gate_write(m.root, rows)
+
+
+def check_completeness(s, E, W, notes, only=None):
+    """For `check` (to be called before it returns): the symbol lines of every equation, a result read off a figure
+    that does not show it, a concept card whose equations and figures are not shown as the cards stand, and the gate
+    on a source set to integrated while it owes."""
+    for c in sorted(s.evidence(only), key=lambda c: c.id):
+        if c.all("equation") or c.all("symbol"): check_symbols(s, c, E, W)
+        if unshown(s, c):
+            W.append(f"{c.id}: a result read off a figure or table shows no crop of it (via:: {c.get('via')}): embed the crop in the prose, or crop the panel its anchor names (`mesh.py figure {c.id[:4]} <page> <x0,y0,x1,y1> <name>`); `mesh.py owed {c.id[:4]}` lists what the source owes")
+    for src in sorted((c for c in s.cards.values() if c.fam == "source" and (not only or c.id == only)), key=lambda c: c.id):
+        for k in ("figures_not_needed", "equations_not_needed"):
+            for v in src.all(k):
+                if len(reason(v).split()) < 3: W.append(f"{src.id}: '{k}:: {one(v, 50)}' says which and then, after ' — ', why in a few words")
+        for v in src.all("owes"):
+            if not owes_form(v): W.append(f"{src.id}: 'owes:: {one(v, 50)}' reads '<date> — <what, by kind and count> — <why it is left>'")
+    if not only:
+        stale = media_stale(s)
+        if stale: W.append(f"{len(stale)} concept card{'s have' if len(stale) != 1 else ' has'} equations or figures on the evidence cards that name {'them' if len(stale) != 1 else 'it'} and the generated block does not show them as the cards now stand ({', '.join(stale[:6])}{' …' if len(stale) > 6 else ''}): `mesh.py build` writes them")
+    s.refused = gate_refused(s, only)
+    for pid, cnt in s.refused:
+        E.append(f"{pid}: set to integrated while it owes {owed_words(cnt)}: a source takes that status when `mesh.py owed {pid}` lists nothing, or when its card says what is left and why: '- owes:: <date> — <what, by kind and count> — <why it is left>'")
+
+
+def coverage_rows(m, only=None):
+    """For each source with captions, displayed equations or equation lines: its captioned figures and tables against
+    its crops, and the displayed equations `equations` lists against the equation lines carded."""
+    def make():
+        rows = []
+        for pid in owed_sources(m, every=True):
+            caps, figs_nn = captioned(m, pid), not_needed(m, pid)[0]
+            with_ = [k for k in caps if has_crop(m, pid, k)]; waived = [k for k in caps if k not in with_ and figure_waived(figs_nn, k)]
+            ds, n_lines = displayed_state(m, pid), sum(len(c.all("equation")) for c in m.evidence(pid))
+            if not caps and not (ds and sum(len(v) for v in ds.values())) and not n_lines: continue
+            none_ = [k for k in caps if k not in with_ and k not in waived]
+            rows.append(dict(pid=pid, caps=caps, figs=len(caps), figs_crop=len(with_), figs_waived=len(waived), figs_none=len(none_), waived=waived, none=none_,
+                             disp=sum(len(v) for v in ds.values()) if ds else None, disp_carded=len(ds["carded"]) if ds else None, disp_waived=len(ds["waived"]) if ds else None,
+                             disp_none=len(ds["owed"]) if ds else None, eq_lines=n_lines))
+        return rows
+    return [r for r in once(m, "coverage", make) if not only or r["pid"] in only]
+
+
+COVERAGE_KEYS = ("figs", "figs_crop", "figs_waived", "figs_none", "disp", "disp_carded", "disp_waived", "disp_none", "eq_lines")
+
+
+def health_completeness(m, sec):
+    """For `health`: the concept cards a build has not caught up with, the equations with symbols owed, and what the
+    sources' figures and displayed equations have come to."""
+    sec("Concept cards with equations or figures on their evidence cards that the generated block does not show (`mesh.py build` writes them)", media_stale(m))
+    eqc = [c for c in sorted(m.evidence(), key=lambda c: c.id) if c.all("equation")]
+    sec(f"Equations with symbols not linked to a concept: {symbols_owing(m, eqc)} of {sum(len(card_symbols(m, c)['eqs']) for c in eqc)} equations, on these cards (`mesh.py symbols`)",
+        [f"{c.id}: {', '.join(card_symbols(m, c)['owed'])}" for c in eqc if card_symbols(m, c)["owed"]], 10)
+    cv, t = coverage_rows(m), Counter()
+    for r in cv:
+        for k in COVERAGE_KEYS: t[k] += r[k] or 0
+    sec("What the sources' figures, tables and displayed equations have come to (`mesh.py figures --coverage`; neither list is complete)",
+        [f"figures and tables captioned in the anchored text: {t['figs']}; with a crop {t['figs_crop']}, said not to need one {t['figs_waived']}, with none {t['figs_none']}",
+         f"displayed equations that `equations` lists: {t['disp']}; on a card {t['disp_carded']}, said not to be needed {t['disp_waived']}, on none {t['disp_none']}; equation lines carded: {t['eq_lines']}"] if cv else [])
+
+
+def cmd_figures(m, args):
+    """`figures [<P###> ...] --coverage`: for each source, the figures and tables of the main text that its anchored
+    text captions, those with at least one crop and those with none; and the displayed equations `equations` lists
+    against the equation lines carded. Neither list is complete: a caption is found at the start of a paragraph, and
+    equations inside figures and inline symbols are not listed. The source card's not-needed lines count as
+    accounted for."""
+    o, rest = opts_any(args, (), ("--coverage",), "figures")
+    if not o.get("coverage") or [x for x in rest if not re.fullmatch(r"P\d{3}", x)]: sys.exit("figures: figures [<P###> ...] --coverage (to read a panel's values or crop it: `mesh.py figure <P###> <page>`)")
+    for x in rest:
+        if x not in m.cards: sys.exit(f"figures: no source {x}")
+    rows, t = coverage_rows(m, set(rest)), Counter()
+    lab = lambda k: ("Figure " if k[0] == "F" else "Table ") + k[1:]
+    order = lambda ks: sorted(ks, key=lambda k: (k[0] != "F", int(k[1:])))
+    for r in rows:
+        src = m.cards.get(r["pid"])
+        print(f"{r['pid']} {short_cite(src) if src else ''}".rstrip())
+        print(f"  figures and tables captioned in the anchored text: {r['figs']}; with a crop {r['figs_crop']}" + (f"; said not to need one {r['figs_waived']} ({', '.join(lab(k) for k in order(r['waived']))})" if r["figs_waived"] else "")
+              + f"; with none {r['figs_none']}" + (": " + ", ".join(f"{lab(k)} (p{r['caps'][k]})" for k in order(r["none"])) if r["figs_none"] else ""))
+        if r["disp"] is None: print(f"  displayed equations: not listed (the PDF or PyMuPDF is not here); equation lines carded: {r['eq_lines']}")
+        else: print(f"  displayed equations that `equations` lists: {r['disp']}; on a card {r['disp_carded']}" + (f"; said not to be needed {r['disp_waived']}" if r["disp_waived"] else "") + f"; on none {r['disp_none']}; equation lines carded: {r['eq_lines']}")
+        for k in COVERAGE_KEYS: t[k] += r[k] or 0
+    print(("\n" if rows else "") + f"Total, {len(rows)} source{'s' * (len(rows) != 1)}: {t['figs']} figures and tables captioned, {t['figs_crop']} with a crop, {t['figs_waived']} said not to need one, {t['figs_none']} with none; "
+          f"{t['disp']} displayed equations listed, {t['disp_carded']} on a card, {t['disp_waived']} said not to be needed, {t['disp_none']} on none; {t['eq_lines']} equation lines carded.")
+    print("Neither list is complete: a caption is found only at the start of a paragraph of the anchored text, and equations drawn inside figures, equations given in words and inline symbols are not listed. Look at the pages too. "
+          "`mesh.py owed <P###>` lays out what is left as a worklist; a source card accounts for what needs no card with '- figures_not_needed:: <which> — <why>' and '- equations_not_needed:: <which> — <why>'.")
+
+
+def owed_run_order(m):
+    """The sources that owe, most worth working first at a calibration run: those a theory or a hypothesis card links
+    (the source or one of its cards), then those with model cards, then the rest; within each by how much they owe.
+    [(source, tier, the theory and hypothesis cards that link it, counts)]."""
+    linked = defaultdict(set)
+    for c in m.pages("TH"):
+        if c.get("retired"): continue
+        for t in m.ids(card_parts(c)[0])[0]:
+            if re.match(r"P\d{3}", t) and m.cards[t].fam in ("source", "evidence", "claims"): linked[t[:4]].add(c.id)
+    models = {c.id[:4] for c in m.evidence() if c.type == "model"}
+    rows = [(pid, 0 if pid in linked else 1 if pid in models else 2, sorted(linked.get(pid, ())), owed_counts(m, pid)) for pid in completeness_counts(m)[1]]
+    return sorted(rows, key=lambda r: (r[1], -sum(r[3].values()), r[0]))
+
+
+def cmd_owed(m, args):
+    """`owed [<P###> ...] [--kind equations|symbols|figures|shown] [--top <n>] [--all]`: what each source owes of its
+    equations, their symbols and its figures, laid out so that a reader or an agent can work one source from top to
+    bottom inside its folder. Naming no source lists the sources that owe, most first. `owed --run [--budget
+    <tokens>]`: the order for a calibration run. The command writes nothing; its last line gives the counts by kind
+    and an estimate of its own size in tokens (characters / 4), as a reader's budget."""
+    use = "owed: owed [<P###> ...] [--kind equations|symbols|figures|shown] [--top <n>] [--all] | owed --run [--budget <tokens>]"
+    o, rest = opts_any(args, ("--kind", "--top", "--budget"), ("--all", "--run"), "owed")
+    for k in ("top", "budget"):
+        if k in o and not str(o[k]).isdigit(): sys.exit(f"owed: --{k} takes a number\n{use}")
+    if "kind" in o and o["kind"] not in OWED_KINDS: sys.exit(f"owed: --kind is one of {', '.join(OWED_KINDS)}")
+    if [x for x in rest if not re.fullmatch(r"P\d{3}", x)]: sys.exit(use)
+    for x in rest:
+        if x not in m.cards: sys.exit(f"owed: no source {x}")
+    kinds, out = (o["kind"],) if "kind" in o else OWED_KINDS, []
+    part = lambda cnt: {k: (cnt[k] if k in kinds else 0) for k in OWED_KINDS}
+    if o.get("run"):
+        rows, budget, used, listed = owed_run_order(m), int(o["budget"]) if "budget" in o else None, 0, 0
+        tier = {0: "a theory or a hypothesis card links it", 1: "it has model cards", 2: "by how much it owes"}
+        out.append("# Completeness owed: the order for a calibration run\n\nOne agent a source: it works `mesh.py owed <P###>` from top to bottom in that source's folder and writes nothing outside it. First the sources a theory or a hypothesis card links, then those with model cards, then the rest by how much they owe.\n")
+        for n_, (pid, tr, by, cnt) in enumerate(rows, 1):
+            size = len(owed_text(m, pid)) // 4
+            if budget is not None and listed and used + size > budget: break
+            used += size; listed += 1
+            out.append(f"{n_}. {pid} {short_cite(m.cards[pid])}: {owed_words(cnt)} · {tier[tr]}" + (f" ({', '.join(by)})" if by else "") + f" · about {size} tokens (`mesh.py owed {pid}`)")
+        if not rows: out.append("Nothing is owed.")
+        elif listed < len(rows): out.append(f"\nStopped at the budget of {budget} tokens: {listed} source{'s' * (listed != 1)} listed, about {used} tokens of worklist; {len(rows) - listed} left for the next run.")
+        tot, who = completeness_counts(m)
+    elif rest:
+        tot, who = Counter({k: 0 for k in OWED_KINDS}), []
+        for pid in rest:
+            cnt = part(owed_counts(m, pid)); tot.update(cnt)
+            if sum(cnt.values()): who.append(pid)
+            out.append(owed_text(m, pid, kinds, int(o["top"]) if "top" in o and not o.get("all") else None) + "\n")
+    else:
+        rows = sorted(((pid, part(owed_counts(m, pid))) for pid in owed_sources(m)), key=lambda r: (-sum(r[1].values()), r[0]))
+        rows = [r for r in rows if sum(r[1].values())]
+        cap, tot, who = len(rows) if o.get("all") else int(o["top"]) if "top" in o else 20, Counter({k: 0 for k in OWED_KINDS}), [r[0] for r in rows]
+        for _pid, cnt in rows: tot.update(cnt)
+        if rows: out.append("What each source owes, most first. `mesh.py owed <P###>` lays one source's worklist out; `mesh.py owed --run` gives the order for a calibration run.\n")
+        out += [f"{pid} {short_cite(m.cards[pid])} [{m.cards[pid].status}]: {owed_words(cnt)}" for pid, cnt in rows[:cap]]
+        if len(rows) > cap: out.append(f"… {len(rows) - cap} more sources (`--top <n>`, `--all`)")
+    text = "\n".join(out).rstrip("\n"); n = sum(tot[k] for k in kinds)
+    if text: print(text + "\n")
+    print("Owed: " + (owed_words(part(tot), every=len(kinds) > 1) + f", in {len(who)} source{'s' * (len(who) != 1)}" if n else "nothing") + f" · about {len(text) // 4} tokens to read this list (characters / 4)")
+
+
 def scan_notkey(m, pid):
     """Decisions in P###_scan.md that an equation or figure is not key for a concept: {(concept id, item): why}."""
     p = J(SRC(m.root, pid), pid + "_scan.md")

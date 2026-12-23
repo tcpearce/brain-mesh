@@ -10,7 +10,7 @@ The file adds no new machinery. The role of theory, the lines a theory needs and
 
 - A theory commits to numbered propositions (`commits::`), and from them it predicts (`predicts::`). A hypothesis states its predictions in the same form.
 - Each prediction is set against the observations that bear on it, and a reader records a verdict in the words the method already has: **supported, contradicted, outside scope, cannot tell.**
-- **A verdict reopens when a new source adds an observation on the predicted variable.** After every paper, what the new cards bear on is listed as a decision owed, for theories as for gaps, tensions and hypotheses. After a finished experiment, every prediction, commitment, theory, finding and gap the result bears on is owed a verdict.
+- **A verdict reopens when a new source adds an observation on the predicted variable** (function 3 says how this is kept up without re-reading the brain). After every paper, what the new cards bear on is listed as a decision owed, for theories as for gaps, tensions and hypotheses. After a finished experiment, every prediction, commitment, theory, finding and gap the result bears on is owed a verdict.
 - **A theory the verdicts have turned against is revised as a new card.** The old card keeps its commitments, predictions and evidence and points to its successor, so the position at any earlier date can be rebuilt.
 - Evidence is never bent to fit an account: a theory or hypothesis changes nothing on the cards beneath it.
 
@@ -79,6 +79,40 @@ Three rules from the trials of that programme bound how this is done:
 
 - *Built:* the miners and `routes`; the constraints rule; the hypothesis card with rivals; `hypothesis deepen`; `predicts::` on hypotheses in a format-2 vault; the challenge by a second reader; the novelty report and outside checks; `experiment register` and `run`; `origin:: claude`, which keeps the brain's own reading from counting as an independent group.
 - *Not built:* a prediction required of every hypothesis; the worklist that sets a hypothesis's predictions against observations (the same one function 1 needs); verdicts owed after a run.
+
+---
+
+## 3. Keep every conclusion calibrated against the evidence as the brain grows
+
+**This function must not be lost.** Without it, theories, hypotheses, findings, tensions, contradictions and gaps drift away from the evidence as papers are added. And a brain that re-reads everything for each new paper cannot grow. The function is to avoid both.
+
+**The question it answers:** does each conclusion still say what the evidence now says, and what did the last papers change?
+
+**What it must do**
+
+1. **Every conclusion states, in a line the tool can index, what would count for and against it:** a theory's commitments and predictions; a hypothesis's predictions; a finding's statement with its scope; each side of a tension or a contradiction; what would close a gap. Each names its variables as concept links and its conditions. A conclusion with no such line cannot be kept calibrated, and `check` says so.
+2. **A judgement is small, about one pair, and kept.** One conclusion's line against one evidence card: supported, contradicted, outside scope or cannot tell, with the reason, the reader, the date and the state of both cards when judged. A pair is judged once. It is opened again only when either card is changed, corrected, retired or superseded.
+3. **The tool finds the pairs; a reader judges them.** New evidence is paired with the lines that share its variable under conditions that do not exclude it. The pairs are ranked by whether a judgement could move a standing: the first test of an untested commitment and a result against a supported one come first; one more result for a line many independent groups already support comes last, and may be left with that reason recorded.
+4. **New evidence is judged once, while its paper is open.** The session or agent reading a paper is given the digest of the lines its cards could bear on, one line each, and returns its judgements with the paper. The cost of adding a paper grows with the paper, not with the brain.
+5. **A conclusion's standing is worked out by the tool from its judgements,** by one stated rule that counts independent groups, the design of each study and how each model was tested. It costs no reading and is never typed by hand. When a judgement is added the standing is worked out again, and a change is reported with the card that caused it.
+6. **A conclusion's text is revised only when its standing has moved.** That puts it in a queue of revisions owed, for a reader and, for a theory, the owner. A second reader confirms any judgement that contradicts or that moves a standing.
+7. **What is owed is counted and capped:** pairs waiting for a judgement, judgements reopened, revisions owed, each with its age. `health`, every `sync` and the weekly run report the count. Over a ceiling the tooling starts no new paper, as it does for proposed concepts.
+8. **The weekly run recalibrates what the week left, and sweeps.** It reports what is owed and every standing that moved, with why. On a rotation, oldest-checked and highest-priority first, a reader takes a share of the conclusions and reads each against all the evidence on its variables, to catch what the pairing missed. The share of judgements a sweep finds that the pairing did not offer is the pairing's miss rate; it is measured from every sweep and stated. `recalibrate <card or topic>` runs the same sweep on demand.
+9. **Evidence known only from an abstract is a lead,** marked as such in the judgement, and replaced when the work is read.
+10. **The cost is measured:** tokens for each paper added and for each weekly run, reported beside the count of what is owed. The owner sets the marks.
+
+**Achieved when**
+
+- A paper that contradicts a held theory, added to a copy of a vault, moves that theory's standing, and the next sync reports it, with nothing read again but the new paper's cards.
+- What is owed is under its ceiling at every weekly run.
+- The pairing's miss rate, measured from sweeps, is under the owner's mark.
+- The reading cost of adding one paper is the same, within the owner's mark, at two sizes of the brain.
+- No conclusion's last sweep is older than the rotation.
+
+**What is built, and what is not**
+
+- *Built:* the review after each paper for gaps, tensions and hypotheses, which pairs a whole paper with a whole card by shared concepts and asks for one decision; on the working vault that queue grew to several hundred undecided, which is the failure this function has to remove. The record of judged pairs that reopen when new cards arrive (for relations between concepts). The record of what abstracts of unread works bear on each conclusion (`literature judge`, `literature_checked::`). `discover --recheck`. The grading history on a card (`graded::`). The `health` queues for findings whose status no longer matches their evidence and hypotheses the brain has moved past. Ceilings that stop new papers. The weekly register.
+- *Not built:* the indexed line on findings, tensions and contradictions (theories, hypotheses and gaps have theirs in a format-2 vault); one record of judgements for every kind of conclusion; the standing worked out from it; the digest given at reading time; the count of what is owed and its ceiling; the sweep and the measured miss rate; the token account.
 
 ---
 

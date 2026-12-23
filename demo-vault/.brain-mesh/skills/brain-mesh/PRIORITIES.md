@@ -44,6 +44,7 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 16. **Before an experiment is defined or run it is checked whether it has been run before in that form,** in the brain and in the literature the brain has not read; and the novelty of the experiment and of its hypothesis is judged against the brain. *(2, 7)*
 17. **The spaces are the coordinate system.** Every theory, hypothesis, premise and experiment has a place in them, and the grid of spaces is the map of the theory corpus. *(1, 4, 5, 6, 7)*
 18. **Everything is recalibrated at the scheduled calibration runs and on demand:** for new papers, new data, new results of the brain's own, and whatever changed underneath. *(3)*
+19. **Before any of this is built, the ground it stands on is tested:** whether the ontology, the code and the skills beneath it can carry each function, measured on the vault itself, so that a missing ingredient is found before it is built on. *(every function)*
 
 ## What the words mean here
 
@@ -54,6 +55,23 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 | **Own account** | An account the brain or its owner puts forward that integrates theories, premises and findings and predicts something none of its parts predicts alone. Held to the same tests as a theory and reported beside the theories, never among them. | The owner, or a calibration run that proposes one to the owner. |
 | **Model** | A theory, or part of one, made exact enough to compute: its inputs, outputs and parameters, what it was fitted on and what it was tested on. **A model card is one source's model exactly as that source prints it,** with that source's fitted numbers; it is evidence in the source's folder and is never merged or reworded. **A theory card is the field's account across sources** and takes its equations from the model cards under it, in one notation. One theory has many model cards; a fitted predictor that asserts nothing about the world implements no theory, and says so; an account stated only in words has no model card and is formalised on the theory card. | Computational modelling studies and simulations. A simulation shows what follows from its assumptions; a fitted model shows what predicts the outcome; neither shows by itself what causes it. Computation is done inside registered experiments, never inside the tool. |
 | **Hypothesis** | One specific claim that could be tested and has not been: smaller than a theory, new to the brain, with rivals. Status: open, supported, refuted, retired. | Proposed by the brain or its owner: from a commitment nobody has tested, a gap, a contradiction, a pattern across sources. |
+
+## Foundation tests: before a function is built
+
+A function is built only on ground that has been measured and found fit (principle 19). For each thing a function needs from the cards, the code or the skills, a test says whether it is there, on the vault itself and in numbers; a function is not started on a row marked not fit, and each test is repeated after its repair. The tests a theory corpus needs:
+
+1. **Evidence can be matched to a theory from the coded lines.** Take the evidence cards a reader used for one theory and ask how many the coded lines alone would have found, and how many cards a reader would have to look at to find them. (On the working vault, matching by the measured quantities a theory's predictions name found 4 of 11; matching by the concepts of the theory's cell in the grid of spaces found 10 of 11. So evidence is matched to theory by cell first and ranked by quantity, and an expectation line names the concepts of its phenomenon as well as the quantity it predicts.)
+2. **A result that tests a model says which model.** Without that line the result a theory leans on most can sit under a general statistic and be found by no match.
+3. **Every theory has a cell in the grid.** A transformation between two spaces that cards span and the grid does not name is a missing ingredient only the owner can supply.
+4. **Whether data was used to build an account can be decided:** results name their data set, models name what they were fitted and tested on.
+5. **Inconsistencies exist as confirmed input:** contradictions confirmed by a second reader and still open; proposals awaiting one do not count.
+6. **There is a unit in which to count what an account explains:** results grouped by independent measurement, not only the few findings written so far; parallel results judged as replicate or conflict.
+7. **Assumptions have a standing;** models have their equations and parameters; a null result says what it could have seen.
+8. **The numbers on the cards can be trusted:** values and passages found in the anchored source.
+9. **The sources are read,** with their supplements.
+10. **The concept layer carries it:** concepts placed, variables with units, relations stated, concept texts current.
+11. **The code carries it:** tested, fast enough with the new records in, and safe when two sessions write one record.
+12. **The skills carry it:** each procedure a reader follows exists as a skill, with the agreement between two readers who followed it blind, stated.
 
 ## Where the spaces fit
 

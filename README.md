@@ -341,7 +341,7 @@ Both keep a session's context small however large the brain grows. The commands 
 
 ## What is here
 
-**What it is for.** `skills/brain-mesh/PRIORITIES.md` lists the functions a brain must be able to perform for discovery, in order of priority, and how far the tooling meets each: first, extracting the theories a field holds and saying how each stands against the evidence; second, proposing new hypotheses held to the same standard as predictions made from evidence; third, keeping every conclusion calibrated against the evidence as the brain grows. A change to the method says which function it serves.
+**What it is for.** `skills/brain-mesh/PRIORITIES.md` lists the functions a brain must be able to perform for discovery, in order of priority, and how far the tooling meets each: first, extracting the theories a field holds and saying how each stands against the evidence; second, proposing new hypotheses held to the same standard as predictions made from evidence; third, keeping every conclusion calibrated against the evidence as the brain grows; then measuring explanatory power by counts, keeping the theory corpus consistent, reading what the corpus needs, and carrying every prediction to an experiment. It also holds the owner's principles for theories, hypotheses and experiments: theories from the literature are never deleted and are the benchmark, and the brain's own hypotheses, accounts and experiments are kept apart from them. **All work on a brain aligns with that file and is optimised against it:** a session says which function a piece of work serves before doing it.
 
 | Path | What it is |
 |---|---|

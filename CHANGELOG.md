@@ -2,6 +2,23 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.11 (2026-12-23)
+
+**The owner's principles for theories, hypotheses and experiments, and four more functions.** `skills/brain-mesh/PRIORITIES.md`
+now opens by saying that all work on a brain aligns with it and is optimised against it: before a piece of work is proposed or
+done, the session says which function it serves, and work that serves none is not done. It carries thirteen principles the owner
+set: theories from the literature are never deleted and stand as the benchmark; the brain's own hypotheses, accounts and
+experiments are kept apart from them; the reading queue is driven first by theories, hypotheses and experiments; consistency is
+checked between theories and data, between theories, and between models; the best account explains more findings across more
+spaces on fewer and sounder assumptions; predictions must explain data not used to build the account; explanatory power is
+counted, not described; assumptions are exposed and tracked; incompatibility between accounts is tracked. Functions 1 and 2 say
+what follows for a theory card (one card for each account a measurement could tell apart, integrating every source that states,
+tests or disputes it, with its mathematics and its premises) and for a hypothesis (what it adds to the theory corpus, counted).
+Four functions are new: (4) measure explanatory power by six counts that are never added into one score; (5) keep the corpus
+consistent, by logic, by structure and by number; (6) read what the theory corpus needs; (7) carry every prediction to an
+experiment. A last section lists the cards and lines these need. **No tooling changes:** everything new is marked designed or
+tried by hand, with the figures from a first trial on twenty sources.
+
 ## 2.3.10 (2026-12-23)
 
 **The priority functions of discovery, written down.** `skills/brain-mesh/PRIORITIES.md` is new: the functions a brain must be

@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.9"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.10"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -2648,16 +2648,21 @@ def anchor_correction(m, pid, srcs):
           f"'- corrected:: {TODAY} — <what changed>' and an anchor into the correction ([[{pid}_correction_text#^c{last + 1:04d}]]).")
 
 
-def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
-    """Register a source file (or, with --si, its supplementary files) and write the paragraph-anchored text."""
+def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False, add=False):
+    """Register a source file (or, with --si, its supplementary files) and write the paragraph-anchored text. With
+    --si --add, supplementary files that arrive after the supplement was anchored are added to it (2.3.10)."""
     if not re.fullmatch(r"P\d{3}", pid): sys.exit("anchor: first argument is a source id such as P012")
     if correction: return anchor_correction(m, pid, srcs)
+    if add and not si: sys.exit("anchor: --add adds to a source's supplement, as in `anchor P012 --si --add <files...>`")
+    if add: return anchor_si_add(m, pid, srcs)
     d = SRC(m.root, pid)
     if not si and not os.path.exists(J(d, pid + "_text.md")): proposal_gate(m, f"anchor {pid}"); space_gate(m, f"anchor {pid}")  # a new paper (1.39.1)
     os.makedirs(d, exist_ok=True)
     part, letter = ("_SI", "s") if si else ("", "b")
     out = J(d, pid + part + "_text.md")
-    if os.path.exists(out) and not force: sys.exit(f"{os.path.basename(out)} exists and anchors are permanent. --force only if no card cites it yet.")
+    if os.path.exists(out) and not force: sys.exit(f"{os.path.basename(out)} exists and anchors are permanent. --force only if no card cites it yet."
+                                                  + (f" A supplementary file that arrived later is added with `anchor {pid} --si --add <files...>`: data files are"
+                                                     " sealed beside the supplement, and a PDF's pages are appended with paragraph ids after the last." if si else ""))
     note = ""
     if si:
         pdfs = [f for f in srcs if f.lower().endswith(".pdf")]
@@ -2686,8 +2691,19 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
         pages, how = [re.split(r"\n\s*\n", rd(srcs[0]))], "plain text"
     seal(m.root, dst); maybe_link(m.root, dst, source_origin(m, pid, si=si))
     title = f"{pid} supplementary material" if si else pid
-    lines, n, chars = [f"# {title} anchored text ({how})", "", "An index of paragraphs for anchors and checks. Read the source itself for figures, tables and equations." + (" " + note if note else ""), ""], 0, 0
-    for pno, blks in enumerate(pages, 1):
+    head = [f"# {title} anchored text ({how})", "", "An index of paragraphs for anchors and checks. Read the source itself for figures, tables and equations." + (" " + note if note else ""), ""]
+    body, n, chars = anchor_paragraphs(pages, letter)
+    wr(out, "\n".join(head + body))
+    print(f"{pid}{part}: {len(pages)} pages, {n} paragraph blocks, {chars} chars via {how} -> {relp(out, m.root)}")
+    anchor_text_warnings(body, chars, len(pages))
+
+
+def anchor_paragraphs(pages, letter, first_page=1, n=0):
+    """The anchored-text lines for pages of blocks: a `## Page` heading per page and one paragraph per block (a long block
+    split at sentence ends), each with its id. Pages and ids count on from first_page and n, so text added to a
+    supplement later (anchor --si --add) leaves every id already cited where it was."""
+    lines, chars = [], 0
+    for pno, blks in enumerate(pages, first_page):
         lines += [f"## Page {pno}", ""]
         for b in blks:
             b = " ".join(re.sub(r"(\w)-\n(\w)", r"\1\2", unicodedata.normalize("NFKC", b)).split())
@@ -2698,9 +2714,12 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
                 else: cur = (cur + " " + sent).strip()
             for chunk in parts + [cur]:
                 n += 1; chars += len(chunk); lines += [f"{chunk} ^{letter}{n:04d}", ""]
-    wr(out, "\n".join(lines))
-    print(f"{pid}{part}: {len(pages)} pages, {n} paragraph blocks, {chars} chars via {how} -> {relp(out, m.root)}")
-    if chars < 200 * max(1, len(pages)): print("warn: very little text; probably scanned. OCR it, then re-run with --force.")
+    return lines, n, chars
+
+
+def anchor_text_warnings(lines, chars, npages):
+    """What anchoring should say about a text layer: too little text (a scan), or too few letters (a font cipher)."""
+    if chars < 200 * max(1, npages): print("warn: very little text; probably scanned. OCR it, then re-run with --force.")
     body = "".join(l for l in lines if not l.startswith("#"))
     tight = [ch for ch in body if not ch.isspace()]
     if chars > 500 and tight and sum(ch.isalpha() for ch in tight) < 0.55 * len(tight):
@@ -2708,6 +2727,51 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
               "\n      encoding no extractor here could resolve (issues #75, #106); the others were tried and read it no"
               "\n      better. Read a page of the PDF against the text before carding it; paragraph ids come from the page"
               "\n      geometry, so `anchor --force` after a fix keeps them.")
+
+
+def anchor_si_add(m, pid, srcs):
+    """Add supplementary files that arrived after the supplement was anchored (2.3.10). Data files, spreadsheets and code are
+    stored and sealed as SI-<name>, as on the first anchoring. A PDF's pages are appended to P012_SI.pdf and its paragraphs
+    to P012_SI_text.md, with page numbers and ids counting on from the last, so no id or page a card cites moves. The
+    header records which pages came from which file. A source with no supplement yet takes plain --si."""
+    d = SRC(m.root, pid); out, dst = J(d, pid + "_SI_text.md"), J(d, pid + "_SI.pdf")
+    if not os.path.exists(out): sys.exit(f"anchor: {pid} has no supplement anchored yet; anchor it with `anchor {pid} --si <files...>`")
+    if not srcs: sys.exit(f"anchor: name the files to add, as in `anchor {pid} --si --add <files...>`")
+    missing = [f for f in srcs if not os.path.isfile(f)]
+    if missing: sys.exit("anchor: no such file: " + ", ".join(missing))
+    pdfs = [f for f in srcs if f.lower().endswith(".pdf")]
+    if pdfs and not os.path.exists(dst): sys.exit(f"anchor: {pid}_SI_text.md exists but {pid}_SI.pdf is not here (a linked file not fetched?); fetch it before adding pages")
+    data = [f for f in srcs if not f.lower().endswith(".pdf")]
+    stems = [re.sub(r"[^A-Za-z0-9.]+", "-", os.path.splitext(os.path.basename(f))[0]).strip("-").lower() for f in data]
+    taken = [f"{pid}_SI-{st}{os.path.splitext(f)[1].lower()}" for f, st in zip(data, stems) if os.path.exists(J(d, f"{pid}_SI-{st}{os.path.splitext(f)[1].lower()}"))]
+    if taken: sys.exit("anchor: already stored, and sealed files never change: " + ", ".join(taken) + "; give the new file another name")
+    for f, stem in zip(data, stems):
+        to = J(d, f"{pid}_SI-{stem}{os.path.splitext(f)[1].lower()}"); shutil.copy(f, to); seal(m.root, to)
+        print(f"stored {os.path.basename(to)} (cite it as anchor SI-{stem})"); maybe_link(m.root, to, source_origin(m, pid, si=True))
+    if not pdfs: return
+    try: import pymupdf as fitz
+    except ImportError: import fitz
+    text = rd(out)
+    last_id = max([int(x) for x in re.findall(r"\^s(\d{4,})\b", text)] or [0])
+    doc = fitz.open(dst); n0 = len(doc)
+    last_page = max([int(x) for x in re.findall(r"(?m)^## Page (\d+)", text)] or [n0])
+    if last_page != n0: doc.close(); sys.exit(f"anchor: {pid}_SI_text.md runs to page {last_page} but {pid}_SI.pdf has {n0} pages: they disagree, so pages cannot be added safely")
+    spans, pages, hows = [], [], []
+    for f in pdfs:
+        k0 = len(doc); doc.insert_pdf(fitz.open(f)); spans.append(f"pages {k0 + 1}-{len(doc)}: {os.path.basename(f)}")
+        pg, how = pdf_pages(f); pages += pg; hows.append(how)
+    tmp = dst + ".adding"; doc.save(tmp); doc.close(); os.replace(tmp, dst)
+    seal(m.root, dst); maybe_link(m.root, dst, source_origin(m, pid, si=True))
+    body, n, chars = anchor_paragraphs(pages, "s", n0 + 1, last_id)
+    lines = text.rstrip("\n").split("\n")
+    for i, l in enumerate(lines[:6]):
+        if l.startswith("An index of paragraphs"):
+            lines[i] = l + f" Added {TODAY}: " + "; ".join(spans) + "."
+            break
+    wr(out, "\n".join(lines + [""] + body))
+    print(f"{pid}_SI: {len(pages)} pages added after page {n0} ({'; '.join(spans)}), paragraphs s{last_id + 1:04d} to s{n:04d}, "
+          f"{chars} chars via {', '.join(dict.fromkeys(hows))} -> {relp(out, m.root)}")
+    anchor_text_warnings(body, chars, len(pages))
 
 
 NUMLABEL = re.compile(r"[-−–]?\d+(?:\.\d+)?%?")
@@ -21657,7 +21721,7 @@ ARGS_NEEDED = {  # commands that cannot start without their arguments: (how many
     "init": (3, "give the folder, the vault's name and its topic", "init <dir> <name> <topic>"),
     "upgrade": (1, "name the vault to update, running this from the repository copy", "upgrade <vault>"),
     "repoinfo": (1, "give the repository's address", "repoinfo <github-url>"),
-    "anchor": (1, "name the source and its file", "anchor <P###> <file> [--force] | anchor <P###> --si <files...> | anchor <P###> --correction <pdf>"),
+    "anchor": (1, "name the source and its file", "anchor <P###> <file> [--force] | anchor <P###> --si <files...> | anchor <P###> --si --add <files...> | anchor <P###> --correction <pdf>"),
     "progress": (1, "name the source", "progress <P###>"), "place": (1, "name the source or the card", "place <P###|id> [--by-card]"),
     "refs": (1, "name the source", "refs <P###> [--force]"), "claims": (1, "name the source", "claims <P###>"),
     "mentions": (1, "name the source", "mentions <P###>"), "remove": (1, "name the card", "remove <id> [--force] [--why \"<reason>\"]"),
@@ -21699,7 +21763,7 @@ def main():
     if c == "build": return cmd_build(root)
     if c == "sync": return cmd_sync(root, " ".join(x for x in a if not x.startswith("--")) or None, "--no-push" not in a)
     m = Mesh(root)
-    if c == "anchor": cmd_anchor(m, a[0], [x for x in a[1:] if not x.startswith("--")], "--force" in a, "--si" in a, "--correction" in a)
+    if c == "anchor": cmd_anchor(m, a[0], [x for x in a[1:] if not x.startswith("--")], "--force" in a, "--si" in a, "--correction" in a, "--add" in a)
     elif c == "figure": cmd_figure(m, a)
     elif c == "crops": cmd_crops(m, a)
     elif c == "progress": cmd_progress(m, a[0])

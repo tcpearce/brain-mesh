@@ -7168,4 +7168,46 @@ nc() { python3 -c 'import sys; sys.path.insert(0, "tools"); import mesh as M; pr
 [ $bad = 0 ] && pass "a card that names a concept only in a generated block is not counted or listed for a pair" || { cat r1.txt; fail "relations: a card's own lines"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 
+# 2.3.10: a supplement that arrives after one is anchored is added to it, and no id or page a card cites moves
+if python3 -c "import pymupdf" 2>/dev/null || python3 -c "import fitz" 2>/dev/null; then
+python3 "$MESH" init "$T/sa" "Supplement added" "anchor --si --add" > /dev/null; cd "$T/sa"
+python3 - <<'PY'
+try: import pymupdf as fitz
+except ImportError: import fitz
+for name, pages in (("si.pdf", [["Supplementary Table 1: the twelve odorants.", "Each was diluted in mineral oil."], ["Supplementary Figure 1: dose-response curves."]]),
+                    ("review.pdf", [["Peer Review File. Reviewer 1 asked for a control.", "The authors added the vehicle control."]])):
+    doc = fitz.open()
+    for lines in pages:
+        p = doc.new_page(width=400, height=400)
+        for k, t in enumerate(lines): p.insert_text((40, 60 + 40 * k), t, fontsize=9)
+    doc.save(name)
+PY
+echo 'The odorants were tested at three concentrations.' > note.txt
+python3 tools/mesh.py anchor P001 note.txt > /dev/null; python3 tools/mesh.py anchor P001 --si si.pdf > /dev/null
+S=sources/P001/P001_SI_text.md; before=$(grep -o '.*\^s[0-9]*' $S); last=$(grep -o '\^s[0-9]*' $S | tail -1 | tr -d '^s')
+bad=0
+python3 tools/mesh.py anchor P001 --si review.pdf > o.txt 2>&1 && bad=1; grep -q -- "--si --add" o.txt || bad=1
+[ $bad = 0 ] && pass "a second plain --si is still refused, and the refusal names --si --add" || { cat o.txt; fail "--si refusal"; }
+printf 'odorant,dilution\nethyl butyrate,0.01\n' > dilutions.csv
+python3 tools/mesh.py anchor P001 --si --add review.pdf dilutions.csv > o.txt || { cat o.txt; fail "--si --add ran"; }
+bad=0
+[ "$(grep -o '.*\^s[0-9]*' $S | head -n "$(echo "$before" | wc -l)")" = "$before" ] || bad=1
+first_new=$(grep "Reviewer 1" $S | grep -o '\^s[0-9]*' | tr -d '^s'); [ "$((10#$first_new))" = "$((10#$last + 1))" ] || bad=1
+grep -q "^## Page 3$" $S && [ "$(grep -c '^## Page' $S)" = 3 ] || bad=1
+grep -q "Added .*: pages 3-3: review.pdf\." $S || bad=1
+[ "$(python3 -c "
+try: import pymupdf as fitz
+except ImportError: import fitz
+print(len(fitz.open('sources/P001/P001_SI.pdf')))")" = 3 ] || bad=1
+grep -q "^P001_SI-dilutions.csv " ledger/checksums.txt && [ -f sources/P001/P001_SI-dilutions.csv ] || bad=1
+[ "$(grep -c '^P001_SI.pdf ' ledger/checksums.txt)" = 1 ] || bad=1
+[ $bad = 0 ] && pass "--si --add appends a PDF's pages and paragraphs after the last, keeps every earlier id, and seals a data file" || { cat o.txt; cat $S; fail "--si --add"; }
+bad=0
+python3 tools/mesh.py anchor P001 --si --add dilutions.csv > o.txt 2>&1 && bad=1; grep -q "already stored" o.txt || bad=1
+python3 tools/mesh.py anchor P002 --si --add review.pdf > o.txt 2>&1 && bad=1; grep -q "no supplement anchored yet" o.txt || bad=1
+python3 tools/mesh.py anchor P001 --add review.pdf > o.txt 2>&1 && bad=1; grep -q "adds to a source's supplement" o.txt || bad=1
+[ $bad = 0 ] && pass "--si --add refuses a data file already stored, a source with no supplement, and --add without --si" || { cat o.txt; fail "--si --add refusals"; }
+cd "$ROOT"
+fi
+
 echo "ALL TESTS PASSED"

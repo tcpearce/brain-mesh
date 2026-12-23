@@ -181,7 +181,7 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 
 **What it must do**
 
-1. **Theory against data:** every prediction against every measurement of its variable under compatible conditions. This is the pairing of function 3.
+1. **Theory against data, in both directions.** From the theory: every prediction against every measurement of its variable under compatible conditions (the pairing of function 3). **From the data, whenever new data arrives:** each new result is set against every account at once, and the record says which accounts predicted it, which forbid it and which are silent. That gives one of four outcomes, and each is reported: it **separates** accounts (one predicts it, a rival forbids it), which is flagged as decisive and moves their standings; **every account predicts it**, which is support that discriminates nothing; **an account forbids it**, a contradiction for the register; or **no account bears on it**, which puts it on the list of unexplained results, the first source of new hypotheses (principle 9). A new data set is set against the untested predictions it could test, and an experiment is proposed for each (function 7). The check runs while a source is being read and again at every calibration run, scheduled or on demand, for whatever has not been judged; the run's report says what the new data did to the theories.
 2. **Theory against theory, by logic:** two premises that cannot both hold are recorded once, on the premise cards, with why. Every account resting on one is then incompatible with every account resting on the other, and the tool works those pairs out. An incompatibility that does not run through a premise is recorded on the two cards, with the measurement that would decide it. The same line serves two hypotheses and two findings (principle 12).
 3. **Theory against theory, by structure:** where one account is another with a parameter at a limit, or the same equation in another notation, the cards say so. Rivals that are in fact nested are then compared by the one parameter that separates them.
 4. **Model against model, by number** (principle 13): the same quantity fitted in different sources, set side by side with its conditions; each equation checked for units; two models that predict the same variable under the same conditions with opposite signs; a model's printed equation against the same source's description of it in words. Computation is done in a registered experiment, never inside the tool.
@@ -190,6 +190,7 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 
 **Achieved when**
 
+- A source that reports a result one account predicts and its rival forbids, added to a copy of a vault, is reported as decisive at the next calibration run, with both standings moved; a result nothing predicts appears on the unexplained list.
 - Run on a corpus, the checks find again the limits, the incompatible pairs and the misprinted equation that readers found by hand.
 - No pair of incompatible accounts is without either the evidence that separates them or a proposed experiment that would.
 - Every model card with an equation has passed the unit check, and every quantity fitted in two or more sources has its values side by side.
@@ -198,7 +199,7 @@ Set by the owner on 23 December 2026. Everything below this section serves them;
 
 - *Built:* the contradictions register for pairs of cards, with a second reader; `rivals::` between theories; the comparison of values of one quantity across sources.
 - *Tried by hand, not built (23 December 2026):* premises that cannot both hold (27 pairs in 20 sources); chains (63, of which 33 between sources); one account shown numerically to be the limit of its rival at one parameter value.
-- *Not built:* the incompatibility line and its inheritance through premises; the limit line; the unit check; the chain line; the prompt list.
+- *Not built:* the check from the data (each new result against every account, with the four outcomes) and the list of unexplained results; the incompatibility line and its inheritance through premises; the limit line; the unit check; the chain line; the prompt list.
 
 ## 6. Read what the theory corpus needs
 

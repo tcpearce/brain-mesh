@@ -15,7 +15,8 @@ counted, not described; assumptions are exposed and tracked; incompatibility bet
 what follows for a theory card (one card for each account a measurement could tell apart, integrating every source that states,
 tests or disputes it, with its mathematics and its premises) and for a hypothesis (what it adds to the theory corpus, counted).
 Four functions are new: (4) measure explanatory power by six counts that are never added into one score; (5) keep the corpus
-consistent, by logic, by structure and by number; (6) read what the theory corpus needs; (7) carry every prediction to an
+consistent, by logic, by structure and by number, and check data against theory whenever new data arrives (which accounts
+predicted each new result, which forbid it, which are silent, and what no account explains); (6) read what the theory corpus needs; (7) carry every prediction to an
 experiment. A last section lists the cards and lines these need. **No tooling changes:** everything new is marked designed or
 tried by hand, with the figures from a first trial on twenty sources.
 

@@ -7168,4 +7168,53 @@ nc() { python3 -c 'import sys; sys.path.insert(0, "tools"); import mesh as M; pr
 [ $bad = 0 ] && pass "a card that names a concept only in a generated block is not counted or listed for a pair" || { cat r1.txt; fail "relations: a card's own lines"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 
+# 2.3.12: the ingestion pipeline: a gate at every step, only `ingest finish` integrates; cite --update keeps identifiers; sync keeps a merge
+rm -rf "$T/ig"; cp -r "$ROOT/demo-vault" "$T/ig"; cd "$T/ig"; cp "$MESH" tools/mesh.py; unset BRAIN_MESH_NO_MARK; bad=0
+python3 tools/mesh.py build > b1.txt 2>&1 || true; python3 tools/mesh.py ingest P001 > i1.txt 2>&1 || true
+for s in gather references extract draw verify link integrate close clean; do grep -Eq "^  (done|OWED)  $s" i1.txt || bad=1; done
+grep -q "^  OWED  verify .*no '- pass:: <date> | verification" i1.txt && grep -q "^next: " i1.txt || bad=2
+[ $bad = 0 ] && pass "ingest prints the gate of every step and names the next one owed" || { cat b1.txt i1.txt; fail "ingest: gates ($bad)"; }
+SC=$(ls sources/P001-*/P001-smith-*.md); st() { sed -n 's/^status: //p' $SC; }
+python3 - $SC <<'PY'
+import sys, re
+p = sys.argv[1]; t = open(p, encoding="utf-8").read(); open(p, "w", encoding="utf-8").write(re.sub(r"(?m)^status: .*$", "status: extracted", t, count=1))
+PY
+python3 tools/mesh.py ingest P001 finish > f1.txt 2>&1 && bad=1; grep -q "finish: refused" f1.txt && [ "$(st)" = "extracted" ] && ! grep -q "^- finished::" $SC || bad=1
+[ $bad = 0 ] && pass "ingest finish refuses while a gate is owed and leaves the status as it was" || { cat f1.txt; fail "ingest: finish refuses"; }
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py ingest P001 finish > f2.txt 2>&1 || true; grep -q "^ingest: refused: this session is read-only" f2.txt && BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py ingest P001 > /dev/null 2>&1 || bad=1
+[ $bad = 0 ] && pass "ingest reads in a read-only session, and its next and finish are refused there" || { cat f2.txt; fail "ingest: read-only"; }
+python3 - $SC <<'PY'
+import sys, re
+p = sys.argv[1]; t = open(p, encoding="utf-8").read()
+t = re.sub(r"(?m)^status: .*$", "status: integrated", t, count=1); t = re.sub(r"(?m)^- pass:: 2026-11-20 ", "- pass:: 2027-01-05 ", t)
+open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py check > c1.txt 2>&1 || true; grep -q "^ERROR P001: integrated by hand; a source is integrated only by \`mesh.py ingest P001 finish\`" c1.txt || bad=1
+sed -i 's/^- pass:: 2027-01-05 /- pass:: 2026-11-20 /' $SC; python3 tools/mesh.py check > c2.txt 2>&1 || true; ! grep -q "integrated by hand" c2.txt || bad=1
+[ $bad = 0 ] && pass "check refuses a paper set integrated by hand, and leaves one first passed before 2.3.12" || { cat c1.txt c2.txt; fail "ingest: integrated by hand"; }
+if python3 -c "import pymupdf" 2> /dev/null || python3 -c "import fitz" 2> /dev/null; then
+  rm -f index/marks.json; BRAIN_MESH_NO_MARK=1 python3 tools/mesh.py build > b2.txt 2>&1 || true; grep -q "^ERROR P001: integrated, but [0-9]* of its cards were never drawn on its PDF" b2.txt || bad=1
+  python3 tools/mesh.py build > b3.txt 2>&1 || true; ! grep -q "were never drawn on its PDF" b3.txt || bad=1
+  [ $bad = 0 ] && pass "an integrated paper whose cards were never drawn on its PDF is an error, and a build that draws them clears it" || { cat b2.txt b3.txt; fail "ingest: never drawn"; }
+else echo "skip PyMuPDF is not installed: the never-drawn error is not tested"; fi
+S1=$(ls -d sources/P001*)
+python3 - $S1/P001_refs.md <<'PY'
+import sys
+E = "- authors:: Lee, K.; Park, J.\n- year:: 2019\n- title:: Swelling of imprinted films in water\n- journal:: Polymer\n- volume:: 12\n- pages:: 40--48\n- kind:: article\n- cited_at:: b0001\n"
+open(sys.argv[1], "w", encoding="utf-8").write("# P001 reference list\n\n## 1\n" + E.replace("- kind::", "- doi:: 10.1000/swell\n- kind::"))
+open(sys.argv[1] + ".fixed", "w", encoding="utf-8").write("# P001 reference list\n\n## 1\n" + E.replace("Swelling of", "Swelling of the"))
+PY
+python3 tools/mesh.py cite P001 > /dev/null 2>&1 || true; R=$(grep -l "^- doi:: 10.1000/swell" references/R*.md); sed -i 's/^- doi:: 10.1000\/swell$/- doi:: 10.1000\/swell\n- pmid:: 31415926/' $R
+mv $S1/P001_refs.md.fixed $S1/P001_refs.md; python3 tools/mesh.py cite P001 --update > c3.txt 2>&1 || true
+grep -q "^- doi:: 10.1000/swell$" $R && grep -q "^- pmid:: 31415926$" $R && grep -q "^# .*Swelling of the imprinted" $R || bad=1
+[ $bad = 0 ] && pass "cite --update rewrites a card from the checked entry and keeps the identifiers the entry lacks" || { cat c3.txt $R; fail "cite --update dropped identifiers"; }
+rm -rf "$T/igr.git" "$T/igo"; git init -q --bare "$T/igr.git"; git init -q -b main .; git config user.email t@t; git config user.name t; git remote add origin "$T/igr.git"
+git add -A > /dev/null; git commit -qm init; git push -q -u origin main 2> /dev/null
+git clone -q -b main "$T/igr.git" "$T/igo" && (cd "$T/igo" && git config user.email o@o && git config user.name o && echo "- [stated] elsewhere" > notes-other.md && git add -A && git commit -qm "elsewhere" && git push -q 2> /dev/null)
+git checkout -q -b side; echo "- [stated] side" > notes-side.md; git add -A; git commit -qm side; git checkout -q main; echo "- [stated] main" > notes-main.md; git add -A; git commit -qm main
+git merge -q --no-ff -m "joined by hand" side; python3 tools/mesh.py sync "after a merge" > s1.txt 2>&1 || true
+git log --merges --format=%s | grep -q "^joined by hand$" && [ -f notes-other.md ] && [ -f notes-side.md ] && git -C "$T/igr.git" log main --format=%s | grep -q "^joined by hand$" || bad=1
+[ $bad = 0 ] && pass "sync merges GitHub's work into a local history holding a merge commit, and keeps the merge" || { cat s1.txt; git log --oneline --graph | head -12; fail "sync rebased a merge"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

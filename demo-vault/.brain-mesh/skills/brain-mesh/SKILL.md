@@ -31,6 +31,7 @@ These instructions and the tooling live in the GitHub repository `tcpearce/brain
 |---|---|
 | **Every session: syncing, navigating, answering, adding your own material, editing and deleting cards** | `brain-mesh-access` |
 | **Writing or changing any card:** its parts, sections, Codes and links | `brain-mesh` FORMATS.md |
+| **What the brain is for:** the priority functions of discovery, in the owner's order, and how far the tooling meets each; read before proposing a change to the method, a theory or a hypothesis | `brain-mesh` PRIORITIES.md |
 | Start a vault, install or upgrade its tooling, open it in Obsidian | `brain-mesh-setup` |
 | Add a paper or an own result; re-read existing papers for a new question | `brain-mesh-add-paper` |
 | Add many papers at once, with agents working in parallel | `brain-mesh-batch` |

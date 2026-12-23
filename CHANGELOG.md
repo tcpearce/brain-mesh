@@ -2,6 +2,20 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.10 (2026-12-23)
+
+**The priority functions of discovery, written down.** `skills/brain-mesh/PRIORITIES.md` is new: the functions a brain must be
+able to perform, in the vault owner's order, each with what it must do, when it counts as achieved, and what is built and what
+is not. It adds no machinery: it rests on the version 2 programme (1.51.0 to 2.0.2) and restates its principle in one place: a
+theory and a hypothesis are contingent on the data; each prediction is set against observations and given a reader's verdict
+(supported, contradicted, outside scope, cannot tell); a verdict reopens when a new source bears on it; a theory the verdicts
+turn against is revised as a new card. The first three functions: (1) extract the theories the field holds, from experimental
+papers and from modelling studies, and say how each stands against the evidence; (2) propose new hypotheses held to the same
+standard as predictions made from evidence, with foresight tested forwards; (3) keep every conclusion calibrated against the
+evidence as the brain grows, at a cost that grows with each paper and not with the brain. No command changes. The list and its order are the
+owner's statements; the map (`brain-mesh` SKILL.md) points to the file, and every change to the method says which function it
+serves.
+
 ## 2.3.9 (2026-12-23)
 
 **`interlink` lists the matches worth a reader's time, and `relations` shows the words that matter.** On the first run of

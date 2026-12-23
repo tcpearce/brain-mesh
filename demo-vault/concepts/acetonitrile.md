@@ -5,7 +5,7 @@ updated: 2026-11-20
 ---
 # Acetonitrile
 
-**Definition.** Acetonitrile as the binding medium, an organic solvent.
+**Definition.** Acetonitrile as the binding [[solvent|medium]], an organic solvent.
 
 ## Where it appears
 <!--AUTO:START-->

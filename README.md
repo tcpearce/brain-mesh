@@ -57,12 +57,13 @@ What the tests of the method on a working vault (about 120 papers, 2,400 cited w
 
 **Knowledge discovery**
 
-7. **Let the open questions choose the reading.** Index what the brain cites, read those abstracts against every conclusion, keep the verdicts, and read next what `capture` ranks highest (stage 3a). A queue ordered by citations misses half of the works that contradict or answer a conclusion.
-8. **Read abstracts against the conclusions in full, not by matching concepts.** Matching by shared concepts showed readers 0.44 of the works a full read found bearing on a card, and 0.33 of those that narrowed, contradicted or answered it.
-9. **An abstract is a lead, never evidence.** Nothing on a finding, gap, hypothesis, tension or contradiction changes until the source is carded. What an abstract earns a work is its place in the queue.
-10. **"Nothing bears on it" means no reader found anything.** Two readers of the same abstracts each flagged many works the other did not. Before a gap is called a research gap, it has been through the full read, a search of the works citing your sources, and a logged search of the open literature.
-11. **Check the cited literature before designing anything.** In that vault half of the gap cards were answered in part, and most findings gained a condition they did not state, by works the brain already cited and had not read.
-12. **Focus when you have a question.** Name the cards (`capture plan K014 G003`) and the reading, the searches and the ranking are confined to them.
+7. **State the relations your concept cards only imply.** Claude reads each pair of concepts that a fact or several papers' cards join (`relations`), proposes the relation with its basis, and you accept by number (`relations --waiting`). The searches for chains of effects read only stated relations. Links from a concept card's text to the concepts it names are made by `build`; `interlink` lists the doubtful ones.
+8. **Let the open questions choose the reading.** Index what the brain cites, read those abstracts against every conclusion, keep the verdicts, and read next what `capture` ranks highest (stage 3a). A queue ordered by citations misses half of the works that contradict or answer a conclusion.
+9. **Read abstracts against the conclusions in full, not by matching concepts.** Matching by shared concepts showed readers 0.44 of the works a full read found bearing on a card, and 0.33 of those that narrowed, contradicted or answered it.
+10. **An abstract is a lead, never evidence.** Nothing on a finding, gap, hypothesis, tension or contradiction changes until the source is carded. What an abstract earns a work is its place in the queue.
+11. **"Nothing bears on it" means no reader found anything.** Two readers of the same abstracts each flagged many works the other did not. Before a gap is called a research gap, it has been through the full read, a search of the works citing your sources, and a logged search of the open literature.
+12. **Check the cited literature before designing anything.** In that vault half of the gap cards were answered in part, and most findings gained a condition they did not state, by works the brain already cited and had not read.
+13. **Focus when you have a question.** Name the cards (`capture plan K014 G003`) and the reading, the searches and the ranking are confined to them.
 
 ### Set up, once
 

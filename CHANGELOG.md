@@ -2,6 +2,34 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.8 (2026-12-23)
+
+**Concepts are linked where a concept card's text names them, and the relations nobody has stated are one maintained list.**
+Parent links are kept because `adopt` refuses a concept without one. Nothing asked for the rest, so it drifted: on the working
+vault one definition in twenty linked another concept, the facts named others some 2,250 times without a link, and of the
+pairs of concepts the cards name together heavily about one in six was related. The miners that chain effects read only
+stated `affects::` lines, so what stood in prose alone was invisible to them.
+
+- **`build` links every sure mention** in the hand-kept text of concept cards, the first in each section, keeping the words
+  as written: `[[<concept>|<words>]]`. Sure means the words are a name of exactly one concept across case, hyphen, plural and
+  spelling; the longest name wins, an acronym matches only in its case, and a name of two concepts is never linked.
+- **`interlink`** lists the likely mentions (another order, an inflected form, a word more or fewer, a misspelling) with the
+  sentence, the reason and a score. A reader answers by number: `yes [--alias]` or `no`, kept in `ledger/interlink.md`.
+- **A mention link is not a relation.** It counts in no list of stated relations and no miner reads it. On the concept named,
+  all of them are one back-link line, `named_in_text_of`.
+- **`relations`** is the numbered list (`ledger/relations.md`) of pairs of concepts that a fact on a card joins, or three
+  observation cards of two sources, and no card relates, placed in spaces or not. It is ranked by how far above chance the
+  cards name the two together, times the sources. By raw counts the head of a real list was all settings, the conditions
+  that every card names; so settings, techniques no fact joins to their subject and pairs under `relations_min_lift` (2, in
+  `MESH.json`) are left out, counted, and shown by `relations --all`. A session proposes from the fact and the
+  cards (`suggest`); the user accepts by number, and only then is a card written (`accept`), or the pair recorded as
+  unrelated. `accept` leaves a proposal the list has not shown since it was made. `spaces relations` shares the judged record,
+  and a judged pair no longer has to sit in spaces.
+- **Kept up:** `health`, `sync`, `weekly` and `structures --weekly` report the likely mentions, the pairs with no proposal and
+  the proposals waiting. No ceiling stops new papers for them: a relation is optional knowledge, and a ceiling would hold up
+  reading for it.
+- `spaces relations judge --dry-run` no longer writes; `merge` unlinks a concept card's mention of itself.
+
 ## 2.3.7 (2026-12-22)
 
 **The typed form of `space_geometry::`, and a bound the tool checks.** Two blind readers agreed on the free form of 2.3.0 on

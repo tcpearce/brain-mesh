@@ -5,7 +5,7 @@ updated: 2026-11-20
 ---
 # Binding capacity
 
-**Definition.** The amount of analyte an imprinted film takes up at equilibrium, relative to its mass or area. In this brain it is reported as a dimensionless ratio.
+**Definition.** The amount of analyte an [[imprinted-polymer-film|imprinted film]] takes up at equilibrium, relative to its mass or area. In this brain it is reported as a dimensionless ratio.
 
 **How it is measured.** By a [[batch-rebinding-assay|batch rebinding assay]] with UV detection ([[P001-002-batch-rebinding-uv-254|Smith & Jones 2021]]) or with a [[quartz-crystal-microbalance|quartz crystal microbalance]] ([[P002-001-capacity-measured-by-qcm|Garcia & Chen 2023]]). No source has compared the two methods on the same film.
 
@@ -14,7 +14,7 @@ updated: 2026-11-20
 - In [[acetonitrile]] it stays near 3.8 over the same range ([[P002-004-no-change-on-heating-in-acetonitrile|Garcia & Chen 2023]]).
 
 ## Relationships
-- **[[temperature]]** lowers it in water but not in acetonitrile; the disagreement is tracked in [[X001-does-heat-or-solvent-uptake-lower-capacity|tension X001]].
+- **[[temperature]]** lowers it in [[water|water]] but not in [[acetonitrile|acetonitrile]]; the disagreement is tracked in [[X001-does-heat-or-solvent-uptake-lower-capacity|tension X001]].
 - **[[swelling]]** is the proposed cause of the loss in water ([[P001-007-swelling-distorts-cavities|claim, Smith & Jones 2021]]).
 - **[[solvent]]** seems to decide whether temperature matters at all.
 

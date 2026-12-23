@@ -21728,6 +21728,14 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="oddity_kind::",
          survives="a merge keeps the line of the card kept, as any Codes line; upgrade leaves cards alone",
          tested_by="an oddity enters the ranked list only when it says it is unexplained"),
+    dict(name="the ingestion pipeline's record on a source", weekly="runs `ingest` and reports the sources not finished through the pipeline, with the first step each owes", since="2.3.12", lines=["finished", "pass"],
+         stored="`- pass:: <date> | <kind> | <cards> | <verification>` lines, one for each pass over the source, and one `- finished:: <date> | <cards, and how each was drawn> | every gate passed, 0 check lines` line, in the Codes of a source card",
+         written_by="ingest (the finished line and no other command writes it; a pass line is written by hand by the reader of the pass as brain-mesh-add-paper says)",
+         checked_by="check gives an error for a paper set integrated with no finished line, unless it was first passed before 2.3.12; ingest reads the pass lines for a verification by a reader who did not write the cards",
+         reminded_by="ingest lists the sources not finished and the first step each owes; build and sync stop on a paper integrated by hand", marks=["sources not finished through the pipeline", "integrated by hand"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-batch"], keyword="ingest",
+         survives="a merge keeps the lines of the card kept, as any Codes line; a retired source is not listed; upgrade leaves cards alone, and a source first passed before 2.3.12 is never asked for the finished line",
+         tested_by="check refuses a paper set integrated by hand, and leaves one first passed before 2.3.12"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.

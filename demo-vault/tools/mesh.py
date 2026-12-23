@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.8"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.9"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -4953,7 +4953,7 @@ def cmd_health(m):
     con_ = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]
     sec("Concepts with no parent link (`mesh.py parents`; every parent is the user's call)", [c.id for c in sorted(con_, key=lambda c: c.id) if not concept_ups(m, c.id) and not c.get("no_parent") and not c.get("top")])
     il_ = interlink_scan(m)  # 2.3.8
-    sec("Likely mentions of a concept in concept text, waiting for a reader (`mesh.py interlink`)", [f"{e['n']}. {e['card']}, {e['section']}: '{e['words']}' → {e['concept']} ({e['why']}, {e['score']:.2f})" for e in interlink_list(m, il_)[0]], 10)
+    sec("Likely mentions of a concept in concept text, waiting for a reader (`mesh.py interlink`)", [f"{e['n']}. {e['card']}, {e['section']}: '{e['words']}' → {e['concept']} ({e['why']}, {e['score']:.2f})" for e in interlink_waiting(m, il_)], 10)
     sec("Names in concept text that are a name of two or more concepts, so never linked (take the name off one: `mesh.py interlink --dry`)", ambiguous_lines(il_), 10)
     rl_ = relations_rows(m)[0]
     sec("Relations proposed between concepts, waiting for the user (`mesh.py relations --waiting`)", [f"{r['n']}. {r['a']} · {r['b']}: {one(relation_said(r), 160)}" for r in rl_ if r["sug"]], 10)
@@ -5106,7 +5106,7 @@ def weekly_counts(m):
            ("open_contradictions", sum(1 for c in m.pages("V") if c.status == "open" and not c.get("retired"))),
            ("contradictions_awaiting_second_reader", sum(len(x) for x in awaiting_second(m)) + len(link_proposals(m))), ("sources_in_no_conflict_pass", len(coverage_rows(m)[1])),
            ("contradictions_not_logged", len(open_candidates(m))), ("parallels_not_judged", par), ("proposals_waiting", len(m.staged())),
-           ("likely_mentions_waiting", len(interlink_list(m)[0])), ("relations_with_no_proposal", sum(1 for r in relations_listed(relations_rows(m)[0]) if not r["sug"])), ("relations_waiting", sum(1 for r in relations_rows(m)[0] if r["sug"])),
+           ("likely_mentions_waiting", len(interlink_waiting(m))), ("relations_with_no_proposal", sum(1 for r in relations_listed(relations_rows(m)[0]) if not r["sug"])), ("relations_waiting", sum(1 for r in relations_rows(m)[0] if r["sug"])),
            ("after_paper_undecided", len(review_due(m))), ("reading_queue", len(queue_rows_suggested(m))), ("format", 2 if format2(m) else 1)]
     mp = J(m.root, "ledger", MIGRATION_LEDGER)
     if format2(m) and os.path.exists(mp):  # read defensively: a line it cannot read is left out, the newest line of a source stands
@@ -6631,10 +6631,15 @@ INTERLINK_LEDGER = "interlink.md"   # ledger/: likely mentions a reader has judg
 MENTION_BACK = "named_in_text_of"   # the one back-link line a concept gets for every concept card whose text names it
 NOT_HAND_SECTIONS = ("where it appears", "linked from", "codes")
 JOINING_WORDS = {"of", "the", "a", "an", "in", "for", "to", "on", "by", "at", "its", "their", "this", "these", "per", "within"}
+NUMBER_WORDS = set("one two three four five six seven eight nine ten".split())
+MENTION_QUALIFIER, MENTION_EVERYDAY, MENTION_FLOOR = 0.015, 0.05, 8   # 2.3.9: the share of concepts whose names hold a general qualifier; of concept cards that hold an everyday word; the fewest of either
+_SURNAME = r"(?<![^\W_])[A-ZÀ-ÖØ-ÞĀĂĄĆČĎĐĒĘĚĞĢĪİĶĹĻĽŁŃŅŇŌŐŒŔŘŚŞŠŢŤŪŮŰŹŻŽ][^\W\d_]*[a-zß-öø-ÿ][^\W\d_]*(?:[-‐‑'’][^\W\d_]+)*"   # a capitalised word, never an acronym
+MENTION_CITED = re.compile(rf"{_SURNAME}(?:,[ \u00a0]{_SURNAME})*(?:(?:,?[ \u00a0](?:&|and)[ \u00a0]{_SURNAME})(?:[ \u00a0]et[ \u00a0]al\b\.?)?|[ \u00a0]et[ \u00a0]al\b\.?|(?=,?[ \u00a0]?\((?:1[89]|20)\d\d|,[ \u00a0]?(?:1[89]|20)\d\d))(?:,?[ \u00a0]?\(?(?:1[89]|20)\d\d[a-z]?\b\)?)?")
 MENTION_WORD = re.compile(r"[^\W_]+(?:['’]s(?![^\W_]))?")
 MENTION_MASK = re.compile(r"<!--.*?(?:-->|\Z)|^(?:```|~~~).*?(?:^(?:```|~~~)[^\n]*$|\Z)|(`+)(?!`).+?(?<!`)\1(?!`)|(?<!\\)\$\$.*?\$\$|(?<!\\)\$(?!\s)[^$\n]+?\$"
                           r"|!?\[\[[^\]\n]*\]\]|!?\[[^\]\n]*\]\([^)\n]*\)|</?[A-Za-z][^>\n]*>|\b(?:https?://|www\.|doi:|10\.\d{4,}/)\S+|^#{1,6} [^\n]*$|^\*\*[^*\n]+\.\*\*"
                           r"|(?<!\S)#[\w/-]+|[^\W_]+(?:_[^\W_]+)+|\b[\w-]+\.(?:csv|tsv|md|pdf|py|json|txt|xlsx|png|webp|jpg)\b", re.S | re.M)
+MENTION_LOW = (0.4, 0.3)   # the score in the low band: of two or more words matched, of one
 _MW = {}
 
 
@@ -6663,7 +6668,7 @@ def mention_names(m):
     their own case for an acronym or a name of three letters or fewer; with what the likely matches need."""
     if getattr(m, "_mnames", None) is not None: return m._mnames
     N = dict(spaced=defaultdict(set), squash=defaultdict(set), cased=defaultdict(set), plain=defaultdict(set), prefix=set(), order=defaultdict(set), bag=defaultdict(set), fewer=defaultdict(set),
-             stems=defaultdict(set), heads=defaultdict(set), known=set(), long={}, max=1)
+             stems=defaultdict(set), heads=defaultdict(set), known=set(), long={}, max=1, bare={}, words=defaultdict(set))
     acro = lambda p: is_acronym(p)
     for con in sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: c.id):
         parts = []
@@ -6686,6 +6691,8 @@ def mention_names(m):
             if not st: continue
             N["known"].update(st); N["order"][st].add(con.id); N["bag"][tuple(sorted(st))].add(con.id)
             for t in st: N["stems"][t].add(con.id)
+            for t in raw: N["words"][mention_stem(t)].add(con.id)
+            if len(st) == 1: N["bare"].setdefault((con.id, st[0]), []).append([t.lower() for t in raw if t.lower() in STOP])   # one content word: the small words a match on it leaves out
             of_ = next((i for i, t in enumerate(raw) if i and t.lower() in JOINING_WORDS), len(raw)); h = max(sum(1 for t in raw[:of_] if t.lower() not in STOP) - 1, 0)   # the head: the last word, or the one before "of"
             if len(st) >= 2: N["heads"][st[h]].add((con.id, " ".join(cw[:h] + cw[h + 1:])))
             for k in (k for k in range(len(st)) if k != h and len(st) >= 3): N["fewer"][st[:k] + st[k + 1:]].add((con.id, cw[k]))
@@ -6693,8 +6700,35 @@ def mention_names(m):
                 w = singular(mention_word(t))
                 if len(w) >= 7 and w.isalpha():
                     for d in deletes(w): N["long"].setdefault(d, set()).add(w)
+    live = sum(1 for c in m.cards.values() if c.fam == "concept" and not c.get("retired")); many = max(MENTION_FLOOR, MENTION_QUALIFIER * live)
+    N["general"] = {t for t, ids in N["words"].items() if len(ids) >= many}   # 2.3.9: the vault's general qualifiers, words that stand in the names of many concepts
     m._mnames = N
     return N
+
+
+def mention_everyday(m):
+    """The word stems of more than 5 % of the concept cards (and of more than eight): everyday words of the vault."""
+    if getattr(m, "_mevery", None) is None:
+        cons = [c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")]; n = Counter(w for c in cons for w in card_stems(m, c))
+        m._mevery = {w for w, k in n.items() if k > max(MENTION_FLOOR, MENTION_EVERYDAY * len(cons))}
+    return m._mevery
+
+
+def mention_low(m, masked, toks_, i, j, ws, target, left, cites):
+    """Why a likely mention goes to the low band, which is no reader's work, or "" (2.3.9). `ws` are the words matched,
+    `left` the name's words left out, `cites` the places of the citations in the text."""
+    N, why = mention_names(m), []; small = lambda w: w.lower() in STOP or w.lower() in JOINING_WORDS; numeral = lambda w: w.isdigit() or w.lower() in NUMBER_WORDS
+    tells = [w for w in left if mention_stem(w) not in N["general"]]
+    if tells: why.append(f"'{tells[0]}' is no general qualifier of the vault, so it tells the concept from others")
+    if left and len(ws) == 1:
+        w = toks_[ws[0]][3]
+        if stem(next(iter(text_words(w)), w.lower())) in mention_everyday(m): why.append(f"'{w}' is an everyday word of the vault")
+    if any(a < toks_[k][1] and toks_[k][0] < b for k in ws for a, b in cites): why.append("the words are part of a citation")
+    if m.cards[target].priority == "low": why.append("the concept has low priority")
+    if any(re.search(r"[,;:()\[\]—]|\s[-‐‑–]|[-‐‑–]\s", masked[toks_[k][2]:toks_[k + 1][0]]) for k in range(i, j - 1)) or any(b - a > 4 for a, b in zip(ws, ws[1:])): why.append("the words run across two phrases")
+    said = [toks_[k][3] for k in range(i, j)]
+    if sum(1 for w in said if not small(w) and not numeral(w)) < (2 if len(said) > 1 and any(small(w) or numeral(w) for w in said) else 1): why.append("a fragment: a number or a small word with one other word at most")
+    return "; ".join(why)
 
 
 def deletes(w):
@@ -6786,7 +6820,8 @@ def sentence_at(text, a, b):
 def interlink_scan(m, likely=True):
     """What the hand-kept text of every live concept card names and does not link: {"sure": {card: [(start, end, concept,
     section)]}, "ambiguous": {words: (concepts, cards)}, "likely": [entries]}. Sure: the words are a name of one concept;
-    the first in each section. Likely: they are not, and probably mean it; a reader decides."""
+    the first in each section. Likely: they are not, and may mean it; an entry with a reason in `low` is in the low band
+    (2.3.9), the rest are worth a reader's time. Every one is given; `interlink_list` keeps one a concept and section."""
     sure, amb, may = {}, {}, []
     for c in sorted((c for c in m.cards.values() if c.fam == "concept" and not c.get("retired")), key=lambda c: c.id):
         body = auto_mask(c.raw); masked = mention_mask(body); adds = []
@@ -6799,22 +6834,25 @@ def interlink_scan(m, likely=True):
                 if t in have: continue
                 have.add(t); block.update(range(i, j)); adds.append((p + toks_[i][0], p + toks_[j - 1][1], t, sec))
             if likely:
-                for i, j, t, score, why in likely_mentions(m, masked[p:q], toks_, spans, block, c.id):
+                for i, j, t, score, why, low in likely_mentions(m, masked[p:q], toks_, spans, block, c.id):
                     if t in have or t in names: continue
-                    names.add(t); a, b = p + toks_[i][0], p + toks_[j - 1][1]; x, y = sentence_at(body, a, b)
+                    a, b = p + toks_[i][0], p + toks_[j - 1][1]; x, y = sentence_at(body, a, b)
                     words = body[a:b]; bare = lambda t_: " ".join(link_text(re.sub(r"^\s*(?:(?:[-*]|\d+\.)\s+|\*\*[^*\n]+\.\*\*\s*)", "", t_)).split()); said = bare(body[x:y])
                     before, after = bare(body[x:a]), " ".join(link_text(body[b:y]).split())
                     lead = lambda s_, n: s_ if len(s_) <= n else "…" + s_[-n:]
                     glue = lambda s_: "" if not s_ or re.match(r"[.,;:)'’*]", s_) else " "
-                    may.append(dict(card=c.id, section=sec, start=a, end=b, words=words, concept=t, score=score, why=why, stamp=hashlib.sha256(said.encode()).hexdigest()[:8],
+                    may.append(dict(card=c.id, section=sec, at=p, start=a, end=b, words=words, concept=t, score=score, why=why, low=low, stamp=hashlib.sha256(said.encode()).hexdigest()[:8],
                                     sentence=(lead(before, 130) + (" " if before and not before.endswith(("(", "**")) else "") + f"=={words}==" + glue(after) + one(after, 130)).strip()))
         if adds: sure[c.id] = adds
     return dict(sure=sure, ambiguous=amb, likely=may)
 
 
 def likely_mentions(m, masked, toks_, spans, block, own):
-    """[(first word, word after the last, concept, score, reason)] of one section, best first, no two sharing a word."""
-    N = mention_names(m); st, off, cand = [], {}, []
+    """[(first word, word after the last, concept, score, reason, why it is in the low band or "")] of one section, best
+    first, no two sharing a word. The scores follow how often readers took a rule's matches (2.3.9)."""
+    N = mention_names(m); st, off, cand = [], {}, []; cites = [mo.span() for mo in MENTION_CITED.finditer(masked)]
+    def hit(ids, sc, why, left=()):
+        ids = sorted(ids); low = mention_low(m, masked, toks_, i, j + 1, ws, ids[0], left, cites); cand.append((MENTION_LOW[n == 1] if low else sc, n, i, j + 1, ids, why, low))
     for k, t in enumerate(toks_):
         s_ = mention_stem(t[3]); w = singular(mention_word(t[3]))
         if s_ not in N["known"] and len(w) >= 6 and w.isalpha() and k not in block and w not in STOP:
@@ -6833,29 +6871,36 @@ def likely_mentions(m, masked, toks_, spans, block, own):
                 joins += 1
                 if toks_[j][3].lower() not in JOINING_WORDS or joins > 3: break
                 continue
-            ws.append(j); key = tuple(st[k] for k in ws); n = len(ws); bad = [k for k in ws if k in off]; hit = lambda ids, sc, why: cand.append((sc, n, i, j + 1, sorted(ids), why))
+            ws.append(j); key = tuple(st[k] for k in ws); n = len(ws); bad = [k for k in ws if k in off]
             if n > N["max"] + 1: break
             if inside(i, j + 1, n): continue
             slip = "; ".join(f"'{toks_[k][3]}' is {'one letter' if off[k][0] == 1 else 'two letters'} off '{off[k][1]}'" for k in bad)
-            if key in N["order"]: hit(N["order"][key], (0.75 if n == 1 else 0.8) if bad else 0.7 if n == 1 else 0.85, slip or ("the name's words with others between them" if joins else "an inflected form of the name"))
-            elif n > 1 and tuple(sorted(key)) in N["bag"]: hit(N["bag"][tuple(sorted(key))], 0.8 if bad else 0.9, "the name's words in another order" + (f"; {slip}" if slip else ""))
+            if key in N["order"]: hit(N["order"][key], 0.75 if bad or joins else 0.9, slip or ("the name's words with others between them" if joins else "an inflected form of the name"),
+                                      min(N["bare"].get((min(N["order"][key]), key[0]), [[]]), key=len) if n == 1 else ())
+            elif n > 1 and tuple(sorted(key)) in N["bag"]: hit(N["bag"][tuple(sorted(key))], 0.7 if bad else 0.8, "the name's words in another order" + (f"; {slip}" if slip else ""))
             elif bad: continue
             elif n > 1 and not joins and key in N["fewer"]:
                 ids = {x for x, _w in N["fewer"][key]}
-                if len(ids) == 1: hit(ids, 0.6, "the name without '" + sorted(w for _x, w in N["fewer"][key])[0] + "'")
+                if len(ids) == 1: w = mention_left(N, N["fewer"][key]); hit(ids, 0.9, f"the name without '{w}'", w.split())
             elif n == 1 and len(st[i]) >= 5 and len(N["stems"][st[i]]) == 1 and st[i] in N["heads"] and not (i and content(i - 1) and mention_gap(masked, toks_[i - 1], toks_[i])) \
                     and not (i + 1 < len(toks_) and content(i + 1) and mention_gap(masked, toks_[i], toks_[i + 1]) and st[i + 1] in N["known"]):
-                hit({x for x, _w in N["heads"][st[i]]}, 0.4, "the name without '" + sorted(w for _x, w in N["heads"][st[i]])[0] + "'; no other concept's name has the word")
+                w = mention_left(N, N["heads"][st[i]]); hit({x for x, _w in N["heads"][st[i]]}, 0.85, f"the name without '{w}'; no other concept's name has the word", w.split())
             if n >= 3 and not joins and not bad:
                 for k in range(1, n - 1):
                     if key[:k] + key[k + 1:] in N["order"]: hit(N["order"][key[:k] + key[k + 1:]], 0.65, f"the name with '{toks_[ws[k]][3]}' added")
     used, out = set(), []
-    for sc, n, i, j, ids, why in sorted(cand, key=lambda r: (-r[0], -r[1], r[2], r[4])):
+    for sc, n, i, j, ids, why, low in sorted(cand, key=lambda r: (-r[0], -r[1], r[2], r[4])):
         if not used.isdisjoint(range(i, j)): continue
         used.update(range(i, j))
         if own in ids: continue
-        out.append((i, j, ids[0], sc, why + (f"; it fits {', '.join(ids[1:3])} as well" if len(ids) > 1 else "")))
+        out.append((i, j, ids[0], sc, why + (f"; it fits {', '.join(ids[1:3])} as well" if len(ids) > 1 else ""), low))
     return sorted(out, key=lambda r: (-r[3], r[0]))
+
+
+def mention_left(N, pairs):
+    """The words left out of a name, of the names of one concept that a match fits: those that are general qualifiers of
+    the vault where one name has only such, else the first."""
+    return min((w for _x, w in pairs), key=lambda w: (any(mention_stem(x) not in N["general"] for x in w.split()), w))
 
 
 def interlink_write(raw, adds):
@@ -6896,16 +6941,31 @@ def interlink_record(m):
 
 
 def interlink_list(m, scan=None):
-    """(the likely mentions waiting for a reader, best first, each with its number; the numbers; the next one)."""
-    said, of, nxt = interlink_record(m); rows, seen = [], set()
-    for e in sorted((scan or interlink_scan(m))["likely"], key=lambda e: (-e["score"], e["card"], e["start"])):
-        k = (e["card"], " ".join(e["words"].lower().split()), e["concept"], e["stamp"])
-        if k in said or k in seen: continue
-        seen.add(k); e["key"] = "|".join(k)
+    """(the likely mentions no reader has judged, best first and the low band last, each with its number; the numbers;
+    the next one). One a concept and section: of the matches in one band the one already numbered, so that a number stays
+    where it was given. One judged takes the others of its band and the low band out with it. A judgement or a number
+    holds for the concept in that sentence, also where the words marked have since become more or fewer."""
+    said, of, nxt = interlink_record(m); rows, groups, seen = [], defaultdict(list), set(); there = lambda k: (k[0],) + tuple(k[2:])
+    no = {there(k) for k, v in said.items() if v == "no"}; old = {there(k.split("|")): k for k in of}
+    for e in (scan or interlink_scan(m))["likely"]:
+        k = (e["card"], " ".join(e["words"].lower().split()), e["concept"], e["stamp"]); e["key"] = "|".join(k); e["said"] = k in said or there(k) in no; e["old"] = e["key"] if e["key"] in of else old.get(there(k)); groups[(e["card"], e["at"], e["concept"])].append(e)
+    for es in groups.values():
+        done = [bool(e["low"]) for e in es if e["said"]]; es = [e for e in es if not e["said"] and not any(bool(e["low"]) >= d for d in done)]
+        if es: rows.append(min(es, key=lambda e: (bool(e["low"]), not e["old"], e["old"] != e["key"], -e["score"], e["start"])))
+    rows.sort(key=lambda e: (bool(e["low"]), -e["score"], e["card"], e["start"])); rows = [e for e in rows if not (e["key"] in seen or seen.add(e["key"]))]
+    taken = {e["key"] for e in rows}
+    for e in rows:
+        if e["key"] not in of and e["old"] and e["old"] not in taken and e["old"] in of: of[e["key"]] = of.pop(e["old"])
         if e["key"] not in of: of[e["key"]] = nxt; nxt += 1
-        e["n"] = of[e["key"]]; rows.append(e)
+        e["n"] = of[e["key"]]
     live = {e["key"] for e in rows}
     return rows, {k: v for k, v in of.items() if k in live}, nxt
+
+
+def interlink_waiting(m, scan=None):
+    """The likely mentions worth a reader's time: the list without its low band (2.3.9). What `interlink` shows and
+    `health` and `weekly` count."""
+    return [e for e in interlink_list(m, scan)[0] if not e["low"]]
 
 
 def interlink_save(m, of, nxt, lines=()):
@@ -6920,14 +6980,15 @@ def ambiguous_lines(scan):
     return [f"'{w}' is a name of {' and '.join(ids)}: never linked; on {len(cs)} card{'s' * (len(cs) != 1)} ({', '.join(sorted(cs)[:5])}{' …' if len(cs) > 5 else ''})" for w, (ids, cs) in sorted(scan["ambiguous"].items(), key=lambda r: (-len(r[1][1]), r[0]))]
 
 
-def interlink_row(e): return f"{e['n']}. {e['card']}, {e['section']}: {e['sentence']}\n   → [[{e['concept']}]] · {e['why']} · {e['score']:.2f}"
+def interlink_row(e): return f"{e['n']}. {e['card']}, {e['section']}: {e['sentence']}\n   → [[{e['concept']}]] · {e['why']} · {e['score']:.2f}" + (f" · low band: {e['low']}" if e["low"] else "")
 
 
 def cmd_interlink(m, args):
     """`interlink` prints the numbered list of likely mentions of a concept in the text of concept cards; `--dry` what
     `build` would link as sure, and the ambiguous names. `yes <numbers|all> [--except <numbers>] [--alias]` writes the
     links, `no <numbers> ["<why>"]` records that the words do not mean the concept. An agent may judge: a mention link is
-    navigation, not a statement of the user's. It reads the sentence, never the score alone."""
+    navigation, not a statement of the user's. It reads the sentence, never the score alone. `--all` shows the low band
+    too, whose matches readers mostly refused; `yes all` never takes one of those, its number does."""
     if args[:1] and args[0] in ("yes", "no"):
         what, rest = args[0], list(args[1:]); alias = "--alias" in rest; rest = [x for x in rest if x != "--alias"]
         if what == "no" and alias: sys.exit("interlink no: --alias goes with yes")
@@ -6937,7 +6998,7 @@ def cmd_interlink(m, args):
         take = rest[:rest.index("--except")] if "--except" in rest else rest
         rows, of, nxt = interlink_list(m); byn = {e["n"]: e for e in rows}
         if not take or (what == "no" and take == ["all"]): sys.exit("interlink: yes <numbers|all> [--except <numbers>] [--alias] | no <numbers> [\"<why>\"]")
-        want = set(byn) if take == ["all"] else set(number_spec(take, f"interlink {what}")); unknown = sorted(n for n in want | exc if n not in byn)
+        want = {n for n, e in byn.items() if not e["low"]} if take == ["all"] else set(number_spec(take, f"interlink {what}")); unknown = sorted(n for n in want | exc if n not in byn)
         if unknown: sys.exit(f"interlink {what}: no likely mention is numbered {', '.join(map(str, unknown))} in the list (`mesh.py interlink` prints it)")
         do = [byn[n] for n in sorted(want - exc)]; by, names, no = defaultdict(list), defaultdict(list), []
         if what == "yes":
@@ -6956,8 +7017,8 @@ def cmd_interlink(m, args):
               else f"interlink no: {n} recorded; not listed again unless the sentence changes")
         for x in no: print("  " + x)
         return
-    o, rest = opts_any(args, ("--top", "--concept"), ("--dry",), "interlink")
-    if rest or not str(o.get("top", "1")).isdigit(): sys.exit("interlink: [--top n] [--concept <c>] | --dry | yes <numbers|all> [--except <numbers>] [--alias] | no <numbers> [\"<why>\"]")
+    o, rest = opts_any(args, ("--top", "--concept"), ("--dry", "--all"), "interlink")
+    if rest or not str(o.get("top", "1")).isdigit(): sys.exit("interlink: [--all] [--top n] [--concept <c>] | --dry | yes <numbers|all> [--except <numbers>] [--alias] | no <numbers> [\"<why>\"]")
     scan = interlink_scan(m, likely=not o.get("dry"))
     if o.get("dry"):
         n = sum(len(v) for v in scan["sure"].values()); print(f"# Mentions `build` would link ({n} on {len(scan['sure'])} concept cards)\n")
@@ -6967,9 +7028,14 @@ def cmd_interlink(m, args):
         return
     rows, of, nxt = interlink_list(m, scan); interlink_save(m, of, nxt)
     if o.get("concept"): cid = need(m, o["concept"]).id; rows = [e for e in rows if cid in (e["concept"], e["card"])]
+    low = [e for e in rows if e["low"]]; rows = [e for e in rows if not e["low"]]
     top = int(o.get("top", 50)); print(f"# Likely mentions of a concept in concept text ({len(rows)})\n\nRead the sentence, not the score. `mesh.py interlink yes <numbers|all> [--except <numbers>] [--alias]` writes the links; `mesh.py interlink no <numbers> [\"<why>\"]` records that the words do not mean the concept.\n")
-    for e in rows[:top]: print(interlink_row(e))
-    if len(rows) > top: print(f"… {len(rows) - top} more (`--top {len(rows)}`)")
+    def listed(es):
+        for e in es[:top]: print(interlink_row(e))
+        if len(es) > top: print(f"… {len(es) - top} more (`--top {len(es)}`)")
+    listed(rows)
+    if low and not o.get("all"): print(f"\nLow band: {len(low)} weaker match{'es' * (len(low) != 1)}, counted nowhere and rarely meant (`mesh.py interlink --all`).")
+    if o.get("all"): print(f"\n# Low band ({len(low)})\n\nRarely meant; read these only for a concept known to be under-linked (`--concept <c>`). `yes all` takes none of them; a number does.\n"); listed(low)
 
 
 # ---- 2.3.8: one list of the relations between concepts that the facts or the cards suggest and no card states ----
@@ -6981,7 +7047,8 @@ FACT_SECTIONS = ("definition", "what is known", "relationships", "how it is meas
 
 def relation_facts(m, among):
     """{pair of concepts: [(the concept whose card says it, the fact, the cards it links)]}: a list item, or a sentence of
-    prose, that names another concept by a link or by its name."""
+    prose, that names another concept by a link or by its name. The words that name it stand between \x02 and \x03, for
+    `fact_window` (2.3.9)."""
     out = defaultdict(list)
     for cid in sorted(among):
         c = m.cards[cid]; body = re.sub(r"<!--AUTO:START.*?(?:<!--AUTO:END-->|\Z)", lambda mo: " " * len(mo.group(0)), c.raw, flags=re.S)
@@ -6993,9 +7060,22 @@ def relation_facts(m, among):
             for t in units:
                 if not t.strip(): continue
                 ids = m.ids(t)[0]; cards = [i for i in dict.fromkeys(ids) if m.cards[i].fam in ("evidence", "page")]
-                named = {i for i in ids if i in among} | {next(iter(x)) for _i, _j, x in mention_spans(m, mention_mask(t))[1] if len(x) == 1}
-                for o in sorted((named & among) - {cid}): out[frozenset((cid, o))].append((cid, " ".join(link_text(t).replace("**", "").split()), cards))
+                toks_, spans = mention_spans(m, mention_mask(t)); at = {}
+                for a, b, i in [(mo.start(), mo.end(), m.resolve(mo.group(1))) for mo in WIKI.finditer(t)] + [(toks_[i][0], toks_[j - 1][1], next(iter(x))) for i, j, x in spans if len(x) == 1]:
+                    if i in among and i != cid and a < at.get(i, (len(t),))[0]: at[i] = (a, b)
+                for o, (a, b) in sorted(at.items()): out[frozenset((cid, o))].append((cid, " ".join(link_text(t[:a] + "\x02" + link_text(t[a:b]) + "\x03" + t[b:]).replace("**", "").split()), cards))
     return out
+
+
+def fact_window(text, n=200):
+    """About n characters of a fact around the words that name the other concept, those words marked ==like this==, with
+    an ellipsis where text is cut."""
+    a = text.find("\x02"); b = text.find("\x03") - 1; t = text.replace("\x02", "").replace("\x03", "")
+    if a < 0 or b < a: return one(t, n)
+    p = max(0, min((a + b - n) // 2, len(t) - n, a)); q = min(len(t), max(p + n, b))
+    if p: p = min(next((k + 1 for k in range(p, a) if t[k] == " "), a), a)
+    if q < len(t): q = max(t.rfind(" ", b, q + 1), b)
+    return ("…" if p else "") + t[p:a] + "==" + t[a:b] + "==" + t[b:q].rstrip() + ("…" if q < len(t) else "")
 
 
 def relations_record(m):
@@ -7059,7 +7139,8 @@ def relations_rows(m):
     """(every entry in the list's order, the record). The default list is `relations_listed`: an entry's `out` says why it
     is not on it (2.3.8: a setting, a method no fact joins to its subject, or named together too little above chance). An entry: two concepts, neither retired, a count or low
     priority, that no card relates, neither above the other, not standing as judged unrelated; joined by a fact on one's
-    card or named together by three observation cards of two sources, placed in spaces or not."""
+    card or named together by three observation cards of two sources, placed in spaces or not. Its `cards` are those that
+    name both concepts on their own lines; `linked`, those its facts link, whatever they name (2.3.9)."""
     if getattr(m, "_relrows", None) is not None: return m._relrows
     con = {c.id for c in m.cards.values() if c.fam == "concept" and not c.get("retired") and c.get("kind") != "count" and c.priority != "low"}
     sm = space_map(m)[0]; tog = relations_together(m, sm, con); meas, _all, stated = tog; facts = relation_facts(m, con)
@@ -7071,16 +7152,20 @@ def relations_rows(m):
             if x not in seen: seen.add(x); todo += [p_ for p_, _k in concept_ups(m, x)]
         above[i] = seen
     rows, rec = [], relations_record(m); N_, uses, floor, settings = 0, Counter(), relations_floor(m), setting_concepts(m)
+    own = {}
+    def names_both(i, a, b):   # 2.3.9: by the card's own Codes, as relations_together reads them; a card that a fact links may name one of the two, or have it only in a generated back-link
+        if i not in own: own[i] = {x for k_, v in m.cards[i].codes if "[[" in v and k_ not in READING_LINES for x in m.ids(v)[0]}
+        return a in own[i] and b in own[i]
     for c in m.evidence():
         if c.type != "observation": continue
         N_ += 1; uses.update({i for k_, v in c.codes if "[[" in v and k_ not in READING_LINES for i in m.ids(v)[0]} & con)
     for pr in set(facts) | set(meas):
         ids = meas.get(pr, []); srcs = {i[:4] for i in ids}; together = len(ids) >= 3 and len(srcs) >= 2; fs = facts.get(pr, []); a, b = sorted(pr)
         if not (fs or together) or pr in stated or a in above[b] or b in above[a] or back.get(pr, ("", ""))[1] == "left out": continue
-        fs = sorted(fs, key=lambda f: (not f[2], f[0])); cards = list(dict.fromkeys([i for f in fs for i in f[2]] + sorted(ids)))
+        fs = sorted(fs, key=lambda f: (not f[2], f[0])); linked = list(dict.fromkeys(i for f in fs for i in f[2])); cards = list(dict.fromkeys([i for i in linked if names_both(i, a, b)] + sorted(ids)))
         ev = [i for i in cards if m.cards[i].fam == "evidence"]; lift = len(ids) * N_ / (uses[a] * uses[b]) if ids else 0.0; set_ = [i for i in (a, b) if i in settings]
         out = ("setting", f"a setting: {', '.join(set_)}") if set_ else None if fs else ("method", "a technique, and no fact joins the two") if "technique" in (m.cards[a].get("kind"), m.cards[b].get("kind")) else ("floor", f"below the floor of {floor:g}") if lift < floor else None
-        rows.append(dict(a=a, b=b, key=f"{a}~{b}", facts=fs, meas=sorted(ids) if together else [], cards=cards, sources=len({i[:4] for i in ev}), nc=len(ev), both=bool(fs) and together, lift=lift, weight=lift * len(srcs), out=out, n=None,
+        rows.append(dict(a=a, b=b, key=f"{a}~{b}", facts=fs, meas=sorted(ids) if together else [], cards=cards, linked=linked, sources=len({i[:4] for i in ev}), nc=len(ev), both=bool(fs) and together, lift=lift, weight=lift * len(srcs), out=out, n=None,
                          same=sorted(ups[a] & ups[b]), again=back[pr][0] if back.get(pr, ("", ""))[1] == "back" else None, sug=rec["sug"].get(f"{a}~{b}")))
     rows.sort(key=lambda r: (not r["both"], -round(r["weight"], 6), -r["sources"], -r["nc"], bool(r["same"]), r["key"])); live = {r["key"] for r in rows}
     relations_number(rec, relations_listed(rows))
@@ -7106,7 +7191,7 @@ def relation_entry(m, r, links=False):
     grounds = ([f"{len(r['facts'])} fact{'s' * (len(r['facts']) != 1)}"] if r["facts"] else []) + ([f"{len(r['meas'])} observation cards from {len({i[:4] for i in r['meas']})} sources name both"] if r["meas"] else []) + ([f"named together {r['lift']:.1f} times as often as chance"] if r["lift"] else [])
     L = [f"{r['n']}. {who(r['a'])} · {who(r['b'])}" + (f" [same parent: {', '.join(r['same'])}]" if r["same"] else "") + (f" [read again: judged unrelated {r['again'][0]} on {r['again'][1]} cards, new cards since]" if r["again"] else "") + (f" [{r['out'][1]}]" if r["out"] else ""), "   grounds: " + "; ".join(grounds)]
     if r["facts"]:
-        on, text, cards = r["facts"][0]; L.append(f"   fact on {on}: \"{one(text, 200)}\"" + (f" ({', '.join(card(i) for i in cards[:6])})" if cards else " (links no card)"))
+        on, text, cards = r["facts"][0]; both = [i for i in cards if i in r["cards"]][:6]; part = [i for i in cards if i not in r["cards"]][:6 - len(both)]; L.append(f"   fact on {on}: \"{fact_window(text)}\"" + (" (" + ", ".join(card(i) for i in both) + ("; " if both and part else "") + ("not naming both: " + ", ".join(card(i) for i in part) if part else "") + ")" if cards else " (links no card)"))
     if few: L.append("   cards: " + ", ".join(card(i) for i in few))
     if r["sug"]: L.append("   proposed " + relation_said(r))
     return "\n".join(L)
@@ -7218,7 +7303,7 @@ def cmd_relations(m, args):
     if rest or any(not str(o[k]).isdigit() for k in ("top", "budget") if k in o): sys.exit("relations: [--waiting] [--all] [--source P###] [--concept <c>] [--top n] [--budget n] | suggest | accept | drop")
     base = rows if o.get("all") else relations_listed(rows); show = base
     if o.get("waiting"): show = sorted((r for r in show if r["sug"]), key=lambda r: r["n"])
-    if o.get("source"): show = [r for r in show if any(i.startswith(o["source"] + "-") for i in r["cards"] + r["meas"])]
+    if o.get("source"): show = [r for r in show if any(i.startswith(o["source"] + "-") for i in r["cards"] + r["linked"])]
     if o.get("concept"): cid = need(m, o["concept"]).id; show = [r for r in show if cid in (r["a"], r["b"])]
     print(f"# Relations between concepts to state ({len(show)}" + (f" of {len(base)}" if len(show) != len(base) else "") + f"; {sum(1 for r in rows if r['sug'])} with a proposal)\n\nRead the fact and the cards, never the counts: naming two concepts together does not relate them. `mesh.py relations suggest <n> <relation> [--on <concept>] \"<basis and reason>\"` records a proposal; `mesh.py relations accept <numbers|all> [--except <numbers>]`, on the user's word, writes it.\n" + ("" if o.get("all") or not relations_out_line(m, rows) else relations_out_line(m, rows) + "\n"))
     room = int(o["budget"]) * 4 if "budget" in o else None; k = 0
@@ -20799,9 +20884,9 @@ pilot tally <sheet>            count the owner's scores on a sheet of the brain'
                               A name after `seal` or `score` makes the form a named pilot's; `seal --pass`, `score` alone, `prepare` and
                               `status` stay the proposition pilot's
 parents | parents suggest <n|concept> <parent> [--part-of] ... | parents top <n|concept> "<why>" | parents accept <numbers|all> [--except <numbers>]   the numbered list of concepts with no parent link (ledger/parents.md): a session proposes parents, any number in one call; the user approves by number, and accept writes the links
-interlink [--top n] [--concept <c>] | interlink --dry | interlink yes <numbers|all> [--except <numbers>] [--alias] | interlink no <numbers> ["<why>"]   concepts named in the text of concept cards and not linked there: `build` links every sure mention (the words are a name of one concept) itself; this lists the likely ones (another order, an inflected form, a word more or fewer, a misspelling) for a reader, an agent included, who reads the sentence. --alias makes the words a name of the concept; --dry shows what build would link, and the ambiguous names (ledger/interlink.md). A mention link is navigation, not a relation
+interlink [--all] [--top n] [--concept <c>] | interlink --dry | interlink yes <numbers|all> [--except <numbers>] [--alias] | interlink no <numbers> ["<why>"]   concepts named in the text of concept cards and not linked there: `build` links every sure mention (the words are a name of one concept) itself; this lists the likely ones (another order, an inflected form, a word more or fewer, a misspelling) for a reader, an agent included, who reads the sentence. The list holds the matches worth reading, and health counts only those; --all shows the low band too, with the reason each is there (a telling word left out, an everyday word alone, a citation, a low-priority concept, words across two phrases), and `yes all` takes none of it. --alias makes the words a name of the concept; --dry shows what build would link, and the ambiguous names (ledger/interlink.md). A mention link is navigation, not a relation
 relations [--waiting] [--all] [--source P###] [--concept <c>] [--top n] [--budget n]   the whole list of pairs of concepts with a relation to state, placed in spaces or not: a fact on one's card names the other, or three observation cards of two sources name both, and no card relates them, ranked by how far above chance the cards name them together (ledger/relations.md). Left out, and shown by --all: a concept that is only a setting of the measurements, a technique no fact joins to its subject, and a pair with no fact named together less than relations_min_lift (2) times as often as chance
-relations suggest <n | concept concept> <broader|part_of|measured_by|affects|related|none> [--on <concept>] ["<basis and reason>"] | relations accept <numbers|all> [--except <numbers>] | relations drop <numbers>   record what a session proposes after reading the pair's fact and cards (--on: whose card takes the line); accept, on the user's word and after `relations --waiting` has shown it, writes it there, and 'none' to the judged pairs; drop clears a proposal
+relations suggest <n | concept concept> <broader|part_of|measured_by|affects|related|none> [--on <concept>] ["<basis and reason>"] | relations accept <numbers|all> [--except <numbers>] | relations drop <numbers>   record what a session proposes after reading the pair's fact and cards (--on: whose card takes the line); accept, on the user's word and after `relations --waiting` has shown it, writes it there, and 'none' to the judged pairs; drop clears a proposal. The basis of an affects is `tested` only where the cited work set the cause and measured the outcome: two groups compared (by genotype, sex, age, disease, layer), a regression, a reanalysis or a fitted model is `correlational`; a result inside a simulation is `tested: in simulation only, ...`; a dependence the authors state without testing is `proposed`. broader and part_of only where every member of the narrower or part concept fits by the definitions
 structures [--verify | --weekly]   every structure the tooling keeps (a file, a setting, a line on a card) with its maintenance plan: where it is stored, what writes, checks and reminds, where it is documented, what happens on a merge or an upgrade, which test covers it. --verify, from the repository, refuses a structure with no plan; `--weekly` prints what a scheduled maintenance run reports for each.
 spaces doubts   the concepts typed as about a mapping to one space whose cards mostly name another: well formed, and perhaps wrong; `spaces doubts keep <concept> "<why>"` records the user's answer that one stands
 spaces relations judge <concept> <concept> "<why>"   record that the cards show no relation between two concepts, so the worklist stops listing the pair until new cards name it; `spaces relations judged` lists what was judged and what came back; the record is shared with `relations`, which is the whole list
@@ -21388,9 +21473,9 @@ STRUCTURES = [
          documented_in=["brain-mesh-gaps"], keyword="relations judge",
          survives="a merge moves the judgement to the concept kept; a retired concept's pairs are shown as gone and counted nowhere; a relation stated later overrides the judgement",
          tested_by="a pair judged unrelated leaves the worklist and is listed as left out"),
-    dict(name="mention links in concept text, and the likely mentions judged", weekly="reports the likely mentions waiting for a reader and the ambiguous names, from `health`, and how the first moved, from `weekly --trend`", since="2.3.8", files=["ledger/interlink.md"],
+    dict(name="mention links in concept text, and the likely mentions judged", weekly="reports the likely mentions waiting for a reader (never the low band) and the ambiguous names, from `health`, and how the first moved, from `weekly --trend`", since="2.3.8", files=["ledger/interlink.md"],
          stored="`[[<concept>|<the words as written>]]` in the hand-kept text of a concept card; ledger/interlink.md: one line a judgement of a likely mention, with the date, the card, the words, the concept, yes or no, a mark of the sentence and the reason, and the numbers given out",
-         written_by="build, interlink", checked_by="check reports a broken link on any card; a name of two concepts is never linked, and `interlink --dry` and health list it",
+         written_by="build, interlink", checked_by="check reports a broken link on any card; a name of two concepts is never linked, and `interlink --dry` and health list it; a match of a kind readers mostly refuse goes to the low band, which `interlink --all` shows with the reason and nothing counts",
          reminded_by="health lists the likely mentions waiting for a reader; the sure ones need no reminder, since every build links them", marks=["Likely mentions of a concept in concept text, waiting for a reader"],
          documented_in=["brain-mesh-housekeeping"], keyword="interlink",
          survives="a merge points the links and the judgements at the concept kept and unlinks a card's mention of itself; a retired concept is linked no more; upgrade leaves cards alone and the next build links",

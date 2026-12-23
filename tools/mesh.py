@@ -522,7 +522,7 @@ def prediction_parts(line):
     `C1 → [[binding-capacity]] falls — when [[temperature]] = 45 degC, [[solvent]] = [[water]]; needs [[P001-009]];
     deduced`. On a hypothesis card the `C<n> → ` is left out. Each piece that cannot be read is left empty and said in
     `problems`, in plain words, so the line can be put right; an empty list means the line is well formed."""
-    out = dict(commitment=None, variable="", direction="", value=None, when=[], needs=[], basis="", problems=[])
+    out = dict(commitment=None, variable="", direction="", value=None, when=[], needs=[], basis="", eq=None, problems=[])
     P = out["problems"]; t = " ".join(line.replace("->", "→").split())
     mo = re.match(r"C(\d+)\s*→\s*", t)
     if mo: out["commitment"], t = int(mo.group(1)), t[mo.end():]
@@ -560,6 +560,7 @@ def prediction_parts(line):
         elif x in PREDICTION_BASES:
             if out["basis"]: P.append(f"it gives two bases, {out['basis']} and {x}")
             else: out["basis"] = x
+        elif re.fullmatch(r"from E\d+", x): out["eq"] = int(x[6:])  # 2.3.11: the numbered equation of the card's mathematical statement it follows from
         elif x: P.append(f"'{one(x, 40)}' is not understood: after ';' come 'needs [[<assumption card>]]' and then one of {', '.join(PREDICTION_BASES)}")
     if not out["basis"]: P.append("it does not say how it was reached: end it with '; deduced', '; computed', '; plausible' or '; speculative'")
     return out
@@ -2009,6 +2010,7 @@ class Mesh:
             W.append(f"[[{nm}]] is a proposed concept ({', '.join(s.staged()[nm])}), not yet a card, linked by {len(ids_)} card{'s' * (len(ids_) > 1)} ({', '.join(sorted(ids_)[:4])}{' …' if len(ids_) > 4 else ''}): the user makes it a card (`adopt {nm}`), or fold it into a concept (`adopt {nm} into <concept>`), or turn it down (`reject {nm} \"<why>\"`)")
         if format2(s): s.check_f2(E, W, only)  # 2.0.0: the lines theories need, in a format-2 vault only
         check_reading_lines(s, E, W, notes, only)  # 2.3.0, Part N
+        if not only: check_expects(s, E, W)  # 2.3.11: the line a conclusion states, and the mathematics of a theory or hypothesis
         odd_ = [c for c in s.evidence() if c.type == "oddity" and (not only or c.id.startswith(only))]
         if any(c.get("oddity_kind") for c in s.evidence() if c.type == "oddity"):  # 2.2.0, Part M: once the vault has begun sorting its oddities
             for c in odd_:
@@ -2653,7 +2655,7 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False):
     if not re.fullmatch(r"P\d{3}", pid): sys.exit("anchor: first argument is a source id such as P012")
     if correction: return anchor_correction(m, pid, srcs)
     d = SRC(m.root, pid)
-    if not si and not os.path.exists(J(d, pid + "_text.md")): proposal_gate(m, f"anchor {pid}"); space_gate(m, f"anchor {pid}")  # a new paper (1.39.1)
+    if not si and not os.path.exists(J(d, pid + "_text.md")): proposal_gate(m, f"anchor {pid}"); space_gate(m, f"anchor {pid}"); calibration_gate(m, f"anchor {pid}")  # a new paper (1.39.1)
     os.makedirs(d, exist_ok=True)
     part, letter = ("_SI", "s") if si else ("", "b")
     out = J(d, pid + part + "_text.md")
@@ -3345,7 +3347,7 @@ def cmd_split(m, batch, update=False):
     parts, made, skipped, fresh = re.split(r"^=== *(\S+?)(?:\.md)? *$", rd(batch), flags=re.M), 0, [], []
     defaults, did = [l.rstrip() for l in parts[0].split("\n") if re.match(r"- when::\s*\S", l) and not re.fullmatch(r"- when::\s*default\s*", l)], Counter()
     starts = sorted({mo.group(1) for nm in parts[1::2] for mo in [re.fullmatch(r"(P\d{3})-\d{3}-[a-z0-9-]+", nm)] if mo and not m.evidence(mo.group(1))})
-    if starts and not update: proposal_gate(m, f"split (the first cards of {', '.join(starts)})"); space_gate(m, f"split (the first cards of {', '.join(starts)})")  # a paper's extraction begins here (1.39.1)
+    if starts and not update: proposal_gate(m, f"split (the first cards of {', '.join(starts)})"); space_gate(m, f"split (the first cards of {', '.join(starts)})"); calibration_gate(m, f"split (the first cards of {', '.join(starts)})")  # a paper's extraction begins here (1.39.1)
     for name, content in zip(parts[1::2], parts[2::2]):
         ev, pg, cl = re.fullmatch(r"(P\d{3})(-\d{3})?-[a-z0-9-]+", name), re.fullmatch(r"([" + PG + r"])\d{3}-[a-z0-9-]+", name), re.fullmatch(r"(P\d{3})-claims", name)
         if cl: ev = None
@@ -4148,6 +4150,9 @@ def cmd_build(root):
     a, b = t.find("<!--AUTO:START"), t.find("<!--AUTO:END-->")
     wr(mp, t[:t.find("\n", a) + 1] + "\n".join(L) + "\n" + t[b:])
     report(m, notes, save=True); print(f"{n} links expanded to full card names; index/, source-card lists and MAP.md rebuilt")
+    if not m.err:  # 2.3.11: what the cards themselves say of their evidence is written to the calibration ledger, once
+        sd_, gone_, mv_ = calib_settle(m)
+        if sd_ or gone_: print(f"calibration: {sd_} judgement{'s' * (sd_ != 1)} read from the cards' own lines and {gone_} withdrawn with their evidence, written to ledger/{CALIB_LEDGER}" + (f"; {len(mv_)} standing{'s' * (len(mv_) != 1)} moved (`mesh.py calibrate moved`)" if mv_ else ""))
     print("PDF marking skipped: PyMuPDF is not installed (pip install pymupdf)" if marked is None else ("marked PDFs not built (BRAIN_MESH_NO_MARK is set)" if os.environ.get("BRAIN_MESH_NO_MARK") else f"marked PDFs rewritten for: {' '.join(marked) or 'none (all up to date)'}"))
 
 PRANK = {"high": 0, "elevated": 1, "normal": 2, "low": 3}
@@ -4380,7 +4385,7 @@ def cmd_ask(m, args):
     pg = sorted([r for r in pg if r[0] > 0], key=lambda r: (-r[0], r[1].id))
     pg = [r for r in pg if r[0] >= 0.3 * pg[0][0]] if pg else pg  # well below the best match is noise
     secs.append(("The brain's conclusions: findings, tensions, contradictions, gaps, hypotheses, theories (graded; open each with `show`)",
-                 [f"{p.id} [{p.type}, {p.status}] {one(plain(p.title), 150)}" for _sc, p in pg[:20]], len(pg), 0.25))
+                 [f"{p.id} [{p.type}, {p.status}] {one(plain(p.title), 150)}" + (f" · standing: {calib_view(m).short(p.id)}" if p.id in calib_base(m).concl else "") for _sc, p in pg[:20]], len(pg), 0.25))
     near = {t for c in named for k_, v in m.cards[c].codes for t in m.ids(v)[0]}  # what a named card links: its sides, its support
     ev = [(card_score(m, c, Q, w, kw) + (0.01 if c.id in near else 0.0), c) for c in m.evidence(src) if c.id not in named]
     ev = sorted([r for r in ev if r[0] > 0], key=lambda r: (r[1].id not in near, -r[0], r[1].id))  # a named card's own sides and support come first
@@ -4745,6 +4750,7 @@ def zoom_card(m, c, budget):
     hist = [f"{k_}: {one(plain(v), 200)}" for k_ in ("graded", "reviewed", "explained_by", "resolved_by") for v in c.all(k_)][-4:]
     sg = sorted({r[1]: r for t in m.terms(c) for r in sig.get(t, []) if c.id in r[1] or c.id in r[2]}.values(), key=lambda r: -r[0])
     head = [f"{c.id} [{c.type}, {c.status}] {one(plain(c.title), 200)}", f"  topic:{page_topic(m, c) or '-'} · concepts: {', '.join(sorted(m.terms(c))[:10])}" + (f" · working on it: {', '.join(wk)}" if wk else " · nothing works on it")]
+    if c.id in calib_base(m).concl: head.append(f"  standing against the evidence: {calib_view(m).short(c.id)}")  # 2.3.11
     foot = [f"Go down: `zoom <evidence id>`. The evidence side by side: `table {c.id}`." + (f" The full dossier: `report contradictions {c.id}`." if c.id[0] in "VX" else "") + f" Afterwards: `zoom {c.id} --explored \"<what was done or found>\"`."]
     emit(head, [("What it says", opening, 0.2), ("What it rests on and sets against each other", links, 0.3), ("Ways out, and what would settle it", settle, 0.25),
                 ("Signals that name it", [sig_line(r) for r in sg[:5]], 0.1), ("History", hist, 0.15)], foot, budget)
@@ -4821,6 +4827,7 @@ def cmd_show(m, i, every=False):
             print(f"USED BY {len(hits)} cards" + (f" ({len(top)} shown: synthesis first, then the evidence most relied on; `ask` for a question, `show {c.id} --all` for every card)" if len(hits) > len(top) else "") + ":")
             for x in top: print(f"  {x.id}\t{x.type}/{x.status}\t{one(x.title, 110)}")
     if c.fam == "source": print("EVIDENCE BY TYPE:", dict(Counter(x.type for x in m.evidence(c.id))))
+    if c.id in calib_base(m).concl: print(f"STANDING: {calib_view(m).short(c.id)} (`mesh.py calibrate standing {c.id}` shows every judgement with its reason)")  # 2.3.11
     inbound = [(s_, r) for s_, r, d in m.edges() if d == c.id]
     if inbound:
         cut = inbound if every or len(inbound) <= 20 else inbound[:20]
@@ -4937,6 +4944,8 @@ def cmd_health(m):
     regs = registrations(m.root)
     print(proposals_line(m))  # first, because every paper added while proposals wait is linked to names no hub holds (1.39.1)
     if spaces_line(m): print(spaces_line(m))
+    for x in (calibration_line(m), mathematics_line(m), plan_line(m)):  # 2.3.11: what calibration owes, the theories and hypotheses with no mathematics, a plan nobody updates
+        if x: print(x)
     def sec(title, rows, cap=20):
         print(f"\n## {title} ({len(rows)})")
         for r in rows[:cap]: print("  " + r)
@@ -5108,6 +5117,8 @@ def weekly_counts(m):
            ("contradictions_not_logged", len(open_candidates(m))), ("parallels_not_judged", par), ("proposals_waiting", len(m.staged())),
            ("likely_mentions_waiting", len(interlink_waiting(m))), ("relations_with_no_proposal", sum(1 for r in relations_listed(relations_rows(m)[0]) if not r["sug"])), ("relations_waiting", sum(1 for r in relations_rows(m)[0] if r["sug"])),
            ("after_paper_undecided", len(review_due(m))), ("reading_queue", len(queue_rows_suggested(m))), ("format", 2 if format2(m) else 1)]
+    co = calib_owed(m)  # 2.3.11
+    out += [("conclusions_with_no_expectation_line", co["no_line"]), ("calibration_pairs_owed", co["never"] + co["reopened"]), ("theories_and_hypotheses_with_no_mathematics", len(mathematics_owed(m)[0]))]
     mp = J(m.root, "ledger", MIGRATION_LEDGER)
     if format2(m) and os.path.exists(mp):  # read defensively: a line it cannot read is left out, the newest line of a source stands
         last = {}
@@ -5151,11 +5162,13 @@ def cmd_weekly(m, args):
         return
     line = "; ".join(f"{k}={v}" for k, v in weekly_counts(m))
     print(line)
+    extra = calibration_weekly(m)  # 2.3.11: what calibration owes and every standing that moved since the last weekly line
     if "--write" in args:
         if any(r.get("date") == TODAY for r in weekly_read(m.root)): sys.exit(f"weekly --write: ledger/{WEEKLY_LEDGER} already holds a line for {TODAY}; one line a date, and a line is never rewritten")
         p = J(m.root, "ledger", WEEKLY_LEDGER); os.makedirs(J(m.root, "ledger"), exist_ok=True)
         wr(p, (rd(p).rstrip("\n") + "\n" if os.path.exists(p) else WEEKLY_HEADER) + "- " + line + "\n")
         print(f"weekly: the line is added to ledger/{WEEKLY_LEDGER}. Run `mesh.py sync` to send it to GitHub.")
+    print("\n".join(extra))
 
 
 def cmd_impact(m, i):
@@ -5235,7 +5248,7 @@ def cmd_progress(m, pid):
     """Where the extraction of one source stands, computed from the vault, so a stopped or new session can resume."""
     if pid not in m.cards: print(f"{pid}: no source card yet (step 1 of brain-mesh-add-paper)"); return
     src, ev = m.cards[pid], m.evidence(pid)
-    if not ev: proposal_gate(m, f"progress {pid}"); space_gate(m, f"progress {pid}")  # asked before a paper is read, so the stop costs no reading (1.39.1)
+    if not ev: proposal_gate(m, f"progress {pid}"); space_gate(m, f"progress {pid}"); calibration_gate(m, f"progress {pid}")  # asked before a paper is read, so the stop costs no reading (1.39.1)
     bl = m.blocks(pid); used = {a for c in ev for a in m.anchors(c)}
     m.err, m.warn = [], []; m.check(pid)
     print(f"{pid} [{src.status}] {one(src.title, 90)}")
@@ -12372,6 +12385,8 @@ def report_theories(m):
     L += ["## Pairs nothing yet separates", ""] + ([f"- {rl(a)} and {rl(b)}: no card is explained by one and in conflict with the other. An experiment whose result differs between them is the most decisive one available." for a, b in pairs] or ["Every pair of theories is separated by at least one card."]) + [""]
     none = [r for r in rows if r.id[0] == "K" and "explains" not in verdict.get(r.id, {}).values()]
     L += ["## Findings no theory explains", ""] + ([f"- {rl(r)} [{r.status}] {one(plain(r.title), 130)}" for r in none] or ["Every finding is explained by at least one theory."]) + [""]
+    V = calib_view(m)  # 2.3.11
+    L += ["## Standing against the evidence", "", "Worked out from the judgements on record, never typed: `mesh.py calibrate standing <card>` shows each with its reader and reason.", ""] + [f"- {rl(t)}: {V.short(t.id)}" for t in th] + [""]
     L += ["## Predictions that would discriminate", ""]
     for t in th:
         d = card_section(t, "Discriminating predictions")
@@ -14341,7 +14356,8 @@ def cmd_sync(root, msg=None, push=True):
         m = Mesh(root); m.check()
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
-        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [conflicts_line(m), relations_line(m), migration_line(m), tooling_line(), capture_line(m)] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        for x in calib_take_in(m): print(x)  # 2.3.11: each paper's P###_calibration.md, once
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [conflicts_line(m), relations_line(m), migration_line(m), tooling_line(), capture_line(m), calibration_line(m), plan_line(m)] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
@@ -14391,6 +14407,9 @@ with the tooling in `tools/mesh.py`. The method lives in GitHub `tcpearce/brain-
    then open only the cards needed. Never read a concept hub or a file under `index/` whole (access rules, section 2).
 4. **Sync when done:** `python3 tools/mesh.py sync "<what changed>"`. Every local change ends up on GitHub; never
    leave the vault with uncommitted work, and never force-push.
+5. If the vault has a `PLAN.md` at its root, read it after the first sync and update it before the last: change the
+   state of any step finished, decided or reported, and add a dated line to its log. Before answering a question about
+   theories, hypotheses or what to do next, read it.
 
 **The one exception: an extraction agent in a batch** (`brain-mesh-batch`). It writes only inside its own paper's
 folder and never runs `sync`, `build` or any command that writes shared files; the session that launched it syncs.
@@ -14406,7 +14425,9 @@ the numbers they give, before any other work. The list applies four rules and th
 that numbers or conditions hang on stays a variable; one that three or more papers name is adopted; any other gets no
 card, and its cards are filed under a parent concept (`under`); and every adoption carries a parent link (`--broader`
 or `--part-of`). Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
-tooling starts no new paper; only the user changes that number. After a new concept, `python3 tools/mesh.py scan <concept>`
+tooling starts no new paper; only the user changes that number. The same holds for `calibration_ceiling`, which is
+unset until the user sets it: the pairs of a conclusion and an evidence card that wait for a reader's judgement
+(`python3 tools/mesh.py calibrate`). After a new concept, `python3 tools/mesh.py scan <concept>`
 finds it in the papers already in the brain.
 
 **Spaces are the user's statements.** Where the vault names spaces (`python3 tools/mesh.py spaces`), every concept is
@@ -17345,6 +17366,9 @@ def cmd_theories(m):
     for r in rows: print(r.id.ljust(12) + "".join(verdict.get(r.id, {}).get(t.id, ".").ljust(6) for t in th) + (r.status or r.type).ljust(14) + one(r.title, 70))
     print("\n" + "\n".join(f"{t.id} [{t.status}] {one(t.title, 100)}" for t in th))
     print("A row of E's decides nothing; a row with E and C separates theories; a row of dots is a finding no theory has been judged against.")
+    V = calib_view(m)  # 2.3.11
+    print("\nStanding against the evidence, worked out from the judgements on record (`mesh.py calibrate standing <card>` shows each with its reason):")
+    for t in th: print(f"{t.id} {V.short(t.id)}")
 
 
 # ---------- discovery campaigns: competing agents, hourly meetings, blind referees (brain-mesh-campaign) ----------
@@ -17764,6 +17788,7 @@ RECORD_KEYS = {  # Codes lines the tooling writes itself; they record what was d
     "swept": "experiment: the date and the dimensions of the ontology `experiment new` swept into '## What the brain brings'",
     "adopted": "concept: the date `adopt` made it a card; `check` and `sync` count the sweep owed for it across the sources until it is done (1.35.0)",
     "from_proposal": "experiment: the campaign proposal the user accepted, which this study was promoted from",
+    "drafted_from": "experiment: the expectation line of a theory or hypothesis it was drafted from (`experiment new --expects`)",
     "registered": "experiment: the date and time its analysis plan, predictions and decision rule were sealed",
     "results": "experiment: the own-result source card its run was sealed as",
     "deepened": "hypothesis: the date `hypothesis deepen` last filled '## Connections', with how many cards and concepts",
@@ -17785,6 +17810,8 @@ def still_template(body):
     return any(x in body for x in TEMPLATE_LINES)
 CODE_EXT = (".py", ".r", ".sh", ".jl", ".m", ".ipynb", ".sql", ".yaml", ".yml", ".toml", ".json", ".cfg", ".txt", ".md")
 LOG_NAMES = ("output.txt", "log.txt", "stdout.txt", "run.log", "console.txt", "result.md", "results.md")
+RUN_TEXT_EXT = (".txt", ".md", ".log", ".out", ".rst", "")   # a run's output where it has none of the names above: plain text, not code and not a data table
+RUN_NOT_OUTPUT = ("environment.txt", "requirements.txt", "env.txt", "readme.md", "readme.txt", "readme", "data.md", "license", "license.txt")   # text a run folder holds that is not its output
 
 
 def sect_body(c, name):
@@ -18274,7 +18301,7 @@ def cmd_experiment(m, args):
     if sub == "new": return exp_new(m, pos, o)
     if sub == "register": return exp_register(m, pos, o)
     if sub == "run": return exp_run(m, pos, o)
-    sys.exit("experiment: sweep <H###|E###|concept ...> | new <H###|\"the question\"|--from-proposal REC-04> [--bench] [--concepts a b] | register <E###> | run <E###> --from <folder> [--log <file>] [--as P###]")
+    sys.exit("experiment: sweep <H###|E###|concept ...> | new <H###|\"the question\"|--from-proposal REC-04> [--bench] [--concepts a b] | new <T###|H###> --expects <n> | register <E###> | run <E###> --from <folder> [--log <file>] [--as P###]")
 
 
 def proposal_file(m, ref):
@@ -18295,7 +18322,13 @@ def exp_new(m, pos, o):
                 "sec": lambda nm: (lambda mo: " ".join(mo.group(1).split()) if mo else "")(re.search(r"^\*\*" + nm + r"\.\*\*(.*?)(?=^\*\*[A-Z][^*]*\.\*\*|^## |\Z)", pt, re.M | re.S))}
         if not pos: pos = [prop["title"]]
     h = m.cards.get(pos[0]) if pos and pos[0] in m.cards else None
-    if h is not None and h.id[0] != "H": sys.exit("experiment new: give a hypothesis card (H###) or the question in quotes")
+    exl = None  # 2.3.11: `--expects <n>` drafts the card from one expectation line of a theory or hypothesis
+    if o("--expects") is not None:
+        if h is None or h.id[0] not in "TH" or h.get("retired"): sys.exit("experiment new --expects <n>: give the theory or hypothesis card (T### or H###) whose expectation line the experiment would test")
+        ls_ = calib_base(m).lines[h.id]
+        if not str(o("--expects")).isdigit() or not (0 < int(o("--expects")) <= len(ls_)): sys.exit(f"experiment new --expects: {h.id} has no expectation line {o('--expects')} (" + (f"its lines are 1 to {len(ls_)}; `mesh.py calibrate standing {h.id}` prints them" if ls_ else "it states none") + ")")
+        exl = ls_[int(o("--expects")) - 1]
+    if h is not None and h.id[0] != "H" and exl is None: sys.exit("experiment new: give a hypothesis card (H###) or the question in quotes; a theory is tested one expectation line at a time, with --expects <n>")
     bench, eid = o("--bench", False), next_free(m, "E")
     cs = sorted(m.terms(h)) if h is not None else []
     if prop and not cs: cs = sorted({x for r in prop["rests"] if r in m.cards for x in m.terms(m.cards[r])})
@@ -18306,19 +18339,28 @@ def exp_new(m, pos, o):
     rivals = [x for v in (h.all("rivals") if h is not None else []) for x in m.ids(v)[0]]
     addresses = [x for k in ("explains", "from") for v in (h.all(k) if h is not None else []) for x in m.ids(v)[0] if x in m.cards and m.cards[x].fam == "page"]
     lim = sorted((c for c in m.evidence() if c.type in ("limitation", "assumption") and m.terms(c) & set(cs)), key=lambda c: -len(m.terms(c) & set(cs)))[:8]
-    data = sorted((c for c in m.cards.values() if c.id[0] == "D" and c.fam == "page" and m.terms(c) & set(cs)), key=lambda c: (c.status != "open", c.id))[:6]
-    code = sorted((c for c in m.cards.values() if c.id[0] == "C" and c.fam == "page" and m.terms(c) & set(cs)), key=lambda c: c.id)[:4]
-    title = (prop["title"] if prop else pos[0]) if h is None else f"Test of {h.id}: {one(h.title, 90)}"
+    # 2.3.11: only the data-set and code cards linked from the cards the claim cites, or from their sources. Before, any
+    # card that shared a concept was written in, and a card that shares a concept with a claim is not data that tests it.
+    rests = {x for x in (m.ids(authored(h.raw.split("\n## Linked from")[0]))[0] if h is not None else (prop["rests"] if prop else [])) if x in m.cards}
+    rests |= {x for r in list(rests) if m.cards[r].fam == "page" and r[0] in "KXVG" for k in PAGES[r[0]][3] for v in m.cards[r].all(k) for x in m.ids(v)[0]}
+    rests |= {r[:4] for r in rests if m.cards[r].fam in ("evidence", "claims") and r[:4] in m.cards}
+    near = {x for r in rests for k, v in m.cards[r].codes for x in m.ids(v)[0] if x[0] in "DC" and m.cards[x].fam == "page"} | {r for r in rests if r[0] in "DC" and m.cards[r].fam == "page"}
+    near |= {c.id for c in m.cards.values() if c.fam == "page" and c.id[0] in "DC" and any(x in rests for k, v in c.codes for x in m.ids(v)[0])}
+    if exl is not None: near |= {d.id for d in calib_datasets(m, exl)}  # the held data that states one of the line's variables
+    data = sorted((m.cards[x] for x in near if x[0] == "D" and not m.cards[x].get("retired")), key=lambda c: (c.status != "open", c.id))[:6]
+    code = sorted((m.cards[x] for x in near if x[0] == "C" and not m.cards[x].get("retired")), key=lambda c: c.id)[:4]
+    title = (prop["title"] if prop else pos[0]) if h is None else f"Test of {h.id}: {one(h.title, 90)}" if exl is None else f"Test of {h.id}, expectation line {exl['n']}: {one(h.title, 80)}"
     sweep, used = sweep_md(m, set(cs), h, scope="sources:" + ",".join(sorted({r[:4] for r in (prop["rests"] if prop else []) if re.fullmatch(r"P\d{3}(-\d{3})?", r)})[:4]) if prop and any(re.fullmatch(r"P\d{3}(-\d{3})?", r) for r in prop["rests"]) else (sorted(cs)[0] if cs else ""))
     L = ["---", "type: experiment", "status: proposed", f"updated: {TODAY}", "---", f"# {title}", "",
-         "## Question", "", (f"What this decides about [[{h.id}]] and its rivals." if h is not None else "What this decides, in one or two sentences."),
+         "## Question", "", (f"Does a measurement of {', '.join('[[' + x + ']]' for x in exl['vars'])}" + (" under " + "; ".join(f"[[{w}]] = {val}" for w, val in exl["conds"]) if exl["conds"] else "") + f" show what [[{h.id}]] expects (its expectation line {exl['n']}, untested when this card was drafted)? If it holds: {exl['for_']}." + (f" If it does not: {exl['against']}." if exl["against"] else "") if exl is not None
+                                else f"What this decides about [[{h.id}]] and its rivals." if h is not None else "What this decides, in one or two sentences."),
          (f"From campaign proposal {prop['id']} ({relp(prop['file'], m.root)}), accepted by the user. Its decisive experiment: {one(prop['sec']('Decisive experiment'), 400)}" if prop else ""),
          (f"Prior and outcomes, as proposed: {one(prop['sec']('Prior and outcomes'), 300)}" if prop and prop["sec"]("Prior and outcomes") else ""), "",
          "## What the brain brings", "",
          "Everything in the brain that bears on this design, swept at scaffolding time. Work through every heading: use it,",
          "or say in one line why it does not apply. A heading left untouched is a stone unturned.", "", sweep,
          "## Data", "", "Which data-set cards, at which version, the exact subset, and the split. Name every file the run will read."]
-    L += [f"- [[{c.id}]] ({c.status}) {one(c.title, 90)} — version, subset, what for" for c in data] or ["- (no data-set card in the brain matches these concepts: add one with `brain-mesh-add-paper` before running)"]
+    L += [f"- [[{c.id}]] ({c.status}) {one(c.title, 90)} — version, subset, what for" for c in data] or ["- (no data-set card is linked from the cards this rests on or from their sources: name the data here, and add its card with `brain-mesh-add-paper` before running)"]
     L += ["", "## Code", "", "The code card, repository and commit the run will use; what must be written first."]
     L += [f"- [[{c.id}]] {one(c.title, 90)}" for c in code] or ["- (new code, to be released and carded as a code card when the run is sealed)"]
     L += ["", "## Analysis plan", "", "**Primary statistic.** The one number the decision rests on, and how it is computed.",
@@ -18332,8 +18374,10 @@ def exp_new(m, pos, o):
           "- Preprocessing leakage; unmatched freedom between the things compared; best-of-many parameter choices", "",
           "## Pipeline null", "", "The whole analysis rerun on permuted labels, shuffled correspondences or phase-randomised data, with the number of draws and what result would count as the effect being made by the machinery rather than the system.", "",
           "## Registered predictions", ""]
-    L += [f"- Under [[{h.id}]]: the expected value of the primary statistic." if h is not None else "- Under the hypothesis: the expected value of the primary statistic."]
-    L += [f"- Under [[{r}]]: the expected value, which must differ." for r in rivals] or ["- Under each rival: the expected value, which must differ from the above."]
+    if exl is not None: L += [f"- If [[{h.id}]] holds: {exl['for_']}.", f"- If it does not: {exl['against'] or 'the line does not say; write what a measurement would then show'}."]
+    else:
+        L += [f"- Under [[{h.id}]]: the expected value of the primary statistic." if h is not None else "- Under the hypothesis: the expected value of the primary statistic."]
+        L += [f"- Under [[{r}]]: the expected value, which must differ." for r in rivals] or ["- Under each rival: the expected value, which must differ from the above."]
     L += ["", "## Decision rule", "", "Fixed in advance: which result supports, which refutes, which leaves the question open.", "",
           "## Risks and controls", "", "What could make the result wrong, and how each is handled."]
     L += [f"- [[{c.id}]] [{c.type}] {one(c.title, 100)}" for c in lim] or ["- (no limitation or assumption card shares these concepts)"]
@@ -18343,7 +18387,8 @@ def exp_new(m, pos, o):
     if prop: L.append(f"- from_proposal:: {prop['id']} — accepted by the user from campaign {os.path.basename(os.path.dirname(os.path.dirname(prop['file'])))}")
     for r in (prop["rests"] if prop else [])[:6]:
         if r in m.cards and m.cards[r].fam == "evidence": L.append(f"- uses:: [[{r}]] — evidence the proposal rests on")
-    if h is not None: L.append(f"- tests:: [[{h.id}]] — the hypothesis this decides")
+    if h is not None: L.append(f"- tests:: [[{h.id}]] — the hypothesis this decides" if exl is None else f"- tests:: [[{h.id}]] — its expectation line {exl['n']}, which no judgement yet supports or contradicts")
+    if exl is not None: L.append(f"- drafted_from:: {h.id} line {exl['n']} ({exl['hash']}) — {one(plain(exl['text']), 300)}")
     for a in addresses[:4]: L.append(f"- addresses:: [[{a}]] — what it would settle")
     for c in data: L.append(f"- uses:: [[{c.id}]] — the data")
     for c in code: L.append(f"- uses:: [[{c.id}]] — the code")
@@ -18353,7 +18398,8 @@ def exp_new(m, pos, o):
     wr(p, "\n".join(L) + "\n")
     print(f"written: {relp(p, m.root)}\n  swept {len(used)} of {len(SWEEP_DIMS)} dimensions of the ontology into '## What the brain brings'" +
           (f"; nothing found under: {', '.join(k for k, _tl in SWEEP_DIMS if k not in used)}" if len(used) < len(SWEEP_DIMS) else "") +
-          f"\nWork through every heading, then fill the Question, Data, Code, Analysis plan, controls, pipeline null, predictions and\ndecision rule, and run `python3 tools/mesh.py experiment register {eid}` before anything runs.")
+          f"\nWork through every heading, then fill the Question, Data, Code, Analysis plan, controls, pipeline null, predictions and\ndecision rule, and run `python3 tools/mesh.py experiment register {eid}` before anything runs."
+          + ("\nDrafted from an untested expectation line and marked proposed: nothing is registered and nothing is run by this. The owner approves before `experiment register` or `experiment run`." if exl is not None else ""))
 
 
 def exp_register(m, pos, o):
@@ -18385,7 +18431,10 @@ def exp_run(m, pos, o):
     man = run_manifest(folder)
     if not man: sys.exit(f"experiment run: {folder} is empty")
     logs = [o("--log")] if o("--log") else [f for f, _s, _h in man if os.path.basename(f).lower() in LOG_NAMES]
-    if not logs: sys.exit(f"experiment run: no output file found; name it with --log (looked for {', '.join(LOG_NAMES)})")
+    if not logs:  # 2.3.11: the one text file of the folder that is neither code nor a data table is the output, whatever its name
+        lone = [f for f, size, _h in man if not f.startswith("data/") and size <= 5 << 20 and os.path.splitext(f)[1].lower() in RUN_TEXT_EXT and os.path.basename(f).lower() not in RUN_NOT_OUTPUT]
+        if len(lone) == 1: logs = lone; print(f"experiment run: taking {lone[0]} as the run's output: it is the one text file of the folder that is neither code nor a data table (`--log <file>` names another)")
+        else: sys.exit(f"experiment run: no output file found; name it with --log <file> (looked for {', '.join(LOG_NAMES)}, and then for one text file that is neither code nor a data table: the folder has {len(lone)}). The run folder holds: " + ", ".join(f for f, _s, _h in man[:40]) + (f" … and {len(man) - 40} more" if len(man) > 40 else ""))
     parts = [(f, rd(J(folder, f))) for f in logs if os.path.exists(J(folder, f))]
     pid = o("--as") or next_free(m, "P")
     if pid in m.cards: sys.exit(f"experiment run: {pid} is taken")
@@ -18430,7 +18479,8 @@ def exp_run(m, pos, o):
           f"  {n} output lines anchored in {pid}_text.md · {len(kept_)} code and configuration files stored and sealed · {len(man)} files recorded in {pid}_MANIFEST.tsv\n"
           f"  commit {commit or 'none'} · {env}\n"
           f"Now write one observation card per result in that folder, each with '- anchor:: [[{pid}_text#^bNNNN]]' and '- loc:: \"<the line>\"', as for a paper;\n"
-          f"then judge each registered prediction under '## Outcome and assessment' of {c.id} (brain-mesh-experiment).")
+          f"then judge each registered prediction under '## Outcome and assessment' of {c.id} (brain-mesh-experiment).\n"
+          f"The run's cards, once written, are judged with `mesh.py calibrate digest {pid}`; the hypothesis it tests is always among the conclusions listed.")
 
 
 def cmd_campaign(m, args):
@@ -20727,6 +20777,957 @@ def relations_beside_mentions(m, sm, only=None):
 
 # ---- 2.2.0, Part G: read-only sessions. BRAIN_MESH_READ_ONLY=1 makes every writing command refuse with one line that
 # names its --dry-run where it has one; `help` marks each command as reading or writing ----
+# ---------- calibration: every conclusion kept in step with the evidence as the brain grows (2.3.11) ----------
+# PRIORITIES.md, function 3. A conclusion (theory, hypothesis, finding, tension, contradiction, gap) states in an
+# `expects::` line what a measurement of which variables would show for it and against it. The tool pairs each line
+# with the evidence cards that name one of its variables under conditions that do not exclude it; a reader judges
+# each pair once; the pair is opened again only when one side changes. The standing of a line and of a card is
+# worked out from the judgements and typed nowhere. The tool never writes a verdict of its own: the one judgement it
+# records without a reader is the card's own, where the card already cites an evidence card for or against itself.
+CALIB_LEDGER = "calibration.md"   # ledger/: one line a judgement of one conclusion's line against one evidence card; append-only
+CALIB_MOVES = "calibration-moves.md"   # ledger/: one dated line each time a judgement moves a standing
+CALIB_PAGES = "THKXVG"   # the conclusions: theory, hypothesis, finding, tension, contradiction, gap
+CALIB_VERDICTS = ["supports", "contradicts", "narrows", "outside", "unclear"]
+CALIB_ALIASES = {"supported": "supports", "contradicted": "contradicts", "outside scope": "outside", "cannot tell": "unclear", "narrowed": "narrows"}
+CALIB_EVIDENCE = ("observation", "model", "oddity")   # what counts as evidence here: a measurement, a model or an oddity, never an authors' claim
+CALIB_NAMES = ("value", "concepts", "space_map", "space_geometry")   # the hand-kept lines an evidence card names its variables on
+CALIB_REPORTS = ("value", "stat", "when", "space_map", "space_geometry", "corrected", "retracted")   # the lines whose change reopens a judged pair
+CALIB_SEEDS = {"K": (("support", "supports"), ("against", "contradicts")), "T": (("explains", "supports"), ("conflicts_with", "contradicts")),
+               "G": (("closed_by", "supports"), ("answered_by", "supports"))}   # the lines on which a card cites evidence for or against itself
+CALIB_SEED_REASON = "cited on the card before calibration"
+CALIB_EVENTS = ("reopen", "swept", "withdrawn", "taken")
+CALIB_HEAD = """# Calibration: judgements of conclusions against evidence
+
+One line a judgement of one pair: an expectation line of a conclusion against one evidence card. Written by
+`mesh.py calibrate judge` (a reader's judgement), by `build` (the card's own, where it already cites the evidence for
+or against itself; reader `card`) and by `sync` (a paper's `P###_calibration.md`). Append-only and never edited by
+hand: the latest judgement of a pair stands and the earlier ones stay as history. The fields:
+
+date | conclusion | line number (0: the card as a whole) | hash of the line's text | evidence card | verdict | reader |
+proposed by (tool, card or reader) | state of the evidence card when judged | reason
+
+A line whose verdict is `reopen`, `swept`, `withdrawn` or `taken` records an event, not a judgement: a reassessment
+asked for, a sweep closed, a judged evidence card retired, a paper's file of judgements taken in.
+
+"""
+CALIB_MOVES_HEAD = """# Calibration: standings that moved
+
+One dated line each time a judgement changes the standing of a conclusion: its label (untested, supported,
+contradicted, contested; narrowed) or its count of independent sources on either side. Written by the tooling when the
+judgement is recorded, and never edited by hand. `mesh.py calibrate moved` lists it; a conclusion's own text is revised
+by a reader, never by the tool. The fields: date | conclusion | what moved, from what to what | the lines that moved |
+the judgement that moved it.
+
+"""
+CALIB_TABLE = "| conclusion | evidence | verdict | reason | line | by |"
+EXPECT_FROM = re.compile(r";\s*from\s+E(\d+)\s*$")
+MATH_SECTION = "Mathematical statement"
+MATH_EQUATION = re.compile(r"^\s*(?:[-*]\s+)?\**E(\d+)\**\s*:\s*\**\s*\$.+\$.*?(?:—|--)\s*(printed in\s+\S.*|formalised here\b.*)$", re.M)
+
+
+def mathematics_of(c):
+    """What a theory or hypothesis card states of its mathematics, from its '## Mathematical statement' section:
+    {section, equations: the numbers of the equations given with where each comes from, symbols, parameters}."""
+    mo = re.search(r"^## " + MATH_SECTION + r"[ \t]*\n(.*?)(?=^## |\Z)", c.human, re.S | re.M)
+    sec = mo.group(1) if mo else ""
+    listed = lambda name: bool(re.search(r"^\s*(?:[-*]\s+)?\**" + name + r"\**\s*:\**\s*(?:\S|\n\s*[-*]\s+\S)", sec, re.M | re.I))
+    return dict(section=bool(mo), equations=sorted({int(x.group(1)) for x in MATH_EQUATION.finditer(sec)}), symbols=listed("Symbols"),
+                parameters=listed("Parameters") or bool(re.search(r"\bno free parameters?\b", sec, re.I)))
+
+
+def mathematics_lacking(c):
+    """What is lacking for the card to state its mathematics, in words; '' when it states it."""
+    ma = mathematics_of(c)
+    if not ma["section"]: return f"it has no '## {MATH_SECTION}' section"
+    lack = [w for w, ok in (("a numbered equation", ma["equations"]), ("the Symbols: list", ma["symbols"])) if not ok]
+    return f"its '## {MATH_SECTION}' section lacks " + " and ".join(lack) if lack else ""
+
+
+def mathematics_owed(m):
+    """The live theory and hypothesis cards that state no mathematics, and how many there are in all."""
+    th = sorted((c for c in m.pages("TH") if not c.get("retired")), key=lambda c: c.id)
+    return [c for c in th if mathematics_lacking(c)], len(th)
+
+
+def mathematics_line(m):
+    """Said by `health` and counted as owed: theories and hypotheses carry their mathematics (2.3.11)."""
+    owed, n = mathematics_owed(m)
+    if not owed: return ""
+    return (f"Theories and hypotheses that state no mathematics: {len(owed)} of {n} ({', '.join(c.id for c in owed[:10])}{' …' if len(owed) > 10 else ''}). Each owes a '## {MATH_SECTION}' section: "
+            "a numbered equation (`E1: $...$ — printed in <card or source>` or `— formalised here`), a `Symbols:` list with units, and a `Parameters:` list (fitted, fixed or measured) or the words 'no free parameter'.")
+
+
+def expect_parts(v):
+    """An `expects::` line read in parts: {vars, conds, for_, against, eq, problems}.
+    `[[binding-capacity]], [[film-thickness]] | [[solvent]] = [[water]]; [[temperature]] = 45 degC — for: capacity falls
+    as the film thickens; against: capacity is unchanged while the film thickens; from E1`. The variables are what a
+    measurement must be of to bear on the line; the conditions restrict it as `when::` lines do; `for:` says what a
+    measurement shows if the conclusion holds and `against:` what it shows if it does not."""
+    out = dict(vars=[], conds=[], for_="", against="", eq=None, problems=[])
+    P = out["problems"]; t = " ".join(v.split())
+    mo = EXPECT_FROM.search(t)
+    if mo: out["eq"], t = int(mo.group(1)), t[:mo.start()].rstrip()
+    head, _sep, tail = t.partition(" — ")
+    masked = WIKI.sub(lambda x: x.group(0).replace("|", "\0"), head)
+    hv, _bar, hc = masked.partition("|")
+    hv, hc = hv.replace("\0", "|"), hc.replace("\0", "|")
+    out["vars"] = list(dict.fromkeys(f2_link(x) for x, _a, _d in WIKI.findall(hv)))
+    if not out["vars"]: P.append("it names no variable: begin it with the [[variable]] a measurement must be of")
+    if WIKI.sub("", hv).strip(" ,;"): P.append(f"before the bar it takes only [[variable]] links, separated by commas (found '{one(WIKI.sub('', hv).strip(' ,;'), 40)}')")
+    for x in [y.strip() for y in hc.split(";") if y.strip()]:
+        mw = re.match(r"\[\[([^\]|#]+)[^\]]*\]\]\s*=\s*(.+)$", x)
+        if mw: out["conds"].append((f2_link(mw.group(1)), mw.group(2).strip()))
+        else: P.append(f"the condition '{one(x, 40)}' must read [[<condition>]] = <value>")
+    mf = re.match(r"for:\s*(.*?)(?:;\s*against:\s*(.*))?$", tail.strip())
+    if mf: out["for_"], out["against"] = mf.group(1).strip(" ;"), (mf.group(2) or "").strip(" ;")
+    if not out["for_"]: P.append("it has no 'for:' part: after ' — ' write 'for: <what a measurement shows if this holds>; against: <what it shows if it does not>'")
+    return out
+
+
+def calib_text(m, t):
+    """Text for a state hash: each link to a card reduced to the card's id and each link to a file dropped, so that
+    `build` expanding a link, or pointing a page link at the marked copy, changes nothing."""
+    def link(mo):
+        tg = mo.group(1).strip()
+        if re.match(r"P\d{3}[._]", tg) or re.search(r"\.\w{2,5}$", tg): return ""
+        return m.resolve(tg) or f2_link(tg)
+    return " ".join(WIKI.sub(link, t).split())
+
+
+def calib_hash(t): return hashlib.sha256(t.encode()).hexdigest()[:8]
+
+
+def calib_lines(m, c):
+    """The expectation lines of a conclusion card, numbered in the order they stand in its Codes: each `expects::` line
+    and, in a format-2 vault, each `predicts::` line of a theory or hypothesis that names its variable. A line is
+    identified by a short hash of its text, so a reworded line is a changed line."""
+    out, f2 = [], format2(m) and c.id[0] in "TH"
+    for k, v in c.codes:
+        if k == "expects": e = expect_parts(v)
+        elif k == "predicts" and f2:
+            pp = prediction_parts(v)
+            if not pp["variable"]: continue
+            said = plain(re.sub(r"^C\d+\s*(?:→|->)\s*", "", v.split(" — ")[0].split(";")[0]).strip())
+            e = dict(vars=[pp["variable"]], conds=list(pp["when"]), for_=said, against="the variable does otherwise under these conditions", eq=pp.get("eq"), problems=[])
+        else: continue
+        e["vars"] = [m.resolve(x) or x for x in e["vars"]]; e["conds"] = [(m.resolve(w) or w, val) for w, val in e["conds"]]
+        e.update(n=len(out) + 1, key=k, text=v, hash=calib_hash(k + "::" + calib_text(m, v)))
+        out.append(e)
+    return out
+
+
+class Calib:
+    """What calibration reads from the cards, worked out once a run: the conclusions and their lines, the evidence
+    cards, which evidence names which variable, and the cards of sealed runs by the conclusion their experiment tests."""
+    def __init__(s, m):
+        s.m = m
+        s.concl = {c.id: c for c in m.cards.values() if c.fam == "page" and c.id[:1] in CALIB_PAGES and not c.get("retired")}
+        s.lines = {i: calib_lines(m, c) for i, c in s.concl.items()}
+        s.ev = {c.id: c for c in m.evidence() if c.type in CALIB_EVIDENCE}
+        s.by_var, s.by_src = defaultdict(list), defaultdict(list)
+        concept = lambda t: m.cards[t].fam == "concept"
+        for c in s.ev.values():
+            s.by_src[c.id[:4]].append(c.id)
+            for t in sorted({t for k, v in c.codes if k in CALIB_NAMES for t in m.ids(v)[0] if concept(t)}): s.by_var[t].append(c.id)
+        runs = defaultdict(set)   # experiment -> the sources that are its sealed runs
+        for e in m.pages("E"):
+            if not e.get("retired"): runs[e.id] |= {t for v in e.all("results") for t in m.ids(v)[0] if m.cards[t].fam == "source"}
+        for c in m.cards.values():
+            if c.fam == "source" and c.get("run_of"):
+                for t in m.ids(c.get("run_of"))[0]: runs[t].add(c.id)
+        s.runs = defaultdict(dict)   # conclusion -> {evidence card of a run: the experiment that tests the conclusion}
+        for eid, srcs in runs.items():
+            e = m.cards.get(eid)
+            for t in ([t for v in e.all("tests") for t in m.ids(v)[0]] if e is not None and not e.get("retired") else []):
+                if t in s.concl:
+                    for p in sorted(srcs):
+                        for x in s.by_src.get(p, []): s.runs[t].setdefault(x, eid)
+        s._pairs, s._whens, s._state, s._seeds = {}, {}, {}, None
+
+    def whens(s, eid):
+        if eid not in s._whens:
+            d = defaultdict(list)
+            for w, v, cat in s.m.whens(s.ev[eid]):
+                if w: d[w].append((v, cat))
+            s._whens[eid] = d
+        return s._whens[eid]
+
+    def condition(s, line, eid):
+        """How an evidence card sits against a line's conditions: None where one of its `when::` lines gives a different
+        value for a condition of the line; otherwise the conditions the card does not state."""
+        if not line["conds"]: return []
+        m, ws, missing = s.m, s.whens(eid), []
+        for w, val in line["conds"]:
+            if w not in ws: missing.append(w); continue
+            g = m.ids(val)[0]; pc = (g[0] if g else plain(val), bool(g))
+            if m.member_var(w) and not g:   # which member of a class: two names are two members
+                name = lambda t: member_slug(" ".join(re.sub(r"\s+\(.*$", "", t.strip()).lower().split()))
+                if all(not cat and name(v) != name(pc[0]) for v, cat in ws[w]): return None
+                continue
+            if all(m.in_scope([pc], oc) is False and m.in_scope([oc], pc) is not True for oc in ws[w]): return None
+        return missing
+
+    def pairs(s, cid, n):
+        """{evidence card: why the tool pairs it with line n of the conclusion}: it names one of the line's variables and
+        none of its conditions excludes it, or it comes from a sealed run of an experiment that tests the conclusion."""
+        if (cid, n) not in s._pairs:
+            line, out = s.lines[cid][n - 1], {}
+            for v in line["vars"]:
+                for eid in s.by_var.get(v, ()):
+                    if eid in out: continue
+                    miss = s.condition(line, eid)
+                    if miss is not None: out[eid] = "condition not stated: " + ", ".join(miss) if miss else ""
+            for eid, exp in s.runs.get(cid, {}).items():
+                out.setdefault(eid, f"from a sealed run of {exp}, which tests {cid}")
+            s._pairs[(cid, n)] = out
+        return s._pairs[(cid, n)]
+
+    def state(s, eid):
+        """A short hash of what an evidence card reports: its title, its prose, its value, statistic, condition and
+        space lines, and a correction or retraction of it or of its source. Nothing else is in it."""
+        if eid not in s._state:
+            m, c = s.m, s.ev.get(eid) or s.m.cards.get(eid)
+            if c is None: s._state[eid] = "gone"; return "gone"
+            src = m.cards.get(eid[:4])
+            prose = "\n".join(l for l in c.prose().splitlines() if not l.lstrip().startswith("**Source:**"))
+            parts = [calib_text(m, c.title), calib_text(m, prose)] + [f"{k}::{calib_text(m, v)}" for k, v in c.codes if k in CALIB_REPORTS]
+            if src is not None and src.get("retracted"): parts.append("source retracted::" + calib_text(m, src.get("retracted")))
+            if src is not None and s.corrected(eid[:4]): parts.append("source corrected::" + s.corrected(eid[:4]))
+            s._state[eid] = calib_hash("\n".join(parts))
+        return s._state[eid]
+
+    def corrected(s, pid):
+        if ("c", pid) not in s._state:
+            src = s.m.cards.get(pid)
+            s._state[("c", pid)] = " ".join(sorted(os.path.basename(f) for f in glob.glob(J(os.path.dirname(src.path), pid + "_correction*")) if not f.endswith("_marked.pdf"))) if src is not None else ""
+        return s._state[("c", pid)]
+
+    def seeds(s):
+        """{(conclusion, line number or 0, evidence card): (verdict, the line of the card that cites it)}: the pairs a
+        card has judged itself, by citing an evidence card for or against itself. On a card with expectation lines the
+        judgement belongs to each line the cited card is paired with; otherwise to the card as a whole."""
+        if s._seeds is None:
+            s._seeds, s.cited = {}, set()   # cited: every card a conclusion cites for or against itself, live or not
+            for cid, c in s.concl.items():
+                for key, verdict in CALIB_SEEDS.get(cid[0], ()):
+                    for v in c.all(key):
+                        for eid in s.m.ids(v)[0]:
+                            s.cited.add((cid, eid, verdict))
+                            if eid not in s.ev: continue
+                            refs = [l["n"] for l in s.lines[cid] if eid in s.pairs(cid, l["n"])] or [0]
+                            for n in refs: s._seeds.setdefault((cid, n, eid), (verdict, key))
+        return s._seeds
+
+
+def calib_base(m):
+    if getattr(m, "_calib", None) is None: m._calib = Calib(m)
+    return m._calib
+
+
+def calib_rows(m):
+    """The lines of ledger/calibration.md, oldest first: judgements and events alike, each a dict. A card folded into
+    another is followed to the one kept, so no line is ever rewritten."""
+    p, rows = J(m.root, "ledger", CALIB_LEDGER), []
+    for l in (rd(p).splitlines() if os.path.exists(p) else []):
+        if not l.startswith("- "): continue
+        x = [y.strip() for y in l[2:].split(" | ", 9)]
+        if len(x) < 10 or not re.fullmatch(r"\d{4}-\d\d-\d\d", x[0]) or not x[2].isdigit(): continue
+        rows.append(dict(date=x[0], cid=merged_to(m, x[1]), n=int(x[2]), hash=x[3], eid=merged_to(m, x[4]) if x[4] in m.cards else x[4], verdict=x[5], by=x[6], proposed=x[7], state=x[8], reason=x[9], order=len(rows)))
+    return rows
+
+
+def calib_row_line(r):
+    cell = lambda t: " ".join(str(t).replace("|", "/").split())
+    return f"- {r['date']} | {r['cid']} | {r['n']} | {r['hash']} | {r['eid']} | {r['verdict']} | {cell(r['by'])} | {r['proposed']} | {r['state']} | {cell(r['reason']) or 'no reason given'}"
+
+
+class CalibView:
+    """The standing worked out from the ledger's lines (and any not yet written): for each line of each conclusion the
+    judgement that stands for each evidence card, whether it is reopened, what is withdrawn, and what is owed."""
+    def __init__(s, m, rows=None, virtual=True, keep_withdrawn=False, loose=False):
+        s.m, s.B = m, calib_base(m)
+        B = s.B; ledger = calib_rows(m) if rows is None else rows
+        s.began = bool(ledger)
+        seeds = B.seeds(); cited = {(c_, e_, v_) for (c_, _n, e_), (v_, _k) in seeds.items()}   # loose: the position before a card's own judgements moved to a line just written
+        latest, lastcard, s.reopen_at, s.swept, s.taken, recorded_gone = {}, {}, {}, {}, set(), {}
+        s.all_rows = ledger
+        def place(r):
+            """The line a judgement belongs to now: (line number, whether the line's text has changed), or None."""
+            ls = B.lines.get(r["cid"])
+            if ls is None: return None
+            if r["n"] == 0 and r["hash"] == "-": return 0, False
+            for l in ls:
+                if l["hash"] == r["hash"]: return l["n"], False
+            return (r["n"], True) if 0 < r["n"] <= len(ls) else None
+        for r in ledger:
+            if r["verdict"] == "reopen": s.reopen_at[r["cid"]] = r["order"]; continue
+            if r["verdict"] == "swept": s.swept[r["cid"]] = (r["date"], r["by"]); continue
+            if r["verdict"] == "taken": s.taken.add(r["state"]); continue
+            if r["verdict"] == "withdrawn": recorded_gone[(r["cid"], r["eid"])] = r; continue
+            if r["verdict"] not in CALIB_VERDICTS: continue
+            at = place(r)
+            if at is None: continue
+            k = (r["cid"], at[0], r["eid"])
+            latest[k] = (r, at[1])
+            if r["by"] == "card": lastcard[k] = r
+        s.virtual = []   # the card's own judgements first seen now, and withdrawals first seen now: written by `build`
+        if virtual:
+            for (cid, n, eid), (verdict, key) in sorted(seeds.items()):
+                have = lastcard.get((cid, n, eid))
+                if have is not None and have["verdict"] == verdict: continue
+                r = dict(date=TODAY, cid=cid, n=n, hash=B.lines[cid][n - 1]["hash"] if n else "-", eid=eid, verdict=verdict, by="card", proposed="card", state=B.state(eid),
+                         reason=CALIB_SEED_REASON if not s.began else f"cited on the card's {key}:: line", order=len(ledger) + len(s.virtual))
+                s.virtual.append(r); latest[(cid, n, eid)] = (r, False); lastcard[(cid, n, eid)] = r
+        s.entries, s.withdrawn, s.withdrawn_new = defaultdict(list), [], []
+        for (cid, n, eid), (r, changed) in sorted(latest.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[1][0]["order"])):
+            if r["by"] == "card" and (cid, eid, r["verdict"]) not in B.cited: continue   # the card no longer cites it so
+            if r["by"] == "card" and eid in B.ev and seeds.get((cid, n, eid), ("",))[0] != r["verdict"] and not (loose and (cid, eid, r["verdict"]) in cited): continue   # it is the card's judgement of another line now
+            if eid not in B.ev:   # retired, removed, or no longer a measurement, a model or an oddity
+                gone = recorded_gone.get((cid, eid))
+                if gone is None or gone["order"] < r["order"]:
+                    w = dict(date=TODAY, cid=cid, n=n, hash=r["hash"], eid=eid, verdict="withdrawn", by="tool", proposed=r["proposed"], state=r["state"], reason=f"it was judged {r['verdict']} on {r['date']} by {r['by']}, and the evidence card is retired or gone", order=len(ledger) + len(s.virtual))
+                    if virtual: s.virtual.append(w)
+                    s.withdrawn_new.append(w)
+                    if keep_withdrawn: s.entries[(cid, n)].append(dict(r, ref=n, status="stands", why=""))
+                else: s.withdrawn.append(gone)
+                continue
+            why = ("the line's text has changed" if changed else "the evidence card has changed in what it reports" if r["state"] != B.state(eid)
+                   else "a reassessment was asked for" if s.reopen_at.get(cid, -1) > r["order"] else "")
+            s.entries[(cid, n)].append(dict(r, ref=n, status="reopened" if why else "stands", why=why))
+        s._open = {}
+
+    def judged(s, cid, n): return {e["eid"]: e for e in s.entries.get((cid, n), [])}
+
+    def open(s, cid, n):
+        """The pairs of a line the tool proposes and nobody has judged."""
+        if (cid, n) not in s._open:
+            have = s.judged(cid, n)
+            s._open[(cid, n)] = [e for e in sorted(s.B.pairs(cid, n)) if e not in have]
+        return s._open[(cid, n)]
+
+    def reopened(s, cid, n): return [e for e in s.entries.get((cid, n), []) if e["status"] == "reopened"]
+
+    def owed(s, cid, n=None):
+        """(never judged, reopened) on one line of a conclusion, or on every line it has."""
+        ns = [n] if n is not None else [l["n"] for l in s.B.lines[cid]]
+        return sum(len(s.open(cid, k)) for k in ns), sum(len(s.reopened(cid, k)) for k in ns)
+
+    def sides(s, cid, n=None):
+        """The judgements that stand on a line, or on the whole card, by verdict: {verdict: [entries]}; one evidence card
+        counts once on a side however many lines it was judged on."""
+        refs = [n] if n is not None else [0] + [l["n"] for l in s.B.lines[cid]]
+        out = defaultdict(list)
+        for k in refs:
+            for e in s.entries.get((cid, k), []): out[e["verdict"]].append(e)
+        return out
+
+    def groups(s, es):
+        """The independent groups of sources behind these judgements, as `independence` counts them; in a format-2 vault
+        a card that is the brain's own reading brings no source of its own."""
+        f2 = format2(s.m)
+        pids = {e["eid"][:4] for e in es if not (f2 and e["eid"] in s.m.cards and s.m.cards[e["eid"]].get("origin") == "claude")}
+        return [g for g, _why in independent_groups(s.m, [p for p in pids if p in s.m.cards])] + [[p] for p in sorted(pids) if p not in s.m.cards]
+
+    def signature(s, cid, n=None):
+        """(label without what is owed, independent sources for, independent sources against): what a move is a change of."""
+        sd = s.sides(cid, n); sup, con = sd.get("supports", []), sd.get("contradicts", [])
+        base = "contested" if sup and con else "supported" if sup else "contradicted" if con else "untested"
+        return base + (", narrowed" if sd.get("narrows") else ""), len(s.groups(sup)), len(s.groups(con))
+
+    def label(s, cid, n=None):
+        """The standing in a word, by one fixed rule: untested (no judgement supports or contradicts), supported,
+        contradicted or contested (both); 'narrowed' where a judgement narrows it; 'n owed' where pairs wait."""
+        base = s.signature(cid, n)[0]; a, b = s.owed(cid, n)
+        return base + (f", {a + b} owed" if a + b else "")
+
+    def short(s, cid):
+        sg = s.signature(cid); a, b = s.owed(cid)
+        return f"{sg[0]} · independent sources for {sg[1]}, against {sg[2]}" + (f" · {a + b} owed" if a + b else "") + ("" if s.B.lines[cid] else " · states no expectation line")
+
+
+def calib_view(m):
+    if getattr(m, "_calib_view", None) is None: m._calib_view = CalibView(m)
+    return m._calib_view
+
+
+def calib_append(m, rows):
+    """Append lines to ledger/calibration.md; the view is worked out again at its next use."""
+    if not rows: return
+    p = J(m.root, "ledger", CALIB_LEDGER)
+    wr(p, (rd(p) if os.path.exists(p) else CALIB_HEAD).rstrip("\n") + ("\n" if os.path.exists(p) and "\n- " in rd(p) else "\n\n") + "\n".join(calib_row_line(r) for r in rows) + "\n")
+    m._calib_view = m._calib_owed = None
+
+
+def calib_moves(m, before, after, rows, why=None, lines=True):
+    """The lines for ledger/calibration-moves.md: one for each conclusion whose label or count of independent sources
+    on either side differs between two views, naming the lines that moved and the judgements that moved them."""
+    out = []
+    for cid in sorted({r["cid"] for r in rows if r["cid"] in after.B.concl}):
+        a, b = before.signature(cid), after.signature(cid)
+        moved = [(n, before.signature(cid, n), after.signature(cid, n)) for n in [l["n"] for l in after.B.lines[cid]]]
+        moved = [x for x in moved if x[1] != x[2]] if lines else []
+        if a == b and not moved: continue
+        said = lambda x, y: (f"{x[0]} → {y[0]}" if x[0] != y[0] else f"{y[0]} (label unchanged)") + f"; independent sources for {x[1]} → {y[1]}, against {x[2]} → {y[2]}"
+        mine = [r for r in rows if r["cid"] == cid]
+        by = why or "; ".join(f"{r['eid']} {r['verdict']}" + (f" on line {r['n']}" if r["n"] else "") + f", by {r['by']}: {one(r['reason'], 120)}" for r in mine[:4]) + (f"; and {len(mine) - 4} more" if len(mine) > 4 else "")
+        out.append(f"- {TODAY} | {cid} | {said(a, b)} | " + ("; ".join(f"line {n}: {said(x, y)}" for n, x, y in moved) or ("no single line moved" if lines else "by what the card cites")) + f" | {by}".replace("\n", " "))
+    return out
+
+
+def calib_moves_write(m, lines):
+    if not lines: return
+    p = J(m.root, "ledger", CALIB_MOVES)
+    wr(p, (rd(p) if os.path.exists(p) else CALIB_MOVES_HEAD).rstrip("\n") + ("\n" if os.path.exists(p) and "\n- " in rd(p) else "\n\n") + "\n".join(lines) + "\n")
+
+
+def calib_moves_read(m, since=""):
+    """[(date, conclusion, the line as written)] of ledger/calibration-moves.md, oldest first, from a date on."""
+    p = J(m.root, "ledger", CALIB_MOVES); out = []
+    for l in (rd(p).splitlines() if os.path.exists(p) else []):
+        x = [y.strip() for y in l[2:].split(" | ")] if l.startswith("- ") else []
+        if len(x) >= 3 and re.fullmatch(r"\d{4}-\d\d-\d\d", x[0]) and x[0] >= since: out.append((x[0], merged_to(m, x[1]), l[2:]))
+    return out
+
+
+def calib_settle(m):
+    """Write what the cards themselves say and nobody has recorded yet: the judgements a card makes by citing evidence
+    for or against itself, and the judged evidence cards since retired. Done by `build` and before any judgement is
+    recorded. The first time, it sets the starting position and logs no move; after that a move is logged like any other.
+    Returns (judgements taken from the cards, withdrawals, moves)."""
+    if read_only() or DRY: return 0, 0, []
+    V = calib_view(m)
+    if not V.virtual: return 0, 0, []
+    new = list(V.virtual); moves = []
+    if V.began:
+        before = CalibView(m, virtual=False, keep_withdrawn=True, loose=True)
+        seeds_ = [r for r in new if r["verdict"] != "withdrawn"]; gone = [r for r in new if r["verdict"] == "withdrawn"]
+        moves = calib_moves(m, before, V, seeds_, lines=False) if seeds_ else []   # a card's own judgement moving to a line just written moves nothing
+        done = {l.split(" | ")[1] for l in moves}
+        moves += [l for l in calib_moves(m, before, V, gone, why="evidence withdrawn: " + ", ".join(sorted({r["eid"] for r in gone})) + " retired or gone") if l.split(" | ")[1] not in done] if gone else []
+    calib_append(m, new); calib_moves_write(m, moves)
+    return sum(1 for r in new if r["verdict"] != "withdrawn"), sum(1 for r in new if r["verdict"] == "withdrawn"), moves
+
+
+def calib_no_line(V):
+    """{kind of card: (how many state no expectation line, how many there are)} for the conclusions."""
+    out = {}
+    for pre in CALIB_PAGES:
+        cs = [c for c in V.B.concl if c[0] == pre]
+        if cs: out[PAGES[pre][1]] = (sum(1 for c in cs if not V.B.lines[c]), len(cs))
+    return out
+
+
+def calib_owed(m):
+    """What calibration owes, counted once a run: {no_line, of, never, reopened, withdrawn, lines}. The pairs are those on
+    lines that exist; a conclusion with no line owes the line."""
+    if getattr(m, "_calib_owed", None) is None or getattr(m, "_calib_view", None) is None:
+        V = calib_view(m); nl = calib_no_line(V); never = reop = lines = 0
+        for cid, ls in V.B.lines.items():
+            for l in ls:
+                a, b = V.owed(cid, l["n"]); never += a; reop += b; lines += bool(a or b)
+        since = (weekly_read(m.root) or [{}])[-1].get("date", TODAY)
+        gone = V.withdrawn_new + [r for r in V.withdrawn if r["date"] >= since]
+        m._calib_owed = dict(no_line=sum(a for a, _b in nl.values()), of=sum(b for _a, b in nl.values()), never=never, reopened=reop, withdrawn=gone, lines=lines, by_kind=nl)
+    return m._calib_owed
+
+
+def calibration_ceiling(m):
+    """MESH.json `calibration_ceiling`: unset by default, and then nothing is enforced. Only the user sets the number."""
+    try: return max(0, int(m.cfg.get("calibration_ceiling") or 0))
+    except (TypeError, ValueError): return 0
+
+
+def calibration_gate(m, what):
+    """Refuse to start a new paper while more pairs wait for a judgement than the ceiling the user has set, by the
+    mechanism of `proposal_ceiling`. With no ceiling set nothing is refused."""
+    cap = calibration_ceiling(m)
+    if not cap: return
+    o = calib_owed(m); n = o["never"] + o["reopened"]
+    if n > cap:
+        sys.exit(f"{what}: stopped. {n} pairs of a conclusion's line and an evidence card wait for a judgement ({o['never']} never judged, {o['reopened']} reopened), over the ceiling of {cap} "
+                 "(`calibration_ceiling` in MESH.json). No new paper is started until they are worked: `mesh.py calibrate pairs` prints the shortlist, most able to move a standing first; "
+                 "judge each from the list (`mesh.py calibrate judge <conclusion> <evidence> <verdict> \"<reason>\"`, or a table with `--from <file>`). Only the user changes the ceiling.")
+
+
+def calibration_line(m):
+    """Said by `health` and at the end of every `sync` while anything is owed, so that conclusions cannot drift from
+    the evidence unseen."""
+    o = calib_owed(m); cap = calibration_ceiling(m); n = o["never"] + o["reopened"]
+    parts = [x for x in (f"{o['no_line']} of {o['of']} conclusions state no expectation line" if o["no_line"] else "",
+                         f"{o['never']} pair{'s' * (o['never'] != 1)} never judged" if o["never"] else "", f"{o['reopened']} reopened" if o["reopened"] else "",
+                         f"{len(o['withdrawn'])} judgement{'s' * (len(o['withdrawn']) != 1)} withdrawn with their evidence" if o["withdrawn"] else "") if x]
+    if not parts: return ""
+    line = "Calibration owed: " + "; ".join(parts) + ". `mesh.py calibrate` says what is owed and `mesh.py calibrate pairs` prints the shortlist to judge."
+    if cap and n > cap: line += f" OVER THE CEILING of {cap} (`calibration_ceiling` in MESH.json): no new paper can be started until the pairs are judged."
+    return line
+
+
+def plan_line(m):
+    """Said by `health` and `sync` where the vault has a PLAN.md whose last dated log line is more than seven days older
+    than the newest day a card was committed (2.3.11): a plan nobody updates stops saying where the work stands."""
+    p = J(m.root, "PLAN.md")
+    if not os.path.exists(p): return ""
+    dates = [d for d in re.findall(r"^\s*(?:[-*]\s+)?\**(\d{4}-\d\d-\d\d)\b", rd(p), re.M) if re.fullmatch(r"\d{4}-(0\d|1[0-2])-([0-2]\d|3[01])", d)]
+    folders = [d for d in ["concepts", "sources", "references"] + [v[0] for v in PAGES.values()] if os.path.isdir(J(m.root, d))]
+    newest = ""
+    try:
+        r = subprocess.run(["git", "-C", m.root, "log", "-1", "--format=%cs", "--"] + folders, capture_output=True, timeout=30)
+        if not r.returncode: newest = r.stdout.decode().strip()
+    except Exception: newest = ""
+    if not re.fullmatch(r"\d{4}-\d\d-\d\d", newest): newest = max([str(c.fm.get("updated", ""))[:10] for c in m.cards.values() if re.fullmatch(r"\d{4}-\d\d-\d\d", str(c.fm.get("updated", ""))[:10])] or [""])
+    if not newest: return ""
+    if not dates: return f"PLAN.md: the plan has not been updated since it was written (its log holds no dated line; the cards were last committed on {newest}). Change the state of any step finished, decided or reported, and add a dated line to its log."
+    last = max(dates)
+    if (datetime.date.fromisoformat(newest) - datetime.date.fromisoformat(last)).days <= 7: return ""
+    return f"PLAN.md: the plan has not been updated since {last}, and the cards were last committed on {newest}. Read it, change the state of any step finished, decided or reported, and add a dated line to its log."
+
+
+def calib_scope(m, args, cmd):
+    """The conclusions a `calibrate` command is asked about: one card, those that name a concept, or every one.
+    Returns (ids, the source asked for or '', the other arguments)."""
+    o, rest = opts_any(args, ("--concept", "--source", "--n", "--by", "--since", "--line", "--from"), (), f"calibrate {cmd}")
+    V = calib_view(m); B = V.B
+    if o.get("concept"):
+        c = concept_arg(m, o["concept"])
+        if not c: sys.exit(f"calibrate {cmd}: '{o['concept']}' is not a concept of the vault")
+        ids = sorted(i for i, x in B.concl.items() if c in m.terms(x) or any(c in l["vars"] or c in [w for w, _v in l["conds"]] for l in B.lines[i]))
+        return ids, o, rest
+    if rest:
+        c = m.cards.get(m.resolve(rest[0]) or "")
+        if c is None: sys.exit(f"calibrate {cmd}: {rest[0]}: no such card")
+        if c.id not in B.concl: sys.exit(f"calibrate {cmd}: {c.id} is not a live theory, hypothesis, finding, tension, contradiction or gap card")
+        return [c.id], o, rest[1:]
+    return sorted(B.concl), o, rest
+
+
+def calib_card_lines(m, eid, full=True):
+    """An evidence card in the compact form the shortlist prints: its id, type, source and title, then its value,
+    statistic and condition lines, so that most pairs can be judged without opening the card."""
+    c = m.cards[eid]; src = m.cards.get(eid[:4])
+    head = f"{eid} [{c.type}] {short_cite(src) if src is not None else eid[:4]}: {one(plain(c.title), 160)}"
+    codes = [f"{k}:: {one(plain(v), 140)}" for k, v in c.codes if k in ("value", "stat", "when", "null", "n", "space_map", "space_geometry")] if full else []
+    return head, " · ".join(codes)
+
+
+def calib_line_text(m, l): return f"line {l['n']} ({l['key']}): {one(plain(l['text']), 400)}"
+
+
+def calib_shortlist(m, ids, source=""):
+    """The pairs owed, in the order a judgement could move a standing: reopened first; then pairs on lines no
+    judgement yet supports or contradicts; then pairs from a source not yet counted on that line; then the rest.
+    [(rank, conclusion, line, evidence card, note)]."""
+    V = calib_view(m); B = V.B; out = []
+    for cid in ids:
+        for l in B.lines[cid]:
+            n = l["n"]; sd = V.sides(cid, n); tested = bool(sd.get("supports") or sd.get("contradicts"))
+            counted = {e["eid"][:4] for k in ("supports", "contradicts") for e in sd.get(k, [])}
+            for e in V.reopened(cid, n):
+                if not source or e["eid"][:4] == source: out.append((0, cid, n, e["eid"], f"reopened: {e['why']}; it was judged {e['verdict']} on {e['date']} by {e['by']}"))
+            prs = B.pairs(cid, n)
+            for eid in V.open(cid, n):
+                if source and eid[:4] != source: continue
+                out.append((1 if not tested else 2 if eid[:4] not in counted else 3, cid, n, eid, prs[eid]))
+    return sorted(out, key=lambda r: (r[0], PRANK[m.level(r[1])], r[1], r[2], r[3]))
+
+
+def calib_print_pairs(m, rows, cap, head):
+    """Print a shortlist grouped by conclusion and line, each line in full once, and end with its size."""
+    V = calib_view(m); B = V.B; L = [head, ""] if head else []
+    shown = rows[:cap]; groups = {}
+    for r in shown: groups.setdefault((r[1], r[2]), []).append(r)
+    k, last = 0, None
+    for (cid, n), rs in groups.items():
+        c = B.concl[cid]; l = B.lines[cid][n - 1]
+        L += [f"{cid} [{c.type}, {c.status}] {one(plain(c.title), 160)}"] * (cid != last) + [f"  {calib_line_text(m, l)}", f"  standing of the line: {V.label(cid, n)}"]; last = cid
+        for _rk, _c, _n, eid, note in rs:
+            k += 1; h, codes = calib_card_lines(m, eid)
+            L.append(f"  {k}. {h}"); L += [f"     {codes}"] * bool(codes) + [f"     note: {note}"] * bool(note)
+        L.append("")
+    if len(rows) > cap: L.append(f"… {len(rows) - cap} more pairs owed in this scope (`--n {len(rows)}` prints every one).")
+    if shown:
+        L += ["Judge each from the list where it can be judged, and open the card where it cannot (`mesh.py show <id>`):",
+              "  mesh.py calibrate judge <conclusion> <evidence> supports|contradicts|narrows|outside|unclear \"<reason>\" [--line <n>] --by <who>",
+              "  or many at once from a table: mesh.py calibrate judge --from <file>, with the columns " + CALIB_TABLE,
+              "narrows: it holds only under a condition the line does not state (name the condition). outside: the card does not test the line. unclear: it cannot be told from the card."]
+    text = "\n".join(L); print(text)
+    print(f"\nSize of this list: {len(text)} characters, about {len(text) // 4} tokens.")
+
+
+def calib_verdict(t):
+    low = " ".join(re.sub(r"[*`_]+", "", str(t)).lower().split()).strip(" .;:")
+    low = CALIB_ALIASES.get(low, low)
+    return low if low in CALIB_VERDICTS else None
+
+
+def calib_judgement(m, cid_, eid_, verdict_, reason_, line_, by):
+    """One judgement as a ledger row, or (None, why it cannot be recorded). The pair may be one the tool did not
+    propose: the row says who proposed it (tool, card or reader)."""
+    V = calib_view(m); B = V.B
+    c = m.cards.get(merged_to(m, m.resolve(str(cid_).strip().strip("[]").split("|")[0]) or ""))
+    if c is None or c.id not in B.concl: return None, f"'{cid_}' is not a live theory, hypothesis, finding, tension, contradiction or gap card"
+    e = m.cards.get(merged_to(m, m.resolve(str(eid_).strip().strip("[]").split("|")[0]) or ""))
+    if e is None or e.fam != "evidence": return None, f"'{eid_}' is not an evidence card"
+    if e.id not in B.ev: return None, f"{e.id} is " + ("retired" if e.get("retired") else f"a card of type {e.type}") + ": a judgement is of a live observation, model or oddity card"
+    v = calib_verdict(verdict_)
+    if v is None: return None, f"'{verdict_}' is not a verdict ({', '.join(CALIB_VERDICTS)})"
+    if not str(reason_).strip(): return None, "a judgement needs its reason" + (": for narrows, the condition it holds under" if v == "narrows" else "")
+    ls = B.lines[c.id]; ln = str(line_ or "").strip()
+    if ln:
+        if not ln.isdigit() or not (0 < int(ln) <= len(ls)): return None, f"{c.id} has no line {ln} (" + (f"its lines are 1 to {len(ls)}" if ls else "it states no expectation line; leave the line out to judge the card as a whole") + ")"
+        n = int(ln)
+    elif not ls: n = 0
+    elif len(ls) == 1: n = 1
+    else:
+        hit = [l["n"] for l in ls if e.id in B.pairs(c.id, l["n"])]
+        if len(hit) != 1: return None, f"{c.id} has {len(ls)} expectation lines" + (f" and {e.id} is paired with {len(hit)} of them" if hit else f" and {e.id} is paired with none") + ": say which with --line <n> (or the line column)"
+        n = hit[0]
+    proposed = "tool" if n and e.id in B.pairs(c.id, n) else "card" if (c.id, n, e.id) in B.seeds() else "reader"
+    return dict(date=TODAY, cid=c.id, n=n, hash=ls[n - 1]["hash"] if n else "-", eid=e.id, verdict=v, by=" ".join(str(by).split()) or "reader", proposed=proposed, state=B.state(e.id), reason=" ".join(plain(str(reason_)).split())), ""
+
+
+def calib_table(text):
+    """The rows of a table of judgements: [(line number in the file, [conclusion, evidence, verdict, reason, line, by])].
+    Tab-separated, or a markdown table; the heading row and the rule under it are skipped."""
+    out = []
+    for k, l in enumerate(text.splitlines(), 1):
+        if not l.strip() or l.lstrip().startswith(("#", "<!--")): continue
+        if "\t" in l and not l.lstrip().startswith("|"): cells = [c.strip() for c in l.split("\t")]
+        elif "|" in l:
+            cells = [c.replace("\0", "|").strip() for c in re.sub(r"\[\[[^\]]*\]\]", lambda mo: mo.group(0).replace("\\|", "\0").replace("|", "\0"), l).replace("\\|", "\0").split("|")]
+            if l.lstrip().startswith("|"): cells = cells[1:]
+            if cells and not cells[-1]: cells = cells[:-1]
+        else: continue
+        if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c) and any(cells): continue
+        if cells and re.fullmatch(r"\W*conclusion\W*", cells[0], re.I): continue
+        out.append((k, (cells + [""] * 6)[:6] if len(cells) <= 6 else cells[:3] + [" | ".join(cells[3:-2])] + cells[-2:]))
+    return out
+
+
+def calib_record(m, rows, quiet=False):
+    """Record judgements: the cards' own first, then these, with every move they cause. A judgement that repeats the one
+    standing (the same verdict, reader and reason, on a pair not reopened) is left out. Returns (recorded, already, moves)."""
+    calib_settle(m)
+    V = calib_view(m); new, again = [], 0
+    for r in rows:
+        have = V.judged(r["cid"], r["n"]).get(r["eid"])
+        if have is not None and have["status"] == "stands" and (have["verdict"], have["by"], have["reason"]) == (r["verdict"], r["by"], r["reason"]): again += 1; continue
+        new.append(r)
+    if not new: return [], again, []
+    before = V
+    calib_append(m, new)
+    after = calib_view(m); moves = calib_moves(m, before, after, new)
+    calib_moves_write(m, moves)
+    return new, again, moves
+
+
+def calib_take_file(m, path, by="", strict=True):
+    """Read a table of judgements and record it whole, or not at all: if any row is faulty the file is refused with the
+    faulty rows named. Returns (recorded, already recorded, moves, faults)."""
+    rows, bad = [], []
+    for k, (cid, eid, verdict, why, ln, who) in calib_table(rd(path)):
+        r, e = calib_judgement(m, cid, eid, verdict, why, ln, who or by or "reader")
+        if r is None: bad.append(f"line {k}: {e}")
+        else: rows.append(r)
+    if not rows and not bad: bad.append("it holds no row of judgements (the columns are " + CALIB_TABLE + ")")
+    if bad: return [], 0, [], bad
+    new, again, moves = calib_record(m, rows)
+    return new, again, moves, []
+
+
+def calib_files(m):
+    """The files of judgements a paper's reader left in the paper's own folder and nobody has taken in: [(source, path, hash)]."""
+    V = calib_view(m); out = []
+    for f in sorted(glob.glob(J(m.root, "sources", "P[0-9][0-9][0-9]*", "P[0-9][0-9][0-9]_calibration.md"))):
+        h = calib_hash(rd(f))
+        if h not in V.taken: out.append((os.path.basename(f)[:4], f, h))
+    return out
+
+
+def calib_take_in(m):
+    """`sync` takes in each paper's P###_calibration.md once: the lines printed say what was recorded and what moved.
+    A file with a faulty row is refused whole and named at every sync until it is put right."""
+    out = []
+    for pid, f, h in calib_files(m):
+        new, again, moves, bad = calib_take_file(m, f, by=f"reader of {pid}")
+        if bad: out.append(f"calibration: {relp(f, m.root)} is not taken in: " + "; ".join(bad[:6]) + (f"; and {len(bad) - 6} more" if len(bad) > 6 else "") + ". Put the rows right; nothing of the file was recorded."); continue
+        calib_append(m, [dict(date=TODAY, cid=pid, n=0, hash="-", eid="*", verdict="taken", by="tool", proposed="tool", state=h, reason=f"{relp(f, m.root)}: {len(new)} recorded, {again} already recorded")])
+        out.append(f"calibration: {relp(f, m.root)} taken in: {len(new)} judgement{'s' * (len(new) != 1)} recorded, {again} already recorded" + (f"; {len(moves)} standing{'s' * (len(moves) != 1)} moved (`mesh.py calibrate moved`)" if moves else "") + ".")
+    return out
+
+
+def calib_miss(V):
+    """(judgements on pairs the tool had not proposed, all of them): of the readers' judgements that support, contradict
+    or narrow, each pair counted once by its latest. The pairing's miss rate."""
+    last = {}
+    for r in V.all_rows:
+        if r["verdict"] in ("supports", "contradicts", "narrows") and r["by"] != "card": last[(r["cid"], r["hash"], r["eid"])] = r
+    return sum(1 for r in last.values() if r["proposed"] == "reader"), len(last)
+
+
+def calib_standing_lines(m, cid, full=True):
+    """The standing of one conclusion as its judgements: for the card and for each line, the label, the independent
+    sources on each side, what is owed, and (in full) every judgement with its reader, date and reason."""
+    V = calib_view(m); B = V.B; c = B.concl[cid]; L = [f"{cid} [{c.type}, {c.status}] {one(plain(c.title), 160)}"]
+    def side(n):
+        sg = V.signature(cid, n); sd = V.sides(cid, n)
+        gs = lambda k: " | ".join(" ".join(g) for g in V.groups(sd.get(k, [])))
+        return f"independent sources for {sg[1]}" + (f" ({gs('supports')})" if sg[1] else "") + f", against {sg[2]}" + (f" ({gs('contradicts')})" if sg[2] else "")
+    def judgements(n, pad):
+        for e in sorted(V.entries.get((cid, n), []), key=lambda e: (CALIB_VERDICTS.index(e["verdict"]), e["eid"])):
+            L.append(f"{pad}{e['verdict']:<11} {e['eid']}  {e['date']}  by {e['by']}" + (f" (pair proposed by the {e['proposed']})" if e["proposed"] != "tool" else "") + (f"  REOPENED: {e['why']}" if e["status"] == "reopened" else "") + f": {one(e['reason'], 200)}")
+    a, b = V.owed(cid)
+    L.append(f"  standing: {V.signature(cid)[0]} · {side(None)}" + (f" · {a + b} owed ({a} never judged, {b} reopened)" if a + b else ""))
+    if not B.lines[cid]: L.append("  It states no expectation line, so no new evidence is paired with it: add `- expects:: [[variable]] | [[condition]] = <value> — for: <what a measurement shows if this holds>; against: <what it shows if it does not>`.")
+    for l in B.lines[cid]:
+        a, b = V.owed(cid, l["n"])
+        L.append(f"  {calib_line_text(m, l)}"); L.append(f"    standing: {V.signature(cid, l['n'])[0]} · {side(l['n'])}" + (f" · {a + b} owed ({a} never judged, {b} reopened)" if a + b else ""))
+        if full: judgements(l["n"], "    ")
+    if V.entries.get((cid, 0)):
+        L.append("  on the card as a whole (cited on the card, or judged, with no line it belongs to):")
+        if full: judgements(0, "    ")
+        else: L.append("    " + ", ".join(f"{k} {len(v)}" for k, v in sorted(V.sides(cid, 0).items())))
+    other = sorted({t for key, _v in CALIB_SEEDS.get(cid[0], ()) for v in c.all(key) for t in m.ids(v)[0] if m.cards[t].fam == "evidence" and t not in B.ev and not m.cards[t].get("retired")})
+    if other: L.append(f"  Cited on the card for or against it and not counted, being no measurement, model or oddity: " + ", ".join(f"{t} ({m.cards[t].type})" for t in other[:8]) + (" …" if len(other) > 8 else ""))
+    return L
+
+
+def calib_narrower(m):
+    """{concept: the concepts under it by broader:: or part_of::, at any depth}."""
+    if getattr(m, "_calib_kids", None) is None:
+        kids = defaultdict(set)
+        for c in m.cards.values():
+            if c.fam == "concept" and not c.get("retired"):
+                for p_, _k in concept_ups(m, c.id): kids[p_].add(c.id)
+        m._calib_kids = kids
+    def under(x):
+        out, todo = set(), [x]
+        while todo:
+            for y in m._calib_kids.get(todo.pop(), ()):
+                if y not in out: out.add(y); todo.append(y)
+        return out
+    return under
+
+
+def calib_datasets(m, line):
+    """The data-set cards whose stated variables include one of a line's variables: held data that could test it."""
+    out = []
+    for d in sorted(m.pages("D"), key=lambda c: c.id):
+        if d.get("retired"): continue
+        named = {t for k, v in d.codes if k in ("concepts", "holds", "measures", "variables") for t in m.ids(v)[0]}
+        if named & set(line["vars"]): out.append(d)
+    return out
+
+
+def calib_untested(m, ids=None):
+    """[(conclusion, line, data-set cards)]: the expectation lines of theories and hypotheses that no judgement supports
+    or contradicts, each with the held data that could test it."""
+    V = calib_view(m); out = []
+    for cid in sorted(ids if ids is not None else V.B.concl):
+        if cid[0] not in "TH": continue
+        for l in V.B.lines[cid]:
+            sd = V.sides(cid, l["n"])
+            if not sd.get("supports") and not sd.get("contradicts"): out.append((cid, l, calib_datasets(m, l)))
+    return out
+
+
+def cmd_calibrate(m, args):
+    """`calibrate` prints what is owed. `standing`, `pairs`, `digest`, `moved`, `sweep` and `untested` read; `judge`,
+    `reopen` and `swept` write to ledger/calibration.md. The tool shortlists and a reader judges: no command here
+    writes a verdict of its own, and none changes a card."""
+    sub, rest = (args[0], args[1:]) if args and not args[0].startswith("--") else ("", args)
+    use = ("calibrate | calibrate standing [<card>|--concept <c>] | calibrate pairs [<card>|--concept <c>|--source <P###>] [--n <k>] | calibrate digest <P###> | "
+           "calibrate judge <conclusion> <evidence> <verdict> \"<reason>\" [--line <n>] [--by <who>] | calibrate judge --from <file> [--by <who>] | calibrate moved [--since <date>] | "
+           "calibrate reopen <card>|--concept <c> | calibrate sweep [--n <k>] | calibrate swept <card> --by <who> | calibrate untested")
+    V = calib_view(m); B = V.B
+    if sub == "":
+        if rest: sys.exit(f"calibrate: unknown option '{rest[0]}'\n{use}")
+        o = calib_owed(m); cap = calibration_ceiling(m); miss, of = calib_miss(V)
+        print(f"Calibration: what is owed (ledger/{CALIB_LEDGER}; {len(B.concl)} conclusions, {sum(len(v) for v in B.lines.values())} expectation lines, {len(B.ev)} observation, model and oddity cards)\n")
+        print(f"Conclusions that state no expectation line: {o['no_line']} of {o['of']}" + (" (" + ", ".join(f"{k} {a} of {b}" for k, (a, b) in sorted(o["by_kind"].items())) + ")" if o["of"] else "")
+              + ". Without one a conclusion is paired with no new evidence: `- expects:: [[variable]] | [[condition]] = <value> — for: <...>; against: <...>`.")
+        print(f"Pairs never judged: {o['never']}" + (f", on {o['lines']} line{'s' * (o['lines'] != 1)}" if o["never"] else "") + ". Pairs reopened: " + str(o["reopened"]) + (". `mesh.py calibrate pairs` prints the shortlist." if o["never"] + o["reopened"] else "."))
+        worst = sorted(((sum(V.owed(c)), c) for c in B.concl if B.lines[c]), reverse=True)[:8]
+        if any(k for k, _c in worst): print("  Most owed: " + "; ".join(f"{c} {k}" for k, c in worst if k))
+        print(f"Evidence withdrawn: {len(o['withdrawn'])}" + ("" if not o["withdrawn"] else ": " + "; ".join(f"{r['eid']} on {r['cid']}" + (f" line {r['n']}" if r["n"] else "") + f" ({one(r['reason'], 90)})" for r in o["withdrawn"][:10]) + (" …" if len(o["withdrawn"]) > 10 else "")) + ("." if not o["withdrawn"] else ". Their judgements have left the standing; listed here until the next weekly line."))
+        files = calib_files(m)
+        if files: print(f"Files of judgements not yet taken in: {', '.join(relp(f, m.root) for _p, f, _h in files)} (`mesh.py sync`, or `mesh.py calibrate judge --from <file>`).")
+        print("Miss rate of the pairing: " + (f"{miss} of {of} judgements that support, contradict or narrow were on pairs the tool had not proposed ({round(100 * miss / of)}%)." if of else "not measured yet: no reader has recorded a judgement that supports, contradicts or narrows.")
+              + f" Swept: {sum(1 for c in B.concl if c in V.swept)} of {len(B.concl)} conclusions (`mesh.py calibrate sweep`).")
+        print("Ceiling: " + (f"{cap} pairs (`calibration_ceiling` in MESH.json); {o['never'] + o['reopened']} are owed" + (", OVER THE CEILING: no new paper is started until they are judged." if o["never"] + o["reopened"] > cap else ".") if cap
+                             else "none set, so nothing is enforced (`calibration_ceiling` in MESH.json; only the user sets it)."))
+        mv = calib_moves_read(m)
+        if mv: print(f"Standings moved: {len(mv)} on record, the last on {mv[-1][0]} (`mesh.py calibrate moved`).")
+        return
+    if sub == "standing":
+        ids, o, extra = calib_scope(m, rest, sub)
+        if not ids: print("calibrate standing: no conclusion in this scope."); return
+        every = len(ids) == 1 or bool(o.get("concept"))
+        for i in ids: print("\n".join(calib_standing_lines(m, i, full=every)) + ("\n" if every else ""))
+        if not every: print("\nEvery judgement of one card with its reason: `mesh.py calibrate standing <card>`.")
+        if V.virtual: print(f"({len(V.virtual)} of these are read from the cards and not yet written to the ledger; `mesh.py build` writes them.)")
+        return
+    if sub in ("pairs", "digest"):
+        if sub == "digest":
+            if not rest or not re.fullmatch(r"P\d{3}", rest[0]) or rest[0] not in m.cards: sys.exit("calibrate digest <P###>: the expectation lines the evidence cards of one source bear on")
+            src, ids, cap = rest[0], sorted(B.concl), 10 ** 6
+            o, extra = opts_any(rest[1:], ("--n",), (), "calibrate digest")
+        else:
+            ids, o, extra = calib_scope(m, rest, sub); src = o.get("source", "")
+            if src and (not re.fullmatch(r"P\d{3}", src) or src not in m.cards): sys.exit(f"calibrate pairs: no source {src}")
+            cap = 25
+        if o.get("n"):
+            if not o["n"].isdigit() or not int(o["n"]): sys.exit(f"calibrate {sub}: --n takes a number of pairs")
+            cap = int(o["n"])
+        rows = calib_shortlist(m, ids, src)
+        if sub == "digest":
+            done = sum(1 for (cid, n), es in V.entries.items() for e in es if e["eid"][:4] == src and e["status"] == "stands")
+            head = (f"Digest for {src} ({short_cite(m.cards[src])}): the expectation lines its {len(B.by_src.get(src, []))} observation, model and oddity cards bear on, by conclusion. "
+                    f"{len(rows)} pair{'s' * (len(rows) != 1)} to judge; {done} already judged. A reader in a batch writes the judgements to {src}_calibration.md in the paper's own folder, as the table {CALIB_TABLE}, and the launching session's sync takes it in.")
+            rows = sorted(rows, key=lambda r: (r[1], r[2], r[0], r[3]))
+        else: head = f"Pairs owed: {len(rows)} in this scope, the ones a judgement could most move first (reopened; then lines nothing yet supports or contradicts; then a source not yet counted on the line; then the rest)."
+        if not rows: print(head + "\n\nNothing is owed here."); return
+        calib_print_pairs(m, rows, cap, head)
+        return
+    if sub == "judge":
+        o, pos = opts_any(rest, ("--line", "--by", "--from"), (), "calibrate judge")
+        if o.get("from"):
+            if pos or o.get("line"): sys.exit("calibrate judge: --from takes only --by beside it; the table says the rest")
+            if not os.path.isfile(o["from"]): sys.exit(f"calibrate judge: there is no file {o['from']}")
+            new, again, moves, bad = calib_take_file(m, o["from"], by=o.get("by", ""))
+            if bad: sys.exit(f"calibrate judge --from: {o['from']} is refused whole, and nothing of it is recorded; {len(bad)} faulty row{'s' * (len(bad) != 1)}:\n  " + "\n  ".join(bad))
+            pid = re.fullmatch(r"(P\d{3})_calibration\.md", os.path.basename(o["from"]))
+            if pid and os.path.abspath(o["from"]).startswith(os.path.abspath(J(m.root, "sources")) + os.sep):
+                calib_append(m, [dict(date=TODAY, cid=pid.group(1), n=0, hash="-", eid="*", verdict="taken", by="tool", proposed="tool", state=calib_hash(rd(o["from"])), reason=f"{relp(o['from'], m.root)}: {len(new)} recorded, {again} already recorded")])
+            print(f"calibrate judge: {len(new)} judgement{'s' * (len(new) != 1)} recorded, {again} already recorded.")
+        else:
+            if len(pos) != 4: sys.exit('calibrate judge: give <conclusion> <evidence> <verdict> "<reason>" [--line <n>] [--by <who>], or --from <file>')
+            r, e = calib_judgement(m, pos[0], pos[1], pos[2], pos[3], o.get("line", ""), o.get("by", "reader"))
+            if r is None: sys.exit(f"calibrate judge: {e}")
+            new, again, moves = calib_record(m, [r])
+            print(f"calibrate judge: " + (f"recorded: {r['eid']} {r['verdict']} {r['cid']}" + (f" line {r['n']}" if r["n"] else " (the card as a whole)") + f", by {r['by']}" + ("; the tool had not proposed this pair, which counts in the miss rate" if r["proposed"] == "reader" and r["verdict"] in ("supports", "contradicts", "narrows") else "") + "." if new else "already recorded: the same verdict, reader and reason stand for this pair."))
+        V2 = calib_view(m)
+        for l in moves: print("moved: " + l[2:])
+        for cid in sorted({r["cid"] for r in new}): print(f"{cid}: {V2.short(cid)}")
+        if moves: print("A conclusion's own text is never changed by the tool: `mesh.py calibrate moved` lists the cards whose text a reader now revises.")
+        return
+    if sub == "moved":
+        o, pos = opts_any(rest, ("--since",), (), "calibrate moved")
+        since = o.get("since", "")
+        if since and not re.fullmatch(r"\d{4}-\d\d-\d\d", since): sys.exit("calibrate moved: --since takes a date, as in 2026-12-01")
+        mv = calib_moves_read(m, since)
+        print(f"Standings moved{' since ' + since if since else ''}: {len(mv)} (ledger/{CALIB_MOVES})\n")
+        for _d, _c, l in mv: print("- " + l)
+        owe = calib_revise(m)
+        print(f"\nText to be revised by a reader ({len(owe)}): the cards whose standing moved since their `updated:` date. The tool changes no conclusion's text.")
+        for cid, d in owe: print(f"- {cid} [{B.concl[cid].type}, updated {str(B.concl[cid].fm.get('updated', 'never'))[:10]}; moved {d}] {one(plain(B.concl[cid].title), 110)} · now {V.short(cid)}")
+        return
+    if sub == "reopen":
+        ids, o, extra = calib_scope(m, rest, sub)
+        if not rest: sys.exit("calibrate reopen <card> | --concept <c>: reopen every judgement of those conclusions, for a full reassessment")
+        calib_settle(m); V = calib_view(m)
+        rows = [dict(date=TODAY, cid=i, n=0, hash="-", eid="*", verdict="reopen", by=" ".join(o.get("by", "reader").split()), proposed="reader", state="-", reason="a full reassessment asked for") for i in ids if any(V.entries.get((i, k)) for k in [0] + [l["n"] for l in B.lines[i]])]
+        calib_append(m, rows)
+        print(f"calibrate reopen: every judgement of {len(rows)} conclusion{'s' * (len(rows) != 1)} is reopened" + (f" ({', '.join(r['cid'] for r in rows[:12])}{' …' if len(rows) > 12 else ''})" if rows else "") + ". Each keeps its place in the standing until it is judged again; `mesh.py calibrate pairs <card>` lists them first.")
+        return
+    if sub == "sweep":
+        o, pos = opts_any(rest, ("--n",), (), "calibrate sweep")
+        k = int(o["n"]) if o.get("n", "").isdigit() and int(o["n"]) else 3
+        order = sorted(B.concl, key=lambda c: (V.swept.get(c, ("",))[0], PRANK[m.level(c)], c))[:k]
+        under = calib_narrower(m); L = [f"Sweep: the {len(order)} conclusion{'s' * (len(order) != 1)} least recently swept (never swept first). For each, the evidence the pairing did not propose: cards of the sources it already rests on, and cards that name a narrower or part concept of a line's variables. Read them for what the pairing missed; judge any that bears on a line, then close the sweep.", ""]
+        for cid in order:
+            c = B.concl[cid]; L += calib_standing_lines(m, cid, full=False)
+            L.append(f"  last swept: {' by '.join(V.swept[cid]) if cid in V.swept else 'never'}")
+            paired = {e for l in B.lines[cid] for e in B.pairs(cid, l["n"])} | {e["eid"] for k_ in [0] + [l["n"] for l in B.lines[cid]] for e in V.entries.get((cid, k_), [])}
+            srcs = {e[:4] for e in paired} | {t[:4] for key in PAGES[cid[0]][3] for v in c.all(key) for t in m.ids(v)[0] if m.cards[t].fam in ("evidence", "source")}
+            vs = {v for l in B.lines[cid] for v in l["vars"]}; wide = vs | {y for v in vs for y in under(v)}
+            cand = {e: "of a source it rests on" for p in sorted(srcs) for e in B.by_src.get(p, [])}
+            for v in sorted(wide):
+                for e in B.by_var.get(v, []): cand[e] = (f"names {v}" + ("" if v in vs else ", under a variable of a line")) if e not in cand else cand[e] + f"; names {v}"
+            cand = {e: w for e, w in cand.items() if e not in paired}
+            L.append(f"  candidates the pairing did not propose: {len(cand)}")
+            for e in sorted(cand, key=lambda e: ("names" not in cand[e], e))[:30]:
+                h, codes = calib_card_lines(m, e); L.append(f"    {h} · {cand[e]}"); L += [f"       {codes}"] * bool(codes)
+            if len(cand) > 30: L.append(f"    … {len(cand) - 30} more (`mesh.py table <concept>` lays a variable's cards side by side)")
+            L += [f"  close it: mesh.py calibrate swept {cid} --by <who>", ""]
+        text = "\n".join(L); print(text); print(f"Size of this list: {len(text)} characters, about {len(text) // 4} tokens.")
+        return
+    if sub == "swept":
+        o, pos = opts_any(rest, ("--by",), (), "calibrate swept")
+        if len(pos) != 1 or not o.get("by"): sys.exit("calibrate swept <card> --by <who>: record that a reader has read the conclusion against the evidence the pairing did not propose")
+        c = m.cards.get(m.resolve(pos[0]) or "")
+        if c is None or c.id not in B.concl: sys.exit(f"calibrate swept: {pos[0]} is not a live theory, hypothesis, finding, tension, contradiction or gap card")
+        calib_settle(m)
+        calib_append(m, [dict(date=TODAY, cid=c.id, n=0, hash="-", eid="*", verdict="swept", by=" ".join(o["by"].split()), proposed="reader", state="-", reason="read against the evidence the pairing did not propose")])
+        miss, of = calib_miss(calib_view(m))
+        print(f"calibrate swept: {c.id} swept on {TODAY} by {' '.join(o['by'].split())}. Miss rate of the pairing so far: " + (f"{miss} of {of} ({round(100 * miss / of)}%)." if of else "not measured yet."))
+        return
+    if sub == "untested":
+        rows = calib_untested(m)
+        print(f"Expectation lines of theories and hypotheses that no judgement supports or contradicts: {len(rows)}\n")
+        for cid, l, ds in rows:
+            print(f"{cid} [{B.concl[cid].type}, {B.concl[cid].status}] {one(plain(B.concl[cid].title), 130)}\n  {calib_line_text(m, l)}")
+            a, b = V.owed(cid, l["n"])
+            if a + b: print(f"  {a + b} pair{'s' * (a + b != 1)} of evidence wait for a judgement on it first (`mesh.py calibrate pairs {cid}`)")
+            print("  held data could test it: " + "; ".join(f"{d.id} ({d.status}) {one(plain(d.title), 80)}" for d in ds) if ds else "  no data-set card states one of its variables")
+            if ds: print(f"  draft the experiment card, marked proposed (nothing is registered or run by this): mesh.py experiment new {cid} --expects {l['n']}")
+        return
+    sys.exit(f"calibrate: unknown subcommand '{sub}'\n{use}")
+
+
+def calib_revise(m):
+    """[(conclusion, the date of its last move)] for the cards whose standing moved since their `updated:` date."""
+    V = calib_view(m); last = {}
+    for d, cid, _l in calib_moves_read(m): last[cid] = max(d, last.get(cid, ""))
+    return sorted((cid, d) for cid, d in last.items() if cid in V.B.concl and d > str(V.B.concl[cid].fm.get("updated", ""))[:10])
+
+
+def calibration_weekly(m):
+    """The section `weekly` prints after its line of counts: what calibration owes and every standing that moved since
+    the last weekly line."""
+    rows = weekly_read(m.root); since = next((r.get("date", "") for r in reversed(rows) if r.get("date", "") < TODAY), "")
+    V = calib_view(m); o = calib_owed(m); mv = calib_moves_read(m, since); miss, of = calib_miss(V); owe = calib_revise(m)
+    L = ["", "## Calibration", calibration_line(m) or "Calibration owed: nothing. Every conclusion states an expectation line and every pair is judged.",
+         f"Standings moved since {since or 'calibration began'}: {len(mv)}" + (":" if mv else ".")]
+    L += ["- " + l for _d, _c, l in mv]
+    L.append(f"Text to be revised by a reader: {len(owe)}" + (": " + ", ".join(c for c, _d in owe) if owe else "") + ". Miss rate of the pairing: " + (f"{miss} of {of} ({round(100 * miss / of)}%)" if of else "not measured yet")
+             + f". Not yet swept: {sum(1 for c in V.B.concl if c not in V.swept)} of {len(V.B.concl)} conclusions (`mesh.py calibrate sweep --n 1`, one a week).")
+    ml = mathematics_line(m)
+    if ml: L.append(ml)
+    return L
+
+
+def check_expects(s, E, W):
+    """The `expects::` line, in either format (2.3.11). An error where the line cannot be indexed: on a card that is no
+    conclusion, with no variable, with a variable or a condition that is not a concept, or with no `for:` part. A
+    warning where a theory or a hypothesis does not say what would count against it, where a line names an equation
+    its card does not state, and where a theory or hypothesis card states no mathematics."""
+    concept = lambda t: t in s.cards and s.cards[t].fam == "concept"
+    for c in sorted(s.cards.values(), key=lambda c: c.id):
+        i = c.id
+        if not c.has_codes or c.get("retired"): continue
+        ex = c.all("expects"); th = c.fam == "page" and i[:1] in "TH"
+        if ex and not (c.fam == "page" and i[:1] in CALIB_PAGES):
+            E.append(f"{i}: 'expects::' belongs on a theory, hypothesis, finding, tension, contradiction or gap card, not on {'an evidence card of type ' + (c.type or '?') if c.fam == 'evidence' else 'a ' + card_kind(c) + ' card'}; move it or remove it"); continue
+        eqs = mathematics_of(c)["equations"] if th else []
+        for v in ex:
+            lab = f"{i}: 'expects:: {one(v, 60)}'"; e = expect_parts(v)
+            for p in e["problems"]: E.append(f"{lab}: {p}")
+            for t in e["vars"]:
+                r = s.resolve(t)
+                if not concept(r) and t not in s.proposed(): E.append(f"{lab} names the variable {r or t}, which is not a concept card")
+            for t, _val in e["conds"]:
+                r = s.resolve(t)
+                if not concept(r) and t not in s.proposed(): E.append(f"{lab} names the condition {r or t}, which is not a concept card")
+            if th and e["for_"] and not e["against"]: W.append(f"{lab}: a {card_kind(c)} says what would count against it: add '; against: <what a measurement shows if it does not hold>'")
+            if e["eq"] is not None and e["eq"] not in eqs: W.append(f"{lab} follows 'from E{e['eq']}', and the card's '## {MATH_SECTION}' section states no equation E{e['eq']}")
+        if th:
+            for v, pp in zip(c.all("predicts"), predictions(c)):
+                if pp.get("eq") is not None and pp["eq"] not in eqs: W.append(f"{i}: 'predicts:: {one(v, 60)}' follows 'from E{pp['eq']}', and the card's '## {MATH_SECTION}' section states no equation E{pp['eq']}")
+            lack = mathematics_lacking(c)
+            if lack: W.append(f"{i}: states no mathematics: {lack}. A {card_kind(c)} card carries a '## {MATH_SECTION}' section with at least one numbered equation ('E1: $...$ — printed in <card or source>' or '— formalised here'), a 'Symbols:' list defining every symbol with its units, and a 'Parameters:' list marking each fitted, fixed or measured (or the words 'no free parameter')")
+            elif not mathematics_of(c)["parameters"]: W.append(f"{i}: its '## {MATH_SECTION}' section marks no parameter: add a 'Parameters:' list marking each fitted, fixed or measured, or the words 'no free parameter'")
+
+
 WRITES_ALWAYS = {"init", "upgrade", "build", "sync", "anchor", "figure", "refs", "claims", "remove", "cite", "split", "adopt", "propose", "reject",
                  "under", "merge", "mark", "seal", "gapsdoc", "dismiss", "tidy", "log", "answer", "forward", "report"}
 WRITES_WHEN = {  # command: the subcommands or options that write; any other use reads
@@ -20736,7 +21737,7 @@ WRITES_WHEN = {  # command: the subcommands or options that write; any other use
     "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
     "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
     "queue": ("add", "mark"), "literature": ("judge", "record"), "capture": ("--apply",), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
-    "obvious": ("--write",), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",),
+    "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",),
 }
 DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
            "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry", "literature": "literature judge|record", "capture": "capture"}
@@ -20935,6 +21936,7 @@ obvious <topic:slug|sources:P004,P005|concept|id> [--write <file>]   what any co
 hypothesis deepen <H###> [--write] | --text "<claim>"   every pertinent card in the brain, filed by how it can bear on the claim
 experiment sweep <H###|E###|concept ...>   everything in the brain that bears on a design: 18 dimensions of the ontology
 experiment new <H###|"question"|--from-proposal REC-04> [--bench] [--concepts a b]   scaffold the card with that sweep written into it
+experiment new <T###|H###> --expects <n>   draft a proposed experiment from one untested expectation line: its question and registered prediction from the line, the held data `calibrate untested` names; nothing is registered or run
 experiment register <E###>    seal its analysis plan, registered predictions and decision rule before anything runs
 experiment run <E###> --from <folder> [--log <file>] [--as P###]   seal a finished run as an own-result source: code, manifest, environment, and its output anchored line by line
 discover [miner ...] [--top n] [--focus concept] [--all] [--full]   mine the ontology for candidate cards (no miner named: an overview; --full: every miner in full): """ + ", ".join(MINERS) + """
@@ -20942,7 +21944,18 @@ discover --recheck            after new sources: what changed for stamped cards 
 report [<kind> [target]] [--focus concept] [--since date|P###] [--top n]   assemble a dated report in reports/: frontier, contradictions [V001 ...], theories, causal,
                               robustness, methods, novelty "<idea>"|<S001> [--concepts a b], chronology [concept], changes; `report all`; `report` alone lists them
 dismiss <signal key> <reason> record that the user rejected a signal (ledger/signals.md)
-theories                      the theory × finding matrix
+theories                      the theory × finding matrix, then each theory's standing against the evidence
+calibrate                     what calibration owes: conclusions (theories, hypotheses, findings, tensions, contradictions, gaps) that state no `expects::` line,
+                              pairs of a line and an evidence card never judged or reopened, evidence withdrawn, the pairing's miss rate, the ceiling
+calibrate standing [<card>|--concept <c>]   each conclusion's standing as its judgements: by line, the label, the independent sources on each side, what is owed, every judgement with its reason
+calibrate pairs [<card>|--concept <c>|--source <P###>] [--n <k>]   the shortlist to judge, the pairs that could most move a standing first, each with the line in full and the card's value, statistic and conditions
+calibrate digest <P###>       for one source: the expectation lines its evidence cards bear on, by conclusion; what the reader of a new paper is handed
+calibrate judge <conclusion> <evidence> supports|contradicts|narrows|outside|unclear "<reason>" [--line <n>] [--by <who>] | calibrate judge --from <file> [--by <who>]
+                              record a reader's judgement of one pair, or a table of them (refused whole if a row is faulty); a paper's P###_calibration.md is taken in by `sync`
+calibrate moved [--since <date>]   every standing a judgement moved, and the cards whose text a reader now revises
+calibrate reopen <card>|--concept <c>   reopen every judgement of those conclusions, for a full reassessment
+calibrate sweep [--n <k>] | calibrate swept <card> --by <who>   the conclusions least recently swept, each with the evidence the pairing did not propose; close a sweep
+calibrate untested            expectation lines of theories and hypotheses that nothing supports or contradicts, with the held data that could test each
 tidy [P###|<id>]              keep each link once and drop empty items on the link lists in Codes (a fold or a hand edit can leave them)
 tidy --facts [<concept> ...]  put each hub's 'What is known' oldest first, by the year of the evidence each fact links (issue #146)
 log <message>                 append a dated changelog line          schema   print the enforced sets
@@ -21087,7 +22100,7 @@ MARKERS = {
     "explains": dict(on=["hypothesis", "theory"], many=True, form="[[<card>]] — <why>", means="A finding, tension or contradiction the hypothesis or theory accounts for.", reads=_LINK + ["place", "theories"], writes=["brain-mesh-experiment", "brain-mesh-discover"]),
     "rivals": dict(on=["hypothesis", "theory"], many=True, form="[[<card>]] — <why>", means="A rival account of the same thing.", reads=_LINK + ["experiment"], writes=["brain-mesh-experiment", "brain-mesh-discover"]),
     "deepened": dict(on=["hypothesis"], form="<date> <n> cards, <n> concepts", means="When `hypothesis deepen` last filled the card's Connections (a record, never written by hand).", reads=["check", "health", "hypothesis"], writes=["hypothesis"]),
-    "tests": dict(on=["experiment"], many=True, form="[[H###]] — <why>", means="The hypothesis the experiment decides.", reads=_LINK + ["experiment"], writes=["experiment", "brain-mesh-experiment"]),
+    "tests": dict(on=["experiment"], many=True, form="[[H###]] — <why> (or [[T###]], where the card was drafted from a theory's expectation line)", means="The hypothesis, or the theory, the experiment decides; the cards of its sealed run are paired with every expectation line of that card.", reads=_LINK + ["experiment", "calibrate"], writes=["experiment", "brain-mesh-experiment"]),
     "addresses": dict(on=["experiment"], many=True, form="[[<gap, tension or contradiction>]] — <what it would settle>", means="An open question the experiment would settle.", reads=_LINK + ["gaps", "gapsdoc"], writes=["experiment", "brain-mesh-experiment"]),
     "uses": dict(on=["experiment"], many=True, form="[[<card>]] — <what for>", means="Evidence, data or code the experiment uses.", reads=_LINK + ["experiment", "health"], writes=["experiment", "brain-mesh-experiment"]),
     "results": dict(on=["experiment"], form="[[P###]] — the run and its sealed output", means="The own-result source the experiment's run was sealed as (a record, never written by hand).", reads=_LINK + ["experiment"], writes=["experiment"]),
@@ -21150,6 +22163,9 @@ MARKERS = {
     "predicts": dict(on=["theory", "hypothesis"], many=True, form="[C<n> → ][[<variable>]] rises | falls | unchanged | = <value with unit> [— when [[<variable>]] = <value>, …] [; needs [[<assumption card>]]]; deduced | computed | plausible | speculative", values={"direction": PREDICTION_DIRECTIONS, "basis": PREDICTION_BASES}, means="A prediction: on a theory card from a numbered commitment, what a variable does under stated conditions, what it needs and how it was reached.", reads=["check", "routes", "health"], writes=["brain-mesh-discover", "brain-mesh-experiment"]),
     "assumption": dict(on=["evidence"], types=["assumption"], form="<kind>; <standing> [— <note>]", values={"kind": ASSUMPTION_KINDS, "standing": ASSUMPTION_STANDINGS}, means="What sort of thing the assumption is and how far the evidence bears it out.", reads=["check", "routes", "health"], writes=["split"] + _ADD),
     "closes_when": dict(on=["gap"], form="<the evidence that would close it, in at least three words>", means="What evidence would close the gap.", reads=["check", "routes"], writes=["brain-mesh-gaps"]),
+    # 2.3.11: the line calibration indexes, on every kind of conclusion and in either format
+    "expects": dict(on=["theory", "hypothesis", "finding", "tension", "contradiction", "gap"], many=True, form="[[<variable>]][, [[<variable>]] …] [| [[<condition>]] = <value>[; [[<condition>]] = <value> …]] — for: <what a measurement shows if this holds>[; against: <what it shows if it does not>][; from E<n>]", means="What a measurement of which variables, under which conditions, would count for the conclusion and against it: the line new evidence is paired with. against: is required of a theory and a hypothesis.", reads=["check", "calibrate", "health", "experiment"], writes=["brain-mesh-discover", "brain-mesh-experiment", "brain-mesh-gaps", "brain-mesh-housekeeping"]),
+    "drafted_from": dict(on=["experiment"], form="<T###|H###> line <n> (<hash of the line>) — <the line>", means="The expectation line of a theory or hypothesis the experiment card was drafted from (a record, never written by hand).", reads=[], writes=["experiment"]),
 }
 # Lines that the source writes or FORMATS.md shows in the `key::` form and that are not card lines: they sit in files
 # that are not cards, or they are placeholders. `structures --verify` does not ask them for an entry above.
@@ -21527,6 +22543,32 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="oddity_kind::",
          survives="a merge keeps the line of the card kept, as any Codes line; upgrade leaves cards alone",
          tested_by="an oddity enters the ranked list only when it says it is unexplained"),
+    dict(name="the line a conclusion states of what would count for and against it", weekly="reports the conclusions that state no expectation line, in the calibration section `weekly` prints", since="2.3.11", lines=["expects"],
+         stored="`- expects::` lines in the Codes of a theory, hypothesis, finding, tension, contradiction or gap card, any number, numbered in order; in a format-2 vault a theory's or hypothesis's `predicts::` line that names its variable is read as one too",
+         written_by="build (it keeps them in Codes and moves one written below Linked from back up); otherwise by hand as the skills that write each kind of conclusion say",
+         checked_by="check, in either format: a line on a card that is no conclusion, with no variable, with a variable or condition that is not a concept, or with no for: part is an error; a theory or hypothesis line with no against: part, and a line that follows from an equation its card does not state, are warnings",
+         reminded_by="calibrate, health and sync count the conclusions that state no expectation line", marks=["conclusions state no expectation line"],
+         documented_in=["brain-mesh-discover", "brain-mesh-experiment", "brain-mesh-gaps", "brain-mesh-housekeeping"], keyword="expects::",
+         survives="a line is identified by a hash of its text, so a reworded line is a changed line and its judgements are reopened, while a line moved up or down keeps them; a retired conclusion is left out; a merge keeps the lines of the card kept; upgrade leaves cards alone",
+         tested_by="a faulty expects line is an error in both formats"),
+    dict(name="the calibration ledger: judgements of conclusions against evidence", weekly="reports the pairs never judged and reopened, the evidence withdrawn, the miss rate of the pairing and the conclusions not yet swept, in the calibration section `weekly` prints", since="2.3.11",
+         files=["ledger/calibration.md"], settings=["calibration_ceiling"],
+         stored="ledger/calibration.md, append-only: one line a judgement (date | conclusion | line number | hash of the line | evidence card | verdict | reader | proposed by tool, card or reader | state of the evidence card | reason), and one line an event (reopen, swept, withdrawn, taken). The latest judgement of a pair stands. A paper's reader leaves a table of judgements in sources/*/P###_calibration.md. MESH.json \"calibration_ceiling\": a number of pairs owed, unset by default (then nothing is enforced) and set only by the user, by hand",
+         written_by="calibrate judge, calibrate reopen, calibrate swept, build (the judgements a card makes of itself by citing evidence for or against itself and the judged evidence since retired), sync (each paper's P###_calibration.md once)",
+         checked_by="calibrate judge refuses a card that is no conclusion, an evidence card that is retired or no observation, model or oddity, a verdict outside the list, a missing reason and a line the card does not have; a table with one faulty row is refused whole; a line of the ledger that cannot be read is left out",
+         reminded_by="health and every sync say what is owed while anything is, and `calibrate` lists it; over `calibration_ceiling`, where the user has set one, no new paper is started", marks=["Calibration owed: ", "is not taken in: ", "`calibration_ceiling` in MESH.json"],
+         documented_in=["brain-mesh-access", "brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-housekeeping", "brain-mesh-experiment"], keyword="mesh.py calibrate",
+         survives="a pair is reopened only when the line's text changes or the evidence card changes in what it reports (its title, prose, value, statistic, condition and space lines, a correction or retraction of it or its source); a retired evidence card's judgements leave the standing and are listed as withdrawn; a card folded into another is followed to the one kept; a retired conclusion's lines stay as history; upgrade leaves the file alone",
+         tested_by="a judged pair stays judged after build, after a concepts change and after another judgement"),
+    dict(name="the record of standings that moved", weekly="reports every standing that moved since the last weekly line and the cards whose text a reader now revises, in the calibration section `weekly` prints", since="2.3.11",
+         files=["ledger/calibration-moves.md"],
+         stored="ledger/calibration-moves.md, append-only: date | conclusion | the label and the independent sources on each side, from what to what | the lines that moved | the judgement that moved it",
+         written_by="calibrate judge, build, sync (whenever a judgement recorded changes a label or a count of independent sources on a side)",
+         checked_by="none needed: it is written only by the tooling from the two standings it compares; a line that cannot be read is left out by `calibrate moved`",
+         reminded_by="`calibrate moved` ends with the cards whose standing moved since their updated: date, as text to be revised by a reader, and `weekly` counts them", marks=["Text to be revised by a reader"],
+         documented_in=["brain-mesh-housekeeping", "brain-mesh-access"], keyword="calibrate moved",
+         survives="a card folded into another is followed to the one kept; nothing is ever rewritten; the first run sets the starting position and logs no move; upgrade leaves the file alone",
+         tested_by="a move is logged once"),
 ]
 # What the tooling already kept before the register (1.47.0 and earlier), frozen. Add nothing here: a new structure
 # gets an entry above. An item moves from here to an entry when its maintenance plan is written.
@@ -21748,7 +22790,7 @@ def main():
             for x in a: cmd_scan(Mesh(m.root), [x]); print()
         else: cmd_scan(m, a)
     elif c == "id":
-        if a and a[0] == "P": proposal_gate(m, "id P"); space_gate(m, "id P")  # the first step of a new paper (1.39.1)
+        if a and a[0] == "P": proposal_gate(m, "id P"); space_gate(m, "id P"); calibration_gate(m, "id P")  # the first step of a new paper (1.39.1)
         cmd_id(m, a[0])
     elif c == "split": cmd_split(m, a[0], "--update" in a)
     elif c == "check": a = [x for x in a if not x.startswith("--")]; notes = m.check(a[0] if a else None); report(m, notes); sys.exit(1 if m.err else 0)
@@ -21821,6 +22863,7 @@ def main():
     elif c == "hypothesis": cmd_hypothesis(m, a)
     elif c == "dismiss": cmd_dismiss(m, a[0], " ".join(a[1:]))
     elif c == "theories": cmd_theories(m)
+    elif c == "calibrate": cmd_calibrate(m, a)
     elif c == "tidy": cmd_tidy(m, a)
     elif c == "log": cmd_log(m, " ".join(a))
     else: sys.exit(f"unknown command '{c}'\n{HELP}")

@@ -2,6 +2,39 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.9 (2026-12-23)
+
+**`interlink` lists the matches worth a reader's time, and `relations` shows the words that matter.** On the first run of
+2.3.8 on the working vault, of about 580 concepts, readers went through all 1,904 likely mentions, took 691 and refused 1,213:
+
+| rule | taken | refused |
+|---|---|---|
+| an inflected form of the name | 178 | 50 |
+| the name's words in another order | 49 | 43 |
+| the name without a word that is a general qualifier of the field (it stands in the names of many concepts) | about 180 | about 30 |
+| the name without a word that tells the concept from others | about 10 | about 250 |
+| a single ordinary word left from a longer name | about 150 | about 800 |
+
+- **Two bands.** `interlink` shows, and `health` and `weekly` count, only the matches worth reading. The rest is a low band,
+  shown by `interlink --all` with the reason for each. A match goes there when a word is left out that is no general
+  qualifier of the vault (one in the names of at least 1.5 % of the concepts, and of eight); when a single word is all that
+  is matched of a longer name and it stands on more than 5 % of the concept cards (and on more than eight); when the words are
+  part of a citation; when the concept has low priority; or when the words run across two phrases or are a number or a small
+  word with one other. Replayed on those judgements, the default list holds a third of the matches; about two in three of
+  them had been taken, and one in five in the low band.
+- `interlink yes` and `no` take the numbers of both bands; `yes all` takes only the default list. The scores follow the table.
+- **What was judged stands, and numbers stay.** A refusal or a number holds for the concept in that sentence, also where the
+  words marked have become one more or one fewer.
+- **`relations` prints the fact around the mention.** It printed the first 200 characters, and the words that name the other
+  concept were often cut off. It now prints a window around them, marked `==like this==`.
+- **A card counts for a pair only by its own lines.** The cards a fact links were listed and counted for the pair without a
+  look at what they name, so some carried one of the two concepts only in a generated back-link. Such a card is now
+  neither counted nor listed; beside the fact that links it, it reads "not naming both".
+- **The basis of a proposed relation is spelled out** in the help and the skills: `tested` only where the cited work set the
+  cause and measured the outcome; groups compared, a regression, a reanalysis or a fitted model is `correlational`; a
+  simulation is `tested: in simulation only, …`; a claim not tested is `proposed`. `broader` and `part_of` need every member
+  to fit by the definitions.
+
 ## 2.3.8 (2026-12-23)
 
 **Concepts are linked where a concept card's text names them, and the relations nobody has stated are one maintained list.**

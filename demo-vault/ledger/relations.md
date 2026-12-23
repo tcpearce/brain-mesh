@@ -13,7 +13,7 @@ A proposal is written on a card only when you accept it: `mesh.py relations acce
 
 1. `binding-capacity` (variable, no parent) · `imprinted-polymer-film` (entity, no parent)
    grounds: 1 fact; 9 observation cards from 3 sources name both; named together 1.0 times as often as chance
-   fact on binding-capacity: "The amount of analyte an imprinted film takes up at equilibrium, relative to its mass or area." (links no card)
+   fact on binding-capacity: "The amount of analyte an ==imprinted film== takes up at equilibrium, relative to its mass or area." (links no card)
    cards: [[P001-003-capacity-4-2-at-25c-water|P001-003]], [[P002-002-capacity-3-9-at-25c-acetonitrile|P002-002]], [[P003-001-capacity-4-0-at-25c-water|P003-001]]
 
 <!-- numbers: {"next": 2, "of": {"binding-capacity~imprinted-polymer-film": 1}, "shown": {}, "sug": {}} -->

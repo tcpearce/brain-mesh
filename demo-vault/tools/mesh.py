@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.11"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.12"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1698,6 +1698,11 @@ class Mesh:
                 elif c.status in ("extracted", "integrated"):
                     todo = scan_todo(s, i)
                     if todo: W.append(f"{i}: {len(todo)} concept{'s are' if len(todo) > 1 else ' is'} named in passages no card of {i} covers, with no decision: " + ", ".join(f"{cid} ({len(u)})" for cid, u in todo[:8]) + (" …" if len(todo) > 8 else "") + f" — run `mesh.py scan {i}`, then card the facts (with cites:: for the works cited) or write a decided:: line in {i}_scan.md")
+                if c.status == "integrated" and c.get("kind") in INGEST_KINDS and not c.get("finished") and not ingest_grandfathered(c):  # 2.3.12
+                    E.append(f"{i}: integrated by hand; a source is integrated only by `mesh.py ingest {i} finish`, which passes it through every gate (drawn on its PDF, verified, linked, integrated, clean). Set it back to extracted and run `mesh.py ingest {i} next`")
+                if c.status == "integrated" and os.path.exists(J(SRC(s.root, i), i + ".pdf")):  # 2.3.12: cards nobody has seen on their passage
+                    never_, _pg = undrawn(s, i)
+                    if never_: (E if fitz_ok() else W).append(f"{i}: integrated, but {len(never_)} of its cards were never drawn on its PDF (e.g. {', '.join(never_[:3])}): run `mesh.py build` without BRAIN_MESH_NO_MARK, or `mesh.py mark {i}`" + ("" if fitz_ok() else ", on a computer with PyMuPDF"))
                 if c.status == "integrated":  # the batch handover cannot be forgotten (1.34.0, issue #66)
                     rdy = [x for x in handover_items(s, i) if x[2] == "ready"]
                     if rdy: E.append(f"{i}: integrated, but {len(rdy)} item{'s' * (len(rdy) > 1)} of its extraction agent's handover {'are' if len(rdy) > 1 else 'is'} not yet in the shared files ({', '.join(sorted({x[0].lower() for x in rdy}))}): run `mesh.py handover {i} --apply`")
@@ -1956,8 +1961,7 @@ class Mesh:
                 W.append(f"{src.id}: no claims card: write {src.id}-claims.md with the main claim and up to five sub-claims (`mesh.py claims {src.id}` starts it)")
         if not only:
             s.dupes(E, W); s.retraction_warnings(W)
-            for p, src, best, sc in review_due(s):
-                W.append(f"{p.id}: {src.id} bears on this {PAGES[p.id[0]][1]} ({best.id} shares its concepts, {sc:.2f}) but no decision is recorded. Add '- reviewed:: {TODAY} {src.id} — untouched: <why>', or change its status with a graded:: line naming {src.id}")
+            W.extend(review_due_lines(s))
             dkey = {}
             for d in [c for c in s.pages("DC") if not c.get("retired")]:
                 for k_ in [d.id[0] + ":" + x.lower().rstrip("/") for x in (d.get("doi"), d.get("accession"), d.get("repo")) if x] + ([d.id[0] + ":" + " ".join(d.get("name").lower().split())] if d.get("name") else []):  # not url: one portal or repository holds many data sets
@@ -3666,7 +3670,8 @@ def mark(m, only=None, force=False):
                 had = json.dumps(notes, sort_keys=True); notes, odd, stamp = merge_notes(fitz, pdf, out, notes, loc.get("applied"))
                 if json.dumps(notes, sort_keys=True) != had: notes_save(side, key, notes)
             sig = hashlib.sha1(json.dumps([MARK_FORMAT, vault, os.path.getsize(pdf), src.get("retracted"), relp(SRC(m.root, pid), m.root), notes] + [[c.id, c.name, c.type, c.status, c.title, c.get("loc"), c.all("anchor")] for c in ev], sort_keys=True).encode()).hexdigest()
-            if not force and st is not None and (stamp.get("sig") if touched else loc.get("sig")) == sig:  # current: by this computer's record, or by the stamp inside a copy the record does not know
+            recorded = {c.id for c in ev} <= set(marks.get(key, {}).get("cards", {}))  # a card missing from index/marks.json is redrawn, whatever the copy says (2.3.12)
+            if not force and st is not None and recorded and (stamp.get("sig") if touched else loc.get("sig")) == sig:  # current: by this computer's record, or by the stamp inside a copy the record does not know
                 if touched: local[key] = dict({"stat": [st.st_size, st.st_mtime_ns], "sig": sig, "applied": stamp.get("applied") or {}}, **({"odd": dict(odd)} if odd else {}))
                 continue
             odd = odd or Counter(loc.get("odd") or {})
@@ -5247,6 +5252,190 @@ def cmd_progress(m, pid):
     print(f"  check: {len(m.err)} errors, {len(m.warn)} warnings; figure cards flagged: {sum(1 for c in ev if c.get('flag'))}; concepts staged: {len(m.staged(pid))}")
     p = J(SRC(m.root, pid), pid + "_progress.md")
     if os.path.exists(p): print("  progress note:\n" + "\n".join("    " + l for l in rd(p).strip().splitlines()[-12:]))
+
+
+# ---- 2.3.12: the ingestion pipeline. A source moves through fixed steps; the gate of each is computed from the vault,
+# the tool runs the mechanical steps itself, and only `ingest P### finish` sets a source integrated, once every gate
+# passes. A session that skips a step (draws no PDF, links nothing, verifies nothing) cannot finish the source, and
+# `check` refuses a source set integrated by hand. Nothing rests on a session remembering the steps. ----
+INGEST_FROM = "2026-12-24"  # a source first passed on or after this date is finished only through `ingest`
+INGEST_WAITS = ("is a proposed concept",)  # warnings that wait on the user's decision, not on the session
+INGEST_FACTS = ("tested on the data it was fitted on", "not tested: the paper reports no test")  # what the paper did, said wherever its result is used: no line on the source clears it
+INGEST_KINDS = ("paper", "preprint", "thesis", "report")  # the kinds read from a PDF; own results and data sets come in by their own routes
+INGEST_STEPS = ["gather", "references", "extract", "draw", "verify", "link", "integrate", "close", "clean"]
+
+
+def fitz_ok():
+    try:
+        try: import pymupdf  # noqa: F401
+        except ImportError: import fitz  # noqa: F401
+        return True
+    except ImportError: return False
+
+
+def ingest_grandfathered(src):
+    """A source integrated before the pipeline existed: its first pass is dated before INGEST_FROM."""
+    ds = [v.split("|")[0].strip() for v in src.all("pass")]
+    ds = [d for d in ds if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)]
+    return bool(ds) and min(ds) < INGEST_FROM
+
+
+def undrawn(m, pid):
+    """The live evidence cards of a source that no marked copy of it carries (never drawn), and those drawn only as
+    a page-level marker although they have a loc phrase (drawn in the wrong place)."""
+    mk = m.marks(); never, page = [], []
+    for c in m.evidence(pid):
+        ks = [k for pt in PARTS for k in [mk.get(pid + pt, {}).get("cards", {}).get(c.id)] if k]
+        if not ks: never.append(c.id)
+        elif c.get("loc").strip("\"'“” ") and all(k.get("how") == "page" for k in ks): page.append(c.id)
+    return never, page
+
+
+def ingest_own(pid, lines):
+    """The check lines that are this source's to resolve: those about its own cards, and those that name it in a
+    decision owed by whoever integrates it (a parallel result, a gap or a contradiction it bears on)."""
+    own, waits = [], []
+    head = re.compile(r"^(\[\[[^\]]+\]\] )?" + pid + r"(?![0-9])")
+    for w in lines:
+        if head.match(w) or (pid + "-" in w and "parallel results from different sources" in w) or re.search(r"(?<![A-Za-z0-9])" + pid + r" bears on", w) \
+                or ("is a proposed concept" in w and f"({pid}" in w):
+            (waits if any(k in w for k in INGEST_WAITS + INGEST_FACTS) else own).append(w)
+    return own, waits
+
+
+def ingest_state(m, pid):
+    """[(step, ok, what is owed, how to do it)] for one source, in pipeline order. Run m.check() first: the gates read
+    m.err and m.warn."""
+    src, ev, sd = m.cards[pid], m.evidence(pid), SRC(m.root, pid)
+    own_e, _ = ingest_own(pid, m.err); own_w, waits = ingest_own(pid, m.warn)
+    paper = src.get("kind") in ("paper", "preprint", "thesis", "report")
+    rows = []
+    # 1. gather: the source file, its anchored text, its supplement settled
+    si = m.si_state(pid); owed = []
+    if not os.path.exists(J(sd, pid + ".pdf")) and not glob.glob(J(sd, pid + ".*")): owed.append("the source file is not in its folder")
+    if not m.blocks(pid): owed.append(f"no anchored {pid}_text.md")
+    if si in ("missing", "unstated"): owed.append(f"supplementary material {si}: anchor it (`anchor {pid} --si <files>`, or `anchor {pid} --si --add <file>` for a late file) or record on the source card that it has none")
+    rows.append(("gather", not owed, "; ".join(owed), "brain-mesh-add-paper step 0 and 1: gather the whole source and anchor every part. A file behind a bot check is the user's to download."))
+    # 2. references: the list checked and every cited work linked
+    byref = [c.id for c in ev if re.search(r"(?m)^- cites:: ref \d", c.raw)]
+    pc = [w for w in own_w if "its passage cites" in w or "in the prose but not in Codes" in w]
+    owed = ([f"no {pid}_refs.md"] if paper and not os.path.exists(J(sd, pid + "_refs.md")) else []) + ([f"{len(byref)} cards still cite by number (e.g. {', '.join(byref[:3])})"] if byref else []) \
+        + ([f"{len(pc)} cards whose passage cites works their Codes do not (e.g. {pc[0].split(':')[0]})"] if pc else [])
+    rows.append(("references", not owed, "; ".join(owed), f"`mesh.py cite {pid} --update` (run by `ingest {pid} next`), then `mesh.py scan {pid}` and a '- cites::' line on each card it lists"))
+    # 3. extract: cards, coverage, claims card, concept scan
+    owed = []
+    if not ev: owed.append("no evidence cards")
+    if src.status not in ("extracted", "integrated"): owed.append(f"source status is {src.status}")
+    if not src.all("coverage"): owed.append("no coverage lines")
+    if paper and pid + "-claims" not in m.cards: owed.append("no claims card")
+    if m.blocks(pid) and scan_todo(m, pid): owed.append(f"{len(scan_todo(m, pid))} concepts named in passages with no decision (`scan {pid}`)")
+    rows.append(("extract", not owed, "; ".join(owed), "brain-mesh-add-paper steps 2 to 6 (an extraction agent in a batch: brain-mesh-batch phase 2)"))
+    # 4. draw: every card on the PDF, on its passage
+    never, page = undrawn(m, pid) if os.path.exists(J(sd, pid + ".pdf")) else ([], [])
+    owed = ([] if fitz_ok() else ["PyMuPDF is not installed here, so the cards cannot be drawn (pip install pymupdf)"]) \
+        + ([f"{len(never)} cards never drawn on the PDF (e.g. {', '.join(never[:3])})"] if never else []) \
+        + ([f"{len(page)} cards drawn only as a page-level marker, so their loc or anchor is wrong: {', '.join(page[:6])}"] if page else [])
+    rows.append(("draw", not owed, "; ".join(owed), f"`ingest {pid} next` draws them (`mark {pid}`; BRAIN_MESH_NO_MARK never applies to it); then correct each listed loc:: or anchor:: and look at {pid}_marked.pdf page by page for unmarked results (add-paper step 7.3)"))
+    # 5. verify: a reader who did not write the cards
+    ver = [v for v in src.all("pass") if len(v.split("|")) > 1 and v.split("|")[1].strip().lower().startswith("verif")]
+    rows.append(("verify", bool(ver), "" if ver else "no '- pass:: <date> | verification | …' line",
+                 f"a fresh agent that did not write the cards does add-paper step 7 on {pid}: every observation and model card and a random sample of the rest against the page images and the marked PDF; it corrects what is wrong and records '- pass:: {TODAY} | verification | <n> cards | <what was read, what was corrected>'"))
+    # 6. link: parallel results decided, conflicts read
+    par = [w for w in own_w if "parallel results from different sources" in w]
+    ps = [p for p in read_passes(m.root) if pid in (p.get("sources") if isinstance(p.get("sources"), (list, tuple, set)) else re.findall(r"P\d{3}", str(p.get("sources") or "")))]
+    owed = ([f"{len(par)} parallel results with another source not linked or set apart"] if par else []) + ([] if any(p.get("closed") for p in ps) else ["no closed contradictions pass reads it"])
+    rows.append(("link", not owed, "; ".join(owed), f"`mesh.py neighbours {pid}`: link each candidate with a reason or decide they are unrelated; every 'parallel results' line `check {pid}` prints gets a link or is set apart; then `contradictions pass start --by <who> --how <how> {pid}`, propose what is found, `contradictions pass close`"))
+    # 7. integrate: handover applied, every decision it bears on recorded
+    rdy = [x for x in handover_items(m, pid) if x[2] == "ready"]
+    bears = [w for w in own_w if re.search(r"(?<![A-Za-z0-9])" + pid + r" bears on", w)]
+    cl = [w for w in own_w + own_e if w.startswith(pid + "-claims")]
+    owed = ([f"{len(rdy)} handover items not applied"] if rdy else []) + ([f"{len(bears)} gaps, tensions or contradictions it bears on with no decision recorded (e.g. {bears[0].split(':')[0]})"] if bears else []) + ([f"claims card: {one(cl[0], 90)}"] if cl else [])
+    rows.append(("integrate", not owed, "; ".join(owed), f"`handover {pid} --apply` (run by `ingest {pid} next`), then add-paper step 8: a decision on every finding, gap, tension and contradiction it bears on, its findings linked into the claims card"))
+    # 8. close: the cited works indexed, the citing works searched
+    unidx = [r.id for r in m.cards.values() if r.fam == "reference" and not r.get("retired") and r.status != "held" and not r.all("concepts") and not concepts_none(r) and any(p == pid for p, _n, _b in ref_cites(r))]
+    fw = J(m.root, "ledger", FORWARD_LOG)
+    try: fwd = json.loads(rd(fw)) if os.path.exists(fw) else {}
+    except ValueError: fwd = {}
+    searched = pid in (fwd.get("searched") or {})
+    owed = ([f"{len(unidx)} cited works not indexed from their abstracts (`literature --unindexed`)"] if unidx else []) + ([] if searched or not src.get("doi") else [f"not searched forward (`forward {pid}`; set OPENALEX_API_KEY if OpenAlex refuses)"])
+    rows.append(("close", not owed, "; ".join(owed), "add-paper step 10: index the new reference cards (brain-mesh-citation-index), `forward " + pid + "`, `relations --source " + pid + "` and a proposal for each pair"))
+    # 9. clean: nothing left on the source but what waits on the user
+    rest = [w for w in own_e + own_w]
+    rows.append(("clean", not rest, (f"{len(rest)} check lines name it (e.g. {one(rest[0], 110)})" if rest else "") + (f"; waiting on the user: {len(waits)}" if waits else ""),
+                 f"`mesh.py check {pid}` and resolve every line; a proposed concept waits on the user's decision and does not hold the source back"))
+    return rows
+
+
+def ingest_print(m, pid, rows):
+    src = m.cards[pid]; first = next((r for r in rows if not r[1]), None)
+    print(f"{pid} [{src.status}{', finished' if src.get('finished') else ''}] {one(src.title, 80)}")
+    for st, ok, owed, _how in rows: print(f"  {'done' if ok else 'OWED'}  {st:<10} {owed}")
+    if first: print(f"next: {first[0]} — {first[3]}")
+    else: print(f"next: all gates pass — `mesh.py ingest {pid} finish`")
+
+
+def cmd_ingest(m, args):
+    """`ingest [P###] [next | finish]`: the pipeline that takes a source from its PDF to integrated, the one way a
+    source is integrated. With no source: every source not yet finished and the first step it owes. `ingest P###`
+    prints each step's gate. `ingest P### next` runs the mechanical steps the source owes (cite --update, mark,
+    handover --apply), checks again and names the next step that needs reading, with its brief. `ingest P### finish`
+    sets the source integrated and records '- finished::' once every gate passes, and refuses otherwise."""
+    pids = [a for a in args if re.fullmatch(r"P\d{3}", a)]; verb = next((a for a in args if a in ("next", "finish", "status")), "status")
+    if not pids:  # the overview reads the last build's check lines (index/check.txt): a full check takes minutes
+        cp = J(m.root, "index", "check.txt")
+        if os.path.exists(cp):
+            ls_ = rd(cp).splitlines(); m.err = [l[6:] for l in ls_ if l.startswith("ERROR ")]; m.warn = [l[6:] for l in ls_ if l.startswith("warn  ")]
+            print(f"(check lines from the last build, {datetime.date.fromtimestamp(os.path.getmtime(cp)).isoformat()}; `ingest P###` checks one source afresh)")
+        else: m.err, m.warn = [], []; m.check()
+        todo = [c for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and c.get("kind") in INGEST_KINDS and not c.get("retired") and not c.get("finished") and not (c.status == "integrated" and ingest_grandfathered(c))]
+        print(f"ingest: {len(todo)} sources not finished through the pipeline")
+        for c in todo:
+            rows = ingest_state(m, c.id); first = next((r for r in rows if not r[1]), None)
+            print(f"  {c.id} [{c.status}] " + (f"owes {first[0]}: {one(first[2], 120)}" if first else "ready: `ingest " + c.id + " finish`"))
+        return
+    pid = pids[0]
+    if pid not in m.cards or m.cards[pid].fam != "source": sys.exit(f"ingest: no source {pid}")
+    if m.cards[pid].get("kind") not in INGEST_KINDS: sys.exit(f"ingest: {pid} is a {m.cards[pid].get('kind')}; the pipeline takes {', '.join(INGEST_KINDS)} (an own result comes in through `experiment`)")
+    if verb == "next":
+        sd, did = SRC(m.root, pid), []
+        if os.path.exists(J(sd, pid + "_refs.md")) and any(re.search(r"(?m)^- cites:: ref \d", c.raw) for c in m.evidence(pid)):
+            cmd_cite(m, pid, update=True); did.append("cite --update"); m = Mesh(m.root)
+        if os.path.exists(J(sd, pid + ".pdf")):
+            if not fitz_ok(): sys.exit("ingest: PyMuPDF is not installed, so the cards cannot be drawn on the PDF (pip install pymupdf); the pipeline stops here")
+            r = mark(m, pid); did.append(f"mark ({' '.join(r) or 'up to date'})"); m = Mesh(m.root)
+        if any(x[2] == "ready" for x in handover_items(m, pid)):
+            cmd_handover(m, [pid, "--apply"]); did.append("handover --apply"); m = Mesh(m.root)
+        print(f"ingest {pid} next: ran {', '.join(did) or 'nothing (no mechanical step owed)'}")
+    ingest_check(m, pid)
+    rows = ingest_state(m, pid)
+    if "--lines" in args:
+        own, waits = ingest_own(pid, m.err + m.warn)
+        for w in own: print("OWED " + w)
+        for w in waits: print("note " + w)
+        print(f"{pid}: {len(own)} check lines owed, {len(waits)} that wait on the user or state what the paper did"); return
+    if verb != "finish": ingest_print(m, pid, rows); return
+    if any(not r[1] for r in rows):
+        ingest_print(m, pid, rows); sys.exit(f"ingest {pid} finish: refused, {sum(1 for r in rows if not r[1])} step(s) owed; the source stays {m.cards[pid].status}")
+    src = m.cards[pid]; ev = m.evidence(pid); mk = m.marks()
+    how = Counter(k.get("how") for c in ev for pt in PARTS for k in [mk.get(pid + pt, {}).get("cards", {}).get(c.id)] if k)
+    line = f"- finished:: {TODAY} | {len(ev)} cards, drawn ({', '.join(f'{v} {k}' for k, v in ranked(how))}) | every gate passed, 0 check lines"
+    raw = re.sub(r"^status: .*$", "status: integrated", src.raw, count=1, flags=re.M)
+    wr(src.path, set_code(raw, "finished", line))
+    print(f"ingest {pid} finish: integrated. {line[2:]}")
+
+
+def review_due_lines(m):
+    """The check lines for synthesis cards a source bears on with no decision recorded (shared by check and ingest)."""
+    return [f"{p.id}: {src.id} bears on this {PAGES[p.id[0]][1]} ({best.id} shares its concepts, {sc:.2f}) but no decision is recorded. Add '- reviewed:: {TODAY} {src.id} — untouched: <why>', or change its status with a graded:: line naming {src.id}"
+            for p, src, best, sc in review_due(m)]
+
+
+def ingest_check(m, pid):
+    """check, scoped to one source for speed: its own cards in full, and the two vault-wide passes whose lines can
+    name it (parallel results between sources, and the decisions owed on synthesis cards it bears on)."""
+    m.err, m.warn = [], []; m.check(pid)
+    E_, W_ = [], []; m.dupes(E_, W_)
+    m.err += E_; m.warn += W_ + review_due_lines(m)
 
 
 def proposal_files(root):
@@ -13037,7 +13226,13 @@ def cmd_cite(m, pid, update=False, force=False):
                 head, sep, rest = new.partition("\n## Codes\n")
                 rest = "\n".join(l for l in rest.split("\n") if not re.match(r"- (" + "|".join(REF_FIELDS) + r")::", l))
                 head = re.sub(r"(?m)^# .*$", "# " + ref_title(f).replace("\\", "\\\\"), head, count=1)
-                new = head + sep + "".join(f"- {k}:: {f[k]}\n" for k in REF_FIELDS if f.get(k)) + rest.lstrip("\n")
+                # an identifier the checked entry lacks stays when the entry is the same work: a list written by hand
+                # often carries no PMID or URL, and rewriting the card must not lose the ones found before (2.3.12)
+                old_f = Card(hit.path, hit.fam, hit.id).fields(); g_ = dict(f)
+                if not clash(f, old_f):
+                    for k in ("doi", "pmid", "arxiv", "url"):
+                        if not g_.get(k) and old_f.get(k): g_[k] = old_f[k]
+                new = head + sep + "".join(f"- {k}:: {g_[k]}\n" for k in REF_FIELDS if g_.get(k)) + rest.lstrip("\n")
                 if new != raw: fixed += 1
             else:
                 for k, v in f.items():  # fill fields the card lacks; never overwrite checked ones
@@ -14316,18 +14511,21 @@ def cmd_sync(root, msg=None, push=True):
                 if os.path.isdir(J(root, gen)): git(root, "checkout", "--", gen, check=False)
             for f_ in git(root, "ls-files", "-m", check=False).stdout.split():
                 if f_.endswith(".bib"): git(root, "checkout", "--", f_, check=False)
-            r = git(root, "pull", "--rebase", "--autostash", check=False)
+            # a local merge commit (two sessions' work joined by hand) is kept: rebasing would replay every commit under it
+            # and drop the resolution, so such a history is merged with GitHub's, never rebased (2.3.12)
+            merges = git(root, "rev-list", "--merges", "@{u}..HEAD", check=False).stdout.strip()
+            r = git(root, "pull", "--no-rebase" if merges else "--rebase", "--autostash", check=False)
             clash = git(root, "diff", "--name-only", "--diff-filter=U", check=False).stdout.split()
             if clash and "autostash" in (r.stdout + r.stderr).lower():
                 # local edits that collide with newer versions on GitHub: keep GitHub's, leave the local edits in the stash
                 for f_ in clash: git(root, "checkout", "HEAD", "--", f_, check=False)
                 git(root, "reset", "-q", check=False); kept = clash
             elif clash:
-                sys.exit(f"sync: the pull left conflicts in {', '.join(clash)}; nothing was pushed. Resolve them, `git add -A && git rebase --continue`, and sync again.")
+                sys.exit(f"sync: the pull left conflicts in {', '.join(clash)}; nothing was pushed. Resolve them, `git add -A && git rebase --continue` (after a merge: `git add -A && git commit`), and sync again.")
             if r.returncode:
                 sys.exit(f"sync: the pull failed; nothing was pushed.\n{(r.stderr or r.stdout).strip()}\n"
                          "If it is a conflict: in generated files (index/, MAP.md, AUTO blocks, *.bib, reading-queue) take either side and rebuild; "
-                         "in cards, keep both contributions. Then `git add -A && git rebase --continue` and sync again. Never force-push.")
+                         "in cards, keep both contributions. Then `git add -A && git rebase --continue` (after a merge: `git add -A && git commit`) and sync again. Never force-push.")
         # the pull may bring newer tooling: finish the sync with it, not with the copy already running (issue #11)
         disk = J(root, "tools", "mesh.py")
         newv = (re.search(r'^VERSION = "([^"]+)"', rd(disk), re.M) or [0, VERSION])[1] if os.path.exists(disk) else VERSION
@@ -14360,7 +14558,7 @@ def cmd_sync(root, msg=None, push=True):
         if push and has_remote:
             r = git(root, "push", "-q", check=False)
             if r.returncode:  # someone pushed meanwhile: rebase onto it and try once more
-                git(root, "pull", "--rebase", "--autostash"); cmd_build(root); guard_large(root, Mesh(root)); git(root, "add", "-A")
+                git(root, "pull", "--no-rebase" if git(root, "rev-list", "--merges", "@{u}..HEAD", check=False).stdout.strip() else "--rebase", "--autostash"); cmd_build(root); guard_large(root, Mesh(root)); git(root, "add", "-A")
                 if git(root, "status", "--porcelain").stdout.strip(): git(root, "commit", "-q", "-m", "rebuild after sync")
                 git(root, "push", "-q")
         print(f"sync: committed {changed} files" + (" and pushed" if push and has_remote else " (no remote to push to)"))
@@ -20736,7 +20934,7 @@ WRITES_WHEN = {  # command: the subcommands or options that write; any other use
     "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
     "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
     "queue": ("add", "mark"), "literature": ("judge", "record"), "capture": ("--apply",), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
-    "obvious": ("--write",), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",),
+    "obvious": ("--write",), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish"),
 }
 DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
            "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry", "literature": "literature judge|record", "capture": "capture"}
@@ -20859,6 +21057,8 @@ draft <file> [--out file]     worklist for auditing a draft against the brain: p
 sample <P###> [n]             random cards beside their source text, for spot checks
 unread <P###> [min chars]     paragraphs of a source that no card is anchored to, for finding missed cards
 progress <P###>               where the extraction of a source stands, for resuming it
+ingest [P###] [next | finish] [--lines]  the pipeline from PDF to integrated: each step's gate (--lines: every check line owed); `next` runs the mechanical steps (cite --update, mark, handover --apply)
+                              and names the next step that needs reading; `finish` alone sets a source integrated, once every gate passes
 claims <P###>                 list a source's claim cards and start its claims card (main claim, up to five sub-claims)
 mentions <P###>               paragraphs naming data sets and code, with links, accessions and matching cards
 repoinfo <github-url>         description, language, licence and README of a repository, for a code card
@@ -21011,6 +21211,7 @@ MARKERS = {
     "venue": dict(on=["source"], form="<journal> <volume>, <pages>", means="Where the source was published.", reads=["build", "gapsdoc"], writes=_ADD),
     "doi": dict(on=["source", "reference", "dataset", "code"], form="<DOI>", means="The work's DOI, by which works are matched and looked up.", reads=["build", "check", "cite", "queue", "forward"], writes=["cite", "queue"] + _ADD),
     "coverage": dict(on=["source"], many=True, form="<unit> | <depth> | <what it holds>", values=DEPTHS, means="How closely one section, table, figure or supplementary item was read; the record of what has not been.", reads=["build", "check", "progress", "gaps", "health", "report"], writes=["experiment"] + _ADD),
+    "finished": dict(on=["source"], form="<date> | <cards, and how each was drawn> | every gate passed, 0 check lines", means="The source went through every gate of the ingestion pipeline; only `ingest <P###> finish` writes it, and a source integrated since 2.3.12 without it is an error.", reads=["ingest", "check"], writes=["ingest"]),
     "pass": dict(on=["source"], many=True, form="<date> | <kind> | <cards> | <verification>", means="One extraction pass over the source.", reads=["progress", "chronology", "report"], writes=_ADD),
     "question": dict(on=["source"], form="<the question the study asks, in one sentence>", means="The study profile: the question the study asks.", reads=["check", "table", "report", "zoom"], writes=_ADD),
     "design": dict(on=["source"], many=True, form="<design> — <what was done>", values=list(DESIGNS), means="The study profile: one study in the paper and its design, which sets what its results can establish.", reads=["check", "table", "report", "routes", "zoom"], writes=["experiment"] + _ADD),
@@ -21741,6 +21942,7 @@ def main():
     elif c == "under": cmd_under(m, [proposal_ref(m, a[0], "under")] + a[1:] if a else a)
     elif c == "scan" and "--abstracts" in a: cmd_scan_abstracts(m, [x for x in a if x != "--abstracts"])
     elif c == "handover": cmd_handover(m, a)
+    elif c == "ingest": cmd_ingest(m, a)
     elif c == "resolve": cmd_resolve(m, a)
     elif c == "sweep": cmd_sweep(m, a)
     elif c == "scan":

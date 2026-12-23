@@ -35,6 +35,30 @@ Two faults found on the same run are mended:
 - `sync` pulled with `--rebase`, which replays every local commit under a merge commit made by hand (two sessions'
   work joined) and throws its resolution away: on the working vault it began replaying 27 commits. A local history
   holding a merge commit is now merged with GitHub's (`pull --no-rebase`), never rebased.
+## 2.3.11 (2026-12-23)
+
+**The owner's principles for theories, hypotheses and experiments, and five more functions.** `skills/brain-mesh/PRIORITIES.md`
+now opens by saying that all work on a brain aligns with it and is optimised against it: before a piece of work is proposed or
+done, the session says which function it serves, and work that serves none is not done. It carries nineteen principles the owner
+set: theories from the literature are never deleted and stand as the benchmark; the brain's own hypotheses, accounts and
+experiments are kept apart from them; the reading queue is driven first by theories, hypotheses and experiments; consistency is
+checked between theories and data, between theories, and between models; the best account explains more findings across more
+spaces on fewer and sounder assumptions; predictions must explain data not used to build the account; explanatory power is
+counted, not described; assumptions are exposed and tracked; incompatibility between accounts is tracked. Functions 1 and 2 say
+what follows for a theory card (one card for each account a measurement could tell apart, integrating every source that states,
+tests or disputes it, with its mathematics and its premises) and for a hypothesis (what it adds to the theory corpus, counted).
+Five functions are new: (4) measure explanatory power by counts, and for a mathematical model by its error on data it was not fitted to, never added into one score; (5) keep the corpus
+consistent, by logic, by structure and by number, and check data against theory whenever new data arrives (which accounts
+predicted each new result, which forbid it, which are silent, and what no account explains); (6) read what the theory corpus needs; (7) carry every prediction to an
+experiment; (8) carry what beats the benchmark to a new paper. A theory shows two standings, against the literature and
+with the brain's own results, never mixed. An account has a plan of several experiments, each with a role (confirm,
+refute, discriminate, replicate, control and others); an experiment is checked for earlier runs, in the brain and outside it,
+and judged for novelty before it is defined and before it is sealed. A section says where the spaces fit: every account has a
+place in them and the grid is the map of the theory corpus. Function 3 gains the calibration run, stage by stage. A section of foundation tests says what
+is measured on a vault before a function is built on it; the first, on the working vault, showed that evidence must be matched
+to a theory by its cell in the grid of spaces and not only by the quantity predicted. A last section lists the cards and lines these need, for theory, premise,
+hypothesis, own account, experiment and ten other kinds of card. **No tooling changes:** everything new is marked designed or
+tried by hand, with the figures from a first trial on twenty sources.
 
 ## 2.3.10 (2026-12-23)
 

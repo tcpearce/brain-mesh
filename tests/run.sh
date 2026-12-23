@@ -755,6 +755,17 @@ updated: 2026-11-21
 
 **Core claim.** Heating raises [[water]] uptake, the film swells and the cavities distort, so [[binding-capacity]] falls; a solvent that does not swell the film shows no loss.
 
+## Mathematical statement
+
+E1: $Q(T) = Q_0 (1 - \alpha s(T))$ — formalised here
+
+Symbols:
+- $Q$: binding capacity, in mg per g of dry film
+- $s$: fractional thickening of the film (dimensionless)
+
+Parameters:
+- $\alpha$: fitted
+
 ## Codes
 - id:: T001
 - explains:: [[K001]], [[X001]]
@@ -770,6 +781,17 @@ updated: 2026-11-21
 # Capacity loss on heating is thermal damage to the cavities
 
 **Core claim.** Heat itself deforms the imprinted cavities permanently, so [[binding-capacity]] falls whatever the solvent.
+
+## Mathematical statement
+
+E1: $Q(T) = Q_0 e^{-k (T - T_0)}$ — formalised here
+
+Symbols:
+- $Q$: binding capacity, in mg per g of dry film
+- $T$, $T_0$: the temperature and the reference temperature, in degC
+
+Parameters:
+- $k$: fitted
 
 ## Codes
 - id:: T002
@@ -3368,7 +3390,7 @@ python3 tools/mesh.py check > k.txt 2>&1 || true; grep -q "R0082 and R0081 look 
 python3 tools/mesh.py merge R0081 R0082 > /dev/null && grep -q "^- suggested_by:: 2026-11-21 report — the drift control$" references/R0081-*.md && grep -q "^- retired:: merged into" references/R0082-*.md && pass "merge folds them, and the survivor keeps every suggestion" || { cat references/R0081-*.md; fail "merge keeps suggestions"; }
 if command -v git > /dev/null; then
   git init -q -b main . ; git config user.email t@t; git config user.name t
-  python3 tools/mesh.py sync "the reading queue" > s.txt 2>&1; tail -4 s.txt | head -1 | grep -q "^Reading queue: .*Last forward search: $D\.$" && tail -3 s.txt | head -1 | grep -q "^Concepts: .* meshed across every source and indexed abstract" && tail -2 s.txt | head -1 | grep -q "^Sweep" && tail -1 s.txt | grep -q "^Proposals" && pass "sync ends with the queue's staleness line, the concept-coverage line, the sweep line and the proposals line" || { cat s.txt; fail "sync staleness"; }
+  python3 tools/mesh.py sync "the reading queue" > s0.txt 2>&1; grep -v "^Calibration owed: " s0.txt > s.txt; tail -4 s.txt | head -1 | grep -q "^Reading queue: .*Last forward search: $D\.$" && tail -3 s.txt | head -1 | grep -q "^Concepts: .* meshed across every source and indexed abstract" && tail -2 s.txt | head -1 | grep -q "^Sweep" && tail -1 s.txt | grep -q "^Proposals" && pass "sync ends with the queue's staleness line, the concept-coverage line, the sweep line and the proposals line" || { cat s.txt; fail "sync staleness"; }
 fi
 
 cd "$T/xp"  # the vault of the 1.30.0 hypothesis-deepen section above
@@ -5429,6 +5451,7 @@ t = open(sys.argv[1], encoding="utf-8").read()
 t = re.sub(r"(?ms)\n## (?:Housekeeping needs|Data-set cards that state nothing|Question cards that hold several questions|Reporting inconsistencies the reader caught|Oddity cards not yet sorted|Lines recorded at reading time|What was counted, and the panels)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)
 t = re.sub(r"(?m)^  Condition variables \(.*\n", "", t)
 t = re.sub(r"(?ms)\n## (?:Likely mentions of a concept in concept text|Names in concept text that are|Relations proposed between concepts|Pairs of concepts the cards or the facts join)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)  # 2.3.8
+t = re.sub(r"(?m)^(?:Calibration owed: |Theories and hypotheses that state no mathematics: |PLAN\.md: ).*\n", "", t)  # 2.3.12
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
 find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|measured_in\|space_map\|space_geometry\|parameter\|fitted_on\|tested_on\):: /d' {} +  # the demo's 2.2.0 lines, which the older release does not know
@@ -5508,6 +5531,7 @@ add("hypotheses/H001-*.md", ["predicts:: [[binding-capacity]] = 4.0 ± 0.3 mg g-
 put("theories/T001-capacity-loss-is-swelling.md",
     "---\ntype: theory\nstatus: active\nupdated: 2026-12-01\n---\n# Capacity loss on heating is solvent uptake swelling the network\n\n"
     "**Core claim.** Heating lowers binding capacity only where the film takes up the solvent: water swells the network and distorts the cavities.\n\n"
+    "## Mathematical statement\n\nE1: $Q(T) = Q_0 (1 - \\alpha s(T))$ — formalised here\n\nSymbols:\n- $Q$: binding capacity, in mg per g of dry film\n- $s$: fractional thickening of the film (dimensionless)\n\nParameters:\n- $\\alpha$: fitted\n\n"
     "## Codes\n- id:: T001\n- explains:: [[K001]] — water uptake rises with temperature\n- concepts:: [[binding-capacity]], [[swelling]], [[water]], [[temperature]]\n"
     "- graded:: 2026-12-01 active — written from the claims of P001 and P002\n"
     "- commits:: C1 — water uptake on heating swells the network and distorts the cavities; rests on [[P001-009]]\n"
@@ -5931,6 +5955,17 @@ updated: 2026-12-01
 # Capacity loss on heating is thermal damage to the cavities
 
 **Core claim.** Heat itself degrades the imprinted cavities, whatever the solvent.
+
+## Mathematical statement
+
+E1: $Q(T) = Q_0 e^{-k (T - T_0)}$ — formalised here
+
+Symbols:
+- $Q$: binding capacity, in mg per g of dry film
+- $T$, $T_0$: the temperature and the reference temperature, in degC
+
+Parameters:
+- $k$: fitted
 
 ## Codes
 - id:: T002
@@ -7166,6 +7201,435 @@ sed -n '/^## Linked from/,$p' sources/P001-*/P001-007*.md | grep -q "\[\[edge-li
 nc() { python3 -c 'import sys; sys.path.insert(0, "tools"); import mesh as M; print(next((r["nc"], r["sources"]) for r in M.relations_rows(M.Mesh("."))[0] if r["key"] == "edge-lift~film-stress"))'; }
 [ "$(nc)" = "(0, 0)" ] || bad=1; python3 tools/mesh.py relations --all --source P001 --top 999 | grep -q "\`edge-lift\` .*\`film-stress\`" || bad=1; sed -i 's/^- concepts:: \[\[film-stress\]\]$/- concepts:: [[film-stress]], [[edge-lift]]/' sources/P001-*/P001-007*.md; [ "$(nc)" = "(1, 1)" ] || bad=1
 [ $bad = 0 ] && pass "a card that names a concept only in a generated block is not counted or listed for a pair" || { cat r1.txt; fail "relations: a card's own lines"; }
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"
+
+# 2.3.12: calibration. Every conclusion states what would count for and against it; the tool pairs each line with the
+# evidence cards that name its variables, a reader judges each pair once, a pair reopens only when one side changes,
+# and the standing is worked out from the judgements. On the demonstration brain: imprinted polymer films.
+rm -rf "$T/cal"; cp -r "$ROOT/demo-vault" "$T/cal"; cd "$T/cal"; cp "$MESH" tools/mesh.py; export BRAIN_MESH_NO_MARK=1; rm -f ledger/calibration.md
+git init -q . && git config user.email t@example.org && git config user.name t
+cadd() { python3 - "$@" <<'PY'
+import glob, sys
+f = glob.glob(sys.argv[1])[0]; t = open(f, encoding="utf-8").read()
+t = t.replace("\n## Codes\n", "\n## Codes\n" + "".join(f"- {l}\n" for l in sys.argv[2:]), 1); open(f, "w", encoding="utf-8").write(t)
+PY
+}
+cdel() { python3 - "$@" <<'PY'
+import glob, sys
+f = glob.glob(sys.argv[1])[0]; t = open(f, encoding="utf-8").read()
+for l in sys.argv[2:]: assert f"- {l}\n" in t, l; t = t.replace(f"- {l}\n", "", 1)
+open(f, "w", encoding="utf-8").write(t)
+PY
+}
+schema() { python3 - "$1" <<'PY'
+import json, sys
+d = json.load(open("MESH.json", encoding="utf-8")); d["schema"] = int(sys.argv[1]); json.dump(d, open("MESH.json", "w", encoding="utf-8"), indent=1)
+PY
+}
+cq() { python3 - "$@" <<'PY'
+import sys; sys.path.insert(0, "tools"); import mesh as M
+m = M.Mesh("."); V = M.calib_view(m); B = V.B; a = sys.argv[1:]
+if a[0] == "pairs": print(" ".join(f"{e}{'*' if w else ''}" for e, w in sorted(B.pairs(a[1], int(a[2])).items())))
+elif a[0] == "label": print(V.label(a[1], int(a[2]) if len(a) > 2 else None))                 # against the literature
+elif a[0] == "labelown": print(V.label(a[1], int(a[2]) if len(a) > 2 else None, lit=False))    # with the brain's own results
+elif a[0] == "sig": print(V.signature(a[1], int(a[2]) if len(a) > 2 else None))
+elif a[0] == "siglit": print(V.signature(a[1], int(a[2]) if len(a) > 2 else None, True))
+elif a[0] == "reopened": print(" ".join(sorted(e["eid"] for e in V.reopened(a[1], int(a[2])))))
+elif a[0] == "lines": print(" ".join(f"{l['n']}:{l['key']}" for l in B.lines[a[1]]))
+PY
+}
+# the seeds: a card that cites evidence for or against itself has judged those pairs, and has a standing from the first run
+f2edit "findings/K001-*.md" "- against::
+" "- against:: [[P002-004]] — no fall on heating in acetonitrile
+"
+python3 tools/mesh.py build > b0.txt 2>&1; bad=0; L=ledger/calibration.md
+grep -q "^calibration: 6 judgements read from the cards' own lines" b0.txt || bad=1
+grep -q "^- [0-9-]* | K001 | 0 | - | P001-003 | literature | supports | card | card | [0-9a-f]\{8\} | cited on the card before calibration$" $L && grep -q "^- [0-9-]* | K001 | 0 | - | P002-004 | literature | contradicts | card | card | " $L && grep -q "| K001 | 0 | - | P003-001 | own | supports | card | card | " $L || bad=1
+python3 tools/mesh.py calibrate standing K001 > s0.txt; grep -q "^  against the literature: contested · independent sources for 1 (P001), against 1 (P002)$" s0.txt && grep -q "^  with the brain's own results (E001): contested · independent sources for 2 (P001 | the brain's own), against 1 (P002)$" s0.txt \
+  && grep -q "^  on the card as a whole" s0.txt && grep -q "^    contradicts P002-004 .* by card (pair proposed by the card): cited on the card before calibration$" s0.txt && grep -q "^    supports    P003-001 .* by card (the brain's own result: E001) " s0.txt || bad=1
+[ ! -e ledger/calibration-moves.md ] || bad=1   # the first run sets the starting position and logs no move
+python3 tools/mesh.py build > b0b.txt 2>&1; ! grep -q "^calibration:" b0b.txt && [ "$(grep -c '^- ' $L)" = 6 ] || bad=1
+[ $bad = 0 ] && pass "a card's own support and counter-evidence lines are taken as judged by the card, once, and give every conclusion a standing from the first run" || { cat b0.txt s0.txt $L; fail "calibration: seeding"; }
+sed -i 's/^- against:: .*$/- against::/' findings/K001-*.md
+# the line: an error where it cannot be indexed, in either format
+cadd "findings/K001-*.md" "expects:: — for: nothing is named" "expects:: [[P001-003]] — for: a card is no variable" "expects:: [[binding-capacity]] | [[P001-004]] = 3 — for: a card is no condition" "expects:: [[binding-capacity]] — against: only what counts against"
+cadd "sources/P001-*/P001-005-*.md" "expects:: [[film-thickness]] — for: on an observation card"
+cadd "hypotheses/H001-*.md" "expects:: [[film-thickness]] — for: the film thins again on cooling"
+for sc in 1 2; do
+  schema $sc; (python3 tools/mesh.py check || true) > k$sc.txt 2>&1
+  grep -q "^ERROR K001: 'expects:: — for: nothing is named': it names no variable" k$sc.txt && grep -q "^ERROR K001: 'expects:: \[\[P001-003\]\].*names the variable P001-003, which is not a concept card" k$sc.txt \
+    && grep -q "^ERROR K001: 'expects:: .*names the condition P001-004, which is not a concept card" k$sc.txt && grep -q "^ERROR K001: 'expects:: \[\[binding-capacity\]\] — against.*it has no 'for:' part" k$sc.txt \
+    && grep -q "^ERROR P001-005: 'expects::' belongs on a theory, hypothesis, finding, tension, contradiction or gap card, not on an evidence card of type observation" k$sc.txt \
+    && grep -q "^warn  H001: 'expects:: \[\[film-thickness\]\].*a hypothesis says what would count against it" k$sc.txt || bad=$sc
+done
+[ $bad = 0 ] && pass "a faulty expects line is an error in both formats" || { cat k$bad.txt; fail "calibration: check of the expects line (format $bad)"; }
+schema 1
+cdel "findings/K001-*.md" "expects:: — for: nothing is named" "expects:: [[P001-003]] — for: a card is no variable" "expects:: [[binding-capacity]] | [[P001-004]] = 3 — for: a card is no condition" "expects:: [[binding-capacity]] — against: only what counts against"
+cdel "sources/P001-*/P001-005-*.md" "expects:: [[film-thickness]] — for: on an observation card"
+cdel "hypotheses/H001-*.md" "expects:: [[film-thickness]] — for: the film thins again on cooling"
+# pairs: by variable; dropped by a conflicting when; kept, and marked, where the card does not state the condition
+KL="expects:: [[binding-capacity]] | [[solvent]] = [[water]] — for: the capacity at 45 °C is well below the capacity at 25 °C; against: the capacity at 45 °C is within error of the capacity at 25 °C"
+cadd "findings/K001-*.md" "$KL"
+cadd "hypotheses/H001-*.md" "expects:: [[binding-capacity]] | [[solvent]] = [[water]]; [[temperature]] = 25 degC — for: after heating and cooling the capacity is back at its starting value; against: it stays near the value at 45 °C" "expects:: [[film-thickness]] — for: the film thins again on cooling; against: it stays thick"
+python3 tools/mesh.py build > b1.txt 2>&1; P=" $(cq pairs K001 1) "; has() { case "$P" in *" $1 "*) ;; *) echo "not paired: $1"; bad=1;; esac; }
+has P001-003; has P001-004; has P003-002; [ ! -e ledger/calibration-moves.md ] || bad=1   # writing a line moves the card's own judgements to it, and moves no standing
+case "$P" in *"P002-002"*|*"P002-003"*|*"P003-004"*|*"P001-005"*) bad=1;; esac   # acetonitrile, and a card of another variable
+has "P003-040*"                                                                 # the model states no solvent: kept, and marked
+python3 tools/mesh.py calibrate pairs K001 --n 50 > p1.txt; grep -A2 "^  [0-9]*\. P003-040 \[model\]" p1.txt | grep -q "note: condition not stated: solvent" && grep -q "^  line 1 (expects): binding-capacity | solvent = water — for: the capacity at 45 °C" p1.txt \
+  && grep -q "value:: binding-capacity = " p1.txt && grep -Eq "^Size of this list: [0-9]+ characters, about [0-9]+ tokens\.$" p1.txt || bad=1
+grep -q "^- [0-9-]* | K001 | 1 | [0-9a-f]\{8\} | P001-003 | literature | supports | card | card | " $L || bad=1   # with a line, the card's own judgement belongs to the line its evidence is paired with
+[ $bad = 0 ] && pass "a pair forms by variable, is dropped by a conflicting when and kept with condition not stated" || { echo "$P"; cat p1.txt; fail "calibration: pairs"; }
+# a run's cards are paired with every line of the hypothesis its experiment tests, whatever they measure
+P=" $(cq pairs H001 2) "; has P001-005; has "P003-001*"; has "P003-003*"
+python3 tools/mesh.py calibrate pairs H001 --n 50 | grep -q "note: from a sealed run of E001, which tests H001" || bad=1
+[ $bad = 0 ] && pass "a run's cards pair with the tested hypothesis without a shared variable" || { echo "$P"; fail "calibration: a run's cards"; }
+# each verdict, and the label after it, by the one rule
+J() { python3 tools/mesh.py calibrate judge "$@"; }
+lab() { [ "$(cq label H001 1)" = "$1" ] || { echo "label against the literature after $2: $(cq label H001 1), not $1"; bad=1; }; }
+own() { [ "$(cq labelown H001 1)" = "$1" ] || { echo "label with the brain's own results after $2: $(cq labelown H001 1), not $1"; bad=1; }; }
+N=$(cq pairs H001 1 | wc -w); lab "untested, $N owed" "nothing"
+J H001 P003-002 outside "the value at 45 °C, before any cooling" --line 1 --by reader-a > j1.txt; lab "untested, $((N-1)) owed" outside
+J H001 P003-040 unclear "a line through two points says nothing of a cycle" --line 1 --by reader-a > j2.txt; lab "untested, $((N-2)) owed" unclear
+J H001 P003-003 supports "3.8 after cooling, within error of the 4.0 it started at" --line 1 --by reader-a > j3.txt; own "supported, $((N-3)) owed" supports; lab "untested, $((N-3)) owed" "a result of the brain's own"
+J H001 P001-003 narrows "holds for films read after 60 minutes; the card gives no later reading" --line 1 --by reader-a > j4.txt; lab "untested, narrowed, $((N-4)) owed" narrows; own "supported, narrowed, $((N-4)) owed" narrows
+J H001 P003-001 contradicts "invented for the test: taken as a value after the cycle" --line 1 --by reader-b > j5.txt; own "contested, narrowed, $((N-5)) owed" contradicts; lab "untested, narrowed, $((N-5)) owed" "a second result of the brain's own"
+grep -q "^- [0-9-]* | H001 | 1 | [0-9a-f]\{8\} | P003-003 | own | supports | reader-a | tool | [0-9a-f]\{8\} | 3.8 after cooling, within error of the 4.0 it started at$" $L && grep -q "| H001 | 1 | [0-9a-f]* | P001-003 | literature | narrows | reader-a | tool |" $L || bad=1
+grep -q "the evidence is the brain's own result (E001), so the standing against the literature does not move" j3.txt || bad=1
+J H001 P003-003 supports "" --line 1 > e1.txt 2>&1 && bad=1; grep -q "a judgement needs its reason" e1.txt || bad=1
+J H001 P003-003 proves "it does" --line 1 > e2.txt 2>&1 && bad=1; grep -q "'proves' is not a verdict (supports, contradicts, narrows, outside, unclear)" e2.txt || bad=1
+J H001 P001-007 supports "the authors say so" --line 1 > e3.txt 2>&1 && bad=1; grep -q "P001-007 is a card of type claim: a judgement is of a live observation, model or oddity card" e3.txt || bad=1
+J H001 P003-004 supports "no line named" > e4.txt 2>&1 && bad=1; grep -q "H001 has 2 expectation lines.*say which with --line" e4.txt || bad=1
+python3 tools/mesh.py calibrate standing H001 > s1.txt; grep -q "^    against the literature: untested, narrowed · independent sources for 0, against 0$" s1.txt && grep -q "^    with the brain's own results (E001): contested, narrowed · independent sources for 1 (the brain's own), against 1 (the brain's own)$" s1.txt \
+  && grep -q "^    owed: $((N-5)) ($((N-5)) never judged, 0 reopened)$" s1.txt && grep -q "^    supports    P003-003 .* by reader-a (the brain's own result: E001): 3.8 after cooling" s1.txt || bad=1
+python3 tools/mesh.py show H001 > sh.txt; grep -q "^STANDING against the literature: untested, narrowed · independent sources for 0, against 0 · " sh.txt && grep -q "^STANDING with the brain's own results (E001): contested, narrowed · independent sources for 1, against 1$" sh.txt || bad=1
+python3 tools/mesh.py ask "is the loss of capacity on heating reversible" | grep -A2 "^H001 \[hypothesis, supported\] " > ak.txt; grep -q "^  standing against the literature: untested, narrowed" ak.txt && grep -q "^  standing with the brain's own results (E001): contested, narrowed" ak.txt || bad=1
+[ $bad = 0 ] && pass "each verdict is recorded with its reason, reader and date, and the label follows by the fixed rule, against the literature and apart from it with the brain's own results" || { cat j*.txt e*.txt s1.txt sh.txt ak.txt; fail "calibration: verdicts and labels"; }
+# a move is logged when a judgement changes a label or a count of independent sources, and only then
+M=ledger/calibration-moves.md
+[ "$(grep -c '^- ' $M)" = 3 ] && grep -q "^- [0-9-]* | H001 | with the brain's own results | untested → supported; independent sources for 0 → 1, against 0 → 0; against the literature it stays untested | line 1: untested → supported; .* | P003-003 supports on line 1 (the brain's own: E001), by reader-a: " $M \
+  && grep -q "| H001 | against the literature | untested → untested, narrowed; independent sources for 0 → 0, against 0 → 0; with the brain's own results: supported → supported, narrowed; " $M \
+  && grep -q "| H001 | with the brain's own results | supported, narrowed → contested, narrowed; independent sources for 1 → 1, against 0 → 1; against the literature it stays untested, narrowed |" $M \
+  && ! grep -q "| H001 | against the literature | .*cont" $M && grep -q "^moved: .* H001 | with the brain's own results | untested → supported" j3.txt && ! grep -q "^moved" j1.txt || bad=1   # a result of the brain's own never moves the standing against the literature
+J H001 P003-003 supports "3.8 after cooling, within error of the 4.0 it started at" --line 1 --by reader-a > j6.txt; grep -q "already recorded" j6.txt && [ "$(grep -c '^- ' $M)" = 3 ] || bad=1
+python3 tools/mesh.py calibrate moved > mv.txt; grep -q "^Standings moved: 3 " mv.txt && grep -q "^Text to be revised by a reader (1)" mv.txt && grep -q "^- H001 \[hypothesis, updated 2026-11-20; moved " mv.txt || bad=1
+python3 tools/mesh.py calibrate moved --since 2999-01-01 | grep -q "^Standings moved since 2999-01-01: 0 " || bad=1
+sed -i "s/^updated: 2026-11-20$/updated: $(date +%F)/" hypotheses/H001-*.md; python3 tools/mesh.py calibrate moved | grep -q "^Text to be revised by a reader (0)" || bad=1
+git diff --quiet -- hypotheses/ 2>/dev/null; grep -q "^status: supported$" hypotheses/H001-*.md || bad=1   # the tool changes no conclusion's text or status
+[ $bad = 0 ] && pass "a move is logged once, as a move of the standing it moved" || { cat $M mv.txt j6.txt; fail "calibration: moves"; }
+# a table of judgements is recorded whole or not at all
+n0=$(grep -c '^- ' $L)
+printf '| conclusion | evidence | verdict | reason | line | by |\n|---|---|---|---|---|---|\n| K001 | P003-003 | supports | back at 3.8 after cooling, from 1.4 | 1 | reader-c |\n| K001 | P003-040 | agrees | the line fits | 1 | reader-c |\n| K001 | P009-001 | supports | no such card | 1 | reader-c |\n' > tab.md
+J --from tab.md > t1.txt 2>&1 && bad=1; grep -q "is refused whole, and nothing of it is recorded; 2 faulty rows" t1.txt && grep -q "^  line 4: 'agrees' is not a verdict" t1.txt && grep -q "^  line 5: 'P009-001' is not an evidence card" t1.txt && [ "$(grep -c '^- ' $L)" = "$n0" ] || bad=1
+printf '| conclusion | evidence | verdict | reason | line | by |\n|---|---|---|---|---|---|\n| K001 | P003-003 | outside | the value after cooling, not at 45 °C | 1 | reader-c |\n| [[K001]] | P003-040 | unclear | a model, not a measurement | | |\n' > tab.md
+J --from tab.md --by reader-d > t2.txt 2>&1 || bad=1; grep -q "^calibrate judge: 2 judgements recorded, 0 already recorded" t2.txt && grep -q "| K001 | 1 | [0-9a-f]* | P003-040 | own | unclear | reader-d | tool |" $L || bad=1
+printf 'K001\tP001-006\toutside\tone film, a transient\t1\treader-c\n' > tab.tsv; J --from tab.tsv > t3.txt 2>&1 && grep -q "1 judgement recorded" t3.txt || bad=1
+[ $bad = 0 ] && pass "a table of judgements with a faulty row is refused whole, with the rows named, and a sound one is recorded" || { cat t1.txt t2.txt t3.txt; fail "calibration: --from"; }
+# a judged pair stays judged; it reopens only when one side changes
+[ -z "$(cq reopened K001 1)" ] && [ "$(cq label K001 1)" = "supported" ] || bad=1
+python3 tools/mesh.py build > b2.txt 2>&1; [ -z "$(cq reopened K001 1)$(cq reopened H001 1)" ] || bad=1
+sed -i 's/^- concepts:: \(.*\)$/- concepts:: \1, [[swelling]]/' sources/P001-*/P001-003-*.md; python3 tools/mesh.py build > /dev/null 2>&1; [ -z "$(cq reopened K001 1)" ] || bad=2
+J K001 P002-003 narrows "holds in water; in acetonitrile nothing falls" --line 1 --by reader-b > j7.txt; [ -z "$(cq reopened K001 1)" ] || bad=3
+[ $bad = 0 ] && pass "a judged pair stays judged after build, after a concepts change and after another judgement" || { fail "calibration: a judged pair did not stay judged ($bad)"; }
+sed -i 's/\(- value:: \[\[binding-capacity\]\] = \)4\.2/\14.4/' sources/P001-*/P001-003-*.md; [ "$(cq reopened K001 1)" = "P001-003" ] || bad=1
+python3 tools/mesh.py calibrate pairs K001 > p2.txt; grep -B3 "note: reopened: the evidence card has changed in what it reports; it was judged supports on .* by card" p2.txt | grep -q "^  1\. P001-003 " || bad=1   # reopened pairs come first
+[ "$(cq label K001 1)" = "supported, narrowed, 1 owed" ] || bad=1
+J K001 P001-003 supports "4.4 at 25 °C against 1.3 at 45 °C" --line 1 --by reader-a > /dev/null; [ -z "$(cq reopened K001 1)" ] || bad=1
+cadd "sources/P001-*/P001-004-*.md" "corrected:: 2026-12-02 — the published correction gives 1.5, not 1.3"; [ "$(cq reopened K001 1)" = "P001-004" ] || bad=2
+J K001 P001-004 supports "1.5 at 45 °C is still well below 4.4" --line 1 --by reader-a > /dev/null
+cadd "sources/P003-*/P003-own-*.md" "retracted:: 2026-12-03 — withdrawn for the test"; [ "$(cq reopened K001 1)" = "P003-001 P003-002 P003-003 P003-040" ] || bad=3
+cdel "sources/P003-*/P003-own-*.md" "retracted:: 2026-12-03 — withdrawn for the test"; [ -z "$(cq reopened K001 1)" ] || bad=4
+python3 - <<'PY'
+import glob
+f = glob.glob("findings/K001-*.md")[0]; t = open(f, encoding="utf-8").read(); a = "the capacity at 45 °C is well below the capacity at 25 °C"; assert a in t
+open(f, "w", encoding="utf-8").write(t.replace(a, "the capacity at 45 °C is less than half the capacity at 25 °C", 1))
+PY
+R=$(cq reopened K001 1 | wc -w); [ "$R" -ge 6 ] && python3 tools/mesh.py calibrate standing K001 | grep -q "REOPENED: the line's text has changed" || bad=5
+RH=$(cq reopened H001 1 | wc -w); [ "$RH" = 1 ] && python3 tools/mesh.py calibrate | grep -q "Pairs reopened: $((R+RH))\." || bad=6   # the changed value reopened the hypothesis's judgement of that card too
+[ $bad = 0 ] && pass "a judged pair reopens after a changed value, a correction, a retraction of its source and a changed line, and is listed first" || { cat p2.txt; python3 tools/mesh.py calibrate standing K001; fail "calibration: reopening ($bad)"; }
+python3 tools/mesh.py calibrate reopen H001 > ro.txt; grep -q "every judgement of 1 conclusion is reopened (H001)" ro.txt && [ "$(cq reopened H001 1 | wc -w)" = 5 ] || { cat ro.txt; fail "calibration: reopen on demand"; }
+pass "calibrate reopen reopens every judgement of a conclusion for a full reassessment"
+# a retired evidence card: its judgements leave the standing and are listed as withdrawn, once
+S0="$(cq sig H001 1)"; cadd "sources/P003-*/P003-001-*.md" "retired:: a duplicate of P003-003, for the test"
+python3 tools/mesh.py calibrate > c1.txt; grep -q "^Evidence withdrawn: 2: " c1.txt && grep -q "P003-001 on H001 line 1 (it was judged contradicts on " c1.txt || bad=1
+[ "$S0" = "('contested, narrowed', 1, 1)" ] && [ "$(cq sig H001 1)" = "('supported, narrowed', 1, 0)" ] || bad=1
+python3 tools/mesh.py build > b3.txt 2>&1; grep -q "^calibration: 0 judgements read from the cards' own lines and 2 withdrawn with their evidence.*; 1 standing moved" b3.txt && [ "$(grep -c ' | withdrawn | tool | ' $L)" = 2 ] || bad=1
+grep -q "| H001 | with the brain's own results | contested, narrowed → supported, narrowed; .* | evidence withdrawn: P003-001 retired or gone$" $M || bad=1
+python3 tools/mesh.py build > /dev/null 2>&1; [ "$(grep -c ' | withdrawn | tool | ' $L)" = 2 ] || bad=1
+[ $bad = 0 ] && pass "a retired evidence card is withdrawn: its judgements leave the standing, are listed, and are recorded once" || { cat c1.txt b3.txt $M; fail "calibration: evidence withdrawn"; }
+# a reader's pair the tool did not propose counts in the miss rate; a sweep shows what the pairing left out
+python3 tools/mesh.py calibrate sweep --n 1 > w1.txt; C1=$(sed -n '3s/ .*//p' w1.txt); grep -q "^  last swept: never$" w1.txt && grep -q "^  close it: mesh.py calibrate swept $C1 --by <who>$" w1.txt && grep -Eq "^Size of this list: [0-9]+ characters" w1.txt || bad=1
+python3 tools/mesh.py calibrate swept $C1 --by reader-a > w2.txt; grep -q "^calibrate swept: $C1 swept on $(date +%F) by reader-a" w2.txt && grep -q "| $C1 | 0 | - | \* | - | swept | reader-a |" $L || bad=1
+python3 tools/mesh.py calibrate sweep --n 50 > w3.txt; [ "$(grep -c '^  last swept: never$' w3.txt)" = 4 ] && [ "$(grep '^  last swept: ' w3.txt | tail -1)" = "  last swept: $(date +%F) by reader-a" ] || bad=1   # the one swept comes last
+sed -n '/^K001 /,/^  close it/p' w3.txt > w4.txt; grep -q "^  candidates the pairing did not propose: " w4.txt && grep -q "^    P002-002 \[observation\].* · of a source it rests on; names binding-capacity$" w4.txt && ! grep -q "^    P001-004 " w4.txt || bad=1   # dropped by its solvent, so offered to the sweep; a paired card is not
+python3 tools/mesh.py calibrate | grep -q "^Miss rate of the pairing: 1 of [0-9]* judgements that support, contradict or narrow were on pairs the tool had not proposed" || bad=1   # K001 against P002-003, above
+J K001 P002-002 contradicts "invented for the test: read as a value in water" --line 1 --by reader-b > j8.txt; grep -q "the tool had not proposed this pair, which counts in the miss rate" j8.txt && grep -q "| K001 | 1 | [0-9a-f]* | P002-002 | literature | contradicts | reader-b | reader |" $L || bad=1
+python3 tools/mesh.py calibrate | grep -q "^Miss rate of the pairing: 2 of " || bad=1
+[ $bad = 0 ] && pass "a reader's unproposed pair counts in the miss rate, and a sweep lists what the pairing did not propose until it is closed" || { cat w1.txt w2.txt w4.txt j8.txt; python3 tools/mesh.py calibrate; fail "calibration: sweep and miss rate"; }
+# what is owed: calibrate, health, sync and weekly
+python3 tools/mesh.py calibrate > c2.txt; O=$(sed -n 's/^Pairs never judged: \([0-9]*\),.*Pairs reopened: \([0-9]*\)\..*/\1 \2/p' c2.txt); set -- $O; NV=$1; RO=$2
+grep -q "^Conclusions that state no expectation line: 3 of 5 (finding 0 of 1, gap 2 of 2, hypothesis 0 of 1, tension 1 of 1)" c2.txt && grep -q "^Ceiling: none set, so nothing is enforced (\`calibration_ceiling\` in MESH.json; only the user sets it)\.$" c2.txt && [ "$NV" -gt 0 ] && [ "$RO" -gt 0 ] || bad=1
+CL="Calibration owed: 3 of 5 conclusions state no expectation line; $NV pairs never judged; $RO reopened; 2 judgements withdrawn with their evidence\. "
+python3 tools/mesh.py health > h1.txt; grep -q "^$CL" h1.txt || bad=1
+git add -A; git commit -qm "calibration test"; python3 tools/mesh.py sync --no-push > sy1.txt 2>&1; grep -q "^$CL" sy1.txt || bad=1
+python3 tools/mesh.py weekly > wk.txt; head -1 wk.txt | grep -q "conclusions_with_no_expectation_line=3; calibration_pairs_owed=$((NV+RO)); " && grep -q "^## Calibration (since calibration began)$" wk.txt && grep -q "^5\. Owed: $CL" wk.txt && grep -q "^1\. Standings that moved: [0-9]*$" wk.txt \
+  && grep -q "^  - [0-9-]* | H001 | with the brain's own results | untested → supported" wk.txt && grep -q "^Text to be revised by a reader: " wk.txt || bad=1
+[ $bad = 0 ] && pass "calibrate, health, sync and weekly say what is owed, and weekly lists every move since the last weekly line" || { cat c2.txt wk.txt; grep "^Calibration" h1.txt sy1.txt; fail "calibration: what is owed"; }
+# the ceiling: unset, nothing is enforced; set by the user and passed, no new paper is started
+ccap() { python3 - "$1" <<'PY'
+import json, sys
+d = json.load(open("MESH.json", encoding="utf-8"))
+if sys.argv[1] == "none": d.pop("calibration_ceiling", None)
+else: d["calibration_ceiling"] = int(sys.argv[1])
+json.dump(d, open("MESH.json", "w", encoding="utf-8"), indent=1)
+PY
+}
+[ "$(python3 tools/mesh.py id P 2>&1)" = "P004" ] || bad=1
+ccap 2; python3 tools/mesh.py id P > g1.txt 2>&1 && bad=1; grep -q "^id P: stopped\. $((NV+RO)) pairs of a conclusion's line and an evidence card wait for a judgement ($NV never judged, $RO reopened), over the ceiling of 2 (\`calibration_ceiling\` in MESH.json)" g1.txt && grep -q "mesh.py calibrate pairs" g1.txt && grep -q "Only the user changes the ceiling" g1.txt || bad=1
+echo "A new paper's text, long enough to anchor as one paragraph of a source." > new.txt; python3 tools/mesh.py anchor P004 new.txt > g2.txt 2>&1 && bad=1; grep -q "^anchor P004: stopped" g2.txt && [ ! -e sources/P004 ] || bad=1
+python3 tools/mesh.py health | grep -q "^Calibration owed: .* OVER THE CEILING of 2 (\`calibration_ceiling\` in MESH.json): no new paper can be started until the pairs are judged\.$" || bad=1
+python3 tools/mesh.py id L > /dev/null 2>&1 || bad=1
+ccap $((NV+RO)); [ "$(python3 tools/mesh.py id P 2>&1)" = "P004" ] || bad=1
+ccap none; [ "$(python3 tools/mesh.py id P 2>&1)" = "P004" ] || bad=1
+[ $bad = 0 ] && pass "the ceiling unset enforces nothing and set stops a new paper" || { cat g1.txt g2.txt; fail "calibration: the ceiling"; }
+# the digest for one source, and the file of judgements its reader leaves in the paper's folder
+python3 tools/mesh.py calibrate digest P002 > d1.txt; grep -q "^Digest for P002 (García et al\. (2023)\|^Digest for P002 (" d1.txt && ! grep -Eq "^  [0-9]+\. P00[13]-" d1.txt && grep -Eq "^Size of this list: [0-9]+ characters, about [0-9]+ tokens\.$" d1.txt && grep -q "^What the results of P002 did to the theories and hypotheses, as judged so far" d1.txt || bad=1
+ND=$(grep -Ec "^  [0-9]+\. P002-" d1.txt); grep -q "^Digest for P002 .* $ND pairs\? to judge" d1.txt || bad=1
+cadd "gaps/G002-*.md" "expects:: [[film-thickness]] | [[solvent]] = [[acetonitrile]] — for: a film thickness measured in acetonitrile at 25 and at 45 °C"
+cadd "sources/P002-*/P002-003-*.md" "concepts:: [[film-thickness]]"
+python3 tools/mesh.py calibrate digest P002 > d2.txt; grep -q "^G002 \[gap, " d2.txt && grep -A3 "^G002 " d2.txt | grep -q "line 1 (expects): film-thickness | solvent = acetonitrile" || bad=1
+D=$(ls -d sources/P002-*/); printf '| conclusion | evidence | verdict | reason | line | by |\n|---|---|---|---|---|---|\n| G002 | P002-003 | outside | the card gives a capacity, no thickness | 1 | |\n' > "${D}P002_calibration.md"
+python3 tools/mesh.py calibrate | grep -q "^Files of judgements not yet taken in: sources/P002-.*/P002_calibration.md" || bad=1
+git add -A; git commit -qm "a paper's judgements"; python3 tools/mesh.py sync --no-push > "$T/sy2.txt" 2>&1 || bad=1; cp "$T/sy2.txt" sy2.txt
+grep -q "^calibration: sources/P002-.*/P002_calibration.md taken in: 1 judgement recorded, 0 already recorded\.$" sy2.txt && grep -q "| G002 | 1 | [0-9a-f]* | P002-003 | literature | outside | reader of P002 | tool |" $L && [ -z "$(git status --porcelain | grep -v ' sy2.txt$')" ] || bad=1
+python3 tools/mesh.py sync --no-push > sy3.txt 2>&1; ! grep -q "taken in" sy3.txt && [ "$(grep -c '| G002 | 1 | .* | P002-003 | literature | outside' $L)" = 1 ] || bad=1
+printf '| G002 | P002-002 | perhaps | not a verdict | 1 | |\n' >> "${D}P002_calibration.md"; python3 tools/mesh.py sync --no-push > sy4.txt 2>&1 || true
+grep -q "^calibration: sources/P002-.*/P002_calibration.md is not taken in: line 4: 'perhaps' is not a verdict" sy4.txt && ! grep -q "P002-002 | perhaps" $L || bad=1
+sed -i '$d' "${D}P002_calibration.md"
+[ $bad = 0 ] && pass "digest lists only what the source bears on, and a paper's file of judgements is taken in by sync, once, or refused whole" || { cat d1.txt d2.txt sy2.txt sy3.txt sy4.txt; fail "calibration: digest and a paper's file"; }
+# format 2: a theory's or hypothesis's prediction that names its variable is an expectation line too
+schema 2; cadd "hypotheses/H001-*.md" "predicts:: [[binding-capacity]] = 4.0 ± 0.3 mg g-1 — when [[temperature]] = 25 degC, [[solvent]] = [[water]]; computed; from E1"
+[ "$(cq lines H001)" = "1:predicts 2:expects 3:expects" ] || bad=1; (python3 tools/mesh.py check || true) > k3.txt 2>&1; ! grep -q "is not understood\|from E1" k3.txt || bad=1
+[ "$(cq labelown H001 2 | sed 's/, [0-9]* owed//')" = "supported, narrowed" ] || bad=1   # the lines below it keep their judgements: a line is known by its text, not its number
+schema 1; [ "$(cq lines H001)" = "1:expects 2:expects" ] || bad=1
+[ $bad = 0 ] && pass "in format 2 a prediction that names its variable is read as an expectation line, and a line keeps its judgements when another is written above it" || { cat k3.txt; cq lines H001; fail "calibration: predicts as a line"; }
+cdel "hypotheses/H001-*.md" "predicts:: [[binding-capacity]] = 4.0 ± 0.3 mg g-1 — when [[temperature]] = 25 degC, [[solvent]] = [[water]]; computed; from E1"
+# theories and hypotheses carry their mathematics
+cp hypotheses/H001-*.md "$T/h1.md"; H=$(ls hypotheses/H001-*.md)
+python3 - "$H" <<'PY'
+import re, sys
+p = sys.argv[1]; t = open(p, encoding="utf-8").read(); open(p, "w", encoding="utf-8").write(re.sub(r"## Mathematical statement\n.*?(?=^## )", "", t, flags=re.S | re.M))
+PY
+(python3 tools/mesh.py check || true) > m1.txt 2>&1; grep -q "^warn  H001: states no mathematics: it has no '## Mathematical statement' section" m1.txt && grep -q "^check: 0 errors" m1.txt || bad=1
+python3 tools/mesh.py health | grep -q "^Theories and hypotheses that state no mathematics: 1 of 1 (H001)\. " || bad=1
+python3 - "$H" <<'PY'
+import sys
+p = sys.argv[1]; t = open(p, encoding="utf-8").read()
+open(p, "w", encoding="utf-8").write(t.replace("## Connections", "## Mathematical statement\n\nE1: $Q(T) = Q_0 (1 - \\alpha s(T))$\n\n## Connections", 1))
+PY
+(python3 tools/mesh.py check || true) > m2.txt 2>&1; grep -q "^warn  H001: states no mathematics: its '## Mathematical statement' section lacks a numbered equation and the Symbols: list" m2.txt || bad=2
+sed -i 's/^E1: \(.*\)\$$/E1: \1$ — formalised here\n\nSymbols:\n- $Q$: binding capacity, in µmol per g of film/' "$H"
+(python3 tools/mesh.py check || true) > m3.txt 2>&1; ! grep -q "states no mathematics" m3.txt && grep -q "^warn  H001: its '## Mathematical statement' section marks no parameter" m3.txt || bad=3
+sed -i 's/^- \$Q\$: binding capacity, in µmol per g of film$/&\n\nParameters: no free parameter/' "$H"
+cadd "hypotheses/H001-*.md" "expects:: [[binding-capacity]] — for: the capacity follows the thickening; against: it does not; from E2"
+(python3 tools/mesh.py check || true) > m4.txt 2>&1; ! grep -q "states no mathematics\|marks no parameter" m4.txt && grep -q "^warn  H001: 'expects:: .*follows 'from E2', and the card's '## Mathematical statement' section states no equation E2" m4.txt || bad=4
+sed -i 's/; from E2$/; from E1/' "$H"; (python3 tools/mesh.py check || true) > m5.txt 2>&1; ! grep -q "from E" m5.txt && ! python3 tools/mesh.py health | grep -q "state no mathematics" || bad=5
+[ $bad = 0 ] && pass "a theory or hypothesis that states no mathematics is warned about and counted, and a line may name the equation it follows from" || { cat m$bad.txt; fail "calibration: mathematics ($bad)"; }
+cp "$T/h1.md" "$H"
+# the plan file: the step survives an upgrade, and a plan nobody updates is said
+python3 - <<'PY'
+import re
+t = open("CLAUDE.md", encoding="utf-8").read(); t2 = re.sub(r"\n5\. If the vault has a `PLAN\.md`.*?(?=\n\n)", "", t, flags=re.S)
+open("CLAUDE.md", "w", encoding="utf-8").write(t2 + "\nRead PLAN.md every session (the owner's own note).\n")
+PY
+python3 "$MESH" upgrade . > /dev/null; grep -q "^5\. If the vault has a \`PLAN.md\` at its root, read it after the first sync and update it before the last: change the$" CLAUDE.md && grep -q "theories, hypotheses or what to do next, read it\.$" CLAUDE.md && grep -q "the owner's own note" CLAUDE.md || bad=1
+! python3 tools/mesh.py health | grep -q "^PLAN.md" || bad=1
+printf '# The plan\n\n## Steps\n\n1. Measure the thickness in acetonitrile: open\n\n## Log\n\n- 2026-01-05 the plan was written\n' > PLAN.md; git add -A; git commit -qm "cards and a plan"
+python3 tools/mesh.py health > h3.txt; grep -q "^PLAN.md: the plan has not been updated since 2026-01-05, and the cards were last committed on $(git log -1 --format=%cs)\. " h3.txt || bad=2
+python3 tools/mesh.py sync --no-push 2>&1 | grep -q "^PLAN.md: the plan has not been updated since 2026-01-05" || bad=3
+printf -- '- %s step 1 reported\n' "$(date +%F)" >> PLAN.md; ! python3 tools/mesh.py health | grep -q "^PLAN.md" || bad=4
+[ $bad = 0 ] && pass "an upgrade keeps the step that sends every session to the vault's plan, and health and sync say when the plan has not been updated" || { cat h3.txt; grep -n "PLAN" CLAUDE.md; fail "the plan file ($bad)"; }
+# experiments feed calibration, and the two repairs
+printf -- '---\ntype: dataset\nstatus: open\nupdated: 2026-12-01\n---\n# Capacities of an unrelated film series\n\n**What it is.** Binding capacities of films nobody in this brain has used.\n\n## Codes\n- id:: D060\n- name:: Unrelated film series\n- concepts:: [[binding-capacity]], [[imprinted-polymer-film]]\n' > data-sets/D060-unrelated-film-series.md
+python3 tools/mesh.py experiment new H001 > x1.txt 2>&1; E1=$(grep -o "E0[0-9][0-9]" x1.txt | head -1); F1=$(ls experiments/$E1-*.md)
+sed -n '/^## Data$/,/^## Code$/p' "$F1" > x1d.txt; grep -q "^- \[\[D050\]\] " x1d.txt && ! grep -q "D060" x1d.txt && grep -q "^- uses:: \[\[D050\]\] — the data$" "$F1" && ! grep -q "^- uses:: \[\[D060\]\]" "$F1" || bad=1   # D050 is the data the hypothesis names; D060 only shares a concept
+python3 tools/mesh.py experiment new "Does the film thin again in acetonitrile?" --concepts binding-capacity > x2.txt 2>&1; E2=$(grep -o "E0[0-9][0-9]" x2.txt | head -1)
+sed -n '/^## Data$/,/^## Code$/p' experiments/$E2-*.md | grep -q "^- (no data-set card is linked from the cards this rests on or from their sources: name the data here" && ! grep -q "^- uses:: \[\[D0" experiments/$E2-*.md || bad=2   # the sweep above it still lists every data set of the brain; the Data section names none
+[ $bad = 0 ] && pass "experiment new suggests only the data and code linked from the cards the hypothesis cites or from their sources" || { cat x1d.txt; fail "experiment new: data and code ($bad)"; }
+python3 - "$F1" <<'PY'
+import re, sys
+p = sys.argv[1]; t = open(p, encoding="utf-8").read()
+def setsec(name, body):
+    global t
+    t = re.sub(r"(^## " + re.escape(name) + r"\s*\n)(.*?)(?=^## )", lambda m: m.group(1) + "\n" + body + "\n\n", t, count=1, flags=re.S | re.M)
+setsec("Analysis plan", "**Primary statistic.** Capacity after cooling.\n**Secondary.** Nothing.\n**Threshold.** At least 3.5.")
+setsec("Registered predictions", "- Under [[H001]]: at least 3.5 after cooling.\n- Under the rival: below 2.")
+setsec("Decision rule", "Supports at 3.5 or more, refutes below 2, otherwise inconclusive.")
+open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py experiment register $E1 > x3.txt 2>&1 || { cat x3.txt; fail "calibration: register"; }
+mkdir -p "$T/calrun"; printf 'print("capacity after cooling: 3.8")\n' > "$T/calrun/run.py"; printf 'capacity after cooling: 3.8\n' > "$T/calrun/summary.txt"; printf 'a\tb\n1\t2\n' > "$T/calrun/table.tsv"; printf 'python 3\n' > "$T/calrun/environment.txt"; printf 'note one\n' > "$T/calrun/notes.md"
+python3 tools/mesh.py experiment run $E1 --from "$T/calrun" > x4.txt 2>&1 && bad=1; grep -q "^experiment run: no output file found; name it with --log <file> .*the folder has 2)\. The run folder holds: environment.txt, notes.md, run.py, summary.txt, table.tsv$" x4.txt || bad=1
+rm "$T/calrun/notes.md"; python3 tools/mesh.py experiment run $E1 --from "$T/calrun" > x5.txt 2>&1 || bad=2
+PR=$(grep -o "^P0[0-9][0-9]" x5.txt | head -1); grep -q "^experiment run: taking summary.txt as the run's output" x5.txt && grep -q "capacity after cooling: 3.8 \^b" sources/$PR-*/${PR}_text.md || bad=2
+grep -q "^The run's cards, once written, are judged with \`mesh.py calibrate digest $PR\`; the hypothesis it tests is always among the conclusions listed\.$" x5.txt || bad=3
+[ $bad = 0 ] && pass "experiment run takes the one text file that is neither code nor a data table, lists the files where it cannot tell, and sends the run's cards to the digest" || { cat x4.txt x5.txt; fail "experiment run: the output file ($bad)"; }
+RD=$(ls -d sources/$PR-*/); printf -- '---\ntype: observation\nstatus: measured\nupdated: %s\n---\n# The rerun gives a swelling ratio of 1.18 at 45 °C\n\nThe rerun gives a swelling ratio of 1.18 at 45 °C in water.\n\n**Source:** the run output\n\n## Codes\n- id:: %s-001\n- anchor:: [[%s_text#^b0001]]\n- loc:: "capacity after cooling: 3.8"\n- concepts:: [[swelling]]\n' "$(date +%F)" "$PR" "$PR" > "${RD}$PR-001-swelling-ratio.md"
+python3 tools/mesh.py build > b4.txt 2>&1; python3 tools/mesh.py calibrate digest $PR > d3.txt; grep -q "^H001 \[hypothesis" d3.txt && grep -q "note: from a sealed run of $E1, which tests H001" d3.txt || { cat b4.txt d3.txt; fail "calibration: a new run's cards are paired with the hypothesis its experiment tests"; }
+pass "the cards of a newly sealed run appear in its digest against the hypothesis the experiment tests"
+# untested lines become proposed experiments: drafted, never registered or run
+cadd "data-sets/D050-*.md" "holds:: variables = [[film-thickness]] by ellipsometry at each step — the run folder's README"
+python3 tools/mesh.py calibrate untested > u1.txt; grep -A4 "^H001 " u1.txt > u2.txt; grep -q "^  line 2 (expects): film-thickness — for: the film thins again on cooling" u2.txt && grep -q "^  held data could test it: D050 (" u2.txt && grep -q "mesh.py experiment new H001 --expects 2$" u2.txt && ! grep -q "line 1 (expects): binding-capacity" u1.txt || bad=1
+python3 tools/mesh.py calibrate untested --data D050 > u3.txt; grep -q "^Data set D050: the untested lines it could test\.$" u3.txt && grep -q "^  line 2 (expects): film-thickness" u3.txt || bad=1
+python3 tools/mesh.py calibrate untested --data D060 | grep -q "^Expectation lines of theories and hypotheses that no judgement supports or contradicts: 0$" && python3 tools/mesh.py calibrate untested --since 2999-01-01 | grep -q "(none carded since that date)" || bad=1
+R0=$(cat ledger/registrations.txt); python3 tools/mesh.py experiment new H001 --expects 2 > x6.txt 2>&1 || bad=1; E3=$(grep -o "E0[0-9][0-9]" x6.txt | head -1); F3=$(ls experiments/$E3-*.md)
+grep -q "^status: proposed$" "$F3" && grep -q "show what \[\[H001\]\] expects (its expectation line 2, untested when this card was drafted)? If it holds: the film thins again on cooling\. If it does not: it stays thick\.$" "$F3" \
+  && grep -q "^- If \[\[H001\]\] holds: the film thins again on cooling\.$" "$F3" && grep -q "^- If it does not: it stays thick\.$" "$F3" && grep -q "^- tests:: \[\[H001\]\] — its expectation line 2" "$F3" \
+  && grep -q "^- drafted_from:: H001 line 2 ([0-9a-f]\{8\}) — film-thickness — for: " "$F3" && grep -q "^- uses:: \[\[D050\]\] — the data$" "$F3" && [ "$(cat ledger/registrations.txt)" = "$R0" ] && grep -q "nothing is registered and nothing is run by this" x6.txt || bad=1
+python3 tools/mesh.py experiment new H001 --expects 9 > x7.txt 2>&1 && bad=1; grep -q "H001 has no expectation line 9" x7.txt || bad=1
+python3 tools/mesh.py experiment register $E3 > x8.txt 2>&1 && bad=1; grep -q "fill ## Analysis plan, ## Decision rule first" x8.txt || bad=1
+(python3 tools/mesh.py check || true) > k4.txt 2>&1; grep -q "^check: 0 errors" k4.txt || bad=1
+[ $bad = 0 ] && pass "an untested expectation line that held data could test is drafted as an experiment card marked proposed, and nothing is registered or run" || { cat u1.txt x6.txt x7.txt x8.txt "$F3"; grep ERROR k4.txt; fail "calibration: untested lines"; }
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"
+
+# 2.3.12: data against theory. Each result is set against every account at once, and the judgements on record say
+# what it did: it separates two rival accounts, every account predicts it, an account forbids it, no account bears on
+# it, or pairs still wait. The brain's own results are kept apart from the literature's in every standing.
+rm -rf "$T/cal2"; cp -r "$ROOT/demo-vault" "$T/cal2"; cd "$T/cal2"; cp "$MESH" tools/mesh.py; export BRAIN_MESH_NO_MARK=1; rm -f ledger/calibration.md; bad=0
+python3 tools/mesh.py spaces define medium "What the film sits in: the solvent and its temperature." > /dev/null; python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null; python3 tools/mesh.py spaces define response "What the film does: how much it binds." > /dev/null
+theory() { cat > "theories/$1-$2.md" <<CARD
+---
+type: theory
+status: active
+updated: 2026-12-01
+---
+# $3
+
+**Core claim.** $3.
+
+## Mathematical statement
+
+E1: \$Q(T) = Q_0 (1 - \\alpha s(T))\$ — formalised here
+
+Symbols:
+- \$Q\$: binding capacity, in µmol per g of film
+- \$s\$: fractional thickening of the film (dimensionless)
+
+Parameters:
+- \$\\alpha\$: fitted
+
+## Codes
+- id:: $1
+- concepts:: [[binding-capacity]], [[swelling]]
+- graded:: 2026-12-01 active — written for the test
+$4
+CARD
+}
+theory T001 capacity-loss-is-swelling "Capacity loss on heating is solvent uptake swelling the network" "- expects:: [[binding-capacity]] | [[solvent]] = [[acetonitrile]] — for: heating leaves the capacity unchanged; against: heating lowers the capacity; from E1"
+theory T002 capacity-loss-is-thermal-damage "Capacity loss on heating is thermal damage to the cavities" "- rivals:: [[T001]] — one says the solvent decides, the other that heat alone does
+- expects:: [[binding-capacity]] | [[solvent]] = [[acetonitrile]] — for: heating lowers the capacity; against: heating leaves the capacity unchanged"
+python3 tools/mesh.py build > b0.txt 2>&1; grep -q "^check: 0 errors" b0.txt || { cat b0.txt; fail "data against theory: the fixture does not build"; }
+J() { python3 tools/mesh.py calibrate judge "$@"; }; L=ledger/calibration.md; M=ledger/calibration-moves.md
+cq2() { python3 - "$@" <<'PY'
+import sys; sys.path.insert(0, "tools"); import mesh as M
+m = M.Mesh("."); V = M.calib_view(m); a = sys.argv[1:]
+if a[0] == "lit": print(V.signature(a[1], None, True))
+elif a[0] == "own": print(V.signature(a[1], None, False))
+elif a[0] == "outcome": print(M.calib_outcome(m, a[1])[0])
+PY
+}
+# the brain's own result against a theory: the standing against the literature stays where it was
+J T002 P003-004 contradicts "our own films hold 3.9 in acetonitrile" --by reader-a > j1.txt
+[ "$(cq2 lit T002)" = "('untested', 0, 0)" ] && [ "$(cq2 own T002)" = "('contradicted', 0, 1)" ] || bad=1
+grep -q "| T002 | 1 | [0-9a-f]* | P003-004 | own | contradicts | reader-a | tool |" $L && [ "$(grep -c '^- ' $M)" = 1 ] && grep -q "^- [0-9-]* | T002 | with the brain's own results | untested → contradicted; independent sources for 0 → 0, against 0 → 1; against the literature it stays untested | " $M || bad=1
+python3 tools/mesh.py calibrate standing T002 > s1.txt; grep -q "^  against the literature: untested · independent sources for 0, against 0$" s1.txt && grep -q "^  with the brain's own results (E001): contradicted · independent sources for 0, against 1 (the brain's own)$" s1.txt || bad=1
+python3 tools/mesh.py theories > th.txt 2>&1; grep -q "^T002 against the literature: untested · " th.txt && grep -q "^T002 with the brain's own results (E001): contradicted · " th.txt && grep -q "^T001 against the literature: untested · " th.txt && ! grep -q "^T001 with the brain's own" th.txt || bad=1
+[ $bad = 0 ] && pass "an own result that contradicts a theory leaves its standing against the literature unchanged and shows on the second line, with its experiment" || { cat j1.txt s1.txt th.txt $M; fail "calibration: the brain's own result"; }
+# the same result from a literature source moves the first line
+J T002 P002-004 contradicts "no change on heating in acetonitrile, p = 0.41" --by reader-a > j2.txt
+[ "$(cq2 lit T002)" = "('contradicted', 0, 1)" ] && [ "$(cq2 own T002)" = "('contradicted', 0, 2)" ] && grep -q "^- [0-9-]* | T002 | against the literature | untested → contradicted; independent sources for 0 → 0, against 0 → 1; with the brain's own results: contradicted (label unchanged); independent sources for 0 → 0, against 1 → 2 | " $M || bad=1
+grep -q "| T002 | 1 | [0-9a-f]* | P002-004 | literature | contradicts |" $L || bad=1
+# the brain's own results are one group however many runs, and no group of the literature's; a source's kind put right is followed
+J T002 P003-040 contradicts "invented for the test: a second card of the same run" --by reader-a > /dev/null; [ "$(cq2 own T002)" = "('contradicted', 0, 2)" ] && [ "$(cq2 lit K001)" = "('supported', 1, 0)" ] && [ "$(cq2 own K001)" = "('supported', 2, 0)" ] || bad=2
+cp sources/P003-*/P003-own-*.md "$T/p3.md"; cp experiments/E001-*.md "$T/e1.md"
+sed -i 's/^- kind:: own-result$/- kind:: paper/; /^- experiment:: /d' sources/P003-*/P003-own-*.md; sed -i '/^- results:: /d' experiments/E001-*.md
+[ "$(cq2 lit K001)" = "('supported', 2, 0)" ] && [ "$(cq2 lit T002)" = "('contradicted', 0, 2)" ] || bad=3
+cp "$T/p3.md" sources/P003-*/P003-own-*.md; cp "$T/e1.md" experiments/E001-*.md; [ "$(cq2 lit K001)" = "('supported', 1, 0)" ] || bad=3
+[ $bad = 0 ] && pass "the same result from a literature source moves the standing against the literature; own results are one group, and a source's kind put right is followed" || { cat j2.txt $M; fail "calibration: literature against own ($bad)"; }
+# the four outcomes, from the judgements on record
+J T001 P002-004 supports "no change on heating in acetonitrile, as it predicts" --by reader-a > /dev/null       # T001 predicts it, its rival forbids it
+J T001 P002-002 supports "3.9 at 25 °C, the baseline both accounts expect" --by reader-a > /dev/null; J T002 P002-002 supports "3.9 at 25 °C, the baseline both accounts expect" --by reader-a > /dev/null
+J T001 P003-004 unclear "one temperature only" --by reader-a > /dev/null                                    # T002 forbids it (above), and no rival is judged to predict it
+J T001 P002-003 supports "3.7 at 45 °C, within error of 3.9" --by reader-a > /dev/null                       # T002 not judged
+for x in "P002-004 separates" "P002-002 predicted by all" "P003-004 forbidden" "P002-003 not judged yet" "P001-005 unexplained" "P001-003 unexplained"; do set -- $x; e=$1; shift; [ "$(cq2 outcome $e)" = "$*" ] || { echo "$e: $(cq2 outcome $e), not $*"; bad=1; }; done
+python3 tools/mesh.py calibrate data P002 > d1.txt; sed -n '/^P002-004 /,/^$/p' d1.txt > d1a.txt
+grep -q "^Data against theory: the results of P002, each set against every expectation line of a theory or hypothesis it is paired with\. 4 cards: separates 1 · predicted by all 1 · unexplained 1 · not judged yet 1\.$" d1.txt || bad=1
+grep -q "value:: binding-capacity = no significant change" d1a.txt && grep -q "^  T001 \[theory\] line 1 (expects): binding-capacity | solvent = acetonitrile — for: heating leaves the capacity unchanged.* → supports, by reader-a on $(date +%F)$" d1a.txt \
+  && grep -q "^  T002 \[theory\] line 1 (expects): .* → contradicts, by reader-a on " d1a.txt && grep -q "^  outcome: separates · T001 predicts it and its rival T002 forbids it · from the literature$" d1a.txt || bad=1
+grep -q "^  outcome: predicted by all · every one of the 2 accounts paired with it predicts it (T001, T002), so it discriminates nothing · from the literature$" d1.txt && grep -q "^  T002 \[theory\] line 1 (expects): .* → not judged$" d1.txt && grep -q "^  outcome: not judged yet · 1 of its 2 pairs wait for a judgement · from the literature$" d1.txt || bad=1
+python3 tools/mesh.py calibrate data P003 --n 50 > d2.txt; grep -q "^  outcome: forbidden · T002 forbids it, and no rival is judged to predict it · the brain's own result (E001)$" d2.txt || bad=1
+python3 tools/mesh.py calibrate data P001 > d3.txt; grep -q "^  outcome: unexplained · no line of a theory or hypothesis is paired with it · from the literature$" d3.txt && grep -q "^  outcome: unexplained · no line of a theory or hypothesis is paired with it; a finding, tension, contradiction or gap is paired with it (K001) · from the literature$" d3.txt || bad=1
+python3 tools/mesh.py calibrate data --unjudged > d4.txt; grep -q "^P002-003 " d4.txt && ! grep -q "^P002-004 \|^P001-005 " d4.txt && python3 tools/mesh.py calibrate data --since 2026-12-21 | grep -q "the results carded since 2026-12-21.* 1 card: " || bad=1
+python3 tools/mesh.py calibrate digest P002 > d5.txt; grep -q "^  P002-004: separates · T001 predicts it and its rival T002 forbids it · from the literature$" d5.txt && grep -q "^  separates 1 · predicted by all 1 · unexplained 1 · not judged yet 1$" d5.txt || bad=1
+[ $bad = 0 ] && pass "a result set against every account separates rivals, is predicted by all, is forbidden, is unexplained or is not judged yet, and the digest of its source says which" || { cat d1.txt d2.txt d3.txt d4.txt; tail -12 d5.txt; fail "calibration: data against theory"; }
+# the unexplained results, by the space they were measured in and by variable, with what does not fit and nothing works on
+cp tensions/X001-*.md tensions/X002-is-the-thickening-the-cause.md; sed -i 's/^status: .*/status: open/; s/^- id:: X001$/- id:: X002/; /^- explained_by:: /d; /^- resolved_by:: /d' tensions/X002-*.md
+python3 tools/mesh.py calibrate unexplained > u1.txt; NU=$(sed -n 's/^Unexplained results: \([0-9]*\) of the 12 observation and oddity cards are paired with no line of a theory or hypothesis (\([0-9]*\) of them the brain.s own results).*/\1 \2/p' u1.txt); set -- $NU
+[ "${1:-0}" -ge 6 ] && [ "${2:-0}" -ge 3 ] && grep -q "^## response ([0-9]*)$" u1.txt && grep -q "^## material (1)$" u1.txt && grep -A2 "^## material" u1.txt | grep -q "P001-005 \[observation\] Smith & Jones (2021): The film thickens" && ! grep -q "P002-004\|P002-002" u1.txt || bad=1
+grep -q "^Confirmed open contradictions and open tensions that no hypothesis, theory or experiment works on: 1\. " u1.txt && grep -q "^  X002 \[tension\] " u1.txt || bad=1
+python3 tools/mesh.py calibrate unexplained --space material > u2.txt; grep -q "^Unexplained results: 1 of the 12 observation and oddity cards measured in material " u2.txt && ! grep -q "^## response" u2.txt || bad=1
+python3 tools/mesh.py calibrate unexplained --concept film-thickness | grep -q "^    P001-005 \[observation\] .* = film-thickness = 18 % increase$" || bad=1
+python3 tools/mesh.py calibrate unexplained --space nowhere > u3.txt 2>&1 && bad=1; grep -q "'nowhere' is not a space this vault names (medium, material, response)" u3.txt || bad=1
+[ $bad = 0 ] && pass "calibrate unexplained lists the results no account is paired with, by space and variable, with the contradictions and tensions nothing works on" || { cat u1.txt u2.txt u3.txt; fail "calibration: unexplained"; }
+# the report: what the data did to the theories, counts first
+python3 tools/mesh.py calibrate report > r1.txt
+grep -q "^1\. Standings that moved: [0-9]*$" r1.txt && grep -q "^  - [0-9-]* | T002 | with the brain's own results | untested → contradicted" r1.txt \
+  && grep -q "^2\. Results that separate accounts: 1$" r1.txt && grep -q "^  - P002-004 .* · T001 predicts it and its rival T002 forbids it · from the literature$" r1.txt \
+  && grep -q "^3\. Results that an account forbids: 2$" r1.txt && grep -q "^  - P003-004 .* · T002 forbids it, and no rival is judged to predict it · the brain's own result (E001)$" r1.txt \
+  && grep -q "^4\. Unexplained results (observation and oddity cards that no line of a theory or hypothesis is paired with): $1, of which $2 the brain's own; the newest:$" r1.txt \
+  && grep -q "^5\. Owed: Calibration owed: .* Results set against an account and not judged yet: [0-9]* (\`mesh.py calibrate data --unjudged\`)\.$" r1.txt && grep -q "^6\. Untested lines of theories and hypotheses that held data could test: 0$" r1.txt || bad=1
+[ "$(grep -n '^[1-6]\. ' r1.txt | cut -d. -f1 | cut -d: -f2 | tr -d '\n')" = "123456" ] || bad=1
+python3 tools/mesh.py calibrate report --n 1 > r2.txt; [ "$(sed -n '/^4\. /,/^5\. /p' r2.txt | grep -c '^  - ')" = 1 ] && sed -n '/^4\. /,/^5\. /p' r2.txt | grep -q "^  … $(($1 - 1)) more$" || bad=1
+python3 tools/mesh.py calibrate report --since 2999-01-01 > r3.txt; grep -q "^1\. Standings that moved since 2999-01-01: 0$" r3.txt && grep -q "^2\. Results that separate accounts since 2999-01-01: 0$" r3.txt || bad=1
+python3 tools/mesh.py weekly > wk.txt; grep -q "^## Calibration (since calibration began)$" wk.txt && grep -q "^2\. Results that separate accounts: 1$" wk.txt && grep -q "^3\. Results that an account forbids: 2$" wk.txt && grep -q "· the brain's own result (E001)$" wk.txt || bad=1
+[ $bad = 0 ] && pass "the calibration report gives, in order, the standings that moved, the results that separate and that an account forbids, the unexplained, what is owed and the untested lines, and weekly includes it" || { cat r1.txt r2.txt r3.txt; fail "calibration: the report"; }
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"
+# the calibration run as one procedure: the worklist in stage order, a budget, and the record of a closed run
+export BRAIN_MESH_NO_MARK=1; cd "$T/cal2"; bad=0; D=$(date +%F)
+python3 - "$D" <<'PY'
+import glob, os, sys
+d = glob.glob("sources/P002-*/")[0]; day = sys.argv[1]
+open(os.path.join(d, "P002-050-capacity-3-6-at-60c-acetonitrile.md"), "w", encoding="utf-8").write(
+    f"---\ntype: observation\nstatus: measured\nupdated: {day}\n---\n# Binding capacity for analyte X is 3.6 at 60 °C in acetonitrile\n\nBinding capacity for analyte X is 3.6 at 60 °C in acetonitrile.\n\n**Source:** p. 1\n\n## Codes\n- id:: P002-050\n"
+    "- value:: [[binding-capacity]] = 3.6\n- when:: [[temperature]] = 60 degC\n- when:: [[solvent]] = [[acetonitrile]]\n- concepts:: [[imprinted-polymer-film]]\n")
+open("data-sets/D060-capacities-of-a-second-film-series.md", "w", encoding="utf-8").write(
+    f"---\ntype: dataset\nstatus: open\nupdated: {day}\n---\n# Capacities of a second film series at 60 °C\n\n**What it is.** Binding capacities of a second series of films, read at 60 °C in water.\n\n## Codes\n- id:: D060\n- name:: Second film series\n- concepts:: [[binding-capacity]], [[imprinted-polymer-film]]\n")
+PY
+f2edit "hypotheses/H001-*.md" "## Codes
+" "## Codes
+- expects:: [[binding-capacity]] | [[solvent]] = [[water]]; [[temperature]] = 60 degC — for: the capacity at 60 °C is below the capacity at 45 °C; against: it is no lower
+"
+mkdir -p "$T/calrun3"; printf 'capacity at 60 degC in water: 1.1\n' > "$T/calrun3/summary.txt"; printf 'print("capacity at 60 degC in water: 1.1")\n' > "$T/calrun3/run.py"
+python3 tools/mesh.py experiment run E001 --from "$T/calrun3" > x1.txt 2>&1 || { cat x1.txt; fail "calibration run: the fixture's run was not sealed"; }; PR=$(grep -o "^P0[0-9][0-9]" x1.txt | head -1)
+python3 tools/mesh.py calibrate run --since $D > w1.txt
+grep -q "^Calibration run: the worklist, in the order of its stages\. No run has been closed yet\." w1.txt && grep -q "^0\. Take stock: what is new since $D$" w1.txt && grep -q "^   sources carded: 1: P002 (each: \`mesh.py calibrate digest <P###>\`)$" w1.txt \
+  && grep -q "^   data-set cards added: 1: D060$" w1.txt && grep -q "^   runs sealed: 1: $PR (of E001) (each: \`mesh.py calibrate data <P###>\`)$" w1.txt || bad=1
+grep -q "^2\. New data against theory: " w1.txt && grep -Eq "^   [0-9]+ pairs never judged, about [0-9]+ tokens to print \(\`mesh.py calibrate pairs\`" w1.txt && grep -q "^4\. What changed underneath: " w1.txt && grep -q "^   0 pairs reopened$" w1.txt || bad=1
+grep -q "^3\. New data sets: 1 added since $D; untested lines of theories and hypotheses they could test: 1 (\`mesh.py calibrate untested --since $D\`" w1.txt && grep -q "^   D060: H001 line 1: binding-capacity | solvent = water; temperature = 60 degC" w1.txt || bad=1
+grep -q "^5\. Premises: not built in this version (there is no premise card yet)$" w1.txt && grep -q "^6\. Standings and measures: the standing of every one of the [0-9]* conclusions is worked out again at each command" w1.txt && grep -Eq "^11\. Sweep: [0-9]+ of [0-9]+ conclusions due" w1.txt && grep -q "^14\. Report: \`mesh.py calibrate report --since $D\`" w1.txt || bad=1
+for k in 1 7 8 9 10 12 13; do grep -q "^$k\. [A-Z][a-z ]*: not built in this version" w1.txt || { echo "stage $k"; bad=1; }; done
+[ "$(grep -o '^[0-9]*\. ' w1.txt | tr -d '. \n')" = "01234567891011121314" ] || bad=1
+[ $bad = 0 ] && pass "calibrate run prints the worklist in stage order, naming the new source, the new data set and the sealed run, and the stages not built" || { cat w1.txt; fail "calibration run: the worklist"; }
+python3 tools/mesh.py calibrate run --since $D --budget 300 > w2.txt; set -- $(sed -n 's/^   \([0-9]*\) pairs never judged; \([0-9]*\) printed within the budget of 300 tokens, \([0-9]*\) left as owed and carried to the next run:$/\1 \2 \3/p' w2.txt)
+[ "${2:-0}" -ge 1 ] && [ "${3:-0}" -ge 1 ] && [ $(($2 + $3)) = "$1" ] && [ "$(grep -Ec '^     [0-9]+\. P0' w2.txt)" = "$2" ] || bad=1
+python3 tools/mesh.py calibrate run --since $D --budget 5 | grep -q "^   $1 pairs never judged; none fits what is left of the budget of 5 tokens, so $1 are left as owed and carried to the next run$" || bad=1
+python3 tools/mesh.py calibrate run --since $D --budget 1000000 | grep -q "^   $1 pairs never judged; $1 printed within the budget of 1000000 tokens, 0 left as owed" || bad=1
+[ $bad = 0 ] && pass "a budget cuts the run's worklist where the pairs printed reach it and counts the rest as owed" || { cat w2.txt; fail "calibration run: the budget"; }
+python3 tools/mesh.py calibrate run --close --tokens many > w3.txt 2>&1 && bad=1; [ ! -e ledger/calibration-runs.md ] || bad=1
+python3 tools/mesh.py calibrate run --close --tokens 4321 --by reader-a > w3.txt 2>&1 || bad=1; R=ledger/calibration-runs.md
+grep -q "^- $D | since calibration began | new: sources 2, data sets 2, runs sealed 2, evidence corrected or retired [0-9]*, conclusions changed [0-9]* | worked: judgements recorded [0-9]*, sweeps closed 0; left owed: never judged $1, reopened 0, conclusions with no expectation line [0-9]*, not yet swept [0-9]* | moves logged [0-9]* | tokens 4321 | by reader-a$" $R || bad=1
+python3 tools/mesh.py calibrate report | head -1 | grep -q "^Calibration report since the last closed run ($D): " && python3 tools/mesh.py calibrate run | head -1 | grep -q "The last run was closed on $D\." && python3 tools/mesh.py calibrate run | grep -q "^0\. Take stock: what is new since $D$" || bad=1
+python3 tools/mesh.py calibrate run --close > /dev/null; [ "$(grep -c '^- ' $R)" = 2 ] && tail -1 $R | grep -q "^- $D | since $D | .* | tokens not reported | by not named$" && python3 tools/mesh.py weekly | grep -q "^The last calibration run was closed on $D " || bad=1
+[ $bad = 0 ] && pass "closing a run writes its line to the ledger, and the next report and the next run start from it" || { cat w3.txt $R; fail "calibration run: closing"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 
 echo "ALL TESTS PASSED"

@@ -319,6 +319,18 @@ updated: 2026-11-21
 ## Discriminating predictions
 - Against [[T002|T002]]: what this account predicts that the other forbids.
 
+## Mathematical statement
+
+E1: $Q(T) = Q_0 (1 - \alpha s(T))$ — printed in [[P001-012]]
+
+Symbols:
+- $Q(T)$: binding capacity at temperature $T$, in mg per g of dry film
+- $s(T)$: fractional thickening of the film at $T$ (dimensionless)
+
+Parameters:
+- $Q_0$: measured
+- $\alpha$: fitted
+
 ## Codes
 - id:: T001
 - explains:: [[K001]] — water uptake rises with temperature, [[X001]] — acetonitrile does not swell the film
@@ -328,6 +340,12 @@ updated: 2026-11-21
 - concepts:: [[binding-capacity]], [[swelling]], [[water]], [[temperature]]
 - graded:: 2026-11-21 active — written from the claims of P001 and P002
 ```
+
+**A theory carries its mathematics (2.3.12).** The `## Mathematical statement` section holds at least one numbered equation, each marked `— printed in <card or source>` or `— formalised here` (say then what it adds beyond the source's words; never from memory, and never from a work other than the one cited), a `Symbols:` list giving every symbol its unit, and a `Parameters:` list marking each fitted, fixed or measured (or "no free parameter"). `check` warns that a theory **states no mathematics** without them and `health` counts it as owed.
+
+**What would count for and against it (2.3.12).** In Codes, one line for each thing a measurement could show: `- expects:: [[binding-capacity]] | [[solvent]] = [[acetonitrile]] — for: heating leaves the capacity unchanged; against: heating lowers the capacity; from E1`. In a format-2 vault each `predicts::` line that names its variable is read as such a line, so `expects::` is for what a prediction line cannot say. New evidence is paired with these lines and judged (`mesh.py calibrate`); the theory's standing is worked out from the judgements and shown **against the literature** and, apart from it, **with the brain's own results**. A theory stands for the state of the field: a result of the brain's own never moves the first line.
+
+**Where to start (2.3.12).** `python3 tools/mesh.py calibrate unexplained` lists the results that no line of a theory or hypothesis is paired with, by space and variable, and under them the confirmed contradictions and open tensions that no hypothesis, theory or experiment works on: the first sources of a new hypothesis. `mesh.py calibrate data <P###>` shows what one source's results did to the accounts: a result that separates two rivals is decisive, and one that an account forbids is a contradiction to propose for the register.
 
 Status: `active`, `strained`, `abandoned`, each change with a `graded::` line. Every verdict (`explains`, `conflicts_with`) is a judgement and goes to the user like a proposal.
 

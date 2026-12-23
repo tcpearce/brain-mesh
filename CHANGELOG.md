@@ -2,6 +2,67 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.12 (2026-12-23)
+
+**Calibration: every conclusion kept in step with the evidence as the brain grows** (`PRIORITIES.md`, function 3, with parts
+of functions 1, 2, 5 and 7). In the working vault the conclusions (theories, hypotheses, findings, tensions, contradictions,
+gaps: a few hundred cards) were judged against the evidence when written and never again, while evidence cards kept arriving by
+the thousand. The older reassessment paired a whole new paper with a whole conclusion by shared concepts and asked one decision
+for each; its queue reached several hundred undecided and was abandoned. A conclusion that is not reassessed drifts from the
+evidence, and a reassessment whose cost grows with the size of the brain is never done. So this release pairs by the quantity a
+conclusion makes a statement about, has each pair judged once, reopens a pair only when one side changes, works the standing
+out from the judgements, counts what is owed, and hands the reader of a new paper only the conclusions its results could bear
+on. Three rules hold throughout: the tool shortlists and a reader judges (it never writes a verdict of its own); there is no
+single score (a standing is shown as its judgements, and its word is a label worked out by one fixed rule); every judgement
+says what it counts for (a reason, a reader, a date).
+
+- **The line a conclusion states.** `- expects:: [[variable]][, …] [| [[condition]] = <value>; …] — for: <what a measurement
+  shows if this holds>; against: <what it shows if it does not>`, on a theory, hypothesis, finding, tension, contradiction or
+  gap, in either card format. `check` reports a line it cannot index as an error, and a theory or hypothesis line with no
+  `against:` as a warning. In a format-2 vault a `predicts::` line that names its variable is read as one too.
+- **Pairs, judgements, standing** (`mesh.py calibrate`). A pair is a line and an observation, model or oddity card that names
+  one of the line's variables on its own lines and whose conditions do not exclude it; a condition the card does not state
+  keeps the pair, marked. The cards of a sealed run are paired with every line of the card their experiment tests. Where a card
+  already cites evidence for or against itself, it has judged that pair itself, so every conclusion has a standing from the
+  first build. `calibrate judge` records a reader's verdict (`supports`, `contradicts`, `narrows`, `outside`, `unclear`) with
+  its reason in `ledger/calibration.md`, one at a time or from a table that is refused whole if a row is faulty. A judged pair
+  is reopened only when the line is reworded or the evidence card changes in what it reports (its title, prose, value,
+  statistic, condition and space lines, a correction or a retraction); a retired evidence card's judgements leave the standing
+  and are listed as withdrawn. Every move of a standing is logged in `ledger/calibration-moves.md`, and `calibrate moved` ends
+  with the cards whose text a reader now revises: the tool changes no conclusion's text.
+- **The state of the field and the brain's own results are kept apart.** Each judgement records whether its evidence is the
+  literature's or the brain's own (an own-result source, the sealed run of an experiment, a card marked as the brain's
+  reading). Standing is worked out twice and shown as two lines wherever it is shown (`calibrate standing`, `ask`, `show`,
+  `zoom`, `theories`, the theory report): against the literature, and, only where one exists, with the brain's own results,
+  naming the experiments. A result of the brain's own never moves the first line and is never one of its independent groups;
+  on the second it counts as one group however many runs there are.
+- **What is owed, and the new paper.** `calibrate` counts the conclusions with no line, the pairs never judged and reopened,
+  the evidence withdrawn and the pairing's miss rate; `health` and every `sync` say so in one line, and `weekly` prints the
+  report. `calibrate pairs` is the shortlist, the pairs that could most move a standing first, each with the line in full and
+  the card's value, statistic and conditions, and its size in tokens. `calibrate digest <P###>` is what the reader of a new
+  paper is handed: only the lines that paper's cards bear on. A reader in a batch leaves its judgements in
+  `P###_calibration.md`, which `sync` takes in once. `calibrate sweep` shows, for the conclusions least recently swept, the
+  evidence the pairing did not propose; the share of judgements found that way is the miss rate. `calibration_ceiling` in
+  `MESH.json` is unset by default and then enforces nothing; where the owner sets it, no new paper is started over it.
+- **Data against theory.** `calibrate data` starts from the evidence: each result beside every line of a theory or hypothesis
+  it is paired with, and what the judgements on record make of it: it separates two rivals, every account predicts it, an
+  account forbids it, no account bears on it, or it is not judged yet. `calibrate unexplained` lists the results no account is
+  paired with, by space and variable, with the contradictions and tensions nothing works on; `calibrate report` says what the
+  data did to the theories since the last run.
+- **The calibration run** (`calibrate run`) prints the worklist in the order of the stages `PRIORITIES.md` gives, with a
+  budget in tokens that cuts it and counts the rest as owed; `--close` records the run in `ledger/calibration-runs.md`. The
+  stages this version does not build are named as such.
+- **Experiments.** After `experiment run` seals a run, its cards are judged through the digest. `calibrate untested` lists
+  the lines of theories and hypotheses nothing has tested, with the held data that could; `experiment new <T###|H###>
+  --expects <n>` drafts a proposed experiment from one, and registers and runs nothing. Two repairs: `experiment new`
+  suggests only the data and code linked from the cards the hypothesis cites or from their sources, and `experiment run`
+  takes the one text file of a run folder that is neither code nor a data table, or lists the files.
+- **Theories and hypotheses carry their mathematics.** A `## Mathematical statement` section with a numbered equation
+  (printed in a named source, or formalised by the reader), a `Symbols:` list with units and a `Parameters:` list; `check`
+  warns that a card states no mathematics, `health` counts it, and a line may end `; from E<n>`.
+- **The plan survives an upgrade.** The `CLAUDE.md` that `upgrade` writes tells every session to read and update the vault's
+  `PLAN.md`, and `health` and `sync` say when the plan has not been updated for more than a week of work on the cards.
+
 ## 2.3.11 (2026-12-23)
 
 **The owner's principles for theories, hypotheses and experiments, and five more functions.** `skills/brain-mesh/PRIORITIES.md`

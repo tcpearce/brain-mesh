@@ -7740,7 +7740,7 @@ rm -rf "$T/cal2"; cp -r "$ROOT/demo-vault" "$T/cal2"; cd "$T/cal2"; cp "$MESH" t
 # these tests are of two theories written here: the demonstration hypothesis is taken off the finding it explains and its swept list is put back to unweighed, so that it judges and cites nothing
 sed -i -e 's/^- explains:: \[\[K001-capacity-falls-on-heating-in-water\]\], /- explains:: /' -e 's/ · bears: .*$/ · bears: ?/' hypotheses/H001-*.md; grep -q "^- explains:: \[\[X001-" hypotheses/H001-*.md || fail "data against theory: the fixture"
 python3 tools/mesh.py spaces define medium "What the film sits in: the solvent and its temperature." > /dev/null; python3 tools/mesh.py spaces define material "The polymer film and what it is made of." > /dev/null; python3 tools/mesh.py spaces define response "What the film does: how much it binds." > /dev/null
-theory() { cat > "theories/$1-$2.md" <<CARD
+theory() { mkdir -p theories; cat > "theories/$1-$2.md" <<CARD  # a fresh clone has no theories folder: git keeps no empty folder
 ---
 type: theory
 status: active

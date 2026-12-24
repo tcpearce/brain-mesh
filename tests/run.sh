@@ -4765,7 +4765,7 @@ for f, line in (("water", "- broader:: [[solvent]]"), ("temperature", "- affects
     open(p, "w", encoding="utf-8").write(t)
 PY
 python3 tools/mesh.py build > sc1.txt 2>&1 || { tail -3 sc1.txt; fail "build with space lines failed"; }
-auto() { awk '/<!--AUTO:START/{a=1} /<!--AUTO:END-->/{a=0} a' "$1"; }
+auto() { awk '/<!--AUTO:START/{a=1} /<!--AUTO:END-->/{a=0} a' "$1" || true; }   # || true: a `grep -q` that has its match closes the pipe, and under pipefail awk's broken pipe would fail the test
 auto concepts/water.md | grep -q "^\*\*Space:\*\* medium · axis (what the film sits in) · from \[\[solvent\]\] #space/medium$" && pass "a concept card says its space, its property and the concept it takes them from, with a tag for the graph" || { auto concepts/water.md | head -4; fail "space line, inherited"; }
 auto concepts/binding-capacity.md | grep -q "^\*\*Space:\*\* response, level amount #space/response$" && auto concepts/swelling.md | grep -q "^\*\*About the transformation:\*\* medium → material · linearity #space/transformation$" && auto concepts/quartz-crystal-microbalance.md | grep -q "^\*\*Space:\*\* none (a method) #space/none$" && auto concepts/analyte-x.md | grep -q "^\*\*Space:\*\* not placed yet" && pass "the line gives a level, a transformation and its property, no space with its reason, and not placed yet" || { for f in binding-capacity swelling quartz-crystal-microbalance analyte-x; do auto concepts/$f.md | grep "Space\|transformation"; done; fail "space line, the other kinds"; }
 auto concepts/temperature.md | grep "^\*\*Across spaces:\*\* " | grep -q "affects \[\[binding-capacity\]\] (medium → response/amount)" && auto concepts/temperature.md | grep "^\*\*Across spaces:\*\* " | grep -q "affects \[\[swelling\]\] (medium → \[medium → material\])" && ! auto concepts/film-thickness.md | grep "Across spaces" | grep -q "imprinted-polymer-film" && pass "a relation to a concept placed elsewhere shows the step it makes; one inside the same place shows none" || { auto concepts/temperature.md | grep Across; fail "across spaces"; }
@@ -4910,7 +4910,7 @@ for s, n in want.items():
     assert (int(mo.group(1).replace(",", "")) if mo else 0) == n, (s, n, mo and mo.group(1))
 assert want["material"] > 0 and want["response"] > 0, want
 PY
-auto() { awk '/<!--AUTO:START/{a=1} /<!--AUTO:END-->/{a=0} a' "$1"; }
+auto() { awk '/<!--AUTO:START/{a=1} /<!--AUTO:END-->/{a=0} a' "$1" || true; }   # || true: a `grep -q` that has its match closes the pipe, and under pipefail awk's broken pipe would fail the test
 python3 tools/mesh.py build > /dev/null 2>&1; auto concepts/swelling.md | grep -q "^\*\*About the transformation:\*\* medium → any later space (each card says which, by the concepts it names) · linearity #space/transformation$" && python3 tools/mesh.py check > an5.txt 2>&1 && grep -q "^check: 0 errors" an5.txt && ! grep -q "swelling: its space line names" an5.txt && pass "the concept card says so, and check does not take any for an unknown space" || { auto concepts/swelling.md | head -3; grep swelling an5.txt; fail "to any: card line and check"; }
 python3 tools/mesh.py spaces medium response > an6.txt 2>&1; grep -q "^Concepts about this mapping: \`swelling\` (medium -> any)$" an6.txt && python3 tools/mesh.py spaces cell medium to response linearity | grep -q "^# medium -> response: linearity$" && pass "the link between two spaces lists a concept that maps to any, and its cell can be opened" || { cat an6.txt; fail "to any: pair view and cell"; }
 cd "$ROOT"

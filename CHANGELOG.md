@@ -2,6 +2,64 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.14 (2026-12-24)
+
+**Concept cards show their equations and figures; every symbol of an equation is linked to its concept; and what a
+source owes of these is a worklist, a step of the pipeline and a counted debt.** The method's rule that every equation
+is extracted with each symbol linked had stood in the skill text and was followed in part, because nothing made it
+happen. On the working vault 269 equations had been transcribed onto 238 evidence cards, every one naming its concepts,
+and 1,172 figure crops made; but a concept card showed an equation or a figure only where a reader had copied it there
+by hand. The equations of 69 of the 238 cards and 452 of the 1,172 crops were on any concept card, 330 of 581 concept
+cards showed none, the symbols were explained with a link to their concept on 77 of the 238 cards, and 765 of 872
+results read off a figure did not show the figure. A theory card takes each equation by link from the card that holds
+it and each symbol from a concept, so this is repaired before theory cards are built. Now:
+
+- **A concept card shows its equations and figures with no hand step.** After its other sections, the generated block
+  carries **Equations**, every equation of every live evidence card that names the concept on its own lines (the LaTeX,
+  then the card, the source, the equation's own number and the card's type; identical LaTeX from several cards once,
+  with all of them), and **Figures**, every figure or table crop such a card embeds or anchors. What a reader chose in
+  the hand-kept **Key equations and figures** section is not repeated ("n more chosen by a reader above"); the rest is
+  ordered by the number of cards that use it, then one from each source before a second. Six of each are on the card
+  (`concept_equations_shown`, `concept_figures_shown` in `MESH.json`) and the whole list is on the concept's page of
+  every card, with the count. A low-priority concept gets the count and the link only. `check` and `health` count the
+  concept cards a build has not caught up with. The hand-kept section is now for the reader's choice and commentary.
+- **`- symbol:: <LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>]`**, or `= none — <what it is,
+  and why no concept>`, one line for each symbol of a card's equation. `check`, in a vault of either format, warns of
+  an equation with a symbol no line names and lists them; refuses a line that links a card that is no concept or names
+  a symbol the equations do not contain; and warns where the line's unit is not the concept's. Operators, numerals, `e`,
+  `\pi`, functions, the d of a derivative or an integral and the index of a sum are not asked for (one constant,
+  `SYMBOL_EXEMPT`). `mesh.py symbols [<P###>|<card>]` lists the equations with symbols owed and the variables each card
+  already names, as candidates for a reader and never written by the tool; `symbols --concept <concept>` lists every
+  equation in which a symbol stands for the concept, with the notation each source uses. A concept card says, under
+  each equation, which symbol stands for it there. A symbol line names its concept as a `concepts::` link does.
+- **A result read off a figure shows the figure, and completeness is counted.** `check` warns of a card with
+  `via:: figure` or `via:: table` that neither embeds a crop nor anchors a panel that has one. `mesh.py figures
+  [<P###>] --coverage` sets each source's captioned figures and tables against its crops, and the displayed equations
+  `equations` lists against the equation lines carded, and says plainly that neither list is complete. A source card
+  accounts for what needs no card: `- figures_not_needed:: <which> — <why>`, `- equations_not_needed:: <which> — <why>`.
+- **`mesh.py owed [<P###> ...]`** lays out what each source owes so that a reader or an agent can work one source
+  from top to bottom inside its folder: each displayed equation on no card, with the command that crops it; each
+  equation whose printed original has no crop, and each model card with no equation; each equation with symbols not
+  linked, with the candidates; each captioned figure or table with no crop; each result that does not show its figure.
+  It writes nothing, and its last line gives the counts by kind and its own size in tokens. `--kind` keeps one kind.
+- **The pipeline has a step `complete` after `verify`**: owed while `owed <P###>` lists anything, so `ingest <P###>
+  finish` refuses until the list is worked or accounted for. A source already finished, or integrated before the
+  pipeline, is not reopened or demoted: what it owes is debt. `health` and `sync` say it in one line while anything is
+  owed (`Completeness owed: <n> equations, <n> symbols, <n> figures, <n> not shown, in <n> sources`), and
+  `completeness_ceiling` in `MESH.json`, unset by default and set only by the user, stops new papers over it, by the
+  mechanism of `proposal_ceiling`. `owed --run [--budget <tokens>]` gives the order for a calibration run: the sources
+  a theory or a hypothesis card links, then those with model cards, then the rest by how much they owe.
+- `equations` prints from the same reader that `owed` uses; a PDF is read for its displayed equations once on each
+  computer and again only when it or that reader changes, not at an upgrade. `ingest <P###>` reads one source's PDF.
+- `PRIORITIES.md`: principle 20, **no rule lives only in words** (every rule is a refusal, a gate or a counted and
+  capped debt; the tool makes the worklist and checks what comes back, a reader or an agent judges), and foundation
+  tests 13 to 15: equations reach the concepts; figures reach the concepts and extraction is complete; every rule is
+  enforced. The skills (`brain-mesh-add-paper`, `brain-mesh-batch`, `brain-mesh-concept-scan`,
+  `brain-mesh-housekeeping`) and `FORMATS.md` say the same.
+
+Upgrading changes no card. The concept cards gain their sections at the first build; `check` then warns of every
+equation with symbols not linked and every result that does not show its figure, which is the debt `owed` lays out.
+
 ## 2.3.12 (2026-12-23)
 
 **`ingest`: one route from a PDF to an integrated paper, with a gate at every step.** On the working vault a batch of 18

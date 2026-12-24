@@ -7,7 +7,7 @@ description: "Scan chosen sources of a brain mesh, or all of them, for every con
 
 Read `brain-mesh` first, its FORMATS.md before writing or changing a card, and `brain-mesh-access` for syncing. This skill goes back over sources already in the brain. For a new paper the same work is part of `brain-mesh-add-paper` step 4.
 
-The aim: for every source in scope, everything the paper says about any concept in the brain is either on a card or recorded as nothing new; every fact the paper backs with a citation carries that citation, on its evidence card and in the concept hub; and every contradiction between what the paper says and what the brain holds is logged on the contradictions register. Each hub also shows its key equations and figures, with the cards and works they come from (step 7).
+The aim: for every source in scope, everything the paper says about any concept in the brain is either on a card or recorded as nothing new; every fact the paper backs with a citation carries that citation, on its evidence card and in the concept hub; and every contradiction between what the paper says and what the brain holds is logged on the contradictions register. Each hub shows every equation and figure of the cards that name its concept, which `build` writes by itself, and above them the few a reader chose, with the reader's commentary (step 7).
 
 ## 1. Scope
 
@@ -69,7 +69,7 @@ The facts a concept scan adds are the ones most likely to clash with the brain: 
 
 ## 4. Close the source
 
-1. `python3 tools/mesh.py scan P012` again, until **To do**, **Citations to add** and **Equations and figures for the hubs** are empty (step 7), and every possible clash you read is proposed or dismissed.
+1. `python3 tools/mesh.py scan P012` again, until **To do** and **Citations to add** are empty, and every possible clash you read is proposed or dismissed. **Equations and figures for the hubs** is a list of candidates for a reader's choice (step 7), not a list to empty.
 2. `python3 tools/mesh.py check P012`: fix every error, clear every warning or record why it stands.
 3. Add a pass line to the source card: `- pass:: <date> | concept scan | <n> new cards, <m> citations added | <k> concepts decided, <c> contradictions proposed`.
 
@@ -83,7 +83,9 @@ For every concept that gained a fact, add-paper step 9 (a fact on a logged contr
 
 ## 7. Key equations and figures on the hubs
 
-Do this as you go, source by source: a hub should show the equations and figures that define or measure its concept, not just name the cards that hold them. **Equations and figures for the hubs** in the `scan` output, and in `P012_scan.md`, lists every equation and figure panel of the source for each concept its card names in `concepts::`, until each is on that hub or decided.
+**Completeness is the generated block's job (2.3.14).** `build` writes on every concept card, under **Where it appears**, an **Equations** and a **Figures** section: every equation of every evidence card that names the concept (the LaTeX, the card, the source, the equation's own number, and the symbol that stands for the concept there where a `symbol::` line gives it) and every figure or table crop such a card embeds or anchors, the most used first, six of each on the card and the whole list on the concept's page of every card. Nothing has to be copied to a hub for it to show there.
+
+**The hand-kept section is for the reader's choice and commentary.** `## Key equations and figures` stays first, and what a reader puts in it is not repeated below. Use it for the one or two equations and panels that define the concept, give its functional form or show its principal result, and say what the generated list cannot: what the item shows and under which conditions, how two sources' forms differ, which earlier work an equation comes from. **Equations and figures for the hubs** in the `scan` output, and in `P012_scan.md`, lists every equation and figure panel of the source for each concept its card names in `concepts::`: candidates for that choice.
 
 1. **Get the image.** A printed equation is cropped as `P012-eq4.webp`, and a figure panel as `P012-F2c.webp` (`P012-SF3.webp` in the supplementary material), with `mesh.py figure`; the scan lists each item under the name its file has, which is `.png` in a vault whose crops were made before 1.24.1 (add-paper, **Reading values from figures** and **Equations**). An item listed "no image yet" whose figure is key: crop it now, choosing a box that takes in the panel, its axes and legend.
 2. **Judge it for this concept.** Key means it defines the concept, gives its functional form, or shows its principal measurement or result. A figure that only touches the concept is not key for it, though it may be for another.

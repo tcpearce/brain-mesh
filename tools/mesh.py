@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.12"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.14"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -22184,6 +22184,7 @@ MARKERS = {
     "loc": dict(on=["evidence"], form="\"<six to twelve consecutive words of the anchored paragraph>\"", means="A short phrase that confirms the anchor and places the card's highlight on the PDF.", reads=["check", "mark", "split", "scan"], writes=_ADD),
     "missing": dict(on=["evidence"], many=True, form="<kind> — <what the source does not give>", values=MISSING, means="Something the card needs that the source itself does not give: a hole in the evidence.", reads=["check", "gaps"], writes=_ADD),
     "equation": dict(on=["evidence"], many=True, form="<LaTeX> (eq. <n>)", means="An equation the source prints or defines in words, in LaTeX.", reads=["check", "latex", "scan"], writes=_ADD),
+    "symbol": dict(on=["evidence"], many=True, form="<LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>] | <LaTeX of the symbol> = none — <what it is, and why no concept>", means="What one symbol of the card's equation stands for: the concept it is, or that the brain holds no concept for it and why, with the unit it has here.", reads=["build", "check", "symbols", "owed", "ingest", "health"], writes=_ADD),
     "computed": dict(on=["evidence"], form="<op> of <column> [where <column> = <value>] [in <sheet or file>]", means="How the authors computed the value from a data file the card anchors, so that check can recompute it.", reads=["check"], writes=_ADD),
     "via": dict(on=["evidence"], form="table | figure | si | inferred", values=VIA, means="Where the statement came from when not from the running text.", reads=["check"], writes=_ADD),
     "null": dict(on=["evidence"], form="true [— bound <effect size with unit> | — no bound given | — <how sensitive the test was>]", means="The card reports a null or negative result, and where the source gives it, the smallest effect the test could have seen.", reads=["build", "contradictions", "facts", "table", "routes"], writes=_ADD),
@@ -22210,6 +22211,8 @@ MARKERS = {
     "venue": dict(on=["source"], form="<journal> <volume>, <pages>", means="Where the source was published.", reads=["build", "gapsdoc"], writes=_ADD),
     "doi": dict(on=["source", "reference", "dataset", "code"], form="<DOI>", means="The work's DOI, by which works are matched and looked up.", reads=["build", "check", "cite", "queue", "forward"], writes=["cite", "queue"] + _ADD),
     "coverage": dict(on=["source"], many=True, form="<unit> | <depth> | <what it holds>", values=DEPTHS, means="How closely one section, table, figure or supplementary item was read; the record of what has not been.", reads=["build", "check", "progress", "gaps", "health", "report"], writes=["experiment"] + _ADD),
+    "equations_not_needed": dict(on=["source"], many=True, form="<which: eq. 3, p4, a card's id, or all> — <why>", means="Displayed equations of the source, or model cards, that need no equation card, with the reason: they are accounted for, and `owed` does not list them.", reads=["owed", "figures", "ingest", "health", "check"], writes=_ADD),
+    "figures_not_needed": dict(on=["source"], many=True, form="<which: Fig. 3, Table 1, Figures 2 to 4, or all> — <why>", means="Captioned figures or tables of the source that need no crop, with the reason: they are accounted for, and `owed` does not list them.", reads=["owed", "figures", "ingest", "health", "check"], writes=_ADD),
     "finished": dict(on=["source"], form="<date> | <cards, and how each was drawn> | every gate passed, 0 check lines", means="The source went through every gate of the ingestion pipeline; only `ingest <P###> finish` writes it, and a source integrated since 2.3.12 without it is an error.", reads=["ingest", "check"], writes=["ingest"]),
     "pass": dict(on=["source"], many=True, form="<date> | <kind> | <cards> | <verification>", means="One extraction pass over the source.", reads=["progress", "chronology", "report"], writes=_ADD),
     "question": dict(on=["source"], form="<the question the study asks, in one sentence>", means="The study profile: the question the study asks.", reads=["check", "table", "report", "zoom"], writes=_ADD),
@@ -22375,6 +22378,22 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
+    dict(name="equations and figures on a concept card, and the symbols of an equation", weekly="reports the concept cards a build has not caught up with and the equations with symbols not linked, from `health`", since="2.3.14", lines=["symbol"], settings=["concept_equations_shown", "concept_figures_shown"],
+         stored="`- symbol::` lines in the Codes of an evidence card that has an `- equation::` line, one a symbol; the Equations and Figures sections of a concept card's generated block and of its page of every card (index/hubs/), rewritten at every build; the two caps in MESH.json",
+         written_by="build (the sections of a concept card); the symbol lines by hand as brain-mesh-add-paper says",
+         checked_by="check, in a vault of either format: a symbol line in the form, naming a symbol the card's equations hold and a concept card, with its unit against the concept's; a warning lists the symbols of an equation that no line names",
+         reminded_by="check and health count the concept cards whose generated block does not show their equations and figures as the cards stand; health lists the equations with symbols not linked, and `symbols` lays them out", marks=["Equations with symbols not linked to a concept", "equation with symbols not linked", "def media_stale"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-concept-scan"], keyword="symbol::",
+         survives="a concept merge points a symbol line's link at the concept kept, as it does every link; a retired card's equations and figures leave the concept cards at the next build; upgrade leaves cards alone, and the sections appear at the first build after it",
+         tested_by="a concept card gains its equations and figures from the evidence cards that name it, with no hand step"),
+    dict(name="what a source owes of its equations, symbols and figures", weekly="reports the Completeness owed line, from `health`, and the first sources of `owed --run`", since="2.3.14", lines=["equations_not_needed", "figures_not_needed"], settings=["completeness_ceiling"],
+         stored="nothing of its own: worked out at each run from the cards, the crops in each source's folder, the captions of its anchored text and the displayed equations of its PDF (kept on each computer in index/.scratch/cache against the PDF's checksum and the reader's version); `- equations_not_needed::` and `- figures_not_needed::` lines on a source card; the ceiling in MESH.json",
+         written_by="owed (it writes nothing: it lays out what a reader writes; the not-needed lines are written by hand as brain-mesh-add-paper says)",
+         checked_by="check warns of a not-needed line with no reason, and of a result read off a figure or a table that does not show it; `ingest` holds a source at the step complete while `owed` lists anything for it, so `ingest <P###> finish` refuses",
+         reminded_by="health and sync say what is owed while anything is; over the ceiling the user set no new paper is started; `owed --run` gives the order for a calibration run", marks=["def completeness_line", "def completeness_gate", "Completeness owed"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-housekeeping"], keyword="mesh.py owed",
+         survives="a source finished or integrated before 2.3.14 is not reopened or demoted: what it owes is debt, counted and worked at calibration runs; a merge keeps the lines of the card kept, as any Codes line; a PDF is read again for its displayed equations only when it or the rule that finds them changes, not at an upgrade",
+         tested_by="owed lists each of the four kinds, a carded equation leaves the list by its own number, and --kind keeps one kind"),
     dict(name="a model's interface", weekly="none needed: input and output are optional and owed by no source, and so is parameter, under trial: two independent readers did not yet agree on it reliably", since="2.0.0", lines=["input", "output", "parameter"],
          stored="`- input::`, `- output::` and `- parameter::` lines in the Codes of an evidence card of type model, the first two linking a variable concept, a parameter named by a link or by the paper's own name for it",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",

@@ -412,6 +412,7 @@ $$d = \sqrt{\sum_i (x_i - y_i)^2}$$
 - loc:: "the Euclidean distance in descriptor space"
 CARDS
 python3 tools/mesh.py split batch.md > /dev/null
+printf -- '- symbol:: d = none — the distance between the two vectors, left without a concept in this fixture\n- symbol:: x = none — the first descriptor vector; the line answers for x_i under the sum\n- symbol:: y = none — the second descriptor vector\n' >> "$(ls sources/P001*/P001-001-*.md)"  # 2.3.14: each symbol of an equation has its line
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" build.txt && pass "a card with an equation builds clean" || { cat build.txt; fail "equation card"; }
 f=$(ls sources/P001*/P001-001-*.md); sed -i.bak 's/^\$\$d = .*\$\$$/$$d = \\sqrt{\\sum_i (x_i + y_i)^2}$$/' "$f"
 (python3 tools/mesh.py check || true) | grep -q "P001-001: the equation in Codes is not displayed in the prose" && pass "prose and Codes disagreeing on an equation is caught" || fail "equation mismatch"
@@ -5429,6 +5430,7 @@ t = open(sys.argv[1], encoding="utf-8").read()
 t = re.sub(r"(?ms)\n## (?:Housekeeping needs|Data-set cards that state nothing|Question cards that hold several questions|Reporting inconsistencies the reader caught|Oddity cards not yet sorted|Lines recorded at reading time|What was counted, and the panels)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)
 t = re.sub(r"(?m)^  Condition variables \(.*\n", "", t)
 t = re.sub(r"(?ms)\n## (?:Likely mentions of a concept in concept text|Names in concept text that are|Relations proposed between concepts|Pairs of concepts the cards or the facts join)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)  # 2.3.8
+t = re.sub(r"(?ms)\n## (?:Concept cards with equations or figures on their evidence cards|Equations with symbols not linked to a concept|What the sources' figures, tables and displayed equations have come to)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)  # 2.3.14
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
 find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|measured_in\|space_map\|space_geometry\|parameter\|fitted_on\|tested_on\):: /d' {} +  # the demo's 2.2.0 lines, which the older release does not know
@@ -5498,6 +5500,8 @@ put(os.path.join(d1, "P001-012-capacity-falls-linearly-with-temperature.md"),
     "---\ntype: model\nstatus: derived\nupdated: 2026-12-01\n---\n# Binding capacity falls linearly with temperature in water\n\n"
     "In [[water]], [[binding-capacity|binding capacity]] falls linearly with [[temperature]] between 25 and 45 °C:\n\n$$Q(T) = Q_0 - k (T - T_0)$$\n\n"
     "**Source:** Smith & Jones 2021, Results, p. 1 · [[P001.pdf#page=1|open page]]\n\n## Codes\n- id:: P001-012\n- equation:: Q(T) = Q_0 - k (T - T_0) (eq. 1)\n"
+    "- symbol:: Q = none — the capacity at the temperature T; the interface lines below link its concept\n- symbol:: T = none — the rebinding temperature\n- symbol:: Q_0 = none — the capacity at the reference temperature\n"
+    "- symbol:: k = none — the slope of the line, a number of this fit\n- symbol:: T_0 = none — the reference temperature\n"  # 2.3.14: one line a symbol; without a link, so the older release reads the same card
     "- anchor:: [[P001_text#^b0002]]\n- loc:: \"Binding capacity decreased from 4.2 to 1.3 as temperature rose\"\n- when:: [[solvent]] = [[water]]\n- concepts:: [[imprinted-polymer-film]]\n"
     "- input:: [[temperature]] — the rebinding temperature, in degC\n- output:: [[binding-capacity]] — analyte bound per gram of dry film, in mg g-1\n"
     "- parameter:: [[binding-capacity]] — fitted; Q_0, the capacity at the reference temperature\n- parameter:: [[temperature]] — fixed = 25 degC; T_0, the reference temperature\n"
@@ -7225,6 +7229,212 @@ git log --merges --format=%s > lg1.txt; git -C "$T/igr.git" log main --format=%s
 grep -q "^joined by hand$" lg1.txt && [ -f notes-other.md ] && [ -f notes-side.md ] && grep -q "^joined by hand$" lg2.txt || bad=1
 [ $bad = 0 ] && pass "sync merges GitHub's work into a local history holding a merge commit, and keeps the merge" || { cat s1.txt; git log --oneline --graph | head -12; fail "sync rebased a merge"; }
 cd "$ROOT"
+# 2.3.14: a concept card shows its equations and figures with no hand step; every symbol of an equation is linked to its concept
+rm -rf "$T/eq"; cp -r "$ROOT/demo-vault" "$T/eq"; cd "$T/eq"; cp "$MESH" tools/mesh.py; unset BRAIN_MESH_NO_MARK; bad=0
+S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*); HUB=concepts/binding-capacity.md
+cat > "$T/eqfix.py" <<'PY'
+import glob, os, sys
+def card(pid, n, slug, kind, status, title, prose, codes):
+    d = glob.glob(f"sources/{pid}*")[0]
+    src = "Smith & Jones 2021" if pid == "P001" else "Garcia & Chen 2023" if pid == "P002" else "Lin & Okafor 2027"
+    open(f"{d}/{pid}-{n}-{slug}.md", "w", encoding="utf-8").write(f"---\ntype: {kind}\nstatus: {status}\nupdated: 2026-12-24\n---\n# {title}\n\n{prose}\n\n**Source:** {src}, p. 1 · [[{pid}.pdf#page=1|open page]]\n\n## Codes\n- id:: {pid}-{n}\n" + "".join(f"- {c}\n" for c in codes))
+ISO = r"q = \frac{q_{max} K c}{1 + K c}"; LINE = r"Q(T) = Q_0 - k\,(T - T_0)"
+which = sys.argv[1:]
+if "isotherm" in which:
+    card("P001", "020", "capacity-saturates-with-concentration", "model", "derived", "Binding capacity saturates with the concentration of analyte X",
+         f"The [[binding-capacity|binding capacity]] of the film for [[analyte-x|analyte X]] rises with its concentration and levels off, a relation the paper gives in words only:\n\n$${ISO}$$",
+         [f"equation:: {ISO} (eq. 2)", "concepts:: [[binding-capacity]], [[analyte-x]]", "anchor:: [[P001_text#^b0004]]", 'loc:: "At 25 °C the binding capacity was 4.2"'])
+    card("P002", "020", "the-same-isotherm-in-acetonitrile", "model", "derived", "The same saturating relation is used for the film in acetonitrile",
+         "The [[binding-capacity|binding capacity]] is taken to level off with concentration, as the paper says in words:\n\n$$" + ISO.replace(" K c}{", "  K c}{ ") + "$$",
+         ["equation:: " + ISO.replace(" K c}{", "  K c}{ ") + " (eq. 1)", "concepts:: [[binding-capacity]]", "anchor:: [[P002_text#^b0003]]", 'loc:: "In acetonitrile the binding capacity was 3.9"'])
+if "line" in which:
+    card("P001", "021", "capacity-falls-in-a-line-with-temperature", "model", "derived", "Binding capacity falls in a straight line with temperature in water",
+         f"Between its two temperatures the paper's [[binding-capacity|binding capacity]] is joined by a straight line in the [[temperature]] of the water, stated in words:\n\n$${LINE}$$",
+         [f"equation:: {LINE} (eq. 3)", "when:: [[solvent]] = [[water]]", "concepts:: [[binding-capacity]], [[temperature]]", "anchor:: [[P001_text#^b0004]]", 'loc:: "At 45 °C it decreased to 1.3"'])
+if "bars" in which:
+    card("P001", "022", "capacity-2-6-at-35c-read-from-the-bars", "observation", "measured", "Binding capacity read from the bars is 2.6 at 35 °C in water",
+         "Read from the bars of Figure 1, the [[binding-capacity|binding capacity]] at 35 °C in [[water]] is 2.6 ± 0.1; the error is the reading error.\n\n**Basis:** [[P001-002-batch-rebinding-uv-254|batch rebinding with UV detection]].",
+         ["via:: figure", "value:: [[binding-capacity]] = 2.6 ± 0.1 (Fig. 1, read from the bars)", "when:: [[temperature]] = 35 degC", "when:: [[solvent]] = [[water]]", "obtained_by:: [[P001-002-batch-rebinding-uv-254]]", "anchor:: F1, p1"])
+PY
+python3 "$T/eqfix.py" isotherm line bars; printf 'kind,x,y,y_low,y_high,read_error\nbar,35,2.6,,,0.1\n' > $S1/P001-F1.csv
+python3 tools/mesh.py check > c0.txt 2>&1 || true; python3 tools/mesh.py health > h0.txt 2>&1
+grep -q "^warn  4 concept cards have equations or figures on the evidence cards that name them and the generated block does not show them as the cards now stand (analyte-x, binding-capacity, solvent, temperature): \`mesh.py build\` writes them" c0.txt \
+  && grep -A2 "^## Concept cards with equations or figures on their evidence cards that the generated block does not show" h0.txt | grep -q "^  binding-capacity$" \
+  && grep -q "^warn  P001-022: a result read off a figure or table shows no crop of it (via:: figure)" c0.txt && pass "check and health count the concept cards a build has not caught up with, and a result read off a figure that does not show it" || { cat c0.txt; fail "stale concept cards, or the figure not shown"; }
+printf 'x' > $S1/P001-F1.webp; python3 tools/mesh.py build > b1.txt 2>&1 || true
+gen() { sed -n '/<!--AUTO:START/,/<!--AUTO:END/p' "$1"; }
+gen $HUB > g1.txt
+grep -q "^check: 0 errors" b1.txt && ! grep -q "does not show them\|shows no crop" b1.txt && grep -q "^\*\*Equations (2)\*\* on the evidence cards that name this concept, the most used first$" g1.txt \
+  && grep -qF '$$q = \frac{q_{max} K c}{1 + K c}$$' g1.txt && grep -q "^- \[\[P001-020-capacity-saturates-with-concentration|P001-020\]\] · Smith & Jones (2021), eq. 2 · model$" g1.txt \
+  && grep -q "^\*\*Figures (1)\*\* on the evidence cards" g1.txt && grep -qF '![[P001-F1.webp|400]]' g1.txt && grep -q "^- \[\[P001-022-capacity-2-6-at-35c-read-from-the-bars|P001-022 Binding capacity read from the bars is 2.6 at 35 °C in water\]\] · Smith & Jones (2021)$" g1.txt \
+  && pass "a concept card gains its equations and figures from the evidence cards that name it, with no hand step" || { cat b1.txt g1.txt; fail "equations and figures on a concept card"; }
+[ "$(grep -c '^\$\$q = ' g1.txt)" = 1 ] && grep -q "^- \[\[P002-020-the-same-isotherm-in-acetonitrile|P002-020\]\] · Garcia & Chen (2023), eq. 1 · model$" g1.txt && [ "$(grep -n 'P001-020\]\]\|P002-020\]\]\|^\$\$Q(T)' g1.txt | cut -d: -f1 | tr '\n' ' ' | awk '{print ($2 == $1 + 1 && $3 > $2)}')" = 1 ] \
+  && pass "identical LaTeX from two cards is shown once with both, and the equation more cards use comes first" || { cat g1.txt; fail "identical LaTeX"; }
+gen concepts/temperature.md | grep -qF '$$Q(T) = Q_0 - k\,(T - T_0)$$' && ! gen concepts/water.md | grep -q "Equations\|Figures" && ! gen concepts/film-thickness.md | grep -q "Equations\|Figures" \
+  && pass "an equation is shown on the concepts its card names, not on a concept that is only the value of a condition" || { gen concepts/water.md; fail "which concepts"; }
+cp -r . ../eq2; python3 tools/mesh.py build > b2.txt 2>&1 || true; diff -r -x b2.txt -x index -x '*_marked.pdf' . ../eq2 > /dev/null && pass "a second build changes no card" || { diff -rq -x index . ../eq2; fail "build twice"; }; rm -rf ../eq2
+# a reader's choice is not repeated; the cap, and the whole list on the page of every card
+python3 - $HUB <<'PY'
+import sys
+p = sys.argv[1]; t = open(p, encoding="utf-8").read()
+t = t.replace("## Where it appears", "## Key equations and figures\n- **The bars**, capacity at three temperatures ([[P001-022|Smith & Jones 2021, Fig. 1]]):\n  ![[P001-F1.webp|400]]\n- **The line** ([[P001-021|Smith & Jones 2021]])\n\n## Where it appears", 1)
+open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py build > b3.txt 2>&1 || true; gen $HUB > g3.txt
+grep -q "^check: 0 errors" b3.txt && ! grep -qF '![[P001-F1.webp' g3.txt && grep -q "^\*\*Figures (1)\*\*$" g3.txt && grep -q "^- 1 chosen by a reader above, under Key equations and figures$" g3.txt && ! grep -qF '$$Q(T)' g3.txt && grep -q "^- 1 more chosen by a reader above, under Key equations and figures$" g3.txt && grep -qF '$$q = ' g3.txt \
+  && pass "an equation or a figure a reader chose is not repeated in the generated list, which says how many were chosen" || { cat b3.txt g3.txt; fail "chosen by a reader"; }
+python3 -c "import json; d = json.load(open('MESH.json')); d['concept_equations_shown'] = 1; json.dump(d, open('MESH.json', 'w'), indent=1)"
+sed -i '/^- \*\*The line\*\*/d' $HUB; python3 tools/mesh.py build > b4.txt 2>&1 || true; gen $HUB > g4.txt; PG=index/hubs/binding-capacity--all.md
+grep -q "^check: 0 errors" b4.txt && [ "$(grep -c '^\$\$' g4.txt)" = 1 ] && grep -q "^- … and 1 more: \[\[binding-capacity--all|all 2 equations and 1 figure\]\]$" g4.txt && grep -q "^## Equations (2)$" $PG && grep -qF '$$Q(T) = Q_0 - k\,(T - T_0)$$' $PG && grep -q "^## Figures (1)$" $PG && grep -q "^- on the concept card, chosen by a reader$" $PG \
+  && pass "past the cap the card links the whole list, which is on its page of every card with the count" || { cat b4.txt g4.txt; cat $PG; fail "cap and page"; }
+python3 -c "import json; d = json.load(open('MESH.json')); d.pop('concept_equations_shown'); json.dump(d, open('MESH.json', 'w'), indent=1)"
+python3 tools/mesh.py priority analyte-x low "a test of the count" > /dev/null; python3 tools/mesh.py build > b5.txt 2>&1 || true; gen concepts/analyte-x.md > g5.txt
+grep -q "^\*\*Equations (1)\*\* on the evidence cards that name this concept: \[\[analyte-x--all|all 1 equation\]\] (a low-priority concept gets the count and the link only)$" g5.txt && ! grep -qF '$$' g5.txt && grep -qF '$$q = ' index/hubs/analyte-x--all.md && [ ! -f $PG ] \
+  && pass "a low-priority concept gets the count and the link only, and a page nothing needs any more is removed" || { cat b5.txt g5.txt; fail "low priority"; }
+sed -i 's/^## Codes$/## Codes\n- retired:: superseded in this test/' $S2/P002-020-*.md $S1/P001-022-*.md; python3 tools/mesh.py build > b6.txt 2>&1 || true; gen $HUB > g6.txt
+! grep -q "P002-020\]\] ·" g6.txt && grep -q "P001-020\]\] · Smith" g6.txt && ! grep -q "Figures (" g6.txt && pass "a retired card's equation and figure leave the concept cards" || { cat g6.txt; fail "retired card"; }
+# symbols
+python3 - <<'PY' && pass "the symbols of an equation are its letters with their subscripts: no operator, numeral, e, pi, function, d of a derivative or an integral, or index of a sum" || fail "eq_symbols"
+import sys; sys.path.insert(0, "tools"); import mesh as M
+S = lambda t: M.eq_symbols(t)[0]
+assert S(r"Q(T) = Q_0 - k\,(T - T_0)") == ["Q", "T", "Q_0", "k", "T_0"], S(r"Q(T) = Q_0 - k\,(T - T_0)")
+assert S(r"q = q_0 e^{-k t} + 2 \pi \sum_{i=1}^{N} w_i \ln c + \log(x) + \exp(y)") == ["q", "q_0", "k", "t", "N", "w_i", "c", "x", "y"], S(r"q = q_0 e^{-k t} + 2 \pi \sum_{i=1}^{N} w_i \ln c + \log(x) + \exp(y)")
+assert S(r"\frac{dq}{dt} = k^{on} c (q_{\max} - q) - k^{\mathrm{off}} q") == ["q", "t", "k^{on}", "c", "q_{max}", "k^{off}"]
+assert S(r"A = \int_0^{\tau} c(t)\,dt") == ["A", "\\tau", "c", "t"] and S(r"d = \sqrt{x^2 + y^2}") == ["d", "x", "y"] and S(r"v = dq/dt") == ["v", "q", "t"]
+assert S(r"q_{\mathrm{max}} + q_{max} + q_{\max}") == ["q_{max}"] and S(r"\hat{y} = \beta x + \mathbf{w}") == ["\\hat{y}", "\\beta", "x", "w"]
+assert set(("e", "\\pi", "d", "\\sum", "\\log", "\\exp", "\\ln")) <= M.SYMBOL_EXEMPT
+PY
+python3 tools/mesh.py check > s0.txt 2>&1 || true
+grep -q "^warn  P001-021: equation with symbols not linked: Q, T, Q_0, k, T_0 — write one '- symbol:: <LaTeX of the symbol> = \[\[<concept>\]\] — <what it is here>' line for each" s0.txt && grep -q "^warn  P001-020: equation with symbols not linked: q, q_{max}, K, c " s0.txt \
+  && pass "check warns of an equation with symbols not linked, and lists them" || { cat s0.txt; fail "symbols owed"; }
+C21=$(ls $S1/P001-021-*.md); cp $C21 "$T/c21.md"
+cat >> $C21 <<'CODES'
+- symbol:: Q = [[binding-capacity]] — the capacity at the temperature T; unit 1
+- symbol:: T = [[temperature]] — the temperature of the water; unit degC
+- symbol:: Q_0 = [[binding-capacity]] — the capacity at the reference temperature
+- symbol:: k = none — the slope of the line, a number of this fit that no concept holds
+- symbol:: $T_0$ = [[temperature]] — the reference temperature, 25 °C here
+CODES
+python3 tools/mesh.py build > s1.txt 2>&1 || true; gen concepts/temperature.md > g7.txt
+grep -q "^check: 0 errors" s1.txt && ! grep -q "^\(warn \|ERROR\) *P001-021" s1.txt && grep -q "P001-021\]\] · Smith & Jones (2021), eq. 3 · model · here this concept is \$T\$, \$T_0\$$" g7.txt && pass "symbol lines are accepted, clear the warning, and the concept card says which symbol stands for it" || { cat s1.txt g7.txt; fail "symbol lines"; }
+python3 tools/mesh.py symbols > y1.txt; python3 tools/mesh.py symbols --concept binding-capacity > y2.txt; python3 tools/mesh.py symbols P001-021 > y3.txt
+grep -q "^P001-020 \[model\] Binding capacity saturates" y1.txt && grep -q "^  owed: q, q_{max}, K, c$" y1.txt && grep -q "^  candidates for each, from the variables this card names: \[\[binding-capacity\]\] (1)$" y1.txt && grep -q "^1 of 2 equations on 2 cards has symbols not linked to a concept\.$" y1.txt \
+  && grep -q "^binding-capacity (Binding capacity): a symbol stands for it in 1 equation from 1 source$" y2.txt && grep -q "^Notation by source: P001 \$Q\$, \$Q_0\$$" y2.txt && grep -q "^0 of 1 equation on 1 card have symbols not linked to a concept (P001-021)\.$" y3.txt \
+  && pass "symbols lists the equations with symbols owed and the card's variables as candidates; symbols --concept gives the notation each source uses" || { cat y1.txt y2.txt y3.txt; fail "symbols"; }
+printf -- '- symbol:: z = [[temperature]] — a letter the equation does not hold\n- symbol:: k = [[P001-003]] — a card that is no concept\n- symbol:: Q_0 [[binding-capacity]]\n' >> $C21; sed -i 's/of the water; unit degC$/of the water; unit K/' $C21
+python3 tools/mesh.py check P001 > s2.txt 2>&1 || true
+grep -q "^ERROR P001-021: 'symbol:: z' names a symbol the card's equations do not contain (they hold Q, T, Q_0, k, T_0)" s2.txt && grep -q "^ERROR P001-021: 'symbol:: k' links P001-003, which is not a concept" s2.txt && grep -q "^ERROR P001-021: 'symbol:: Q_0 \[\[binding-capacity\]\]' is not in the form" s2.txt \
+  && grep -q "^warn  P001-021: 'symbol:: T' gives the unit K, and \[\[temperature\]\] is a variable in degC, another unit" s2.txt && pass "a symbol line that links no concept, names a symbol the equation lacks or is out of form is refused, and another unit is warned of" || { cat s2.txt; fail "symbol errors"; }
+cp "$T/c21.md" $C21; cd "$ROOT"
+# 2.3.14: what a source owes of its equations, symbols and figures: the worklist, the step that holds back `ingest finish`, the debt and its ceiling
+if python3 -c "import pymupdf" 2> /dev/null || python3 -c "import fitz" 2> /dev/null; then
+rm -rf "$T/ow"; cp -r "$ROOT/demo-vault" "$T/ow"; cd "$T/ow"; cp "$MESH" tools/mesh.py; unset BRAIN_MESH_NO_MARK; bad=0; D=$(date +%F)
+python3 - <<'PY'
+try: import pymupdf as fitz
+except ImportError: import fitz
+d = fitz.open(); p = d.new_page(width=420, height=400)
+p.insert_text((40, 40), "Capacity of an imprinted polymer film against concentration and temperature. Y. Lin and N. Okafor.", fontsize=8)
+p.insert_text((40, 70), "The capacity read from the bars was 2.1 at 35 degrees in water.", fontsize=9)
+p.insert_text((40, 95), "Capacity levels off with the concentration of the analyte, as", fontsize=9)
+p.insert_text((120, 125), "q = q_max K c / (1 + K c)", fontsize=11); p.insert_text((330, 125), "(1)", fontsize=11)
+p.insert_text((40, 170), "Figure 1 | Capacity of the film at three temperatures.", fontsize=9)
+p.insert_text((40, 210), "Table 1 | The films and their thickness.", fontsize=9)
+d.save("film.pdf")
+PY
+python3 tools/mesh.py health > h0.txt 2>&1; python3 tools/mesh.py owed > o0.txt 2>&1
+! grep -q "^Completeness owed" h0.txt && grep -q "^Owed: nothing · about 0 tokens to read this list (characters / 4)$" o0.txt && pass "the demo vault owes nothing, and health says nothing of a debt" || { head -3 h0.txt; cat o0.txt; fail "the demo vault owes"; }
+python3 tools/mesh.py anchor P004 film.pdf > /dev/null
+cat > sources/P004/P004-lin-2027-capacity-against-concentration.md <<CARD
+---
+type: source
+status: extracted
+updated: $D
+---
+# Lin & Okafor (2027) Capacity of an imprinted polymer film against concentration and temperature
+
+**Citation.** Y. Lin, N. Okafor. *Journal of Test Materials* 18, 1–4 (2027). · [[P004.pdf|PDF]] · [[P004_text|anchored text]]
+
+**What they did.** Read the [[binding-capacity|binding capacity]] of an [[imprinted-polymer-film|imprinted polymer film]] at three temperatures and stated how it rises with concentration.
+
+**What they found.** The capacity levels off with concentration.
+
+## Cards from this source
+<!--AUTO:START-->
+<!--AUTO:END-->
+
+## Codes
+- id:: P004
+- kind:: paper
+- authors:: Lin Y; Okafor N
+- year:: 2027
+- question:: How does the binding capacity of the film rise with the concentration of the analyte?
+- design:: experiment — capacity read at three temperatures and several concentrations
+- sample:: imprinted polymer films
+- framework:: none stated
+- coverage:: all | full | one page
+- coverage:: Supplementary material | none | none published
+- pass:: $D | full | 2 cards | a fixture
+CARD
+cp "$T/eqfix.py" fix.py; cat >> fix.py <<'PY'
+if "p4bars" in which:
+    card("P004", "001", "capacity-2-1-at-35c-read-from-the-bars", "observation", "measured", "Binding capacity read from the bars is 2.1 at 35 °C in water",
+         "Read from the bars of Figure 1, the [[binding-capacity|binding capacity]] at 35 °C in [[water]] is 2.1 ± 0.1; the error is the reading error.",
+         ["via:: figure", "value:: [[binding-capacity]] = 2.1 ± 0.1 (Fig. 1, read from the bars)", "when:: [[temperature]] = 35 degC", "when:: [[solvent]] = [[water]]", "missing:: method — the page does not say how the capacity was measured", "anchor:: F1, p1"])
+if "p4eq" in which:
+    card("P004", "002", "capacity-levels-off-with-concentration", "model", "derived", "Binding capacity levels off with the concentration of the analyte",
+         f"The [[binding-capacity|binding capacity]] of the film rises with the concentration of [[analyte-x|analyte X]] and levels off (equation 1):\n\n$${ISO}$$",
+         [f"equation:: {ISO} (eq. 1)", "concepts:: [[binding-capacity]], [[analyte-x]]", "anchor:: eq1, p1"])
+PY
+python3 fix.py p4bars; python3 tools/mesh.py build > b1.txt 2>&1 || true; S4=$(ls -d sources/P004*); SC=$(ls $S4/P004-lin-*.md)
+python3 tools/mesh.py owed P004 > o1.txt 2>&1; python3 tools/mesh.py figures P004 --coverage > f1.txt 2>&1
+grep -q "^## P004 Lin & Okafor (2027) \[extracted\]: owes 1 equation, 2 figures, 1 not shown$" o1.txt && grep -q "^Work it from top to bottom, inside $S4/ and nowhere else\." o1.txt \
+  && grep -q "^- displayed equation (1) on page 1, on no card: q = q_max K c / (1 + K c) (1)$" o1.txt && grep -q "^    crop it: python3 tools/mesh.py figure P004 1 116,109,347,132 eq1$" o1.txt \
+  && grep -q "^- Figure 1, captioned on page 1, has no crop$" o1.txt && grep -q "^- Table 1, captioned on page 1, has no crop$" o1.txt && grep -q "^- P004-001 \[observation\] .*: read off a figure (F1) and shows no crop of it$" o1.txt \
+  && grep -Eq "^Owed: 1 equation, 0 symbols, 2 figures, 1 not shown, in 1 source · about [0-9]+ tokens to read this list \(characters / 4\)$" o1.txt \
+  && pass "owed lays out a displayed equation on no card, the captioned figures with no crop and a result that does not show its figure, with its own size" || { cat b1.txt o1.txt; fail "owed: the worklist"; }
+grep -q "^  figures and tables captioned in the anchored text: 2; with a crop 0; with none 2: Figure 1 (p1), Table 1 (p1)$" f1.txt && grep -q "^  displayed equations that \`equations\` lists: 1; on a card 0; on none 1; equation lines carded: 0$" f1.txt && grep -q "^Neither list is complete: " f1.txt \
+  && pass "figures --coverage sets a source's captioned figures against its crops and its displayed equations against those carded, and says neither list is complete" || { cat f1.txt; fail "figures --coverage"; }
+sed -i 's/^- pass:: \(.*\)$/- pass:: \1\n- equations_not_needed:: eq. 1 — a relation every textbook gives, kept in words on the claims\n- figures_not_needed:: Table 1 — its rows are in the anchored text/' $SC
+python3 tools/mesh.py owed P004 > o2.txt 2>&1; python3 tools/mesh.py figures P004 --coverage > f2.txt 2>&1
+grep -q "owes 1 figure, 1 not shown$" o2.txt && ! grep -q "displayed equation\|Table 1, captioned" o2.txt && grep -q "^On the source card: equations_not_needed:: eq. 1 — .*; figures_not_needed:: Table 1 — its rows are in the anchored text$" o2.txt \
+  && grep -q "with a crop 0; said not to need one 1 (Table 1); with none 1: Figure 1 (p1)$" f2.txt && grep -q "on a card 0; said not to be needed 1; on none 0" f2.txt && pass "a source card's not-needed lines take a figure and an equation off the list and count as accounted for" || { cat o2.txt f2.txt; fail "not-needed lines"; }
+sed -i '/^- equations_not_needed::/d' $SC; python3 fix.py p4eq; python3 tools/mesh.py owed P004 > o3.txt 2>&1; python3 tools/mesh.py owed P004 --kind symbols > o4.txt 2>&1
+grep -q "owes 1 equation, 4 symbols, 1 figure, 1 not shown$" o3.txt && grep -q "^1\. Equations (1)$" o3.txt && grep -q "^- P004-002 \[model\] .*: its equation is anchored as eq1 and the printed original has no crop$" o3.txt && ! grep -q "displayed equation" o3.txt \
+  && grep -q "^2\. Symbols not linked to a concept (4, on 1 card)$" o3.txt && grep -q "^    owed: q, q_{max}, K, c$" o3.txt && grep -q "^    candidates for each, from the variables this card names: \[\[binding-capacity\]\] (1)$" o3.txt \
+  && grep -q "^3\. Figures and tables with no crop (1)$" o3.txt && grep -q "^4\. Results read off a figure or a table that do not show it (1)$" o3.txt \
+  && ! grep -q "^[134]\. " o4.txt && grep -q "^2\. Symbols" o4.txt && grep -Eq "^Owed: 4 symbols, in 1 source · about [0-9]+ tokens" o4.txt && pass "owed lists each of the four kinds, a carded equation leaves the list by its own number, and --kind keeps one kind" || { cat o3.txt o4.txt; fail "owed: four kinds"; }
+python3 tools/mesh.py ingest P004 > i1.txt 2>&1 || true; python3 tools/mesh.py ingest P004 finish > i2.txt 2>&1 && bad=1
+grep -q "^  OWED  complete   owes 1 equation, 4 symbols, 1 figure, 1 not shown$" i1.txt && grep -q "finish: refused" i2.txt && grep -q "^status: extracted$" $SC && [ $bad = 0 ] \
+  && pass "the pipeline's step complete is owed while a source owes anything, and holds back ingest finish" || { cat i1.txt i2.txt; fail "ingest: complete"; }
+python3 tools/mesh.py figure P004 1 116,109,347,132 eq1 > /dev/null 2>&1; python3 tools/mesh.py figure P004 1 30,150,330,185 F1 > /dev/null 2>&1 || true
+printf -- '- symbol:: q = [[binding-capacity]] — the capacity at the concentration c; unit 1\n- symbol:: q_{\\max} = [[binding-capacity]] — the capacity the film levels off at\n- symbol:: K = none — the affinity constant, which this vault has no concept for\n- symbol:: c = none — the concentration of the analyte, which this vault has no concept for\n' >> $S4/P004-002-*.md
+python3 tools/mesh.py owed P004 > o5.txt 2>&1; python3 tools/mesh.py ingest P004 > i3.txt 2>&1 || true; python3 tools/mesh.py figures P004 --coverage > f3.txt 2>&1
+ls $S4/P004-eq1.* $S4/P004-F1.* > /dev/null && grep -q "^## P004 Lin & Okafor (2027) \[extracted\]: owes nothing$" o5.txt && grep -q "^Owed: nothing · " o5.txt && grep -q "^  done  complete   $" i3.txt \
+  && grep -q "with a crop 1; said not to need one 1 (Table 1); with none 0$" f3.txt && grep -q "on a card 1; on none 0; equation lines carded: 1$" f3.txt && pass "carding, cropping, the symbol lines and a not-needed line empty the list, and the step complete passes" || { cat o5.txt i3.txt f3.txt; fail "owed: emptied"; }
+# a source finished or integrated before the step is not reopened: what it owes is debt, counted and capped
+python3 fix.py line; python3 tools/mesh.py build > b2.txt 2>&1 || true; python3 tools/mesh.py ingest P001 > i4.txt 2>&1 || true; python3 tools/mesh.py health > h1.txt 2>&1
+LINE="Completeness owed: 0 equations, 5 symbols, 0 figures, 0 not shown, in 1 source (mesh.py owed)"
+grep -q "^check: 0 errors" b2.txt && grep -q "^status: integrated$" sources/P001-*/P001-smith-*.md && grep -q "^  done  complete   owes 5 symbols (finished before this step: counted as debt in the Completeness owed line, worked at a calibration run)$" i4.txt \
+  && [ "$(sed -n '2p' h1.txt)" = "$LINE" ] && grep -q "^## Equations with symbols not linked to a concept: 1 of 2 equations, on these cards (\`mesh.py symbols\`) (1)$" h1.txt && grep -q "^  P001-021: Q, T, Q_0, k, T_0$" h1.txt \
+  && grep -q "^  figures and tables captioned in the anchored text: 2; with a crop 1, said not to need one 1, with none 0$" h1.txt && grep -q "^  displayed equations that \`equations\` lists: 1; on a card 1, said not to be needed 0, on none 0; equation lines carded: 2$" h1.txt \
+  && pass "a source integrated before the step is not reopened or demoted: what it owes is debt, which health counts with the symbols owed and the coverage totals" || { cat b2.txt i4.txt; head -3 h1.txt; grep -A3 "symbols not linked\|have come to" h1.txt; fail "the debt"; }
+git init -q . && git config user.email t@example.org && git config user.name t; python3 tools/mesh.py sync --no-push > sy.txt 2>&1 || true
+grep -q "^$LINE$" sy.txt && pass "sync says what is owed among its closing lines" || { tail -12 sy.txt; fail "sync: the debt line"; }
+python3 tools/mesh.py id P > c0.txt 2>&1 || bad=1; python3 -c "import json; d = json.load(open('MESH.json')); d['completeness_ceiling'] = 3; json.dump(d, open('MESH.json', 'w'), indent=1)"
+python3 tools/mesh.py id P > c1.txt 2>&1 && bad=1; python3 tools/mesh.py health > h2.txt 2>&1
+python3 -c "import json; d = json.load(open('MESH.json')); d['completeness_ceiling'] = 5; json.dump(d, open('MESH.json', 'w'), indent=1)"; python3 tools/mesh.py id P > c2.txt 2>&1 || bad=1
+grep -q "^P005$" c0.txt && grep -q "^id P: stopped\. The sources already in the brain owe 0 equations, 5 symbols, 0 figures, 0 not shown, in 1 source: 5 in all, over the ceiling of 3 (\`completeness_ceiling\` in MESH.json)\. No new paper is started" c1.txt \
+  && grep -q "^$LINE\. OVER THE CEILING of 3 (\`completeness_ceiling\` in MESH.json): no new paper can be started" h2.txt && grep -q "^P005$" c2.txt && [ $bad = 0 ] \
+  && pass "with no ceiling set nothing is stopped; over the ceiling the user set no new paper is started, and at it one is" || { cat c0.txt c1.txt c2.txt; head -3 h2.txt; fail "completeness_ceiling"; }
+sed -i '/^- equations_not_needed::/d' sources/P003-*/P003-own-*.md; sed -i '/^- figures_not_needed::/d' $SC
+python3 tools/mesh.py owed --run > r1.txt 2>&1; python3 tools/mesh.py owed --run --budget 1 > r2.txt 2>&1; python3 tools/mesh.py owed > r3.txt 2>&1
+grep -q "^1\. P001 Smith & Jones (2021): 5 symbols · a theory or a hypothesis card links it (H001) · about [0-9]* tokens (\`mesh.py owed P001\`)$" r1.txt && grep -q "^2\. P003 own (2026): 1 equation · a theory or a hypothesis card links it (H001) · " r1.txt \
+  && grep -q "^3\. P004 Lin & Okafor (2027): 1 figure · it has model cards · " r1.txt && grep -q "^1\. P001 " r2.txt && ! grep -q "^2\. " r2.txt && grep -q "^Stopped at the budget of 1 tokens: 1 source listed, about [0-9]* tokens of worklist; 2 left for the next run\.$" r2.txt \
+  && grep -q "^P001 Smith & Jones (2021) \[integrated\]: 5 symbols$" r3.txt && grep -Eq "^Owed: 1 equation, 5 symbols, 1 figure, 0 not shown, in 3 sources · " r3.txt && pass "owed --run puts first the sources a theory or hypothesis links, then those with model cards, and stops at its budget" || { cat r1.txt r2.txt r3.txt; fail "owed --run"; }
+sed -i 's/^## Codes$/## Codes\n- retired:: superseded in this test/' $S4/P004-002-*.md; python3 tools/mesh.py owed --run > r4.txt 2>&1
+grep -q "^3\. P004 Lin & Okafor (2027): 1 equation, 1 figure · by how much it owes · " r4.txt && pass "a source with no model card and no theory or hypothesis that links it comes last, by how much it owes" || { cat r4.txt; fail "owed --run: the rest"; }
+cd "$ROOT"
+else echo "skip PyMuPDF is not installed: the worklist of what a source owes is not tested"; fi
 # 2.3.12: a gate that cannot be cleared truthfully does not stand: a count written as a word, a review with no result of its own, a label on its caption
 rm -rf "$T/ig2"; cp -r "$ROOT/demo-vault" "$T/ig2"; cd "$T/ig2"; cp "$MESH" tools/mesh.py; bad=0
 python3 -c "import sys; sys.path.insert(0, 'tools'); import mesh; n = mesh.text_numbers('three cohorts of 1,200 mice and Twelve rats'); assert 3.0 in n and 12.0 in n and 1200.0 in n, n" || bad=1

@@ -222,6 +222,16 @@ Where the vault names spaces, four things decay if nobody looks, and `health` li
 
 Retiring a concept that carries a space line leaves everything under it in no space: move the line to its replacement first, on the user's word. A space or a level is not renamed: name the new one, re-set the concepts that carried the old, then take the old from `MESH.json` on the user's word; `check` warns of any line still naming it. After naming a space, `python3 tools/mesh.py spaces colours` gives it a colour in Obsidian's graph on that machine.
 
+## Completeness owed: equations, symbols and figures (2.3.14)
+
+A source finished before the pipeline had its step **complete** is not reopened. What such sources owe is a debt: `health` and `sync` say it in one line while anything is owed (`Completeness owed: <n> equations, <n> symbols, <n> figures, <n> not shown, in <n> sources (mesh.py owed)`), and `"completeness_ceiling"` in `MESH.json`, which only the user sets and which is unset by default, stops new papers while the total is over it. The debt is worked as a stage of the calibration run, **Completeness owed**:
+
+1. `python3 tools/mesh.py owed --run [--budget <tokens>]` gives the order: first the sources a theory or a hypothesis card links, then those with model cards, then the rest by how much they owe; with a budget it stops where the worklists reach it and says how many sources are left for the next run.
+2. One agent a source, with this brief: "Work `python3 tools/mesh.py owed P012` from top to bottom in the source's folder. Transcribe each equation from its crop, never from the text layer or from memory; choose each symbol's concept from the candidates, or say none and why; crop each figure; write nothing outside the folder; finish by saying what you could not do and why." The session then builds, runs `owed P012` again and writes on the source card what the agent found needs no card (`equations_not_needed::`, `figures_not_needed::`).
+3. A second agent repeats a sample of the sources blind, from the state before the first agent's work, so that the agreement between the two can be stated: the share of symbols given the same concept, and of equations transcribed alike.
+
+The concept cards need nothing from this stage but the build: each shows the equations and figures of the cards that name it. `python3 tools/mesh.py figures --coverage` gives, source by source, the captioned figures against the crops and the displayed equations against those carded.
+
 ## Moving a vault to format 2 (2.0.0)
 
 Format 2 adds the card lines that theories need: the data a model or result was fitted and tested on (`fitted_on::`, `tested_on::`), an assumption's kind and standing (`assumption::`), and the bound of a null result (how a model's parameters were set, `parameter::`, is optional). A vault built at format 1 is brought up to them with `python3 tools/mesh.py migrate`, source by source, in three levels:

@@ -41,9 +41,9 @@ line left on the source but a proposed concept that waits on the user, or a note
   and the draw gate reads it.
 - Every paper gets the independent reader of step 7, not only a high-priority one: a reader who did not write the
   cards finds what the writer cannot.
-- **calibrate** (2.3.13) stands between link and integrate: it is owed while the paper has results whose pairs with
+- **calibrate** (2.3.14) stands between link and integrate: it is owed while the paper has results whose pairs with
   a conclusion's line are not judged, the list `mesh.py calibrate digest P012` prints (step 8, **Judge the paper's
-  evidence**). A possible pair, where the card leaves a condition of the line unnamed, never holds it. It holds `finish` back for a paper first read on or after 2.3.13's date. For an earlier paper the step
+  evidence**). A possible pair, where the card leaves a condition of the line unnamed, never holds it. It holds `finish` back for a paper first read on or after 2.3.14's date. For an earlier paper the step
   shows as passed and its pairs stay in what calibration owes (`mesh.py calibrate`); a vault may set
   `"calibrate_from"` in `MESH.json` to an earlier date to hold such papers too, never to a later one.
 
@@ -460,7 +460,7 @@ Then follow the change through the ontology:
 
 Once the source is integrated, `check` warns about every open gap, tension or hypothesis it bears on that still has no decision.
 
-### Judge the paper's evidence against the conclusions it bears on (2.3.13)
+### Judge the paper's evidence against the conclusions it bears on (2.3.14)
 
 Once the paper's cards are verified and linked, and while the paper is still open, its results are judged against every conclusion they could bear on: this is the calibrate step of `ingest`, which stands between link and integrate. The cost grows with the paper, never with the brain, because the tool hands over only the lines this paper's cards are paired with:
 
@@ -526,6 +526,6 @@ Use this when a question needs a detail the cards do not hold but the papers may
 
 ## Own results
 
-**Own results are kept apart (2.3.13).** A judgement whose evidence is a result of the brain's own (a source of kind `own-result`, the sealed run of an experiment, or a card marked `origin:: claude`) never moves a conclusion's standing against the literature: it shows on a second line, with the brain's own results, naming the experiment.
+**Own results are kept apart (2.3.14).** A judgement whose evidence is a result of the brain's own (a source of kind `own-result`, the sealed run of an experiment, or a card marked `origin:: claude`) never moves a conclusion's standing against the literature: it shows on a second line, with the brain's own results, naming the experiment.
 
 The user's own experimental results enter exactly like a paper, with `kind:: own-result` on the source card and `- experiment:: [[E001]]` when they come from a registered experiment. Anchor the lab note or results file. When it is not a PDF, cards link to the paragraph with `[[P003_text#^b0002|open passage]]` in the Source line. Card every measured value, including nulls and failed runs, and card protocol deviations as limitations. Link the cards to the literature cards they replicate, contradict or extend. Own results get no special weight: a conflict with a paper is a tension. Then use `brain-mesh-experiment` to assess the outcome.

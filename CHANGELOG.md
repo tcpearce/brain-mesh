@@ -2,7 +2,7 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
-## 2.3.13 (2026-12-24)
+## 2.3.14 (2026-12-24)
 
 **Calibration: every conclusion kept in step with the evidence as the brain grows** (`PRIORITIES.md`, function 3, with parts
 of functions 1, 2, 5 and 7). In the working vault the conclusions (theories, hypotheses, findings, tensions, contradictions,

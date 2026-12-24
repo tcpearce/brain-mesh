@@ -5451,7 +5451,7 @@ t = open(sys.argv[1], encoding="utf-8").read()
 t = re.sub(r"(?ms)\n## (?:Housekeeping needs|Data-set cards that state nothing|Question cards that hold several questions|Reporting inconsistencies the reader caught|Oddity cards not yet sorted|Lines recorded at reading time|What was counted, and the panels)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)
 t = re.sub(r"(?m)^  Condition variables \(.*\n", "", t)
 t = re.sub(r"(?ms)\n## (?:Likely mentions of a concept in concept text|Names in concept text that are|Relations proposed between concepts|Pairs of concepts the cards or the facts join)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)  # 2.3.8
-t = re.sub(r"(?m)^(?:Calibration owed: |Theories and hypotheses that state no mathematics: |PLAN\.md: ).*\n", "", t)  # 2.3.13
+t = re.sub(r"(?m)^(?:Calibration owed: |Theories and hypotheses that state no mathematics: |PLAN\.md: ).*\n", "", t)  # 2.3.14
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
 find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|measured_in\|space_map\|space_geometry\|parameter\|fitted_on\|tested_on\):: /d' {} +  # the demo's 2.2.0 lines, which the older release does not know
@@ -5480,7 +5480,7 @@ cd "$ROOT"
 cd "$ROOT"
 rm -rf "$T/wk"; cp -r "$ROOT/demo-vault" "$T/wk"; cd "$T/wk"; cp "$MESH" tools/mesh.py
 D=$(python3 -c "import datetime; print(datetime.date.today().isoformat())"); V=$(python3 tools/mesh.py version)
-python3 tools/mesh.py weekly > w1f.txt 2>&1 || { cat w1f.txt; fail "weekly failed"; }; head -1 w1f.txt > w1.txt  # 2.3.13: the line of counts comes first, and the calibration section under it
+python3 tools/mesh.py weekly > w1f.txt 2>&1 || { cat w1f.txt; fail "weekly failed"; }; head -1 w1f.txt > w1.txt  # 2.3.14: the line of counts comes first, and the calibration section under it
 python3 - <<'PY'
 import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
 open("ledger/migration.md", "w").write("# Migration\n\n- 2026-12-01 | P001 | read | x\n- 2026-12-03 | P001 | coded | y\n- 2026-12-02 | P002 | read | z\nnot a line\n")
@@ -7310,7 +7310,7 @@ for x in "adams 4 b0001 Alpha" "baker 1 b0002 Beta" "clark 2 b0003 Gamma" "dixon
 [ $bad = 0 ] && pass "a renumbered list keeps each reference card on its own work, matched by the paragraphs that cite it, its number updated" || { cat c5.txt; grep -H "^# \|cited_by" references/R*-adams-* references/R*-baker-* references/R*-clark-* references/R*-dixon-* || true; fail "renumbered list"; }
 cd "$ROOT"
 
-# 2.3.13: calibration. Every conclusion states what would count for and against it; the tool pairs each line with the
+# 2.3.14: calibration. Every conclusion states what would count for and against it; the tool pairs each line with the
 # evidence cards that name its variables, a reader judges each pair once, a pair reopens only when one side changes,
 # and the standing is worked out from the judgements. On the demonstration brain: imprinted polymer films.
 rm -rf "$T/cal"; cp -r "$ROOT/demo-vault" "$T/cal"; cd "$T/cal"; cp "$MESH" tools/mesh.py; export BRAIN_MESH_NO_MARK=1; rm -f ledger/calibration.md
@@ -7657,7 +7657,7 @@ python3 tools/mesh.py experiment register $E3 > x8.txt 2>&1 && bad=1; grep -q "f
 [ $bad = 0 ] && pass "an untested expectation line that held data could test is drafted as an experiment card marked proposed, and nothing is registered or run" || { cat u1.txt x6.txt x7.txt x8.txt "$F3"; grep ERROR k4.txt; fail "calibration: untested lines"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 
-# 2.3.13: data against theory. Each result is set against every account at once, and the judgements on record say
+# 2.3.14: data against theory. Each result is set against every account at once, and the judgements on record say
 # what it did: it separates two rival accounts, every account predicts it, an account forbids it, no account bears on
 # it, or pairs still wait. The brain's own results are kept apart from the literature's in every standing.
 rm -rf "$T/cal2"; cp -r "$ROOT/demo-vault" "$T/cal2"; cd "$T/cal2"; cp "$MESH" tools/mesh.py; export BRAIN_MESH_NO_MARK=1; rm -f ledger/calibration.md; bad=0
@@ -7799,7 +7799,7 @@ python3 tools/mesh.py calibrate report | head -1 | grep -q "^Calibration report 
 python3 tools/mesh.py calibrate run --close > /dev/null; [ "$(grep -c '^- ' $R)" = 2 ] && tail -1 $R | grep -q "^- $D | since $D | .* | tokens not reported | by not named$" && python3 tools/mesh.py weekly | grep -q "^The last calibration run was closed on $D " || bad=1
 [ $bad = 0 ] && pass "closing a run writes its line to the ledger, and the next report and the next run start from it" || { cat w3.txt $R; fail "calibration run: closing"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
-# 2.3.13 joined to the gates of 2.3.12: a corrected card reopens its judgements, and a new paper's results are judged before it is finished
+# 2.3.14 joined to the gates of 2.3.12: a corrected card reopens its judgements, and a new paper's results are judged before it is finished
 export BRAIN_MESH_NO_MARK=1; cd "$T/cal2"; bad=0; D=$(date +%F); rm -f sources/P002-*/P002-050-*.md   # the card of the run test above was never drawn on the PDF, and check is read from here on
 J() { python3 tools/mesh.py calibrate judge "$@"; }
 CF=$(python3 -c 'import sys; sys.path.insert(0, "tools"); import mesh; print(mesh.CALIBRATE_FROM)')
@@ -7844,7 +7844,7 @@ cfrom 2026-11-01; python3 tools/mesh.py ingest P002 > i5.txt 2>&1; grep -q "^  O
 cfrom 2999-01-01; python3 tools/mesh.py ingest P002 2>&1 | grep -q "^  done  calibrate  3 pairs of its results .* (first passed before $CF: " || bad=1; cfrom none   # a later date is ignored
 python3 tools/mesh.py calibrate | grep -q "Pairs reopened: [1-9]" || bad=1
 [ $bad = 0 ] && pass "ingest has a calibrate step after link: owed while a new paper's results are not judged, never held by a possible pair, and passed for an earlier paper whose pairs stay in what calibration owes" || { cat i1.txt i2.txt i3.txt i4.txt i5.txt; fail "calibration: the ingest step"; }
-# 2.3.13: a theory with a record. What it says it explains counts for it and what it says it conflicts with counts against it, through the findings' own support lines;
+# 2.3.14: a theory with a record. What it says it explains counts for it and what it says it conflicts with counts against it, through the findings' own support lines;
 # a card reached on both sides is owed and not judged by the tool; a finding's counter-evidence is not carried over; and its prediction line is read in format 1
 cat > findings/K002-heating-changes-the-capacity-only-in-water.md <<'CARD'
 ---

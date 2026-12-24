@@ -325,7 +325,7 @@ A theory can be compared with a rival, its predictions checked and models compos
 
 In a format-2 vault the `input::`, `output::` and `parameter::` variables count among a model card's concepts, so the card appears on their hubs; and a card that is the brain's own reading (`origin:: claude`) brings no source of its own to a finding's independent groups, and `check` warns of a `probable` or `established` finding whose support is all the brain's own reading. `routes --readiness` counts the standings on migrated sources, the predictions recorded and those with an observation of their variable under their conditions, and the gaps that say what would close them. The enumerations are in `python3 tools/mesh.py schema --markers`, under each line's `values`.
 
-## Calibration: what every conclusion states, and the record of judgements (2.3.13)
+## Calibration: what every conclusion states, and the record of judgements (2.3.14)
 
 A conclusion is a theory, hypothesis, finding, tension, contradiction or gap card. Each is kept in step with the evidence through one line it states and one record the tooling keeps (`PRIORITIES.md`, functions 3 and 5; `mesh.py calibrate`). Valid in both card formats.
 

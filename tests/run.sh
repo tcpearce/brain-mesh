@@ -3899,7 +3899,7 @@ grep -qx -- "\*\*Source:\*\* Smith & Jones 2021, Discussion, p. 2 · \[\[P001.pd
 printf '=== P001-017-no-defaults-in-this-batch\n---\ntype: claim\nstatus: asserted\n---\n# No defaults in this batch\n\nText.\n\n## Codes\n- when:: default\n- anchor:: b0004\n' > tk2.md
 python3 tools/mesh.py split tk2.md > tk2.txt
 grep -q "^0 cards written" tk2.txt && grep -q "says '- when:: default', but the batch gives no '- when::' line" tk2.txt && pass "when:: default with no defaults set refuses the card" || { cat tk2.txt; fail "no defaults"; }
-python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py check P001 > tkc.txt || true
+env -u BRAIN_MESH_NO_MARK python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py check P001 > tkc.txt || true  # drawn on the PDF: this block sets BRAIN_MESH_NO_MARK, and an integrated paper with cards never drawn is an error (2.3.12)
 grep -q "check: 0 errors" tkc.txt && ! grep -q "P001-01[236].*\(anchor\|loc phrase\|no link to the PDF\|updated\)" tkc.txt && pass "the cards split completed build and check clean" || { cat tkc.txt; fail "filled cards check"; }
 python3 tools/mesh.py neighbours P001 > nb.txt
 [ "$(grep -c "Calls: " nb.txt)" = 1 ] && grep -q "^Each line: score, call, card, .*LINK = another source: link with a reason" nb.txt && ! grep -q "OTHER SOURCE\|^ *-> " nb.txt && pass "neighbours says what each call asks once, at the top" || { head -5 nb.txt; fail "neighbours legend"; }
@@ -5546,6 +5546,7 @@ f2edit "sources/P003-*/P003-002-*.md" "## Codes
 " "## Codes
 - origin:: claude
 "
+python3 tools/mesh.py mark P001 > /dev/null 2>&1  # the fixture's new card is drawn on the PDF: since 2.3.12 an integrated paper with a card never drawn is an error, which the older release does not know
 same=1
 for cmd in "check" "health" "independence" "independence K001"; do
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; python3 tools/mesh.py $cmd > new.txt 2>&1 || true
@@ -5690,6 +5691,7 @@ grep -q "^warn  G002: a confirmed gap with no closure line: add '- closes_when::
   && pass "a gap that is fillable or confirmed with no closure line is warned about" || { cat c1.txt c2.txt; fail "a gap that is fillable or confirmed with no closure line is warned about"; }
 cd "$ROOT"
 f2vault f2j schema2
+python3 tools/mesh.py mark P001 > /dev/null 2>&1  # the fixture's new card is drawn on the PDF, or check names it (2.3.12) and the test below asks that P001-012 is not named
 f2edit "sources/P001-*/P001-012-*.md" "- input:: [[temperature]] — the rebinding temperature, in degC
 " ""
 f2edit "sources/P001-*/P001-009-*.md" "- assumption:: experimental; untested — no kinetic data are shown at either temperature
@@ -7167,5 +7169,110 @@ nc() { python3 -c 'import sys; sys.path.insert(0, "tools"); import mesh as M; pr
 [ "$(nc)" = "(0, 0)" ] || bad=1; python3 tools/mesh.py relations --all --source P001 --top 999 | grep -q "\`edge-lift\` .*\`film-stress\`" || bad=1; sed -i 's/^- concepts:: \[\[film-stress\]\]$/- concepts:: [[film-stress]], [[edge-lift]]/' sources/P001-*/P001-007*.md; [ "$(nc)" = "(1, 1)" ] || bad=1
 [ $bad = 0 ] && pass "a card that names a concept only in a generated block is not counted or listed for a pair" || { cat r1.txt; fail "relations: a card's own lines"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
+
+# 2.3.12: the ingestion pipeline: a gate at every step, only `ingest finish` integrates; cite --update keeps identifiers; sync keeps a merge
+rm -rf "$T/ig"; cp -r "$ROOT/demo-vault" "$T/ig"; cd "$T/ig"; cp "$MESH" tools/mesh.py; unset BRAIN_MESH_NO_MARK; bad=0
+python3 tools/mesh.py build > b1.txt 2>&1 || true; python3 tools/mesh.py ingest P001 > i1.txt 2>&1 || true
+for s in gather references extract draw verify link integrate close clean; do grep -Eq "^  (done|OWED)  $s" i1.txt || bad=1; done
+grep -q "^  OWED  verify .*no '- pass:: <date> | verification" i1.txt && grep -q "^next: " i1.txt || bad=2
+[ $bad = 0 ] && pass "ingest prints the gate of every step and names the next one owed" || { cat b1.txt i1.txt; fail "ingest: gates ($bad)"; }
+SC=$(ls sources/P001-*/P001-smith-*.md); st() { sed -n 's/^status: //p' $SC; }
+python3 - $SC <<'PY'
+import sys, re
+p = sys.argv[1]; t = open(p, encoding="utf-8").read(); open(p, "w", encoding="utf-8").write(re.sub(r"(?m)^status: .*$", "status: extracted", t, count=1))
+PY
+python3 tools/mesh.py ingest P001 finish > f1.txt 2>&1 && bad=1; grep -q "finish: refused" f1.txt && [ "$(st)" = "extracted" ] && ! grep -q "^- finished::" $SC || bad=1
+[ $bad = 0 ] && pass "ingest finish refuses while a gate is owed and leaves the status as it was" || { cat f1.txt; fail "ingest: finish refuses"; }
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py ingest P001 finish > f2.txt 2>&1 || true; grep -q "^ingest: refused: this session is read-only" f2.txt && BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py ingest P001 > /dev/null 2>&1 || bad=1
+[ $bad = 0 ] && pass "ingest reads in a read-only session, and its next and finish are refused there" || { cat f2.txt; fail "ingest: read-only"; }
+python3 - $SC <<'PY'
+import sys, re
+p = sys.argv[1]; t = open(p, encoding="utf-8").read()
+t = re.sub(r"(?m)^status: .*$", "status: integrated", t, count=1); t = re.sub(r"(?m)^- pass:: 2026-11-20 ", "- pass:: 2027-01-05 ", t)
+open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py check > c1.txt 2>&1 || true; grep -q "^ERROR P001: integrated by hand; a source is integrated only by \`mesh.py ingest P001 finish\`" c1.txt || bad=1
+sed -i 's/^- pass:: 2027-01-05 /- pass:: 2026-11-20 /' $SC; python3 tools/mesh.py check > c2.txt 2>&1 || true; ! grep -q "integrated by hand" c2.txt || bad=1
+[ $bad = 0 ] && pass "check refuses a paper set integrated by hand, and leaves one first passed before 2.3.12" || { cat c1.txt c2.txt; fail "ingest: integrated by hand"; }
+cp MESH.json MESH.json.keep; python3 -c "import json,sys;d=json.load(open('MESH.json'));d['ingest_from']=sys.argv[1];json.dump(d,open('MESH.json','w'),indent=2)" 2026-11-15
+python3 tools/mesh.py check > c3.txt 2>&1 || true; grep -q "^ERROR P001: integrated by hand" c3.txt || bad=1
+python3 tools/mesh.py ingest > c4.txt 2>&1 || true; grep -q "^  P001 \[integrated\]" c4.txt || bad=1
+python3 -c "import json,sys;d=json.load(open('MESH.json'));d['ingest_from']=sys.argv[1];json.dump(d,open('MESH.json','w'),indent=2)" 2027-06-01
+python3 tools/mesh.py check > c5.txt 2>&1 || true; ! grep -q "integrated by hand" c5.txt || bad=1; mv MESH.json.keep MESH.json
+[ $bad = 0 ] && pass "a vault's earlier ingest_from holds a batch read just before the release to the gates, and a later one frees nothing" || { cat c3.txt c4.txt c5.txt | grep -i "P001\|ingest" | head; fail "ingest: ingest_from"; }
+if python3 -c "import pymupdf" 2> /dev/null || python3 -c "import fitz" 2> /dev/null; then
+  rm -f index/marks.json; BRAIN_MESH_NO_MARK=1 python3 tools/mesh.py build > b2.txt 2>&1 || true; grep -q "^ERROR P001: integrated, but [0-9]* of its cards were never drawn on its PDF" b2.txt || bad=1
+  python3 tools/mesh.py build > b3.txt 2>&1 || true; ! grep -q "were never drawn on its PDF" b3.txt || bad=1
+  [ $bad = 0 ] && pass "an integrated paper whose cards were never drawn on its PDF is an error, and a build that draws them clears it" || { cat b2.txt b3.txt; fail "ingest: never drawn"; }
+else echo "skip PyMuPDF is not installed: the never-drawn error is not tested"; fi
+S1=$(ls -d sources/P001*)
+python3 - $S1/P001_refs.md <<'PY'
+import sys
+E = "- authors:: Lee, K.; Park, J.\n- year:: 2019\n- title:: Swelling of imprinted films in water\n- journal:: Polymer\n- volume:: 12\n- pages:: 40--48\n- kind:: article\n- cited_at:: b0001\n"
+open(sys.argv[1], "w", encoding="utf-8").write("# P001 reference list\n\n## 1\n" + E.replace("- kind::", "- doi:: 10.1000/swell\n- kind::"))
+open(sys.argv[1] + ".fixed", "w", encoding="utf-8").write("# P001 reference list\n\n## 1\n" + E.replace("Swelling of", "Swelling of the"))
+PY
+python3 tools/mesh.py cite P001 > /dev/null 2>&1 || true; R=$(grep -l "^- doi:: 10.1000/swell" references/R*.md); sed -i 's/^- doi:: 10.1000\/swell$/- doi:: 10.1000\/swell\n- pmid:: 31415926/' $R
+mv $S1/P001_refs.md.fixed $S1/P001_refs.md; python3 tools/mesh.py cite P001 --update > c3.txt 2>&1 || true
+grep -q "^- doi:: 10.1000/swell$" $R && grep -q "^- pmid:: 31415926$" $R && grep -q "^# .*Swelling of the imprinted" $R || bad=1
+[ $bad = 0 ] && pass "cite --update rewrites a card from the checked entry and keeps the identifiers the entry lacks" || { cat c3.txt $R; fail "cite --update dropped identifiers"; }
+rm -rf "$T/igr.git" "$T/igo"; git init -q --bare "$T/igr.git"; git init -q -b main .; git config user.email t@t; git config user.name t; git remote add origin "$T/igr.git"
+git add -A > /dev/null; git commit -qm init; git push -q -u origin main 2> /dev/null
+git clone -q -b main "$T/igr.git" "$T/igo" && (cd "$T/igo" && git config user.email o@o && git config user.name o && echo "- [stated] elsewhere" > notes-other.md && git add -A && git commit -qm "elsewhere" && git push -q 2> /dev/null)
+git checkout -q -b side; echo "- [stated] side" > notes-side.md; git add -A; git commit -qm side; git checkout -q main; echo "- [stated] main" > notes-main.md; git add -A; git commit -qm main
+git merge -q --no-ff -m "joined by hand" side; python3 tools/mesh.py sync "after a merge" > s1.txt 2>&1 || true
+git log --merges --format=%s > lg1.txt; git -C "$T/igr.git" log main --format=%s > lg2.txt  # read from files: git log writes a pipe commit by commit, and `grep -q` closing it early fails the pipeline under pipefail
+grep -q "^joined by hand$" lg1.txt && [ -f notes-other.md ] && [ -f notes-side.md ] && grep -q "^joined by hand$" lg2.txt || bad=1
+[ $bad = 0 ] && pass "sync merges GitHub's work into a local history holding a merge commit, and keeps the merge" || { cat s1.txt; git log --oneline --graph | head -12; fail "sync rebased a merge"; }
+cd "$ROOT"
+# 2.3.12: a gate that cannot be cleared truthfully does not stand: a count written as a word, a review with no result of its own, a label on its caption
+rm -rf "$T/ig2"; cp -r "$ROOT/demo-vault" "$T/ig2"; cd "$T/ig2"; cp "$MESH" tools/mesh.py; bad=0
+python3 -c "import sys; sys.path.insert(0, 'tools'); import mesh; n = mesh.text_numbers('three cohorts of 1,200 mice and Twelve rats'); assert 3.0 in n and 12.0 in n and 1200.0 in n, n" || bad=1
+[ $bad = 0 ] && pass "a count the paper writes as a word is among the numbers check finds in its passage" || fail "number words"
+CL=$(ls sources/P001-*/P001-claims.md)
+python3 - $CL <<'PY'
+import sys, re
+p = sys.argv[1]; t = open(p, encoding="utf-8").read()
+t = re.sub(r"(?m)^- main_claim:: (.*?) — .*$", r"- main_claim:: \1 — [[P001-007-swelling-distorts-cavities]] states it", t, count=1); open(p, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py check > r1.txt 2>&1 || true; grep -q "P001-claims: main claim links no observation or model of P001" r1.txt || bad=1
+for f in sources/P001-*/P001-0*.md; do sed -i 's/^type: \(observation\|model\)$/type: claim/' $f; done
+python3 tools/mesh.py check > r2.txt 2>&1 || true; ! grep -q "main claim links no observation or model" r2.txt || bad=1
+[ $bad = 0 ] && pass "a claims card is asked for an observation or model only when its source reports one of its own" || { grep -i "claims" r1.txt r2.txt | head; fail "review with no results"; }
+if python3 -c "import pymupdf" 2> /dev/null || python3 -c "import fitz" 2> /dev/null; then
+  python3 - <<'PY' || bad=1
+import sys; sys.path.insert(0, "tools"); import mesh, fitz
+d = fitz.open(); p = d.new_page()
+p.insert_text((40, 60), "The counts are in Supplementary Figure 2 and in Table 2 below; see Figure 21 too.", fontsize=9)
+p.insert_text((40, 300), "Figure 2 | The bars.", fontsize=8)
+p.insert_text((40, 400), "Table 2 | The counts.", fontsize=8)
+q = d.new_page(); q.insert_text((40, 60), "As in Supplementary Figure 2 and Figure 21, nothing else.", fontsize=9)
+fl = fitz.TEXT_DEHYPHENATE | fitz.TEXT_PRESERVE_WHITESPACE
+for names, y in ((["Figure 2", "Fig. 2"], 300), (["Table 2"], 400)):
+    hit = mesh.label_spot(fitz, d, names, [1], fl); assert hit and hit[0] == 1 and abs(hit[1][0].rect.y1 - y) < 8, (names, hit and hit[1][0].rect)
+assert mesh.label_spot(fitz, d, ["Figure 2"], [2], fl) is None
+PY
+  [ $bad = 0 ] && pass "a figure or table label goes on its caption, never inside a longer label" || fail "label placement"
+else echo "skip PyMuPDF is not installed: label placement is not tested"; fi
+rm -rf "$T/ig3"; cp -r "$ROOT/demo-vault" "$T/ig3"; cd "$T/ig3"; cp "$MESH" tools/mesh.py; bad=0
+EC=$(ls sources/P001-*/P001-003-*.md); KC=$(ls findings/K001-*.md)
+sed -i 's/^## Codes$/## Codes\n- corrected:: 2027-01-05 — the capacity is 4.1, not 4.2, read again from the table/' $EC
+python3 tools/mesh.py check > k1.txt 2>&1 || true; grep -q "K001: links P001-003, corrected on 2027-01-05 after K001 was last updated (2026-11-20)" k1.txt || bad=1
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py ingest P001 > k2.txt 2>&1 || true; grep -q "^  OWED  integrate .*hub or synthesis lines rest on cards corrected since they were written" k2.txt || bad=1
+sed -i 's/^updated: .*/updated: 2027-01-06/' $KC; python3 tools/mesh.py check > k3.txt 2>&1 || true; ! grep -q "K001: links P001-003, corrected on" k3.txt || bad=1
+[ $bad = 0 ] && pass "a hub or finding that links a card corrected after it was written owes a look, and ingest holds the paper's integrate gate on it" || { grep -i "corrected\|integrate" k1.txt k2.txt k3.txt | head; fail "correction not carried"; }
+S3=$(ls -d sources/P001*); python3 - $S3/P001_refs.md <<'PY'
+import sys
+rows = [("Adams, A.", 2001, "Alpha"), ("Baker, B.", 2002, "Beta"), ("Clark, C.", 2003, "Gamma"), ("Dixon, D.", 2004, "Delta")]
+open(sys.argv[1], "w", encoding="utf-8").write("# P001 reference list\n" + "".join(f"\n## {i}\n- authors:: {a}\n- year:: {y}\n- title:: {t} of the films\n- journal:: J. Test\n- kind:: article\n- cited_at:: b000{i}\n" for i, (a, y, t) in enumerate(rows, 1)))
+t = open(sys.argv[1], encoding="utf-8").read().replace("## 1\n", "## X\n", 1)
+for i in range(2, 5): t = t.replace(f"## {i}\n", f"## {i - 1}\n", 1)
+open(sys.argv[1] + ".renumbered", "w", encoding="utf-8").write(t.replace("## X\n", "## 4\n", 1))
+PY
+python3 tools/mesh.py cite P001 > /dev/null 2>&1 || true; mv $S3/P001_refs.md.renumbered $S3/P001_refs.md; python3 tools/mesh.py cite P001 --update > c5.txt 2>&1 || true
+for x in "adams 4 b0001 Alpha" "baker 1 b0002 Beta" "clark 2 b0003 Gamma" "dixon 3 b0004 Delta"; do set -- $x; R=$(ls references/R*-$1-*.md)
+  grep -q "^# .*$4 of the films" $R && [ "$(grep -c '^- cited_by:: \[\[P001\]\] ref' $R)" = 1 ] && grep -q "^- cited_by:: \[\[P001\]\] ref $2 — $3$" $R || bad=1; done
+[ $bad = 0 ] && pass "a renumbered list keeps each reference card on its own work, matched by the paragraphs that cite it, its number updated" || { cat c5.txt; grep -H "^# \|cited_by" references/R*-adams-* references/R*-baker-* references/R*-clark-* references/R*-dixon-* || true; fail "renumbered list"; }
+cd "$ROOT"
 
 echo "ALL TESTS PASSED"

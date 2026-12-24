@@ -2,6 +2,62 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.12 (2026-12-23)
+
+**`ingest`: one route from a PDF to an integrated paper, with a gate at every step.** On the working vault a batch of 18
+papers and the supplements of 16 more (about 2,100 cards) were set `integrated` with every build run under
+`BRAIN_MESH_NO_MARK`: no card had been drawn on its PDF, so no reader had seen one on its passage and no wrong `loc`
+had been caught; only 2 of the 18 had an independent reader; 422 parallel results with other papers were left
+undecided (0.22 a card, against 0.05 on the papers before); 23 cards lacked the works their passages cite; 13
+concept-scan decisions and 9 decisions on synthesis cards were owed; about 290 cited works were left unindexed. Every one
+of these was a step the method asked for and the session skipped, and nothing in the tooling noticed. Now:
+
+- `ingest P###` prints the gate of each step, computed from the vault: gather, references, extract, draw, verify,
+  link, integrate, close, clean. `ingest P### next` runs the mechanical steps the paper owes (`cite --update`, `mark`,
+  `handover --apply`; `BRAIN_MESH_NO_MARK` does not apply to it), checks the paper again in about half a minute (its
+  own cards in full, and the two vault-wide passes whose lines can name it) and names the next step that needs
+  reading, with what to do. `ingest P### --lines` prints every check line the paper owes; `ingest` alone lists the
+  papers not finished and the first step each owes.
+- Only `ingest P### finish` sets a paper `integrated`, writing `- finished::` with how its cards were drawn, and it
+  refuses while any gate is owed. The clean gate holds back on every check line about the paper except a proposed
+  concept (the user's decision) and the notes that state what the paper did (a model tested on its fitting data).
+- `check` gives an error for a paper (paper, preprint, thesis, report) set integrated by hand, unless it was first
+  passed before this release; and for any integrated paper with cards never drawn on its PDF, where PyMuPDF is
+  installed (a warning where it is not). `build` and `sync` therefore stop on both.
+- `brain-mesh-add-paper` opens with the pipeline and closes with `ingest P### finish`; `brain-mesh-batch` drives its
+  merge with it and gives every paper a verifying agent, not only the high-priority ones.
+
+Three gates that no reader could clear truthfully, found by the verifying readers of the same batch, no longer stand:
+
+- A claims card was asked to link an observation or model of its source even when the source reports none (a review,
+  a Preview): the request now stands only when the source has one.
+- `check` found a value only when the passage gives it in digits, so a count the paper writes as a word ("three
+  studies") could never be found; number words now count.
+- `mark` put a figure or table label on the first match on the page, which could be inside "Supplementary Figure 2"
+  or an in-text mention: it now goes on the caption, a block that opens with the label, and never inside a longer label.
+
+A correction now reaches the lines that repeat it. The readers corrected 114 cards; 90 hub and synthesis cards linked
+them and 19 of those still said the old, wrong thing (a direction, a scope, a number), with nothing to say so. A card
+a reader changes gets `- corrected:: <date> — <what changed>`; a hub or synthesis card whose prose links it and was
+last updated before that date is listed by `check`, and holds the paper's integrate gate in `ingest`, until the
+correction is carried or the line confirmed and the card's `updated:` date set.
+
+Two faults found on the same run are mended:
+
+- A paper first read before 2.3.12 is not asked for `ingest finish`, so a batch read by hand in the days before the
+  release escaped every gate. A vault now sets `ingest_from` in `MESH.json` to hold such a batch: a date earlier than
+  the release brings every source first read since then under the gates, and a later date is ignored.
+- `cite --update` matched an entry to the card holding its number. When a checked list had been renumbered and the
+  run forced, cards were rewritten one entry along: on one paper 8 cards took the next work, 4 carried two works and
+  4 works were left with no card. An entry now finds its card by the paragraphs that cite it (`cited_at`, which a
+  renumbering does not move) when exactly one card is cited there, and only then by number; the citation's line
+  under its old number is replaced.
+- `cite --update` rewrote a reference card cited only by the paper from its checked list entry and dropped every
+  identifier the entry lacked: 217 PMID, DOI and URL lines on 201 cards were lost on one run. An identifier the entry
+  lacks now stays, unless the entry is plainly another work (a different DOI, or another volume and first page).
+- `sync` pulled with `--rebase`, which replays every local commit under a merge commit made by hand (two sessions'
+  work joined) and throws its resolution away: on the working vault it began replaying 27 commits. A local history
+  holding a merge commit is now merged with GitHub's (`pull --no-rebase`), never rebased.
 ## 2.3.11 (2026-12-23)
 
 **The owner's principles for theories, hypotheses and experiments, and five more functions.** `skills/brain-mesh/PRIORITIES.md`

@@ -15,6 +15,33 @@ Read `brain-mesh` and its FORMATS.md first; this skill assumes their card format
 
 Work through the steps in order for one source at a time. With several papers, finish steps 1 to 7 for one and integrate it before starting the next, so that later papers link to earlier ones. With more than about five papers to add, read `brain-mesh-batch`: extraction then runs in parallel agents.
 
+## The pipeline: `mesh.py ingest` (2.3.12)
+
+Every paper goes through the steps below by one route, and the tool keeps the score, not the session's memory.
+`python3 tools/mesh.py ingest P012` prints the gate of each step, computed from the vault: **gather** (the source
+file, its anchored text, its supplement anchored or recorded as absent), **references** (no card citing by number,
+every work a passage cites on its card), **extract** (cards, coverage, claims card, concept scan decided), **draw**
+(every card drawn on the marked PDF, none by a page-level marker), **verify** (a `pass:: <date> | verification |`
+line from a reader who did not write the cards), **link** (every parallel result with another source linked or
+told apart, a closed contradictions pass), **integrate** (handover applied, a decision on every gap, tension,
+finding and contradiction it bears on), **close** (cited works indexed, forward search run) and **clean** (no check
+line left on the source but a proposed concept that waits on the user, or a note of what the paper did).
+
+- `ingest P012 next` runs the mechanical steps the paper owes (`cite --update`, `mark`, `handover --apply`), checks
+  the paper again (about half a minute) and names the next step that needs reading, with what to do.
+- `ingest P012 --lines` prints every check line the paper still owes. `ingest` with no source lists every paper
+  not yet finished and the first step it owes.
+- **Only `ingest P012 finish` sets a paper `integrated`**, and it refuses while any gate is owed. `check` gives an
+  error for a paper set integrated by hand, and for an integrated paper with cards never drawn on its PDF, so
+  `build` and `sync` stop on either.
+- A paper first read before 2.3.12 is not asked for `finish`. A vault that read a batch under an older release
+  sets `"ingest_from"` in `MESH.json` to that batch's first day, so the batch is held to the gates as well; the
+  setting can only move the date earlier, never later.
+- Never set `BRAIN_MESH_NO_MARK` in a session that adds or changes papers: the drawn PDF is how step 7 is checked,
+  and the draw gate reads it.
+- Every paper gets the independent reader of step 7, not only a high-priority one: a reader who did not write the
+  cards finds what the writer cannot.
+
 ## 0. Gather the whole source first
 
 Unless the user names the paper, take the next one from the top of `python3 tools/mesh.py capture` (`brain-mesh-capture`).
@@ -352,7 +379,8 @@ Every paper is read against what the brain already holds. Each possible contradi
 1. `python3 tools/mesh.py check P012` also flags observations whose numbers are not coded, observations without a method and claims without a basis unless a `missing::` line says why, and figure values without a data file or a reading error. It confirms that every anchor exists, every `loc::` phrase occurs in its paragraph, and every number in a `value::` line occurs in the source. Resolve each warning.
 2. `python3 tools/mesh.py sample P012 10` prints ten random cards beside their source paragraphs. Read each pair: is the statement right, are the conditions complete, is the status fair? For a source that a decision will rest on, check every observation.
 3. Run `python3 tools/mesh.py build` and look at `P012_marked.pdf` page by page, as images. Every card should sit on the passage it describes. A card that `build` reports as having only a page-level marker has a wrong `loc` or anchor; fix it. Then read what is not highlighted: any unmarked sentence that states a method, a result, a claim or a caveat is a missed card. `python3 tools/mesh.py unread P012` lists every paragraph that no card is anchored to; go through the whole list, since a paragraph can be covered by a card anchored next door, or not covered at all. End matter counts: data and code availability, and summaries not written by the authors, can hold facts or discrepancies worth a card. Card what was missed, or record in the coverage lines why that part was left.
-4. Record the result in a `pass::` line on the source card, for example `2026-11-20 | full | 84 cards | verified 10 of 10 sampled, marked pages reviewed`, and set its status to `extracted`.
+4. Every card the reading changes (its title, prose or a value: not a link or a `when::` line added) gets `- corrected:: 2026-11-20 — <what was wrong and what it says now>`. Once the paper is joined to the brain, a hub or synthesis card that links a corrected card and was last updated before the correction owes a look (`check` and the integrate gate of `ingest` list it): carry the correction into each line that rests on the card, or confirm the line still holds, and set the card's `updated:` date.
+5. Record the result in a `pass::` line on the source card, for example `2026-11-20 | full | 84 cards | verified 10 of 10 sampled, marked pages reviewed`, and set its status to `extracted`.
 
 ## 8. Integrate upward: update a card or create one
 
@@ -458,7 +486,7 @@ This is what the user reads, so it is not optional. In a batch the extraction ag
 
 ## 10. Close
 
-Set the source card's status to `integrated`. Rewrite the Overview in `MAP.md` if the picture has changed. Then, before syncing, keep the reading queue current (issue #56):
+Run `python3 tools/mesh.py ingest P012 finish`: it sets the source `integrated` once every gate passes, and never set the status by hand. Rewrite the Overview in `MAP.md` if the picture has changed. Then, before syncing, keep the reading queue current (issue #56):
 
 1. **Index the new reference cards.** `cite` made a card for every work this paper cites that the brain had not met. `python3 tools/mesh.py literature --unindexed` lists them under P012: index every one from its abstract (`brain-mesh-citation-index`), without waiting to be asked: the user wants every cited work downloaded and meshed, not a selection. With more than about fifty, split them between agents (citation-index section 6). Only if the session must stop early, index first those the paper leans on (its methods and the works cited where its claims rest) and say in the report how many are left. The count of works still unindexed is on the last line of `sync`.
 2. **Search forward.** `python3 tools/mesh.py forward P012` asks OpenAlex for the works that cite the new paper (it needs a DOI on the source card and a network) and stamps the date; `build` ranks them in the queue's Forward section. Then `python3 tools/mesh.py forward abstracts` fetches the abstracts of the works found, by DOI, and records the concepts each names (1.40.0). OpenAlex gives a small daily allowance without a key (since February 2026): if it refuses, the message says so; `OPENALEX_API_KEY` holds the user's own free key where they have set one, and the tooling never asks for a key itself. With no network, say so in the report: `sync` will go on counting the paper among those not searched forward.

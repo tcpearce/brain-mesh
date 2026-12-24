@@ -69,6 +69,19 @@ it and each symbol from a concept, so this is repaired before theory cards are b
 
 Upgrading changes no card. The concept cards gain their sections at the first build; `check` then warns of every
 equation with symbols not linked and every result that does not show its figure, which is the debt `owed` lays out.
+## 2.3.13 (2026-12-24)
+
+- **`anchor P012 --si --add <files...>`** adds supplementary files that arrive after a source's supplement was anchored.
+  Until now a second `anchor --si` stopped at the existing `P012_SI_text.md`, data files included, and the only way past
+  it, `--force`, re-anchors text that cards already cite. With `--add`, data files, spreadsheets and code are stored and
+  sealed as `P012_SI-<name>.<ext>` as on the first anchoring, and a supplementary PDF's pages are appended to
+  `P012_SI.pdf`, its paragraphs appended to `P012_SI_text.md` with page numbers and `^s` ids counting on from the last.
+  Every id and page a card cites stays where it was; the header records which pages came from which file and when. The
+  appended PDF is sealed again, and `build` marks it again because its size changed. It refuses a data file whose name is
+  already stored, a source with no supplement yet (plain `--si` does that), and a text and PDF whose page counts disagree.
+- The refusal of a second plain `--si` now names `--si --add`. Anchoring a new source or supplement is unchanged: the
+  paragraph numbering is shared with `--add` through one helper, and gives byte-identical text.
+- **Skills:** `brain-mesh-add-paper` (step 0) and FORMATS describe adding a late supplement.
 
 ## 2.3.12 (2026-12-23)
 

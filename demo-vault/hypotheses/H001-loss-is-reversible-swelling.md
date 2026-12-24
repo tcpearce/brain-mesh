@@ -18,6 +18,22 @@ Capacity falls with an 18% thickening in water ([[K001-capacity-falls-on-heating
 - If true: capacity after a 25 → 45 → 25 °C cycle in water returns to within error of its starting value.
 - If damage: it stays near the 45 °C value.
 
+## Mathematical statement
+
+E1: $Q(T) = Q_0 \, (1 - \alpha \, s(T))$ — formalised here
+E2: $s(T_1 \to T_2 \to T_1) = s(T_1)$ — formalised here
+
+Symbols:
+- $Q(T)$: binding capacity of the film at temperature $T$, in µmol of analyte per g of dry film
+- $Q_0$: binding capacity of the unswollen film, in µmol per g
+- $s(T)$: fractional thickening of the film in water at temperature $T$, relative to the dry film (dimensionless)
+- $\alpha$: capacity lost per unit of fractional thickening (dimensionless)
+- $T_1$, $T_2$: the lower and the upper temperature of a heat-then-cool cycle, in °C
+
+Parameters:
+- $Q_0$: measured, the capacity at 25 °C
+- $\alpha$: fitted to the capacities at 25 and 45 °C in water
+
 ## Connections
 
 What the brain holds that bears on this claim, swept from the whole ontology by `mesh.py hypothesis deepen`. Every

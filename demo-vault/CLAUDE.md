@@ -19,6 +19,9 @@ with the tooling in `tools/mesh.py`. The method lives in GitHub `tcpearce/brain-
    then open only the cards needed. Never read a concept hub or a file under `index/` whole (access rules, section 2).
 4. **Sync when done:** `python3 tools/mesh.py sync "<what changed>"`. Every local change ends up on GitHub; never
    leave the vault with uncommitted work, and never force-push.
+5. If the vault has a `PLAN.md` at its root, read it after the first sync and update it before the last: change the
+   state of any step finished, decided or reported, and add a dated line to its log. Before answering a question about
+   theories, hypotheses or what to do next, read it.
 
 **The one exception: an extraction agent in a batch** (`brain-mesh-batch`). It writes only inside its own paper's
 folder and never runs `sync`, `build` or any command that writes shared files; the session that launched it syncs.
@@ -34,7 +37,9 @@ the numbers they give, before any other work. The list applies four rules and th
 that numbers or conditions hang on stays a variable; one that three or more papers name is adopted; any other gets no
 card, and its cards are filed under a parent concept (`under`); and every adoption carries a parent link (`--broader`
 or `--part-of`). Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
-tooling starts no new paper; only the user changes that number. After a new concept, `python3 tools/mesh.py scan <concept>`
+tooling starts no new paper; only the user changes that number. The same holds for `calibration_ceiling`, which is
+unset until the user sets it: the pairs of a conclusion and an evidence card that wait for a reader's judgement
+(`python3 tools/mesh.py calibrate`). After a new concept, `python3 tools/mesh.py scan <concept>`
 finds it in the papers already in the brain.
 
 **Spaces are the user's statements.** Where the vault names spaces (`python3 tools/mesh.py spaces`), every concept is

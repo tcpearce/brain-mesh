@@ -19,12 +19,21 @@ says what it counts for (a reason, a reader, a date).
 - **The line a conclusion states.** `- expects:: [[variable]][, …] [| [[condition]] = <value>; …] — for: <what a measurement
   shows if this holds>; against: <what it shows if it does not>`, on a theory, hypothesis, finding, tension, contradiction or
   gap, in either card format. `check` reports a line it cannot index as an error, and a theory or hypothesis line with no
-  `against:` as a warning. In a format-2 vault a `predicts::` line that names its variable is read as one too.
-- **Pairs, judgements, standing** (`mesh.py calibrate`). A pair is a line and an observation, model or oddity card that names
-  one of the line's variables on its own lines and whose conditions do not exclude it; a condition the card does not state
-  keeps the pair, marked. The cards of a sealed run are paired with every line of the card their experiment tests. Where a card
-  already cites evidence for or against itself, it has judged that pair itself, so every conclusion has a standing from the
-  first build. `calibrate judge` records a reader's verdict (`supports`, `contradicts`, `narrows`, `outside`, `unclear`) with
+  `against:` as a warning. A `predicts::` line of a theory or hypothesis that names its variable is read as one too, in a
+  vault of either format; one that cannot be read, or whose variable or condition is no concept, is listed by `calibrate`
+  (a format-1 `check` says nothing of a prediction line, as before).
+- **Pairs, judgements, standing** (`mesh.py calibrate`). A pair is owed a judgement where an observation, model or oddity
+  card names, on its own Codes lines, one of the line's variables and every condition concept of the line, and states no value
+  that excludes the line's. A card that names a variable and leaves a condition unnamed is a possible pair: counted on a line
+  of its own by `calibrate`, `health` and `sync`, listed by `calibrate pairs --possible`, never owed, never counted against
+  the ceiling and never holding a paper back. The cards of a sealed run are paired with every line of the card their
+  experiment tests. Every observation, model or oddity card a conclusion links in its own text is a pair of it whatever it
+  names, listed first and marked "cited by the card itself", and owed where none of the card's own lines judges it (the sides
+  of a tension or contradiction, the cards a gap arose from, and a swept line the card calls irrelevant are no citation).
+  Where a card already cites evidence for or against itself, it has judged that pair itself, so every conclusion has a
+  standing from the first build; a theory or hypothesis that says it explains a finding, or conflicts with it, takes the
+  cards on that finding's `support::` line for it, or against it, as its own judgement "through K###". A card nothing has
+  been judged against is not called untested: its standing says so and gives the card's own latest grade with its date. `calibrate judge` records a reader's verdict (`supports`, `contradicts`, `narrows`, `outside`, `unclear`) with
   its reason in `ledger/calibration.md`, one at a time or from a table that is refused whole if a row is faulty. A judged pair
   is reopened only when the line is reworded or the evidence card changes in what it reports (its title, prose, value,
   statistic, condition and space lines, a correction or a retraction); a retired evidence card's judgements leave the standing
@@ -42,7 +51,8 @@ says what it counts for (a reason, a reader, a date).
   the card's value, statistic and conditions, and its size in tokens. `calibrate digest <P###>` is what the reader of a new
   paper is handed: only the lines that paper's cards bear on. A reader in a batch leaves its judgements in
   `P###_calibration.md`, which `sync` takes in once. `calibrate sweep` shows, for the conclusions least recently swept, the
-  evidence the pairing did not propose; the share of judgements found that way is the miss rate. `calibration_ceiling` in
+  evidence the pairing did not propose, their possible pairs first; the share of judgements found that way is the miss rate,
+  printed with how many were on a possible pair, which is what the stricter pairing costs. `calibration_ceiling` in
   `MESH.json` is unset by default and then enforces nothing; where the owner sets it, no new paper is started over it.
 - **Data against theory.** `calibrate data` starts from the evidence: each result beside every line of a theory or hypothesis
   it is paired with, and what the judgements on record make of it: it separates two rivals, every account predicts it, an

@@ -21289,6 +21289,50 @@ def calib_text(m, t):
 def calib_hash(t): return hashlib.sha256(t.encode()).hexdigest()[:8]
 
 
+CALIB_NUM = r"[-+]?\d+(?:\.\d+)?"
+
+
+def calib_number_set(text):
+    """A condition's value read as numbers: (kind, spans). `set`: a number, a list of numbers, a range or a mix of
+    them, as closed spans (`2`; `1, 2 and 3`; `3 to 16`; `1 and 3 to 16`; `at least 3`; `below 10`; `25 ± 1 degC`),
+    with a note in brackets left aside and a unit or words after a number allowed. `any`: it says any number (`n`,
+    `any …`). `none`: it holds no number. `unread`: it holds a number in a form this does not read."""
+    t = " ".join(plain(str(text)).replace("−", "-").split())
+    while re.search(r"\([^()]*\)", t): t = re.sub(r"\s*\([^()]*\)", " ", t)
+    t = " ".join(t.split())
+    if re.fullmatch(r"(?:n|any\b.*|every\b.*|all\b.*)", t, re.I): return "any", []
+    if not re.search(r"\d", t): return "none", []
+    t = re.sub(r"(?<=\d)\s*[-–—]\s*(?=\d)", " to ", t)   # 3-16 is a range, not three and minus sixteen
+    t = re.sub(r"\bbetween\s+(" + CALIB_NUM + r"[^\d,;]*?)\s+and\s+(" + CALIB_NUM + ")", r"\1 to \2", t, flags=re.I)
+    t = re.sub(r"(" + CALIB_NUM + r")\s*(?:\+|or more|or above|or over|and above|and over)(?![\w])", r"at least \1", t, flags=re.I)
+    t = re.sub(r"(" + CALIB_NUM + r")\s*(?:or fewer|or less|or below|or under|and below|and under)(?![\w])", r"at most \1", t, flags=re.I)
+    spans, inf = [], float("inf")
+    for part in [x.strip() for x in re.split(r"\s*(?:,|;|&|\band\b|\bor\b)\s*", t) if x.strip()]:
+        mo = re.fullmatch(r"(?:from\s+)?(" + CALIB_NUM + r")[^\d]*?\s*(?:\bto\b|\bthrough\b|\buntil\b)\s*(" + CALIB_NUM + r")[^\d]*", part, re.I)
+        if mo: a, b = float(mo.group(1)), float(mo.group(2)); spans.append((min(a, b), max(a, b))); continue
+        mo = re.fullmatch(r"(?:≤|<=|<|below|under|up to|at most|no more than|less than|fewer than)\s*(" + CALIB_NUM + r")[^\d]*", part, re.I)
+        if mo: spans.append((-inf, float(mo.group(1)))); continue
+        mo = re.fullmatch(r"(?:≥|>=|>|above|over|at least|no less than|no fewer than|more than)\s*(" + CALIB_NUM + r")[^\d]*", part, re.I)
+        if mo: spans.append((float(mo.group(1)), inf)); continue
+        mo = re.fullmatch(r"(?:about|approximately|around|roughly|~|≈|ca\.?|c\.)?\s*(" + CALIB_NUM + r")(?:\s*±\s*(\d+(?:\.\d+)?))?[^\d]*", part, re.I)
+        if mo: a, e = float(mo.group(1)), float(mo.group(2) or 0); spans.append((a - e, a + e)); continue
+        return "unread", []
+    return ("set", spans) if spans else ("unread", [])
+
+
+def calib_number_fit(line_value, card_value):
+    """How a card's value for a condition sits against a line's, where the line's is a number, a list or a range:
+    True (it meets it: the two share a number, or either says any number), False (it excludes it: they share none),
+    'unread' (the card's value, or the line's, holds no number this can read: the pair is kept and marked), or None
+    where the line's value is not numeric at all and the older reading of conditions applies."""
+    kl, sl = calib_number_set(line_value)
+    if kl == "none": return None
+    kc, sc = calib_number_set(card_value)
+    if kl == "any" or kc == "any": return True
+    if kl == "unread" or kc != "set": return "unread"
+    return any(a <= d + 1e-9 and c <= b + 1e-9 for a, b in sl for c, d in sc)
+
+
 def calib_around(text, mo, cid, width=110):
     """The words a card puts around its link to an evidence card, so that a reader can often judge the pair from the
     shortlist: the link shown as the card's id, with what stands before and after it; on a line of a hypothesis's
@@ -21393,10 +21437,13 @@ class Calib:
         return s._whens[eid]
 
     def condition(s, line, eid):
-        """How an evidence card sits against a line's conditions: None where one of its `when::` lines gives a different
-        value for a condition of the line; otherwise the conditions it gives no value for."""
-        if not line["conds"]: return []
-        m, ws, missing = s.m, s.whens(eid), []
+        """How an evidence card sits against a line's conditions: None where its `when::` lines give only values that
+        exclude a condition of the line; otherwise (the conditions it gives no value for, the conditions whose value on
+        the card could not be read). A numeric condition (a count, a temperature) is read as numbers on both sides:
+        a number, a list, a range or a mix, and `n` for any number (`calib_number_fit`). A value that cannot be read
+        never drops the card: the pair is kept and marked."""
+        if not line["conds"]: return [], []
+        m, ws, missing, unread = s.m, s.whens(eid), [], []
         for w, val in line["conds"]:
             if w not in ws: missing.append(w); continue
             g = m.ids(val)[0]; pc = (g[0] if g else plain(val), bool(g))
@@ -21404,8 +21451,13 @@ class Calib:
                 name = lambda t: member_slug(" ".join(re.sub(r"\s+\(.*$", "", t.strip()).lower().split()))
                 if all(not cat and name(v) != name(pc[0]) for v, cat in ws[w]): return None
                 continue
+            fits = [calib_number_fit(pc[0], v) if not cat else None for v, cat in ws[w]] if not g else [None]
+            if fits and all(f is not None for f in fits):   # a numeric condition, and every value the card gives for it is text
+                if any(f is True for f in fits): continue
+                if all(f is False for f in fits): return None
+                unread.append(w); continue
             if all(m.in_scope([pc], oc) is False and m.in_scope([oc], pc) is not True for oc in ws[w]): return None
-        return missing
+        return missing, unread
 
     def match(s, cid, n):
         """(owed, possible) for line n of a conclusion, each {evidence card: why}. Owed: the card names, on its own Codes
@@ -21419,10 +21471,11 @@ class Calib:
             for v in line["vars"]:
                 for eid in s.by_var.get(v, ()):
                     if eid in owed or eid in poss: continue
-                    miss = s.condition(line, eid)
-                    if miss is None: continue
+                    fit = s.condition(line, eid)
+                    if fit is None: continue
+                    miss, unread = fit
                     nm = s.named[eid]; mine = [x for x in line["vars"] if x in nm]; val = [x for x in mine if "value" in nm[x]]
-                    said = f"its value is of {val[0]}" if val else f"it names {mine[0]} on its {sorted(nm[mine[0]], key=lambda k: (k != 'concepts', k))[0]} line only, with no value of it"
+                    said = (f"its value is of {val[0]}" if val else f"it names {mine[0]} on its {sorted(nm[mine[0]], key=lambda k: (k != 'concepts', k))[0]} line only, with no value of it") + ("; its value for the condition could not be read: " + ", ".join(unread) if unread else "")
                     unnamed = [w for w in conds if w not in nm]
                     s._how[(cid, n, eid)] = 0 if val else 1
                     if unnamed and eid in cites: s._near[(cid, eid)].append((n, unnamed))

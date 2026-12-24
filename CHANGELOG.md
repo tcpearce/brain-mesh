@@ -26,7 +26,9 @@ says what it counts for (a reason, a reader, a date).
   card names, on its own Codes lines, one of the line's variables and every condition concept of the line, and states no value
   that excludes the line's. A card that names a variable and leaves a condition unnamed is a possible pair: counted on a line
   of its own by `calibrate`, `health` and `sync`, listed by `calibrate pairs --possible`, never owed, never counted against
-  the ceiling and never holding a paper back. The cards of a sealed run are paired with every line of the card their
+  the ceiling and never holding a paper back. A numeric condition is read as numbers on both sides (a number, a list, a
+  range or a mix of them, and `n` for any number), so a card that says `1 and 3` is not taken to cover 2; a value that
+  cannot be read keeps the pair, marked. The cards of a sealed run are paired with every line of the card their
   experiment tests. Every observation, model or oddity card a conclusion links in its own text is a pair of it whatever it
   names, listed first and marked "cited by the card itself", and owed where none of the card's own lines judges it (the sides
   of a tension or contradiction, the cards a gap arose from, and a swept line the card calls irrelevant are no citation).

@@ -7445,6 +7445,31 @@ python3 tools/mesh.py health | grep -q "^Calibration, possible, a condition not 
 git add -A; git commit -qm "expectation lines"; python3 tools/mesh.py sync --no-push > "$T/sy0.txt" 2>&1; grep -q "^Calibration, possible, a condition not stated: 1\. " "$T/sy0.txt" && grep "^Calibration owed: " "$T/sy0.txt" | grep -qv "possible" || bad=1   # on a line of its own, apart from what is owed
 grep -q "^- [0-9-]* | K001 | 1 | [0-9a-f]\{8\} | P001-003 | literature | supports | card | card | " $L || bad=1   # with a line, the card's own judgement belongs to the line its evidence is paired with
 [ $bad = 0 ] && pass "a pair is owed where the card names the line's variable and every condition, is dropped by a conflicting when, and is possible and not owed where a condition is not named" || { echo "$P"; cat p1.txt p1p.txt c0.txt; fail "calibration: pairs"; }
+# a numeric condition is read as numbers on both sides: a number, a list, a range or a mix, and n for any number; a value that cannot be read keeps the pair, marked
+XL="expects:: [[binding-capacity]] | [[temperature]] = 45 — for: the capacity is lower in the hotter bath; against: it is the same as in the cooler one"
+cadd "tensions/X001-*.md" "$XL"
+python3 - > nf.txt 2>&1 <<'PY' || bad=1
+import glob, sys
+sys.path.insert(0, "tools"); import mesh as M
+f = glob.glob("sources/P001-*/P001-004-*.md")[0]; orig = open(f, encoding="utf-8").read(); was = "- when:: [[temperature]] = 45 degC\n"; assert was in orig
+forms = [("45", "meets"), ("45 (the hotter bath)", "meets"), ("25", "excludes"), ("25 and 45", "meets"), ("45 and 60", "meets"), ("25, 45 and 60", "meets"), ("45, 50, 55 and 60", "meets"), ("25 and 60", "excludes"),
+         ("50 to 60", "excludes"), ("40 to 60", "meets"), ("25 and 50 to 60", "excludes"), ("25 and 40 to 60", "meets"), ("25 to 60", "meets"), ("n (any temperature)", "meets"),
+         ("45 degC", "meets"), ("25 degC", "excludes"), ("40 to 60 degC", "meets"), ("warm", "unread"), ("45 degC after 25 degC", "unread")]
+bad = 0
+try:
+    for form, want in forms:
+        open(f, "w", encoding="utf-8").write(orig.replace(was, f"- when:: [[temperature]] = {form}\n"))
+        B = M.calib_base(M.Mesh(".")); note = B.pairs("X001", 1).get("P001-004")
+        got = "excludes" if note is None else "unread" if note.endswith("; its value for the condition could not be read: temperature") else "meets"
+        if got != want or "P001-004" in B.possible("X001", 1): bad = 1; print(f"temperature = {form} against a line that says 45: {got}, not {want}")
+finally:
+    open(f, "w", encoding="utf-8").write(orig)
+sys.exit(bad)
+PY
+python3 tools/mesh.py calibrate pairs X001 --n 50 > nf2.txt; grep -A2 "^  [0-9]*\. P003-003 \[observation\]" nf2.txt | grep -q "note: its value is of binding-capacity; its value for the condition could not be read: temperature$" || bad=1   # 25 degC after 45 degC: two numbers in no form that is read, so the card stays, marked
+grep -q "^  [0-9]*\. P001-004 " nf2.txt && ! grep -q "^  [0-9]*\. P001-003 " nf2.txt || bad=1   # 45 degC meets the line; 25 degC is another temperature
+cdel "tensions/X001-*.md" "$XL"
+[ $bad = 0 ] && pass "a numeric condition is read as a number, a list, a range or a mix of them, n meets any number, and a value that cannot be read keeps the pair, marked, and never drops it" || { cat nf.txt nf2.txt; fail "calibration: numeric conditions"; }
 # cited by the card itself: an evidence card a conclusion links in its own text is a pair of it whatever it names, listed first and marked, and owed until it is judged
 [ "$(cq pairs K001 0)" = "P002-004" ] || bad=1   # the finding's text sets the acetonitrile result beside it, and no line of the card judges it; the four cards on its support line are judged by that line
 grep -B6 "^  1\. P002-004 \[observation\]" p1.txt | grep -q "^  the card as a whole: evidence it links in its own text, owed on none of its lines$" && grep -q "^  owed on the card as a whole: 1$" p1.txt \

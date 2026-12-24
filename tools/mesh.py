@@ -21290,18 +21290,20 @@ def calib_hash(t): return hashlib.sha256(t.encode()).hexdigest()[:8]
 
 
 CALIB_NUM = r"[-+]?\d+(?:\.\d+)?"
+CALIB_NUMBER_FORMS = "write a number (= 2), a list (= 2 and 3), a range (= 2 to 30) or a bound (= 2 or more, = at most 3), with any note in brackets"
 
 
 def calib_number_set(text):
     """A condition's value read as numbers: (kind, spans). `set`: a number, a list of numbers, a range or a mix of
     them, as closed spans (`2`; `1, 2 and 3`; `3 to 16`; `1 and 3 to 16`; `at least 3`; `below 10`; `25 ± 1 degC`),
     with a note in brackets left aside and a unit or words after a number allowed. `any`: it says any number (`n`,
-    `any …`). `none`: it holds no number. `unread`: it holds a number in a form this does not read."""
+    `any …`). `none`: it holds no number, or its digits are part of a name. `unread`: it holds a number in a form this
+    does not read."""
     t = " ".join(plain(str(text)).replace("−", "-").split())
     while re.search(r"\([^()]*\)", t): t = re.sub(r"\s*\([^()]*\)", " ", t)
     t = " ".join(t.split())
     if re.fullmatch(r"(?:n|any\b.*|every\b.*|all\b.*)", t, re.I): return "any", []
-    if not re.search(r"\d", t): return "none", []
+    if not re.search(r"\d", t) or re.search(r"[A-Za-z]\d|\d-[A-Za-z]", t): return "none", []   # no number, or a digit that is part of a name (C8, a numbered member, 2-butanol): not a numeric value
     t = re.sub(r"(?<=\d)\s*[-–—]\s*(?=\d)", " to ", t)   # 3-16 is a range, not three and minus sixteen
     t = re.sub(r"\bbetween\s+(" + CALIB_NUM + r"[^\d,;]*?)\s+and\s+(" + CALIB_NUM + ")", r"\1 to \2", t, flags=re.I)
     t = re.sub(r"(" + CALIB_NUM + r")\s*(?:\+|or more|or above|or over|and above|and over)(?![\w])", r"at least \1", t, flags=re.I)
@@ -21321,10 +21323,12 @@ def calib_number_set(text):
 
 
 def calib_number_fit(line_value, card_value):
-    """How a card's value for a condition sits against a line's, where the line's is a number, a list or a range:
-    True (it meets it: the two share a number, or either says any number), False (it excludes it: they share none),
-    'unread' (the card's value, or the line's, holds no number this can read: the pair is kept and marked), or None
-    where the line's value is not numeric at all and the older reading of conditions applies."""
+    """How a card's value for a condition sits against a line's, where the line's is numeric: a number (`2`), a list
+    (`2 and 3`), a range (`2 to 30`) or a bound (`2 or more`, `at most 3`), and the card's value in any of the same
+    forms. True (it meets it: the two overlap, or either says any number), False (it excludes it: they share no
+    number), 'unread' (the card's value, or the line's, holds no number this can read: the pair is kept and marked),
+    or None where the line's value is not numeric at all and the older reading of conditions applies. So a card that
+    says `1 and 2` meets a line that says `2 or more`, and one that says `3 to 16` does not meet a line that says `2`."""
     kl, sl = calib_number_set(line_value)
     if kl == "none": return None
     kc, sc = calib_number_set(card_value)
@@ -21374,6 +21378,8 @@ def calib_unread(m):
             if not pp["variable"]: out.append((c.id, v, "it names no variable as a link, so it is no expectation line: write [[<variable>]] rises, falls, unchanged or = <value with unit>")); continue
             bad = [x for x in [pp["variable"]] + [w for w, _val in pp["when"]] if not concept(m.resolve(x) or x) and x not in m.proposed()]
             if bad: out.append((c.id, v, f"it names {', '.join(bad)}, which {'is' if len(bad) == 1 else 'are'} no concept card: no evidence card can name it, so the line pairs with nothing"))
+            for w, val in pp["when"]:
+                if not m.ids(val)[0] and calib_number_set(val)[0] == "unread": out.append((c.id, v, f"its condition {w} = {one(plain(val), 40)} holds a number in a form that cannot be read, so no card is excluded by it and every pair on it is marked: {CALIB_NUMBER_FORMS}"))
     return out
 
 
@@ -22727,9 +22733,10 @@ def check_expects(s, E, W):
             for t in e["vars"]:
                 r = s.resolve(t)
                 if not concept(r) and t not in s.proposed(): E.append(f"{lab} names the variable {r or t}, which is not a concept card")
-            for t, _val in e["conds"]:
+            for t, val in e["conds"]:
                 r = s.resolve(t)
                 if not concept(r) and t not in s.proposed(): E.append(f"{lab} names the condition {r or t}, which is not a concept card")
+                elif not s.ids(val)[0] and calib_number_set(val)[0] == "unread": W.append(f"{lab}: the condition {r or t} = {one(plain(val), 40)} holds a number in a form that cannot be read, so no card is excluded by it: {CALIB_NUMBER_FORMS}")
             if th and e["for_"] and not e["against"]: W.append(f"{lab}: a {card_kind(c)} says what would count against it: add '; against: <what a measurement shows if it does not hold>'")
             if e["eq"] is not None and e["eq"] not in eqs: W.append(f"{lab} follows 'from E{e['eq']}', and the card's '## {MATH_SECTION}' section states no equation E{e['eq']}")
         if th:

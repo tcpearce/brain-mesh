@@ -7445,31 +7445,41 @@ python3 tools/mesh.py health | grep -q "^Calibration, possible, a condition not 
 git add -A; git commit -qm "expectation lines"; python3 tools/mesh.py sync --no-push > "$T/sy0.txt" 2>&1; grep -q "^Calibration, possible, a condition not stated: 1\. " "$T/sy0.txt" && grep "^Calibration owed: " "$T/sy0.txt" | grep -qv "possible" || bad=1   # on a line of its own, apart from what is owed
 grep -q "^- [0-9-]* | K001 | 1 | [0-9a-f]\{8\} | P001-003 | literature | supports | card | card | " $L || bad=1   # with a line, the card's own judgement belongs to the line its evidence is paired with
 [ $bad = 0 ] && pass "a pair is owed where the card names the line's variable and every condition, is dropped by a conflicting when, and is possible and not owed where a condition is not named" || { echo "$P"; cat p1.txt p1p.txt c0.txt; fail "calibration: pairs"; }
-# a numeric condition is read as numbers on both sides: a number, a list, a range or a mix, and n for any number; a value that cannot be read keeps the pair, marked
+# a numeric condition is read as numbers on both sides: a number, a list, a range, a bound or a mix, and n for any number; the card meets the line where the two overlap; a value that cannot be read keeps the pair, marked
 XL="expects:: [[binding-capacity]] | [[temperature]] = 45 — for: the capacity is lower in the hotter bath; against: it is the same as in the cooler one"
 cadd "tensions/X001-*.md" "$XL"
 python3 - > nf.txt 2>&1 <<'PY' || bad=1
 import glob, sys
 sys.path.insert(0, "tools"); import mesh as M
 f = glob.glob("sources/P001-*/P001-004-*.md")[0]; orig = open(f, encoding="utf-8").read(); was = "- when:: [[temperature]] = 45 degC\n"; assert was in orig
-forms = [("45", "meets"), ("45 (the hotter bath)", "meets"), ("25", "excludes"), ("25 and 45", "meets"), ("45 and 60", "meets"), ("25, 45 and 60", "meets"), ("45, 50, 55 and 60", "meets"), ("25 and 60", "excludes"),
-         ("50 to 60", "excludes"), ("40 to 60", "meets"), ("25 and 50 to 60", "excludes"), ("25 and 40 to 60", "meets"), ("25 to 60", "meets"), ("n (any temperature)", "meets"),
-         ("45 degC", "meets"), ("25 degC", "excludes"), ("40 to 60 degC", "meets"), ("warm", "unread"), ("45 degC after 25 degC", "unread")]
+x = glob.glob("tensions/X001-*.md")[0]; xorig = open(x, encoding="utf-8").read(); xwas = "[[temperature]] = 45 — for:"; assert xwas in xorig
+cases = [("45", c, w) for c, w in [   # the card's side, against a line that gives one number
+             ("45", "meets"), ("45 (the hotter bath)", "meets"), ("25", "excludes"), ("25 and 45", "meets"), ("45 and 60", "meets"), ("25, 45 and 60", "meets"), ("45, 50, 55 and 60", "meets"), ("25 and 60", "excludes"),
+             ("50 to 60", "excludes"), ("40 to 60", "meets"), ("25 and 50 to 60", "excludes"), ("25 and 40 to 60", "meets"), ("25 to 60", "meets"), ("n (any temperature)", "meets"), ("45 or more (any hotter bath)", "meets"),
+             ("45 degC", "meets"), ("25 degC", "excludes"), ("40 to 60 degC", "meets"), ("warm", "unread"), ("45 degC after 25 degC", "unread")]]
+cases += [("40 or more", "25 and 45", "meets"), ("40 or more", "25", "excludes"), ("40 or more", "50 to 60", "meets"), ("40 or more", "n (any temperature)", "meets"), ("40 or more", "45 or more (any hotter bath)", "meets"), ("40 or more", "warm", "unread"),   # the line's side: a bound
+          ("40 to 60", "50 to 70", "meets"), ("40 to 60", "25", "excludes"), ("40 to 60", "61 and 70", "excludes"), ("40 to 60", "45 or more (any hotter bath)", "meets"), ("40 to 60", "n (any temperature)", "meets"),   # a range
+          ("at most 30", "25 to 45", "meets"), ("at most 30", "45", "excludes"), ("45 and 60", "60", "meets"), ("45 and 60", "25 and 50", "excludes"),   # an upper bound, a list
+          ("45 degC", "50 to 60", "excludes"), ("45 degC", "45 or more (any hotter bath)", "meets")]
 bad = 0
 try:
-    for form, want in forms:
-        open(f, "w", encoding="utf-8").write(orig.replace(was, f"- when:: [[temperature]] = {form}\n"))
+    for line, form, want in cases:
+        open(x, "w", encoding="utf-8").write(xorig.replace(xwas, f"[[temperature]] = {line} — for:")); open(f, "w", encoding="utf-8").write(orig.replace(was, f"- when:: [[temperature]] = {form}\n"))
         B = M.calib_base(M.Mesh(".")); note = B.pairs("X001", 1).get("P001-004")
         got = "excludes" if note is None else "unread" if note.endswith("; its value for the condition could not be read: temperature") else "meets"
-        if got != want or "P001-004" in B.possible("X001", 1): bad = 1; print(f"temperature = {form} against a line that says 45: {got}, not {want}")
+        if got != want or "P001-004" in B.possible("X001", 1): bad = 1; print(f"a card that says temperature = {form} against a line that says {line}: {got}, not {want}")
 finally:
-    open(f, "w", encoding="utf-8").write(orig)
+    open(f, "w", encoding="utf-8").write(orig); open(x, "w", encoding="utf-8").write(xorig)
 sys.exit(bad)
 PY
 python3 tools/mesh.py calibrate pairs X001 --n 50 > nf2.txt; grep -A2 "^  [0-9]*\. P003-003 \[observation\]" nf2.txt | grep -q "note: its value is of binding-capacity; its value for the condition could not be read: temperature$" || bad=1   # 25 degC after 45 degC: two numbers in no form that is read, so the card stays, marked
 grep -q "^  [0-9]*\. P001-004 " nf2.txt && ! grep -q "^  [0-9]*\. P001-003 " nf2.txt || bad=1   # 45 degC meets the line; 25 degC is another temperature
+(python3 tools/mesh.py check || true) > nf3.txt 2>&1; ! grep -q "X001: 'expects:: .*cannot be read" nf3.txt || bad=1
+f2edit "tensions/X001-*.md" "[[temperature]] = 45 — for:" "[[temperature]] = 4.5 x 10^1 — for:"
+(python3 tools/mesh.py check || true) > nf4.txt 2>&1; grep -q "^warn  X001: 'expects:: .*: the condition temperature = 4.5 x 10^1 holds a number in a form that cannot be read, so no card is excluded by it: write a number (= 2), a list (= 2 and 3), a range (= 2 to 30) or a bound (= 2 or more, = at most 3), with any note in brackets$" nf4.txt || bad=1
+f2edit "tensions/X001-*.md" "[[temperature]] = 4.5 x 10^1 — for:" "[[temperature]] = 45 — for:"
 cdel "tensions/X001-*.md" "$XL"
-[ $bad = 0 ] && pass "a numeric condition is read as a number, a list, a range or a mix of them, n meets any number, and a value that cannot be read keeps the pair, marked, and never drops it" || { cat nf.txt nf2.txt; fail "calibration: numeric conditions"; }
+[ $bad = 0 ] && pass "a numeric condition is read on both sides as a number, a list, a range, a bound or a mix of them, a card meets a line where the two overlap, n meets any number, and a value that cannot be read keeps the pair, marked, and never drops it" || { cat nf.txt nf2.txt; grep X001 nf3.txt nf4.txt; fail "calibration: numeric conditions"; }
 # cited by the card itself: an evidence card a conclusion links in its own text is a pair of it whatever it names, listed first and marked, and owed until it is judged
 [ "$(cq pairs K001 0)" = "P002-004" ] || bad=1   # the finding's text sets the acetonitrile result beside it, and no line of the card judges it; the four cards on its support line are judged by that line
 grep -B6 "^  1\. P002-004 \[observation\]" p1.txt | grep -q "^  the card as a whole: evidence it links in its own text, owed on none of its lines$" && grep -q "^  owed on the card as a whole: 1$" p1.txt \

@@ -49,6 +49,16 @@ it and each symbol from a concept, so this is repaired before theory cards are b
   `completeness_ceiling` in `MESH.json`, unset by default and set only by the user, stops new papers over it, by the
   mechanism of `proposal_ceiling`. `owed --run [--budget <tokens>]` gives the order for a calibration run: the sources
   a theory or a hypothesis card links, then those with model cards, then the rest by how much they owe.
+- **A condition the owner requires is a fifth kind of what a source owes.** On the working vault 267 of 568 result,
+  model and oddity cards that name a concept of one topic did not state the condition without which a theory cannot be
+  checked against them, and nothing asked for it. `"requires"` in `MESH.json` is the owner's statement, as the spaces
+  are: `{"condition": "<concept>", "with": ["<concept>", …], "on": [<evidence types>]}` (observation, model and oddity
+  unless `on` says) asks every such card that names a concept of `with` for a `- when:: [[<condition>]] = …` line. A
+  card it does not apply to carries `- not_applicable:: [[<condition>]] — <why>`. `owed <P###>` lists the cards that
+  lack it, each with the concept that asks, its file and the passage to read; it holds back `ingest finish` through
+  the step `complete`, and for sources already finished it is in the debt line and under the ceiling. `check` warns
+  once a source, reports a `not_applicable` line with no reason, and gives an error for an entry that cannot be read
+  or names a concept the vault does not hold. `owed --run` takes `--kind`, so a run can be given one kind of work.
 - `equations` prints from the same reader that `owed` uses; a PDF is read for its displayed equations once on each
   computer and again only when it or that reader changes, not at an upgrade. `ingest <P###>` reads one source's PDF.
 - `PRIORITIES.md`: principle 20, **no rule lives only in words** (every rule is a refusal, a gate or a counted and

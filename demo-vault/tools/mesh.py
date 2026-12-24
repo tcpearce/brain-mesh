@@ -5363,7 +5363,7 @@ def ingest_state(m, pid):
     # complete (2.3.15): every displayed equation carded, every symbol linked, every captioned figure cropped and every result read off one showing it
     cnt_ = owed_counts(m, pid); done_ = bool(src.get("finished")) or (src.status == "integrated" and ingest_grandfathered(m, src))
     rows.append(("complete", done_ or not sum(cnt_.values()), ("owes " + owed_words(cnt_) if sum(cnt_.values()) else "") + (" (finished before this step: counted as debt in the Completeness owed line, worked at a calibration run)" if done_ and sum(cnt_.values()) else ""),
-                 f"`mesh.py owed {pid}` lays out what is left; work it from top to bottom in the source's folder: card each displayed equation from its crop, write a '- symbol::' line for each symbol, crop each captioned figure and show it on the cards read off it, or say on the source card why one needs none ('- equations_not_needed:: <which> — <why>', '- figures_not_needed:: <which> — <why>')"))
+                 f"`mesh.py owed {pid}` lays out what is left; work it from top to bottom in the source's folder: card each displayed equation from its crop, write a '- symbol::' line for each symbol, crop each captioned figure and show it on the cards read off it, state each condition the vault's owner requires, or say on the source card why one needs none ('- equations_not_needed:: <which> — <why>', '- figures_not_needed:: <which> — <why>')"))
     # 6. link: parallel results decided, conflicts read
     par = [w for w in own_w if "parallel results from different sources" in w]
     ps = [p for p in read_passes(m.root) if pid in (p.get("sources") if isinstance(p.get("sources"), (list, tuple, set)) else re.findall(r"P\d{3}", str(p.get("sources") or "")))]
@@ -8597,8 +8597,9 @@ SYM_ACCENTS = ("hat", "widehat", "bar", "overline", "tilde", "widetilde", "dot",
 SYM_BOUND = ("sum", "prod", "coprod", "bigcup", "bigcap", "bigoplus", "bigotimes", "bigvee", "bigwedge", "max", "min", "sup", "inf", "lim", "argmax", "argmin")  # what stands under these is an index, not a symbol
 SYM_SKIP = ("begin", "end", "label", "tag", "ref", "eqref", "cite", "color", "textcolor", "hspace", "vspace", "phantom", "hphantom", "vphantom")  # their argument is not mathematics
 SYM_MARKS = ("*", "\\ast", "\\star", "\\prime", "\\dagger", "'")   # a superscript that is part of a symbol's name, not an exponent
-OWED_KINDS = ("equations", "symbols", "figures", "shown")
-OWED_WORDS = {"equations": "equation", "symbols": "symbol", "figures": "figure", "shown": "not shown"}
+OWED_KINDS = ("equations", "symbols", "figures", "shown", "conditions")
+OWED_WORDS = {"equations": "equation", "symbols": "symbol", "figures": "figure", "shown": "not shown", "conditions": "condition"}
+REQUIRES_ON = ("observation", "model", "oddity")   # the evidence types an entry of `requires` asks for its condition, unless the entry says which
 EQUATION_READER = 1   # raised only when the rule that finds displayed equations (`equations_found`) changes: a PDF is read again for them when this or its checksum changes, never because the tool has a new version
 
 
@@ -8607,6 +8608,16 @@ def once(m, key, make):
     d = m.__dict__.setdefault("_once", {})
     if key not in d: d[key] = make()
     return d[key]
+
+
+def source_evidence(m, pid):
+    """The live evidence cards of one source, in id order, from one pass over the vault's cards per run (`m.evidence(pid)`
+    walks every card each time it is asked, which a loop over every source must not do)."""
+    def make():
+        by = defaultdict(list)
+        for c in sorted(m.evidence(), key=lambda c: c.id): by[c.id[:4]].append(c)
+        return by
+    return once(m, "evidence-by-source", make).get(pid, [])
 
 
 def equation_parts(v):
@@ -9159,7 +9170,7 @@ def displayed_state(m, pid):
     def make():
         de = displayed_equations(m, pid)
         if de is None: return None
-        ev, bl, eqs_nn = [c for c in m.evidence(pid) if c.all("equation")], m.blocks(pid), not_needed(m, pid)[1]
+        ev, bl, eqs_nn = [c for c in source_evidence(m, pid) if c.all("equation")], m.blocks(pid), not_needed(m, pid)[1]
         nums = {no.lower() for c in ev for _t, no in card_equations(c) if no}; names = {a for c in ev for a in eq_anchors(m, c)}
         loose = Counter()   # equation lines with no number of their own, by the page their card is anchored on
         for c in ev:
@@ -9233,13 +9244,65 @@ def unshown(m, c):
     return not (keys and all(figure_waived(figs, k) for k in keys))
 
 
+def requires_rules(m):
+    """The conditions the vault's owner says a card must state (MESH.json `requires`), read: ([(the condition concept,
+    the concepts that ask for it, the evidence types asked)], [what is wrong with the setting]). An entry reads
+    {"condition": "<concept>", "with": ["<concept>", …], "on": ["observation", "model", "oddity"]}, `on` being those
+    three unless given: an evidence card of those types that names any concept of `with` states the condition. The
+    setting is the owner's statement, as the spaces are: a session proposes an entry and writes it on the owner's word."""
+    def make():
+        rules, bad, raw = [], [], m.cfg.get("requires")
+        if raw is None: return rules, bad
+        form = 'an entry reads {"condition": "<concept>", "with": ["<concept>", …]}, with "on": [<evidence types>] where it is not observation, model and oddity'
+        if not isinstance(raw, list): return rules, [f"MESH.json: `requires` is a list of entries; {form}"]
+        for n, e in enumerate(raw, 1):
+            if not isinstance(e, dict) or not isinstance(e.get("condition"), str) or not isinstance(e.get("with"), list) or not e["with"] or not isinstance(e.get("on", []), list):
+                bad.append(f"MESH.json: entry {n} of `requires` cannot be read; {form}"); continue
+            on = [str(t) for t in e.get("on") or REQUIRES_ON]
+            for t in [t for t in on if t not in EVIDENCE_TYPES]: bad.append(f"MESH.json: entry {n} of `requires` asks cards of type '{t}', which is not an evidence type ({', '.join(EVIDENCE_TYPES)})")
+            ids = []
+            for nm in [e["condition"]] + [str(x) for x in e["with"]]:
+                cid = m.resolve(nm.strip()) or m.alias.get(" ".join(nm.lower().split()))
+                if not cid or m.cards[cid].fam != "concept": bad.append(f"MESH.json: entry {n} of `requires` names '{nm}', which is not a concept of this vault: the condition it asks for is asked of no card until the name is put right"); cid = None
+                elif m.cards[cid].get("retired"): bad.append(f"MESH.json: entry {n} of `requires` names '{nm}', a concept that is retired ({one(m.cards[cid].get('retired'), 60)}): name the concept that replaced it"); cid = None
+                ids.append(cid)
+            if ids[0] and any(ids[1:]): rules.append((ids[0], {i for i in ids[1:] if i}, tuple(t for t in on if t in EVIDENCE_TYPES)))
+        return rules, bad
+    return once(m, "requires", make)
+
+
+def anchors_to_read(m, c):
+    """Where a reader looks for what a card states: its anchors, a paragraph with its file and page."""
+    bl, out = m.blocks(c.id[:4]), []
+    for a in m.anchors(c):
+        out.append(f"{c.id[:4]}{part_of(a)}_text.md ^{a} (page {bl[a][0]})" if a in bl else a)
+    return ", ".join(out) or "no anchor"
+
+
+def conditions_owed(m, pid):
+    """The cards of a source that name a concept the owner says asks for a condition and do not state it: [(card, the
+    condition, the concepts that ask for it)]. A `when` line whose variable is the condition states it; where it does
+    not apply to the card, a `not_applicable` line that names it and says why settles it."""
+    rules = requires_rules(m)[0]
+    if not rules: return []
+    def make():
+        out = []
+        for c in source_evidence(m, pid):
+            asked = [(cond, sorted(withs & m.terms(c))) for cond, withs, on in rules if c.type in on]
+            if not any(trig for _cond, trig in asked): continue
+            stated = {m.pair(v)[0] for v in c.all("when")} | {t for v in c.all("not_applicable") if len(reason(v).split()) >= 2 for t in m.ids(v.split(" — ", 1)[0])[0]}
+            out += [(c, cond, trig) for cond, trig in asked if trig and cond not in stated]
+        return out
+    return once(m, ("conditions", pid), make)
+
+
 def source_owed(m, pid):
     """What one source owes, by kind, as the worklist `owed` lays out: {'equations': [item], 'symbols': [...],
     'figures': [...], 'shown': [...], 'notes': [text]}. An item is (what it is, the lines under it, how many it
     counts for). The source card's not-needed lines take items off."""
     def make():
         out = {k: [] for k in OWED_KINDS}; out["notes"] = []
-        src, ev = m.cards.get(pid), sorted(m.evidence(pid), key=lambda c: c.id)
+        src, ev = m.cards.get(pid), source_evidence(m, pid)
         figs_nn, eqs_nn = not_needed(m, pid); have = crops_of(m, pid); tool = "python3 tools/mesh.py"
         eqcards = [c for c in ev if c.all("equation")]
         if "all" not in eqs_nn:
@@ -9285,6 +9348,10 @@ def source_owed(m, pid):
             fa = [a for a in m.anchors(c) if re.fullmatch(r"(SI-)?[TF]\d+[a-z]*", a)]
             out["shown"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: read off a {c.get('via')}" + (f" ({', '.join(fa)})" if fa else ", and anchors none") + " and shows no crop of it",
                                  [f"crop the panel (`{tool} figure {pid} <page> <x0,y0,x1,y1> " + (fa[0].replace("SI-", "S") if fa else "<F2c>") + "`) and embed it in the card's prose; a crop named as the anchor is found without the embed"], 1))
+        for c, cond, trig in conditions_owed(m, pid):   # 5. a condition the vault's owner requires, which the card does not state
+            out["conditions"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: names " + ", ".join(f"[[{t}]]" for t in trig) + f" and does not state its [[{cond}]]",
+                                      [f"file: {relp(c.path, m.root)}", f"read: {anchors_to_read(m, c)}",
+                                       f"then write '- when:: [[{cond}]] = <what the passage gives>' in its Codes and say it in the prose; where the condition does not apply to this card, '- not_applicable:: [[{cond}]] — <why>'"], 1))
         return out
     return once(m, ("owed", pid), make)
 
@@ -9295,8 +9362,9 @@ def owed_counts(m, pid):
 
 
 def owed_words(cnt, every=False):
-    """'3 equations, 5 symbols, 2 figures, 1 not shown' from the counts by kind; without `every`, only the kinds owed."""
-    return ", ".join(f"{cnt[k]} {OWED_WORDS[k]}{'s' * (cnt[k] != 1 and k != 'shown')}" for k in OWED_KINDS if every or cnt[k])
+    """'3 equations, 5 symbols, 2 figures, 1 not shown' from the counts by kind; without `every`, only the kinds owed.
+    The conditions are named only where there are some: a vault whose owner requires none is not told of them."""
+    return ", ".join(f"{cnt[k]} {OWED_WORDS[k]}{'s' * (cnt[k] != 1 and k != 'shown')}" for k in OWED_KINDS if cnt[k] or (every and k != "conditions"))
 
 
 def owed_sources(m, every=False):
@@ -9309,7 +9377,8 @@ def owed_text(m, pid, kinds=OWED_KINDS, top=None):
     o, cnt, src = source_owed(m, pid), owed_counts(m, pid), m.cards.get(pid)
     L = [f"## {pid} {short_cite(src) if src else ''}".rstrip() + (f" [{src.status}]" if src else "") + ": " + (("owes " + owed_words(cnt)) if sum(cnt.values()) else "owes nothing")]
     if sum(cnt[k] for k in kinds): L.append(f"Work it from top to bottom, inside {relp(SRC(m.root, pid), m.root)}/ and nowhere else. Transcribe an equation from its crop, never from the text layer or from memory; choose a symbol's concept from the candidates, or say none and why.")
-    titles = {"equations": "Equations", "symbols": "Symbols not linked to a concept", "figures": "Figures and tables with no crop", "shown": "Results read off a figure or a table that do not show it"}
+    titles = {"equations": "Equations", "symbols": "Symbols not linked to a concept", "figures": "Figures and tables with no crop", "shown": "Results read off a figure or a table that do not show it",
+              "conditions": "Conditions the vault's owner requires that a card does not state"}
     for n_, k in enumerate(OWED_KINDS, 1):
         if k not in kinds or not o[k]: continue
         L += ["", f"{n_}. {titles[k]} ({cnt[k]}" + (f", on {len(o[k])} card{'s' * (len(o[k]) != 1)}" if k == "symbols" else "") + ")"]
@@ -9368,10 +9437,16 @@ def check_completeness(s, E, W, notes, only=None):
         if c.all("equation") or c.all("symbol"): check_symbols(s, c, E, W)
         if unshown(s, c):
             W.append(f"{c.id}: a result read off a figure or table shows no crop of it (via:: {c.get('via')}): embed the crop in the prose, or crop the panel its anchor names (`mesh.py figure {c.id[:4]} <page> <x0,y0,x1,y1> <name>`); `mesh.py owed {c.id[:4]}` lists what the source owes")
+        for v in c.all("not_applicable"):
+            ts = s.ids(v.split(" — ", 1)[0])[0]
+            if not ts or any(s.cards[t].fam != "concept" for t in ts) or len(reason(v).split()) < 2: W.append(f"{c.id}: 'not_applicable:: {one(v, 50)}' names the condition as a concept link and then, after ' — ', says why it does not apply to this card")
     for src in sorted((c for c in s.cards.values() if c.fam == "source" and (not only or c.id == only)), key=lambda c: c.id):
         for k in ("figures_not_needed", "equations_not_needed"):
             for v in src.all(k):
                 if len(reason(v).split()) < 3: W.append(f"{src.id}: '{k}:: {one(v, 50)}' says which and then, after ' — ', why in a few words")
+        rows = conditions_owed(s, src.id)
+        if rows: W.append(f"{src.id}: cards that name a concept asking for a condition and do not state it: {len(rows)} ({', '.join(f'{c.id} [[{cond}]]' for c, cond, _t in rows[:4])}{' …' if len(rows) > 4 else ''}). `mesh.py owed {src.id} --kind conditions` lists each with the passage to read; the condition is asked by `requires` in MESH.json, the owner's statement")
+    if not only: E.extend(requires_rules(s)[1])
     if not only:
         stale = media_stale(s)
         if stale: W.append(f"{len(stale)} concept card{'s have' if len(stale) != 1 else ' has'} equations or figures on the evidence cards that name {'them' if len(stale) != 1 else 'it'} and the generated block does not show them as the cards now stand ({', '.join(stale[:6])}{' …' if len(stale) > 6 else ''}): `mesh.py build` writes them")
@@ -9385,7 +9460,7 @@ def figure_coverage(m, only=None):
         for pid in owed_sources(m, every=True):
             caps, figs_nn = captioned(m, pid), not_needed(m, pid)[0]
             with_ = [k for k in caps if has_crop(m, pid, k)]; waived = [k for k in caps if k not in with_ and figure_waived(figs_nn, k)]
-            ds, n_lines = displayed_state(m, pid), sum(len(c.all("equation")) for c in m.evidence(pid))
+            ds, n_lines = displayed_state(m, pid), sum(len(c.all("equation")) for c in source_evidence(m, pid))
             if not caps and not (ds and sum(len(v) for v in ds.values())) and not n_lines: continue
             none_ = [k for k in caps if k not in with_ and k not in waived]
             rows.append(dict(pid=pid, caps=caps, figs=len(caps), figs_crop=len(with_), figs_waived=len(waived), figs_none=len(none_), waived=waived, none=none_,
@@ -9455,12 +9530,12 @@ def owed_run_order(m):
 
 
 def cmd_owed(m, args):
-    """`owed [<P###> ...] [--kind equations|symbols|figures|shown] [--top <n>] [--all]`: what each source owes of its
-    equations, their symbols and its figures, laid out so that a reader or an agent can work one source from top to
-    bottom inside its folder. Naming no source lists the sources that owe, most first. `owed --run [--budget
+    """`owed [<P###> ...] [--kind equations|symbols|figures|shown|conditions] [--top <n>] [--all]`: what each source owes
+    of its equations, their symbols, its figures and the conditions the vault's owner requires, laid out so that a
+    reader or an agent can work one source from top to bottom inside its folder. Naming no source lists the sources that owe, most first. `owed --run [--budget
     <tokens>]`: the order for a calibration run. The command writes nothing; its last line gives the counts by kind
     and an estimate of its own size in tokens (characters / 4), as a reader's budget."""
-    use = "owed: owed [<P###> ...] [--kind equations|symbols|figures|shown] [--top <n>] [--all] | owed --run [--budget <tokens>]"
+    use = "owed: owed [<P###> ...] [--kind equations|symbols|figures|shown|conditions] [--top <n>] [--all] | owed --run [--kind <kind>] [--budget <tokens>]"
     o, rest = opts_any(args, ("--kind", "--top", "--budget"), ("--all", "--run"), "owed")
     for k in ("top", "budget"):
         if k in o and not str(o[k]).isdigit(): sys.exit(f"owed: --{k} takes a number\n{use}")
@@ -9474,14 +9549,16 @@ def cmd_owed(m, args):
         rows, budget, used, listed = owed_run_order(m), int(o["budget"]) if "budget" in o else None, 0, 0
         tier = {0: "a theory or a hypothesis card links it", 1: "it has model cards", 2: "by how much it owes"}
         out.append("# Completeness owed: the order for a calibration run\n\nOne agent a source: it works `mesh.py owed <P###>` from top to bottom in that source's folder and writes nothing outside it. First the sources a theory or a hypothesis card links, then those with model cards, then the rest by how much they owe.\n")
+        rows = [(pid, tr, by, part(cnt)) for pid, tr, by, cnt in rows if sum(part(cnt).values())]
         for n_, (pid, tr, by, cnt) in enumerate(rows, 1):
-            size = len(owed_text(m, pid)) // 4
+            size = len(owed_text(m, pid, kinds)) // 4
             if budget is not None and listed and used + size > budget: break
             used += size; listed += 1
-            out.append(f"{n_}. {pid} {short_cite(m.cards[pid])}: {owed_words(cnt)} · {tier[tr]}" + (f" ({', '.join(by)})" if by else "") + f" · about {size} tokens (`mesh.py owed {pid}`)")
+            out.append(f"{n_}. {pid} {short_cite(m.cards[pid])}: {owed_words(cnt)} · {tier[tr]}" + (f" ({', '.join(by)})" if by else "") + f" · about {size} tokens (`mesh.py owed {pid}" + (f" --kind {o['kind']}" if "kind" in o else "") + "`)")
         if not rows: out.append("Nothing is owed.")
         elif listed < len(rows): out.append(f"\nStopped at the budget of {budget} tokens: {listed} source{'s' * (listed != 1)} listed, about {used} tokens of worklist; {len(rows) - listed} left for the next run.")
-        tot, who = completeness_counts(m)
+        tot, who = Counter({k: 0 for k in OWED_KINDS}), [r[0] for r in rows]
+        for r in rows: tot.update(r[3])
     elif rest:
         tot, who = Counter({k: 0 for k in OWED_KINDS}), []
         for pid in rest:
@@ -22071,8 +22148,9 @@ equations <P###> [--si]       displayed equations of a source, with boxes to cro
 latex <card id>               render a card's equation:: lines beside the cropped original, to check the transcription
 symbols [<P###>|<card>]       the equations with symbols not yet linked to a concept: the LaTeX, the symbols owed, the variables the card names
 symbols --concept <concept>   every equation in which a symbol stands for the concept, with the symbol each source uses: the map between notations
-owed [<P###> ...] [--kind equations|symbols|figures|shown] [--top n] [--all]   what each source owes of its equations, their symbols and
-                              its figures, as a worklist for one source's folder; `owed --run [--budget <tokens>]`: the order for a calibration run
+owed [<P###> ...] [--kind equations|symbols|figures|shown|conditions] [--top n] [--all]   what each source owes of its equations, their
+                              symbols, its figures and the conditions the owner requires (`requires` in MESH.json), as a worklist for one
+                              source's folder; `owed --run [--kind <kind>] [--budget <tokens>]`: the order for a calibration run
 figures [<P###> ...] --coverage   each source's captioned figures and tables against its crops, and its displayed equations against those carded
 staged [parent <n> <concept> [--part-of] | accept <numbers|all> [--except <numbers>]]   the numbered review list of proposed concepts: for each the cards and sources linking it, the value lines that use it, the sources that name it, its parent and the outcome the rules give (kept in ledger/proposals.md); parent records the concept it would go under, which may be another proposal (by name or number); accept carries out the entries that are ready, parents before their children, on the user's word
 propose <slug> "<definition>" [--from P###] [--kind k] [--unit u] [--broader <concept> | --part-of <concept>] [--alias "a; b"] [--low "<why>"]  propose a concept card, with the existing concept it would go under (agents never create concepts themselves)
@@ -22188,6 +22266,7 @@ MARKERS = {
     "missing": dict(on=["evidence"], many=True, form="<kind> — <what the source does not give>", values=MISSING, means="Something the card needs that the source itself does not give: a hole in the evidence.", reads=["check", "gaps"], writes=_ADD),
     "equation": dict(on=["evidence"], many=True, form="<LaTeX> (eq. <n>)", means="An equation the source prints or defines in words, in LaTeX.", reads=["check", "latex", "scan"], writes=_ADD),
     "symbol": dict(on=["evidence"], many=True, form="<LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>] | <LaTeX of the symbol> = none — <what it is, and why no concept>", means="What one symbol of the card's equation stands for: the concept it is, or that the brain holds no concept for it and why, with the unit it has here.", reads=["build", "check", "symbols", "owed", "ingest", "health"], writes=_ADD),
+    "not_applicable": dict(on=["evidence"], many=True, form="[[<condition concept>]] — <why it does not apply to this card>", means="A condition the vault's owner requires of cards like this one (`requires` in MESH.json) that does not apply to this card, with the reason: it settles the card, and `owed` does not list it.", reads=["check", "owed", "ingest", "health"], writes=_ADD),
     "computed": dict(on=["evidence"], form="<op> of <column> [where <column> = <value>] [in <sheet or file>]", means="How the authors computed the value from a data file the card anchors, so that check can recompute it.", reads=["check"], writes=_ADD),
     "via": dict(on=["evidence"], form="table | figure | si | inferred", values=VIA, means="Where the statement came from when not from the running text.", reads=["check"], writes=_ADD),
     "null": dict(on=["evidence"], form="true [— bound <effect size with unit> | — no bound given | — <how sensitive the test was>]", means="The card reports a null or negative result, and where the source gives it, the smallest effect the test could have seen.", reads=["build", "contradictions", "facts", "table", "routes"], writes=_ADD),
@@ -22389,10 +22468,10 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-concept-scan"], keyword="symbol::",
          survives="a concept merge points a symbol line's link at the concept kept, as it does every link; a retired card's equations and figures leave the concept cards at the next build; upgrade leaves cards alone, and the sections appear at the first build after it",
          tested_by="a concept card gains its equations and figures from the evidence cards that name it, with no hand step"),
-    dict(name="what a source owes of its equations, symbols and figures", weekly="reports the Completeness owed line, from `health`, and the first sources of `owed --run`", since="2.3.15", lines=["equations_not_needed", "figures_not_needed"], settings=["completeness_ceiling"],
-         stored="nothing of its own: worked out at each run from the cards, the crops in each source's folder, the captions of its anchored text and the displayed equations of its PDF (kept on each computer in index/.scratch/cache against the PDF's checksum and the reader's version); `- equations_not_needed::` and `- figures_not_needed::` lines on a source card; the ceiling in MESH.json",
+    dict(name="what a source owes of its equations, symbols and figures", weekly="reports the Completeness owed line, from `health`, and the first sources of `owed --run`", since="2.3.15", lines=["equations_not_needed", "figures_not_needed", "not_applicable"], settings=["completeness_ceiling", "requires"],
+         stored="nothing of its own: worked out at each run from the cards, the crops in each source's folder, the captions of its anchored text and the displayed equations of its PDF (kept on each computer in index/.scratch/cache against the PDF's checksum and the reader's version); `- equations_not_needed::` and `- figures_not_needed::` lines on a source card; `- not_applicable::` lines on evidence cards; in MESH.json the ceiling, and `requires`, the owner's statement of the conditions a card must state",
          written_by="owed (it writes nothing: it lays out what a reader writes; the not-needed lines are written by hand as brain-mesh-add-paper says)",
-         checked_by="check warns of a not-needed line with no reason, and of a result read off a figure or a table that does not show it; `ingest` holds a source at the step complete while `owed` lists anything for it, so `ingest <P###> finish` refuses",
+         checked_by="check warns of a not-needed line with no reason, of a result read off a figure or a table that does not show it, once a source of the cards that lack a condition the owner requires, and of a not_applicable line with no reason; it gives an error for an entry of `requires` that cannot be read or names a concept the vault does not hold; `ingest` holds a source at the step complete while `owed` lists anything for it, so `ingest <P###> finish` refuses",
          reminded_by="health and sync say what is owed while anything is; over the ceiling the user set no new paper is started; `owed --run` gives the order for a calibration run", marks=["def completeness_line", "def completeness_gate", "Completeness owed"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-housekeeping"], keyword="mesh.py owed",
          survives="a source finished or integrated before 2.3.15 is not reopened or demoted: what it owes is debt, counted and worked at calibration runs; a merge keeps the lines of the card kept, as any Codes line; a PDF is read again for its displayed equations only when it or the rule that finds them changes, not at an upgrade",

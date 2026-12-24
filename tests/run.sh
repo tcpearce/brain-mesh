@@ -7438,6 +7438,41 @@ sed -i 's/^## Codes$/## Codes\n- retired:: superseded in this test/' $S4/P004-00
 grep -q "^3\. P004 Lin & Okafor (2027): 1 equation, 1 figure · by how much it owes · " r4.txt && pass "a source with no model card and no theory or hypothesis that links it comes last, by how much it owes" || { cat r4.txt; fail "owed --run: the rest"; }
 cd "$ROOT"
 else echo "skip PyMuPDF is not installed: the worklist of what a source owes is not tested"; fi
+# 2.3.15: a condition the vault's owner requires of the cards that name a concept (`requires` in MESH.json): a fifth kind of what a source owes
+rm -rf "$T/cn"; cp -r "$ROOT/demo-vault" "$T/cn"; cd "$T/cn"; cp "$MESH" tools/mesh.py; bad=0
+req() { python3 -c "import json, sys; d = json.load(open('MESH.json')); d['requires'] = json.loads(sys.argv[1]); json.dump(d, open('MESH.json', 'w'), indent=1)" "$1"; }
+req '[{"condition": "solvent", "with": ["swelling", "batch-rebinding-assay"]}]'
+python3 tools/mesh.py check > c0.txt 2>&1 || true; python3 tools/mesh.py owed > o0.txt 2>&1
+grep -q "^check: 0 errors, 0 warnings" c0.txt && grep -q "^Owed: nothing · " o0.txt && pass "the demo vault states the solvent on every result that names swelling or the rebinding assay, so the requirement leaves nothing owed" || { cat c0.txt o0.txt; fail "requires: the demo vault"; }
+C5=$(ls sources/P001-*/P001-005-*.md); C31=$(ls sources/P003-*/P003-001-*.md); C32=$(ls sources/P003-*/P003-002-*.md); C7=$(ls sources/P001-*/P001-007-*.md)
+sed -i '/^- when:: \[\[solvent\]\] = /d' $C5 $C31 $C32 $C7
+python3 tools/mesh.py owed P001 > o1.txt 2>&1; python3 tools/mesh.py check > c1.txt 2>&1 || true; python3 tools/mesh.py health > h1.txt 2>&1
+grep -q "^## P001 Smith & Jones (2021) \[integrated\]: owes 1 condition$" o1.txt && grep -q "^5\. Conditions the vault's owner requires that a card does not state (1)$" o1.txt \
+  && grep -q "^- P001-005 \[observation\] The film thickens by 18% between 25 and 45 °C in water: names \[\[swelling\]\] and does not state its \[\[solvent\]\]$" o1.txt && grep -q "^    file: $C5$" o1.txt && grep -q "^    read: P001_text.md ^b0004 (page 1)$" o1.txt \
+  && grep -q "^    then write '- when:: \[\[solvent\]\] = <what the passage gives>' in its Codes and say it in the prose; where the condition does not apply to this card, '- not_applicable:: \[\[solvent\]\] — <why>'$" o1.txt && ! grep -q "P001-007" o1.txt \
+  && pass "a result card that names a concept asking for a condition and does not state it is owed, with its file and the passage to read; a claim is not asked" || { cat o1.txt; fail "requires: owed"; }
+[ "$(grep -c "cards that name a concept asking for a condition and do not state it" c1.txt)" = 2 ] && grep -q "^warn  P003: cards that name a concept asking for a condition and do not state it: 2 (P003-001 \[\[solvent\]\], P003-002 \[\[solvent\]\])\. \`mesh.py owed P003 --kind conditions\` lists each" c1.txt \
+  && [ "$(sed -n '2p' h1.txt)" = "Completeness owed: 0 equations, 0 symbols, 0 figures, 0 not shown, 3 conditions, in 2 sources (mesh.py owed)" ] && pass "check says it once a source, not once a card, and the debt line counts the conditions" || { grep "condition" c1.txt; head -3 h1.txt; fail "requires: check and the debt line"; }
+sed -i 's/^- when:: \[\[temperature\]\] = 25 degC$/- when:: [[temperature]] = 25 degC\n- when:: [[solvent]] = [[water]]/' $C31; printf -- '- not_applicable:: [[solvent]]\n' >> $C32
+python3 tools/mesh.py owed P003 --kind conditions > o2.txt 2>&1; python3 tools/mesh.py check P003 > c2.txt 2>&1 || true
+grep -q "owes 1 condition$" o2.txt && ! grep -q "^- P003-001 " o2.txt && grep -q "^- P003-002 " o2.txt && grep -q "^warn  P003-002: 'not_applicable:: \[\[solvent\]\]' names the condition as a concept link and then, after ' — ', says why it does not apply to this card" c2.txt \
+  && pass "the when line clears it; a not_applicable line with no reason is reported and settles nothing" || { cat o2.txt c2.txt; fail "requires: the line, and not_applicable with no reason"; }
+sed -i 's/^- not_applicable:: \[\[solvent\]\]$/- not_applicable:: [[solvent]] — a reading of the dry film, taken before any solvent was added/' $C32
+python3 tools/mesh.py owed P003 --kind conditions > o3.txt 2>&1; python3 tools/mesh.py check P003 > c3.txt 2>&1 || true
+grep -q "owes nothing$" o3.txt && ! grep -q "not_applicable\|asking for a condition" c3.txt && pass "a not_applicable line with its reason settles the card" || { cat o3.txt c3.txt; fail "requires: not_applicable"; }
+SC=$(ls sources/P001-*/P001-smith-*.md); python3 tools/mesh.py ingest P001 > i1.txt 2>&1 || true
+sed -i 's/^status: integrated$/status: extracted/' $SC; python3 tools/mesh.py ingest P001 > i2.txt 2>&1 || true; python3 tools/mesh.py ingest P001 finish > i3.txt 2>&1 && bad=1
+grep -q "^  done  complete   owes 1 condition (finished before this step: counted as debt in the Completeness owed line, worked at a calibration run)$" i1.txt && grep -q "^  OWED  complete   owes 1 condition$" i2.txt && grep -q "finish: refused" i3.txt && grep -q "^status: extracted$" $SC && [ $bad = 0 ] \
+  && pass "the step complete holds back ingest finish for a source not yet finished that lacks a required condition, and not for one finished before" || { cat i1.txt i2.txt i3.txt; fail "requires: ingest"; }
+sed -i 's/^status: extracted$/status: integrated/' $SC
+req '[{"condition": "solvent", "with": ["swelling", "film-sweling"], "on": ["observation", "result"]}, {"condition": "the solvent used", "with": ["swelling"]}, {"with": ["swelling"]}]'
+python3 tools/mesh.py check > c4.txt 2>&1 || true; python3 tools/mesh.py owed P001 --kind conditions > o4.txt 2>&1
+grep -q "^ERROR MESH.json: entry 1 of \`requires\` names 'film-sweling', which is not a concept of this vault" c4.txt && grep -q "^ERROR MESH.json: entry 1 of \`requires\` asks cards of type 'result', which is not an evidence type" c4.txt \
+  && grep -q "^ERROR MESH.json: entry 2 of \`requires\` names 'the solvent used', which is not a concept of this vault" c4.txt && grep -q "^ERROR MESH.json: entry 3 of \`requires\` cannot be read; an entry reads" c4.txt && grep -q "owes 1 condition$" o4.txt \
+  && pass "check gives an error for an entry of the setting that names an unknown concept or type or cannot be read, and the part that can be read still holds" || { grep "MESH.json" c4.txt; cat o4.txt; fail "requires: the setting"; }
+req '[{"condition": "solvent", "with": ["swelling", "batch-rebinding-assay"]}]'; python3 tools/mesh.py owed --run --kind conditions > r1.txt 2>&1
+grep -q "^1\. P001 Smith & Jones (2021): 1 condition · a theory or a hypothesis card links it (H001) · about [0-9]* tokens (\`mesh.py owed P001 --kind conditions\`)$" r1.txt && grep -Eq "^Owed: 1 condition, in 1 source · " r1.txt && pass "owed --run takes one kind, so a calibration run can be given the conditions alone" || { cat r1.txt; fail "requires: owed --run"; }
+cd "$ROOT"
 # 2.3.12: a gate that cannot be cleared truthfully does not stand: a count written as a word, a review with no result of its own, a label on its caption
 rm -rf "$T/ig2"; cp -r "$ROOT/demo-vault" "$T/ig2"; cd "$T/ig2"; cp "$MESH" tools/mesh.py; bad=0
 python3 -c "import sys; sys.path.insert(0, 'tools'); import mesh; n = mesh.text_numbers('three cohorts of 1,200 mice and Twelve rats'); assert 3.0 in n and 12.0 in n and 1200.0 in n, n" || bad=1

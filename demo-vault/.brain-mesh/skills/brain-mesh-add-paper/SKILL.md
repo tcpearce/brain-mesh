@@ -35,7 +35,10 @@ line left on the source but a proposed concept that waits on the user, or a note
   figures. `python3 tools/mesh.py owed P012` lays out what is left as a worklist, to be worked from top to bottom
   inside the paper's folder: each displayed equation on no card, with the command that crops it; each equation whose
   symbols are not linked to a concept, with the candidates; each captioned figure or table with no crop; each result
-  read off a figure that does not show it. **Nothing in it is optional.** Run it before the paper is finished and work
+  read off a figure that does not show it; and each result, model or oddity card that names a concept for which the
+  vault's owner requires a condition (`"requires"` in `MESH.json`, the owner's statement) and does not state it, with
+  its file and the passage to read: write `- when:: [[solvent]] = …` from the passage, or, where the condition does
+  not apply to the card, `- not_applicable:: [[solvent]] — <why>`. **Nothing in it is optional.** Run it before the paper is finished and work
   it; what truly needs no card is said on the source card, with the reason (`- equations_not_needed:: <which> — <why>`,
   `- figures_not_needed:: <which> — <why>`). A paper finished before 2.3.15 is not reopened: what it owes is counted
   in the **Completeness owed** line of `health` and `sync`, and worked at calibration runs (`owed --run`).

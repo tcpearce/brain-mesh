@@ -8888,7 +8888,8 @@ def cmd_symbols(m, args):
         if not rows:
             print(f"{con.id}: no symbol of any equation stands for it yet. `mesh.py symbols` lists the equations whose symbols are not linked."); return
         srcs = sorted({r[0].id[:4] for r in rows})
-        print(f"{con.id} ({con.title}): a symbol stands for it in {len(rows)} equation{'s' * (len(rows) != 1)} from {len(srcs)} source{'s' * (len(srcs) != 1)}")
+        n_eq = len({(r[0].id, r[1]) for r in rows})
+        print(f"{con.id} ({con.title}): a symbol stands for it in {n_eq} equation{'s' * (n_eq != 1)} from {len(srcs)} source{'s' * (len(srcs) != 1)}")
         note = defaultdict(list)
         for pid in srcs:
             print(f"\n{pid} {short_cite(m.cards[pid]) if pid in m.cards else ''}".rstrip())

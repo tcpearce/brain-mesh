@@ -47,6 +47,7 @@ These instructions and the tooling live in the GitHub repository `tcpearce/brain
 | Write from the brain (a literature review, a background or related-work section) or audit a draft against it, claim by claim | `brain-mesh-write` |
 | Dated reports for deciding what to do next: frontier map, contradiction dossier, theory scorecard, causal map, robustness audit, methods and data landscape, novelty check, what-changed digest | `brain-mesh-report` |
 | Health checks, merges, corrections, retractions, periodic audits | `brain-mesh-housekeeping` |
+| **Keeping every conclusion in step with the evidence** (`mesh.py calibrate`): the line each conclusion states, the pairs to judge, each standing against the literature and apart from it with the brain's own results, what a new result did to the theories, and the calibration run | `brain-mesh` FORMATS.md (**Calibration**) for the forms; `brain-mesh-housekeeping` (**The calibration run**) for the procedure; `brain-mesh-add-paper` step 8 for one paper |
 
 ## Finding the vault
 
@@ -61,6 +62,7 @@ Keep the vault's tooling current: from the repository clone run `python3 tools/m
 ```
 MAP.md  CLAUDE.md  MESH.json  SCHEMA.md   home note; agent instructions; marker file; cheat sheet
 PROFILE.md                                 the research profile: what the user's group can do (theirs to set, like priority)
+PLAN.md                                    the vault's plan, where it keeps one: read after the first sync, updated before the last
 concepts/<slug>.md                         concept cards (the hubs)
 sources/P012-<first author>-<year>-<words>/  one folder per source:
   P012-<slug>.md  P012-007-<slug>.md  P012-claims.md     source card, evidence cards, claims card
@@ -74,7 +76,7 @@ theories/T###  analogies/A###  seeds/S###  discovery cards
 data-sets/D###  code/C###                  what the studies use
 reports/<date>-<kind>.md                   dated snapshots, never sources
 ledger/                                    changelog, reading queue and forward searches, readers' verdicts on unread works, concept coverage, contradictions register, checksums, removed ids, rejected signals and concepts,
-                                           explored branches, the routes record, outside checks
+                                           explored branches, the routes record, outside checks, the calibration record (judgements of conclusions against evidence, standings that moved, runs closed)
 index/                                     generated tables: cards.tsv, edges.tsv, coverage.tsv, priority.tsv, marks.json
 tools/mesh.py  .brain-mesh/                the tooling (a copy) and an offline copy of these instructions
 notes/                                     the user's own notes, ignored by the tooling

@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.14"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.15"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1382,7 +1382,7 @@ class Mesh:
         return s._proposed
     def terms(s, c):
         if c.id not in s._terms:  # 2.0.0: in a format-2 vault a model's interface names its concepts too
-            keys = ("concepts", "value", "when", "maps", "symbol") + (("input", "output", "parameter") if format2(s) and c.fam == "evidence" else ())  # 2.3.14: a symbol line names the concept the symbol stands for
+            keys = ("concepts", "value", "when", "maps", "symbol") + (("input", "output", "parameter") if format2(s) and c.fam == "evidence" else ())  # 2.3.15: a symbol line names the concept the symbol stands for
             s._terms[c.id] = {i for k, v in c.codes if k in keys for i in s.ids(v)[0] if s.cards[i].fam == "concept"}
         return s._terms[c.id]
     def part(s, key):
@@ -2025,7 +2025,7 @@ class Mesh:
                 k_ = c.get("oddity_kind")
                 if not k_: W.append(f"{c.id}: an oddity card says which kind it is: '- oddity_kind:: unexplained' (a result nobody accounts for) or '- oddity_kind:: reporting' (an inconsistency in how the paper reports)")
                 elif k_ not in ODDITY_KINDS: W.append(f"{c.id}: oddity_kind is unexplained or reporting, not '{k_}'")
-        check_completeness(s, E, W, notes, only)  # 2.3.14: symbols linked, figures shown, concept cards up to date
+        check_completeness(s, E, W, notes, only)  # 2.3.15: symbols linked, figures shown, concept cards up to date
         return notes
 
     def check_f2(s, E, W, only=None):
@@ -2448,8 +2448,8 @@ def cmd_upgrade(vault, quiet=False):
     rg = J(vault, "ledger", "contradictions.md")
     if not quiet and os.path.exists(rg) and "Every contradiction in the brain: two or more cards that cannot both hold as stated. Each one logged" in rd(rg).split("<!--AUTO:START")[0]:
         print("note for 2.1.0: the opening paragraph of ledger/contradictions.md predates the three-way grade (conflict, scope difference, none) and the second reader. The tooling leaves that hand-kept paragraph as it is; the definition now heads the register's generated part, and only what a second reader confirmed is counted. Edit the paragraph by hand if you wish.")
-    if not quiet and tuple(int(x) for x in re.findall(r"\d+", old)[:3]) < (2, 3, 14):
-        print("note for 2.3.14: the pipeline has a step `complete` after `verify`: a source is not finished while `mesh.py owed <P###>` lists anything for it (a displayed equation on no card, a symbol linked to no concept, a captioned figure with no crop, a result read off a figure that does not show it). "
+    if not quiet and tuple(int(x) for x in re.findall(r"\d+", old)[:3]) < (2, 3, 15):
+        print("note for 2.3.15: the pipeline has a step `complete` after `verify`: a source is not finished while `mesh.py owed <P###>` lists anything for it (a displayed equation on no card, a symbol linked to no concept, a captioned figure with no crop, a result read off a figure that does not show it). "
               "A source already finished or integrated is not demoted and nothing is refused it: what it owes is counted as debt in the Completeness owed line of `health` and `sync`, and worked at calibration runs (`mesh.py owed --run`). "
               "`completeness_ceiling` in MESH.json is unset, so nothing is stopped; only the user sets it. Concept cards gain their equations and figures at the next build.")
     if not quiet: print(f"tooling {old} -> {VERSION}" + ("; instructions copied to .brain-mesh/" if os.path.isdir(docs) and me != dst else "") + ". Now run `python3 tools/mesh.py build` in the vault.")
@@ -3193,7 +3193,7 @@ def cmd_equations(m, pid, part=""):
     except ImportError: sys.exit("equations needs PyMuPDF (pip install pymupdf)")
     pdf = J(SRC(m.root, pid), pid + part + ".pdf")
     if not os.path.exists(pdf): sys.exit(f"equations: no {relp(pdf, m.root)}")
-    found = equations_found(fitz, pdf)  # 2.3.14: one rule, which `owed` and `figures --coverage` read too
+    found = equations_found(fitz, pdf)  # 2.3.15: one rule, which `owed` and `figures --coverage` read too
     for pno, x0, y0, x1, y1, t, tag, name in found:
         print(f"p{pno}  {x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f}  {'numbered ' + tag if tag else 'unnumbered'}  {one(t, 90)}\n"
               f"     python3 tools/mesh.py figure {pid} {pno} {x0 - 4:.0f},{y0 - 4:.0f},{x1 + 4:.0f},{y1 + 4:.0f} {name}" + (" --si" if part else ""))
@@ -4032,7 +4032,7 @@ def cmd_build(root):
                 L.append(f"- {lk(r, one(r.title, 95))} · {r.status}" + (f" · cited by {', '.join(who[:4])}" if who else " · cited by none")
                          + (f" — {one(claim, 110)}" if claim else ""))
             L += more(idx[20:], con, "Cited works about this, read only as abstracts", idx, spill) + [""]
-        ml_, mp_ = concept_media_lines(m, con)  # 2.3.14: its equations and figures, after the existing sections
+        ml_, mp_ = concept_media_lines(m, con)  # 2.3.15: its equations and figures, after the existing sections
         fill(con, L + ml_)
         if spill or mp_: hub_pages[con.id] = hub_page(con, spill) + ("\n" + "\n".join(mp_).rstrip("\n") + "\n" if mp_ else "")
     hubdir = J(root, "index", "hubs")  # one page for each concept whose list outgrew its hub; a page nothing needs any more is removed
@@ -4956,7 +4956,7 @@ def cmd_health(m):
         if len(rows) > cap: print(f"  … {len(rows) - cap} more")
     days = lambda d: (datetime.date.today() - datetime.date.fromisoformat(str(d)[:10])).days if re.match(r"\d{4}-\d\d-\d\d", str(d)) else 0
     row = lambda c: f"{c.id} {one(c.title, 100)}"
-    if completeness_line(m): print(completeness_line(m))  # 2.3.14: what the sources owe of their equations, symbols and figures
+    if completeness_line(m): print(completeness_line(m))  # 2.3.15: what the sources owe of their equations, symbols and figures
     use, cited = defaultdict(list), {t for c in m.pages("KXGHETA") for k in PAGES[c.id[0]][3] for v in c.all(k) for t in m.ids(v)[0]}
     for c in m.cards.values():
         if c.fam in ("evidence", "page") and not c.get("retired"):
@@ -4969,7 +4969,7 @@ def cmd_health(m):
     il_ = interlink_scan(m)  # 2.3.8
     sec("Likely mentions of a concept in concept text, waiting for a reader (`mesh.py interlink`)", [f"{e['n']}. {e['card']}, {e['section']}: '{e['words']}' → {e['concept']} ({e['why']}, {e['score']:.2f})" for e in interlink_waiting(m, il_)], 10)
     sec("Names in concept text that are a name of two or more concepts, so never linked (take the name off one: `mesh.py interlink --dry`)", ambiguous_lines(il_), 10)
-    health_completeness(m, sec)  # 2.3.14
+    health_completeness(m, sec)  # 2.3.15
     rl_ = relations_rows(m)[0]
     sec("Relations proposed between concepts, waiting for the user (`mesh.py relations --waiting`)", [f"{r['n']}. {r['a']} · {r['b']}: {one(relation_said(r), 160)}" for r in rl_ if r["sug"]], 10)
     sec("Pairs of concepts the cards or the facts join, with no relation and no proposal (`mesh.py relations`)", [f"{r['n']}. {r['a']} · {r['b']}: {len(r['facts'])} fact{'s' * (len(r['facts']) != 1)}, {r['nc']} card{'s' * (r['nc'] != 1)} from {r['sources']} source{'s' * (r['sources'] != 1)}, {r['lift']:.1f} times as often as chance" for r in relations_listed(rl_) if not r["sug"]], 5)
@@ -5360,7 +5360,7 @@ def ingest_state(m, pid):
     ver = [v for v in src.all("pass") if len(v.split("|")) > 1 and v.split("|")[1].strip().lower().startswith("verif")]
     rows.append(("verify", bool(ver), "" if ver else "no '- pass:: <date> | verification | …' line",
                  f"a fresh agent that did not write the cards does add-paper step 7 on {pid}: every observation and model card and a random sample of the rest against the page images and the marked PDF; it corrects what is wrong and records '- pass:: {TODAY} | verification | <n> cards | <what was read, what was corrected>'"))
-    # complete (2.3.14): every displayed equation carded, every symbol linked, every captioned figure cropped and every result read off one showing it
+    # complete (2.3.15): every displayed equation carded, every symbol linked, every captioned figure cropped and every result read off one showing it
     cnt_ = owed_counts(m, pid); done_ = bool(src.get("finished")) or (src.status == "integrated" and ingest_grandfathered(m, src))
     rows.append(("complete", done_ or not sum(cnt_.values()), ("owes " + owed_words(cnt_) if sum(cnt_.values()) else "") + (" (finished before this step: counted as debt in the Completeness owed line, worked at a calibration run)" if done_ and sum(cnt_.values()) else ""),
                  f"`mesh.py owed {pid}` lays out what is left; work it from top to bottom in the source's folder: card each displayed equation from its crop, write a '- symbol::' line for each symbol, crop each captioned figure and show it on the cards read off it, or say on the source card why one needs none ('- equations_not_needed:: <which> — <why>', '- figures_not_needed:: <which> — <why>')"))
@@ -5801,7 +5801,7 @@ def proposal_gate(m, what):
     """Refuse to start a new paper while more proposed concepts wait for the user than the ceiling allows (1.39.1).
     New concepts are the user's call, so nothing but their answer clears the list; without a stop, four days of
     papers left 109 proposals on 1,456 cards that reached no hub. There is no flag: only `proposal_ceiling` moves it."""
-    completeness_gate(m, what)  # 2.3.14: the same stop while the sources owe more than `completeness_ceiling`, where the user has set one
+    completeness_gate(m, what)  # 2.3.15: the same stop while the sources owe more than `completeness_ceiling`, where the user has set one
     cap = proposal_ceiling(m)
     due = proposals_due(m) if cap else []
     if cap and len(due) > cap:
@@ -8569,7 +8569,7 @@ def scan_todo(m, pid):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# 2.3.14. Equations and figures reach the concept cards; every symbol of an equation is linked to its concept; and what
+# 2.3.15. Equations and figures reach the concept cards; every symbol of an equation is linked to its concept; and what
 # a source owes of these is a worklist the tool lays out (`owed`), a step of the ingestion pipeline that holds back
 # `ingest <P###> finish` (`complete`), and for the sources finished before it a debt that is counted and worked at
 # calibration runs. The rule that every equation is extracted with each symbol linked had stood in the skill text and
@@ -9078,7 +9078,7 @@ def media_stale(m):
     eq, fig = concept_media(m); out = []
     for cid in sorted(set(eq) | set(fig)):
         con = m.cards.get(cid)
-        if con is None or con.fam != "concept": continue
+        if con is None or con.fam != "concept" or "<!--AUTO:START" not in con.raw: continue
         gen = card_parts(con)[1]
         if any(h not in gen for h in media_heads(len(eq.get(cid, {})), len(fig.get(cid, {})))): out.append(cid)
     return out
@@ -9139,6 +9139,8 @@ def displayed_equations(m, pid):
             try: import pymupdf as fitz
             except ImportError: import fitz
         except ImportError: return None
+        n_ = m.__dict__["_pdfs_read"] = m.__dict__.get("_pdfs_read", 0) + 1
+        if n_ == 25: print("reading the sources' PDFs for their displayed equations, once on this computer (kept in index/.scratch/cache; a later run or a new version of the tool does not read them again) …", file=sys.stderr)
         found = equations_found(fitz, pdf)
         try:
             os.makedirs(os.path.dirname(f), exist_ok=True)
@@ -9227,6 +9229,7 @@ def unshown(m, c):
     a crop nor anchors one. A figure the source card says needs no crop is not asked for."""
     if c.get("via") not in ("figure", "table") or card_crops(m, c): return False
     keys, figs = figure_keys(m, c), not_needed(m, c.id[:4])[0]
+    if "allF" in figs and "allT" in figs: return False
     return not (keys and all(figure_waived(figs, k) for k in keys))
 
 
@@ -9358,7 +9361,7 @@ def completeness_gate(m, what):
 
 
 def check_completeness(s, E, W, notes, only=None):
-    """2.3.14 in `check`: the symbol lines of every equation, a result read off a figure or a table that does not show
+    """2.3.15 in `check`: the symbol lines of every equation, a result read off a figure or a table that does not show
     it, the not-needed lines of a source card, and the concept cards whose equations and figures are not shown as the
     cards now stand."""
     for c in sorted(s.evidence(only), key=lambda c: c.id):
@@ -9396,7 +9399,7 @@ COVERAGE_KEYS = ("figs", "figs_crop", "figs_waived", "figs_none", "disp", "disp_
 
 
 def health_completeness(m, sec):
-    """2.3.14 in `health`: the concept cards a build has not caught up with, the equations with symbols owed, and what the
+    """2.3.15 in `health`: the concept cards a build has not caught up with, the equations with symbols owed, and what the
     sources' figures and displayed equations have come to."""
     sec("Concept cards with equations or figures on their evidence cards that the generated block does not show (`mesh.py build` writes them)", media_stale(m))
     eqc = [c for c in sorted(m.evidence(), key=lambda c: c.id) if c.all("equation")]
@@ -15534,7 +15537,7 @@ def cmd_sync(root, msg=None, push=True):
         guard_large(root, m)
         qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [conflicts_line(m), relations_line(m), migration_line(m), tooling_line(), capture_line(m)] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
-        if completeness_line(m): qline = completeness_line(m) + chr(10) + qline  # 2.3.14
+        if completeness_line(m): qline = completeness_line(m) + chr(10) + qline  # 2.3.15
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
         git(root, "add", "-A")
         if not git(root, "status", "--porcelain").stdout.strip():
@@ -22378,7 +22381,7 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
-    dict(name="equations and figures on a concept card, and the symbols of an equation", weekly="reports the concept cards a build has not caught up with and the equations with symbols not linked, from `health`", since="2.3.14", lines=["symbol"], settings=["concept_equations_shown", "concept_figures_shown"],
+    dict(name="equations and figures on a concept card, and the symbols of an equation", weekly="reports the concept cards a build has not caught up with and the equations with symbols not linked, from `health`", since="2.3.15", lines=["symbol"], settings=["concept_equations_shown", "concept_figures_shown"],
          stored="`- symbol::` lines in the Codes of an evidence card that has an `- equation::` line, one a symbol; the Equations and Figures sections of a concept card's generated block and of its page of every card (index/hubs/), rewritten at every build; the two caps in MESH.json",
          written_by="build (the sections of a concept card); the symbol lines by hand as brain-mesh-add-paper says",
          checked_by="check, in a vault of either format: a symbol line in the form, naming a symbol the card's equations hold and a concept card, with its unit against the concept's; a warning lists the symbols of an equation that no line names",
@@ -22386,13 +22389,13 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-concept-scan"], keyword="symbol::",
          survives="a concept merge points a symbol line's link at the concept kept, as it does every link; a retired card's equations and figures leave the concept cards at the next build; upgrade leaves cards alone, and the sections appear at the first build after it",
          tested_by="a concept card gains its equations and figures from the evidence cards that name it, with no hand step"),
-    dict(name="what a source owes of its equations, symbols and figures", weekly="reports the Completeness owed line, from `health`, and the first sources of `owed --run`", since="2.3.14", lines=["equations_not_needed", "figures_not_needed"], settings=["completeness_ceiling"],
+    dict(name="what a source owes of its equations, symbols and figures", weekly="reports the Completeness owed line, from `health`, and the first sources of `owed --run`", since="2.3.15", lines=["equations_not_needed", "figures_not_needed"], settings=["completeness_ceiling"],
          stored="nothing of its own: worked out at each run from the cards, the crops in each source's folder, the captions of its anchored text and the displayed equations of its PDF (kept on each computer in index/.scratch/cache against the PDF's checksum and the reader's version); `- equations_not_needed::` and `- figures_not_needed::` lines on a source card; the ceiling in MESH.json",
          written_by="owed (it writes nothing: it lays out what a reader writes; the not-needed lines are written by hand as brain-mesh-add-paper says)",
          checked_by="check warns of a not-needed line with no reason, and of a result read off a figure or a table that does not show it; `ingest` holds a source at the step complete while `owed` lists anything for it, so `ingest <P###> finish` refuses",
          reminded_by="health and sync say what is owed while anything is; over the ceiling the user set no new paper is started; `owed --run` gives the order for a calibration run", marks=["def completeness_line", "def completeness_gate", "Completeness owed"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-housekeeping"], keyword="mesh.py owed",
-         survives="a source finished or integrated before 2.3.14 is not reopened or demoted: what it owes is debt, counted and worked at calibration runs; a merge keeps the lines of the card kept, as any Codes line; a PDF is read again for its displayed equations only when it or the rule that finds them changes, not at an upgrade",
+         survives="a source finished or integrated before 2.3.15 is not reopened or demoted: what it owes is debt, counted and worked at calibration runs; a merge keeps the lines of the card kept, as any Codes line; a PDF is read again for its displayed equations only when it or the rule that finds them changes, not at an upgrade",
          tested_by="owed lists each of the four kinds, a carded equation leaves the list by its own number, and --kind keeps one kind"),
     dict(name="a model's interface", weekly="none needed: input and output are optional and owed by no source, and so is parameter, under trial: two independent readers did not yet agree on it reliably", since="2.0.0", lines=["input", "output", "parameter"],
          stored="`- input::`, `- output::` and `- parameter::` lines in the Codes of an evidence card of type model, the first two linking a variable concept, a parameter named by a link or by the paper's own name for it",

@@ -412,7 +412,7 @@ $$d = \sqrt{\sum_i (x_i - y_i)^2}$$
 - loc:: "the Euclidean distance in descriptor space"
 CARDS
 python3 tools/mesh.py split batch.md > /dev/null
-printf -- '- symbol:: d = none — the distance between the two vectors, left without a concept in this fixture\n- symbol:: x = none — the first descriptor vector; the line answers for x_i under the sum\n- symbol:: y = none — the second descriptor vector\n' >> "$(ls sources/P001*/P001-001-*.md)"  # 2.3.14: each symbol of an equation has its line
+printf -- '- symbol:: d = none — the distance between the two vectors, left without a concept in this fixture\n- symbol:: x = none — the first descriptor vector; the line answers for x_i under the sum\n- symbol:: y = none — the second descriptor vector\n' >> "$(ls sources/P001*/P001-001-*.md)"  # 2.3.15: each symbol of an equation has its line
 python3 tools/mesh.py build > build.txt; grep -q "check: 0 errors, 0 warnings" build.txt && pass "a card with an equation builds clean" || { cat build.txt; fail "equation card"; }
 f=$(ls sources/P001*/P001-001-*.md); sed -i.bak 's/^\$\$d = .*\$\$$/$$d = \\sqrt{\\sum_i (x_i + y_i)^2}$$/' "$f"
 (python3 tools/mesh.py check || true) | grep -q "P001-001: the equation in Codes is not displayed in the prose" && pass "prose and Codes disagreeing on an equation is caught" || fail "equation mismatch"
@@ -5430,7 +5430,10 @@ t = open(sys.argv[1], encoding="utf-8").read()
 t = re.sub(r"(?ms)\n## (?:Housekeeping needs|Data-set cards that state nothing|Question cards that hold several questions|Reporting inconsistencies the reader caught|Oddity cards not yet sorted|Lines recorded at reading time|What was counted, and the panels)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)
 t = re.sub(r"(?m)^  Condition variables \(.*\n", "", t)
 t = re.sub(r"(?ms)\n## (?:Likely mentions of a concept in concept text|Names in concept text that are|Relations proposed between concepts|Pairs of concepts the cards or the facts join)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)  # 2.3.8
-t = re.sub(r"(?ms)\n## (?:Concept cards with equations or figures on their evidence cards|Equations with symbols not linked to a concept|What the sources' figures, tables and displayed equations have come to)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)  # 2.3.14
+t = re.sub(r"(?ms)\n## (?:Concept cards with equations or figures on their evidence cards|Equations with symbols not linked to a concept|What the sources' figures, tables and displayed equations have come to)[^\n]*\n.*?(?=\n## |\n\S|\Z)", "", t)  # 2.3.15
+if re.search(r"(?m)^warn  \d+ concept cards? ha(?:ve|s) equations or figures on the evidence cards", t):  # 2.3.15: check says when a build has not caught up with the cards, which the older release does not
+    t = re.sub(r"(?m)^warn  \d+ concept cards? ha(?:ve|s) equations or figures on the evidence cards.*\n", "", t)
+    t = re.sub(r"(?m)^check: (\d+) errors, (\d+) warnings", lambda mo: f"check: {mo.group(1)} errors, {int(mo.group(2)) - 1} warnings", t)
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
 find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|measured_in\|space_map\|space_geometry\|parameter\|fitted_on\|tested_on\):: /d' {} +  # the demo's 2.2.0 lines, which the older release does not know
@@ -5501,7 +5504,7 @@ put(os.path.join(d1, "P001-012-capacity-falls-linearly-with-temperature.md"),
     "In [[water]], [[binding-capacity|binding capacity]] falls linearly with [[temperature]] between 25 and 45 °C:\n\n$$Q(T) = Q_0 - k (T - T_0)$$\n\n"
     "**Source:** Smith & Jones 2021, Results, p. 1 · [[P001.pdf#page=1|open page]]\n\n## Codes\n- id:: P001-012\n- equation:: Q(T) = Q_0 - k (T - T_0) (eq. 1)\n"
     "- symbol:: Q = none — the capacity at the temperature T; the interface lines below link its concept\n- symbol:: T = none — the rebinding temperature\n- symbol:: Q_0 = none — the capacity at the reference temperature\n"
-    "- symbol:: k = none — the slope of the line, a number of this fit\n- symbol:: T_0 = none — the reference temperature\n"  # 2.3.14: one line a symbol; without a link, so the older release reads the same card
+    "- symbol:: k = none — the slope of the line, a number of this fit\n- symbol:: T_0 = none — the reference temperature\n"  # 2.3.15: one line a symbol; without a link, so the older release reads the same card
     "- anchor:: [[P001_text#^b0002]]\n- loc:: \"Binding capacity decreased from 4.2 to 1.3 as temperature rose\"\n- when:: [[solvent]] = [[water]]\n- concepts:: [[imprinted-polymer-film]]\n"
     "- input:: [[temperature]] — the rebinding temperature, in degC\n- output:: [[binding-capacity]] — analyte bound per gram of dry film, in mg g-1\n"
     "- parameter:: [[binding-capacity]] — fitted; Q_0, the capacity at the reference temperature\n- parameter:: [[temperature]] — fixed = 25 degC; T_0, the reference temperature\n"
@@ -7229,7 +7232,7 @@ git log --merges --format=%s > lg1.txt; git -C "$T/igr.git" log main --format=%s
 grep -q "^joined by hand$" lg1.txt && [ -f notes-other.md ] && [ -f notes-side.md ] && grep -q "^joined by hand$" lg2.txt || bad=1
 [ $bad = 0 ] && pass "sync merges GitHub's work into a local history holding a merge commit, and keeps the merge" || { cat s1.txt; git log --oneline --graph | head -12; fail "sync rebased a merge"; }
 cd "$ROOT"
-# 2.3.14: a concept card shows its equations and figures with no hand step; every symbol of an equation is linked to its concept
+# 2.3.15: a concept card shows its equations and figures with no hand step; every symbol of an equation is linked to its concept
 rm -rf "$T/eq"; cp -r "$ROOT/demo-vault" "$T/eq"; cd "$T/eq"; cp "$MESH" tools/mesh.py; unset BRAIN_MESH_NO_MARK; bad=0
 S1=$(ls -d sources/P001*); S2=$(ls -d sources/P002*); HUB=concepts/binding-capacity.md
 cat > "$T/eqfix.py" <<'PY'
@@ -7326,7 +7329,7 @@ python3 tools/mesh.py check P001 > s2.txt 2>&1 || true
 grep -q "^ERROR P001-021: 'symbol:: z' names a symbol the card's equations do not contain (they hold Q, T, Q_0, k, T_0)" s2.txt && grep -q "^ERROR P001-021: 'symbol:: k' links P001-003, which is not a concept" s2.txt && grep -q "^ERROR P001-021: 'symbol:: Q_0 \[\[binding-capacity\]\]' is not in the form" s2.txt \
   && grep -q "^warn  P001-021: 'symbol:: T' gives the unit K, and \[\[temperature\]\] is a variable in degC, another unit" s2.txt && pass "a symbol line that links no concept, names a symbol the equation lacks or is out of form is refused, and another unit is warned of" || { cat s2.txt; fail "symbol errors"; }
 cp "$T/c21.md" $C21; cd "$ROOT"
-# 2.3.14: what a source owes of its equations, symbols and figures: the worklist, the step that holds back `ingest finish`, the debt and its ceiling
+# 2.3.15: what a source owes of its equations, symbols and figures: the worklist, the step that holds back `ingest finish`, the debt and its ceiling
 if python3 -c "import pymupdf" 2> /dev/null || python3 -c "import fitz" 2> /dev/null; then
 rm -rf "$T/ow"; cp -r "$ROOT/demo-vault" "$T/ow"; cd "$T/ow"; cp "$MESH" tools/mesh.py; unset BRAIN_MESH_NO_MARK; bad=0; D=$(date +%F)
 python3 - <<'PY'

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scale tests for the brain-mesh tooling: a synthetic vault of any size, and the time and memory each command takes.
 
-    python3 tests/scale.py make <folder> --sources N [--cards-per-source C] [--concepts K] [--seed S]
+    python3 tests/scale.py make <folder> --sources N [--cards-per-source C] [--concepts K] [--seed S] [--equations E] [--crops F]
     python3 tests/scale.py measure <folder> [--commands "health,check,discover,routes --readiness,build"] [--mesh <mesh.py>] [--limit-gb G]
     python3 tests/scale.py budget <folder> [--mesh <mesh.py>] [--limit-gb G]
 
@@ -311,11 +311,44 @@ def measure(folder, commands, mesh, limit_gb, quiet=False):
     return rows
 
 
+def add_media(folder, equations, crops, seed):
+    """Give a synthetic vault equations and figure crops (2.3.15): an equation line on `equations` cards, the model
+    cards first, with some LaTeX shared by several cards and a symbol line on a few; and `crops` crop files, each
+    anchored by one to three observation cards of its source. They are what the Equations and Figures sections of
+    the concept cards are built from, so a build can be timed with them: about 270 equations and 1,200 crops on 600
+    concepts is the size of the vault this was written for."""
+    rnd = random.Random(seed + 7)
+    cards = sorted(f for f in (os.path.join(dp, x) for dp, _dn, fn in os.walk(os.path.join(folder, "sources")) for x in fn) if re.fullmatch(r"P\d{3}-\d{3}-.*\.md", os.path.basename(f)))
+    typ = {f: re.search(r"^type: (\S+)", open(f, encoding="utf-8").read(), re.M).group(1) for f in cards}
+    others = [f for f in cards if typ[f] in ("claim", "method", "definition")]; rnd.shuffle(others)
+    forms = [r"q_{%d} = \frac{q_{max} K c}{1 + K c}", r"Q_{%d}(T) = Q_0 - k\,(T - T_0)", r"S_{%d} = S_0 e^{-t/\tau} + \sum_{i} w_i x_i", r"h_{%d} = h_0 (1 + \alpha T)"]
+    eq_cards = ([f for f in cards if typ[f] == "model"] + others)[:equations]
+    for n, f in enumerate(eq_cards):
+        t = open(f, encoding="utf-8").read(); tex = forms[n % 4] % (n % 60)
+        t = t.replace("\n## Codes\n", f"\n$${tex}$$\n\n## Codes\n- equation:: {tex} (eq. {n % 9 + 1})\n", 1)
+        if n % 12 == 0: t = t.rstrip("\n") + "\n- symbol:: K = none — a constant of the fit, which no concept holds\n"
+        open(f, "w", encoding="utf-8").write(t)
+    bysrc = {}
+    for f in cards:
+        if typ[f] == "observation": bysrc.setdefault(os.path.basename(f)[:4], []).append(f)
+    pids = sorted(bysrc)
+    for made in range(crops if pids else 0):
+        pid = pids[made % len(pids)]; fig = made // len(pids) + 1; panel = "abcd"[made % 4]
+        with open(os.path.join(os.path.dirname(bysrc[pid][0]), f"{pid}-F{fig}{panel}.webp"), "wb") as h: h.write(b"x")
+        for f in rnd.sample(bysrc[pid], min(len(bysrc[pid]), 1 + made % 3)):
+            t = open(f, encoding="utf-8").read()
+            if re.search(r"^- anchor:: ", t, re.M): t = re.sub(r"^(- anchor:: .*)$", lambda mo: mo.group(1) + f", F{fig}{panel}", t, count=1, flags=re.M)
+            else: t = t.replace("\n## Codes\n", f"\n## Codes\n- anchor:: F{fig}{panel}, p1\n", 1)
+            open(f, "w", encoding="utf-8").write(t)
+    print(f"Added: an equation on {len(eq_cards)} cards, {crops if pids else 0} figure crops.")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     mk = sub.add_parser("make"); mk.add_argument("folder"); mk.add_argument("--sources", type=int, required=True)
     mk.add_argument("--cards-per-source", type=int, default=110); mk.add_argument("--concepts", type=int); mk.add_argument("--seed", type=int, default=1)
+    mk.add_argument("--equations", type=int, default=0); mk.add_argument("--crops", type=int, default=0)
     me = sub.add_parser("measure"); me.add_argument("folder"); me.add_argument("--commands", default="health,check,discover,routes --readiness,build")
     bu = sub.add_parser("budget"); bu.add_argument("folder")
     for p in (me, bu): p.add_argument("--mesh", default=MESH); p.add_argument("--limit-gb", type=float, default=LIMIT_GB)
@@ -323,6 +356,7 @@ def main():
     if a.cmd == "make":
         k = a.concepts or int(round(600 * math.sqrt(a.sources / 100)))  # the vocabulary grows slowly: about 600 at 100 sources, 1,200 at 400
         make(os.path.abspath(a.folder), a.sources, a.cards_per_source, max(40, k), a.seed)
+        if a.equations or a.crops: add_media(os.path.abspath(a.folder), a.equations, a.crops, a.seed)
     elif a.cmd == "measure":
         measure(a.folder, [c.strip() for c in a.commands.split(",") if c.strip()], a.mesh, a.limit_gb)
     else:

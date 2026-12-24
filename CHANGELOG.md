@@ -2,7 +2,7 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
-## 2.3.14 (2026-12-24)
+## 2.3.15 (2026-12-24)
 
 **Concept cards show their equations and figures; every symbol of an equation is linked to its concept; and what a
 source owes of these is a worklist, a step of the pipeline and a counted debt.** The method's rule that every equation

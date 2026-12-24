@@ -222,7 +222,7 @@ Where the vault names spaces, four things decay if nobody looks, and `health` li
 
 Retiring a concept that carries a space line leaves everything under it in no space: move the line to its replacement first, on the user's word. A space or a level is not renamed: name the new one, re-set the concepts that carried the old, then take the old from `MESH.json` on the user's word; `check` warns of any line still naming it. After naming a space, `python3 tools/mesh.py spaces colours` gives it a colour in Obsidian's graph on that machine.
 
-## Completeness owed: equations, symbols and figures (2.3.14)
+## Completeness owed: equations, symbols and figures (2.3.15)
 
 A source finished before the pipeline had its step **complete** is not reopened. What such sources owe is a debt: `health` and `sync` say it in one line while anything is owed (`Completeness owed: <n> equations, <n> symbols, <n> figures, <n> not shown, in <n> sources (mesh.py owed)`), and `"completeness_ceiling"` in `MESH.json`, which only the user sets and which is unset by default, stops new papers while the total is over it. The debt is worked as a stage of the calibration run, **Completeness owed**:
 

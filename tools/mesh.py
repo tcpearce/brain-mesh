@@ -1703,7 +1703,7 @@ class Mesh:
                 elif c.status in ("extracted", "integrated"):
                     todo = scan_todo(s, i)
                     if todo: W.append(f"{i}: {len(todo)} concept{'s are' if len(todo) > 1 else ' is'} named in passages no card of {i} covers, with no decision: " + ", ".join(f"{cid} ({len(u)})" for cid, u in todo[:8]) + (" …" if len(todo) > 8 else "") + f" — run `mesh.py scan {i}`, then card the facts (with cites:: for the works cited) or write a decided:: line in {i}_scan.md")
-                if c.status == "integrated" and c.get("kind") in INGEST_KINDS and not c.get("finished") and not ingest_grandfathered(c):  # 2.3.12
+                if c.status == "integrated" and c.get("kind") in INGEST_KINDS and not c.get("finished") and not ingest_grandfathered(s, c):  # 2.3.12
                     E.append(f"{i}: integrated by hand; a source is integrated only by `mesh.py ingest {i} finish`, which passes it through every gate (drawn on its PDF, verified, linked, integrated, clean). Set it back to extracted and run `mesh.py ingest {i} next`")
                 if c.status == "integrated" and os.path.exists(J(SRC(s.root, i), i + ".pdf")):  # 2.3.12: cards nobody has seen on their passage
                     never_, _pg = undrawn(s, i)
@@ -5302,11 +5302,20 @@ def fitz_ok():
     except ImportError: return False
 
 
-def ingest_grandfathered(src):
-    """A source integrated before the pipeline existed: its first pass is dated before INGEST_FROM."""
+def ingest_from(m):
+    """The date from which a source is finished only through `ingest`: INGEST_FROM, or the earlier date a vault sets
+    (MESH.json `ingest_from`) so that a batch read under an older release before the pipeline existed is held to it
+    too. A later date is ignored: the setting can hold more sources to the gates, never fewer."""
+    try: v = str(m.cfg.get("ingest_from") or "").strip()
+    except Exception: v = ""
+    return v if re.fullmatch(r"\d{4}-\d{2}-\d{2}", v) and v < INGEST_FROM else INGEST_FROM
+
+
+def ingest_grandfathered(m, src):
+    """A source integrated before the pipeline existed: its first pass is dated before ingest_from(m)."""
     ds = [v.split("|")[0].strip() for v in src.all("pass")]
     ds = [d for d in ds if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d)]
-    return bool(ds) and min(ds) < INGEST_FROM
+    return bool(ds) and min(ds) < ingest_from(m)
 
 
 def undrawn(m, pid):
@@ -5418,7 +5427,7 @@ def cmd_ingest(m, args):
             ls_ = rd(cp).splitlines(); m.err = [l[6:] for l in ls_ if l.startswith("ERROR ")]; m.warn = [l[6:] for l in ls_ if l.startswith("warn  ")]
             print(f"(check lines from the last build, {datetime.date.fromtimestamp(os.path.getmtime(cp)).isoformat()}; `ingest P###` checks one source afresh)")
         else: m.err, m.warn = [], []; m.check()
-        todo = [c for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and c.get("kind") in INGEST_KINDS and not c.get("retired") and not c.get("finished") and not (c.status == "integrated" and ingest_grandfathered(c))]
+        todo = [c for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and c.get("kind") in INGEST_KINDS and not c.get("retired") and not c.get("finished") and not (c.status == "integrated" and ingest_grandfathered(m, c))]
         print(f"ingest: {len(todo)} sources not finished through the pipeline")
         for c in todo:
             rows = ingest_state(m, c.id); first = next((r for r in rows if not r[1]), None)
@@ -21796,10 +21805,10 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="oddity_kind::",
          survives="a merge keeps the line of the card kept, as any Codes line; upgrade leaves cards alone",
          tested_by="an oddity enters the ranked list only when it says it is unexplained"),
-    dict(name="the ingestion pipeline's record on a source", weekly="runs `ingest` and reports the sources not finished through the pipeline, with the first step each owes", since="2.3.12", lines=["finished", "pass"],
+    dict(name="the ingestion pipeline's record on a source", weekly="runs `ingest` and reports the sources not finished through the pipeline, with the first step each owes", since="2.3.12", lines=["finished", "pass"], settings=["ingest_from"],
          stored="`- pass:: <date> | <kind> | <cards> | <verification>` lines, one for each pass over the source, and one `- finished:: <date> | <cards, and how each was drawn> | every gate passed, 0 check lines` line, in the Codes of a source card",
          written_by="ingest (the finished line and no other command writes it; a pass line is written by hand by the reader of the pass as brain-mesh-add-paper says)",
-         checked_by="check gives an error for a paper set integrated with no finished line, unless it was first passed before 2.3.12; ingest reads the pass lines for a verification by a reader who did not write the cards",
+         checked_by="check gives an error for a paper set integrated with no finished line, unless it was first passed before 2.3.12 (or before the earlier date a vault sets as `ingest_from`, to hold a batch read just before the release); ingest reads the pass lines for a verification by a reader who did not write the cards",
          reminded_by="ingest lists the sources not finished and the first step each owes; build and sync stop on a paper integrated by hand", marks=["sources not finished through the pipeline", "integrated by hand"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch"], keyword="ingest",
          survives="a merge keeps the lines of the card kept, as any Codes line; a retired source is not listed; upgrade leaves cards alone, and a source first passed before 2.3.12 is never asked for the finished line",

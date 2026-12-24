@@ -44,6 +44,9 @@ correction is carried or the line confirmed and the card's `updated:` date set.
 
 Two faults found on the same run are mended:
 
+- A paper first read before 2.3.12 is not asked for `ingest finish`, so a batch read by hand in the days before the
+  release escaped every gate. A vault now sets `ingest_from` in `MESH.json` to hold such a batch: a date earlier than
+  the release brings every source first read since then under the gates, and a later date is ignored.
 - `cite --update` matched an entry to the card holding its number. When a checked list had been renumbered and the
   run forced, cards were rewritten one entry along: on one paper 8 cards took the next work, 4 carried two works and
   4 works were left with no card. An entry now finds its card by the paragraphs that cite it (`cited_at`, which a

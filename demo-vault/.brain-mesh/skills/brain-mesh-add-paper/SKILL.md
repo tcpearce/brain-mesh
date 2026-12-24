@@ -34,6 +34,9 @@ line left on the source but a proposed concept that waits on the user, or a note
 - **Only `ingest P012 finish` sets a paper `integrated`**, and it refuses while any gate is owed. `check` gives an
   error for a paper set integrated by hand, and for an integrated paper with cards never drawn on its PDF, so
   `build` and `sync` stop on either.
+- A paper first read before 2.3.12 is not asked for `finish`. A vault that read a batch under an older release
+  sets `"ingest_from"` in `MESH.json` to that batch's first day, so the batch is held to the gates as well; the
+  setting can only move the date earlier, never later.
 - Never set `BRAIN_MESH_NO_MARK` in a session that adds or changes papers: the drawn PDF is how step 7 is checked,
   and the draw gate reads it.
 - Every paper gets the independent reader of step 7, not only a high-priority one: a reader who did not write the

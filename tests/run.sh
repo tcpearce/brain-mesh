@@ -7192,6 +7192,12 @@ PY
 python3 tools/mesh.py check > c1.txt 2>&1 || true; grep -q "^ERROR P001: integrated by hand; a source is integrated only by \`mesh.py ingest P001 finish\`" c1.txt || bad=1
 sed -i 's/^- pass:: 2027-01-05 /- pass:: 2026-11-20 /' $SC; python3 tools/mesh.py check > c2.txt 2>&1 || true; ! grep -q "integrated by hand" c2.txt || bad=1
 [ $bad = 0 ] && pass "check refuses a paper set integrated by hand, and leaves one first passed before 2.3.12" || { cat c1.txt c2.txt; fail "ingest: integrated by hand"; }
+cp MESH.json MESH.json.keep; python3 -c "import json,sys;d=json.load(open('MESH.json'));d['ingest_from']=sys.argv[1];json.dump(d,open('MESH.json','w'),indent=2)" 2026-11-15
+python3 tools/mesh.py check > c3.txt 2>&1 || true; grep -q "^ERROR P001: integrated by hand" c3.txt || bad=1
+python3 tools/mesh.py ingest > c4.txt 2>&1 || true; grep -q "^  P001 \[integrated\]" c4.txt || bad=1
+python3 -c "import json,sys;d=json.load(open('MESH.json'));d['ingest_from']=sys.argv[1];json.dump(d,open('MESH.json','w'),indent=2)" 2027-06-01
+python3 tools/mesh.py check > c5.txt 2>&1 || true; ! grep -q "integrated by hand" c5.txt || bad=1; mv MESH.json.keep MESH.json
+[ $bad = 0 ] && pass "a vault's earlier ingest_from holds a batch read just before the release to the gates, and a later one frees nothing" || { cat c3.txt c4.txt c5.txt | grep -i "P001\|ingest" | head; fail "ingest: ingest_from"; }
 if python3 -c "import pymupdf" 2> /dev/null || python3 -c "import fitz" 2> /dev/null; then
   rm -f index/marks.json; BRAIN_MESH_NO_MARK=1 python3 tools/mesh.py build > b2.txt 2>&1 || true; grep -q "^ERROR P001: integrated, but [0-9]* of its cards were never drawn on its PDF" b2.txt || bad=1
   python3 tools/mesh.py build > b3.txt 2>&1 || true; ! grep -q "were never drawn on its PDF" b3.txt || bad=1

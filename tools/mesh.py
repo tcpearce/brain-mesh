@@ -13218,10 +13218,12 @@ def cmd_cite(m, pid, update=False, force=False):
     entries = read_refs(path); nums = [n for n, _f in entries]
     twice = sorted({n for n in nums if nums.count(n) > 1}, key=lambda n: (n[0] == "S", int(n.lstrip("S"))))
     if twice: sys.exit(f"cite: {pid}_refs.md numbers {', '.join(twice)} more than once; give each entry the number it has in the printed list and run cite again (issue #134)")
-    index, byref = defaultdict(list), {}
+    index, byref, byat = defaultdict(list), {}, {}
     for r in [c for c in m.cards.values() if c.fam == "reference" and not c.get("retired")]:
         for k in ref_keys(r.fields()): index[k].append(r)
         for p, n, _b in ref_cites(r): byref.setdefault((p, n), r)  # a card already made for this source's ref n (issue #20)
+        for p, n, b in ref_cites(r):
+            if b: byat.setdefault((p, tuple(sorted(set(b)))), []).append(r)  # where the source cites it: unchanged when the list is renumbered (2.3.12)
     srcs = {k: c for c in m.cards.values() if c.fam == "source" for k in ref_keys(source_fields(c))}
     own = m.cards.get(pid); ownkeys = set(ref_keys(source_fields(own))) if own and own.fam == "source" else set()
     def only_ours(c):  # a card this source alone cites, and not a work held in the brain: the checked list may rewrite it
@@ -13229,8 +13231,15 @@ def cmd_cite(m, pid, update=False, force=False):
     def drop_line(c, n):  # take this source's citation of ref n off a card
         t = rd(c.path); t2 = re.sub(r"(?m)^- cited_by:: \[\[" + pid + r"(?:-[^\]|]*)?(?:\|[^\]]*)?\]\] ref " + str(n) + r"\b[^\n]*\n?", "", t)
         if t2 != t: wr(c.path, t2); c.raw = t2
+    def held_by(n, f):
+        """The card that already holds this entry: the one whose citation by this source sits in exactly the paragraphs
+        the entry is cited in, when one card does; else the card holding its number. A list corrected by splitting,
+        joining or renumbering entries moves the numbers but not the paragraphs, so a card is never rewritten into the
+        work that took its number (2.3.12)."""
+        at = byat.get((pid, tuple(sorted(set(re.findall(r"[bsc]\d{4}", f.get("cited_at") or ""))))), [])
+        return at[0] if len(at) == 1 else byref.get((pid, n))
     if update:  # a checked list whose entries plainly disagree with the cards holding their numbers is most likely shifted (issue #134)
-        shifted = [(n, f, byref[(pid, n)]) for n, f in entries if (pid, n) in byref and ref_conflict(f, byref[(pid, n)].fields())]
+        shifted = [(n, f, held_by(n, f)) for n, f in entries if held_by(n, f) is not None and ref_conflict(f, held_by(n, f).fields())]
         if len(shifted) > 2 and not force:
             sys.exit(f"cite: {len(shifted)} entries of {pid}_refs.md name another work than the card that holds their number, so the list is most likely shifted against the cards (an entry split, joined or renumbered), and nothing was written:\n"
                      + "\n".join(f"  ref {n}: {ref_title(f)[:60]} | on {c.id} {c.title[:60]}" for n, f, c in shifted[:12]) + ("\n  ..." if len(shifted) > 12 else "")
@@ -13257,7 +13266,7 @@ def cmd_cite(m, pid, update=False, force=False):
         keys = ref_keys(f)
         cands = [c for k in keys for c in index.get(k, []) if not clash(f, now(c))]  # a title match with another DOI or page is another work (issue #127)
         keyhit = next((c for c in cands if not only_ours(c)), None) or (cands[0] if cands else None)
-        old = byref.get((pid, n))
+        old = held_by(n, f)
         selfish = (ownkeys & set(keys)) or (keyhit is not None and pid in (keyhit.get("held") or ""))
         if selfish:  # the citing paper's own DOI or card: page furniture swallowed into the entry (issue #26)
             refused.append(n)
@@ -13276,6 +13285,9 @@ def cmd_cite(m, pid, update=False, force=False):
             mine = update and only_ours(Card(hit.path, hit.fam, hit.id))
             mine_n = re.compile(r"- cited_by:: \[\[" + pid + r"(?:-[^\]|]*)?(?:\|[^\]]*)?\]\] ref " + n + r"\b")  # this entry's own line only (issue #127)
             raw = rd(hit.path); codes = [l for l in raw.split("\n## Codes", 1)[1].split("\n") if mine_n.match(l)] if "\n## Codes" in raw else []
+            ats = set(re.findall(r"[bsc]\d{4}", f.get("cited_at") or ""))
+            if update and ats and "\n## Codes" in raw:  # the same citation under the number it had before the list was renumbered (2.3.12)
+                codes += [l for l in raw.split("\n## Codes", 1)[1].split("\n") if l not in codes and re.match(r"- cited_by:: \[\[" + pid + r"(?:-[^\]|]*)?(?:\|[^\]]*)?\]\] ref S?\d+\s*—", l) and set(re.findall(r"[bsc]\d{4}", l.split("—", 1)[1])) == ats]
             new = raw
             for l in codes: new = new.replace(l + "\n", "", 1)
             if mine:  # rewrite the card's fields and heading from the checked entry

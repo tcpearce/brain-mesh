@@ -44,6 +44,11 @@ correction is carried or the line confirmed and the card's `updated:` date set.
 
 Two faults found on the same run are mended:
 
+- `cite --update` matched an entry to the card holding its number. When a checked list had been renumbered and the
+  run forced, cards were rewritten one entry along: on one paper 8 cards took the next work, 4 carried two works and
+  4 works were left with no card. An entry now finds its card by the paragraphs that cite it (`cited_at`, which a
+  renumbering does not move) when exactly one card is cited there, and only then by number; the citation's line
+  under its old number is replaced.
 - `cite --update` rewrote a reference card cited only by the paper from its checked list entry and dropped every
   identifier the entry lacked: 217 PMID, DOI and URL lines on 201 cards were lost on one run. An identifier the entry
   lacks now stays, unless the entry is plainly another work (a different DOI, or another volume and first page).

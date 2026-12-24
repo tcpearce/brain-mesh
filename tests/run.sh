@@ -7252,6 +7252,18 @@ python3 tools/mesh.py check > k1.txt 2>&1 || true; grep -q "K001: links P001-003
 BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py ingest P001 > k2.txt 2>&1 || true; grep -q "^  OWED  integrate .*hub or synthesis lines rest on cards corrected since they were written" k2.txt || bad=1
 sed -i 's/^updated: .*/updated: 2027-01-06/' $KC; python3 tools/mesh.py check > k3.txt 2>&1 || true; ! grep -q "K001: links P001-003, corrected on" k3.txt || bad=1
 [ $bad = 0 ] && pass "a hub or finding that links a card corrected after it was written owes a look, and ingest holds the paper's integrate gate on it" || { grep -i "corrected\|integrate" k1.txt k2.txt k3.txt | head; fail "correction not carried"; }
+S3=$(ls -d sources/P001*); python3 - $S3/P001_refs.md <<'PY'
+import sys
+rows = [("Adams, A.", 2001, "Alpha"), ("Baker, B.", 2002, "Beta"), ("Clark, C.", 2003, "Gamma"), ("Dixon, D.", 2004, "Delta")]
+open(sys.argv[1], "w", encoding="utf-8").write("# P001 reference list\n" + "".join(f"\n## {i}\n- authors:: {a}\n- year:: {y}\n- title:: {t} of the films\n- journal:: J. Test\n- kind:: article\n- cited_at:: b000{i}\n" for i, (a, y, t) in enumerate(rows, 1)))
+t = open(sys.argv[1], encoding="utf-8").read().replace("## 1\n", "## X\n", 1)
+for i in range(2, 5): t = t.replace(f"## {i}\n", f"## {i - 1}\n", 1)
+open(sys.argv[1] + ".renumbered", "w", encoding="utf-8").write(t.replace("## X\n", "## 4\n", 1))
+PY
+python3 tools/mesh.py cite P001 > /dev/null 2>&1 || true; mv $S3/P001_refs.md.renumbered $S3/P001_refs.md; python3 tools/mesh.py cite P001 --update > c5.txt 2>&1 || true
+for x in "adams 4 b0001 Alpha" "baker 1 b0002 Beta" "clark 2 b0003 Gamma" "dixon 3 b0004 Delta"; do set -- $x; R=$(ls references/R*-$1-*.md)
+  grep -q "^# .*$4 of the films" $R && [ "$(grep -c '^- cited_by:: \[\[P001\]\] ref' $R)" = 1 ] && grep -q "^- cited_by:: \[\[P001\]\] ref $2 — $3$" $R || bad=1; done
+[ $bad = 0 ] && pass "a renumbered list keeps each reference card on its own work, matched by the paragraphs that cite it, its number updated" || { cat c5.txt; grep -H "^# \|cited_by" references/R*-adams-* references/R*-baker-* references/R*-clark-* references/R*-dixon-* || true; fail "renumbered list"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

@@ -3899,7 +3899,7 @@ grep -qx -- "\*\*Source:\*\* Smith & Jones 2021, Discussion, p. 2 · \[\[P001.pd
 printf '=== P001-017-no-defaults-in-this-batch\n---\ntype: claim\nstatus: asserted\n---\n# No defaults in this batch\n\nText.\n\n## Codes\n- when:: default\n- anchor:: b0004\n' > tk2.md
 python3 tools/mesh.py split tk2.md > tk2.txt
 grep -q "^0 cards written" tk2.txt && grep -q "says '- when:: default', but the batch gives no '- when::' line" tk2.txt && pass "when:: default with no defaults set refuses the card" || { cat tk2.txt; fail "no defaults"; }
-python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py check P001 > tkc.txt || true
+env -u BRAIN_MESH_NO_MARK python3 tools/mesh.py build > /dev/null; python3 tools/mesh.py check P001 > tkc.txt || true  # drawn on the PDF: this block sets BRAIN_MESH_NO_MARK, and an integrated paper with cards never drawn is an error (2.3.12)
 grep -q "check: 0 errors" tkc.txt && ! grep -q "P001-01[236].*\(anchor\|loc phrase\|no link to the PDF\|updated\)" tkc.txt && pass "the cards split completed build and check clean" || { cat tkc.txt; fail "filled cards check"; }
 python3 tools/mesh.py neighbours P001 > nb.txt
 [ "$(grep -c "Calls: " nb.txt)" = 1 ] && grep -q "^Each line: score, call, card, .*LINK = another source: link with a reason" nb.txt && ! grep -q "OTHER SOURCE\|^ *-> " nb.txt && pass "neighbours says what each call asks once, at the top" || { head -5 nb.txt; fail "neighbours legend"; }
@@ -5546,6 +5546,7 @@ f2edit "sources/P003-*/P003-002-*.md" "## Codes
 " "## Codes
 - origin:: claude
 "
+python3 tools/mesh.py mark P001 > /dev/null 2>&1  # the fixture's new card is drawn on the PDF: since 2.3.12 an integrated paper with a card never drawn is an error, which the older release does not know
 same=1
 for cmd in "check" "health" "independence" "independence K001"; do
   python3 "$T/old_mesh.py" $cmd > old.txt 2>&1 || true; python3 tools/mesh.py $cmd > new.txt 2>&1 || true
@@ -5690,6 +5691,7 @@ grep -q "^warn  G002: a confirmed gap with no closure line: add '- closes_when::
   && pass "a gap that is fillable or confirmed with no closure line is warned about" || { cat c1.txt c2.txt; fail "a gap that is fillable or confirmed with no closure line is warned about"; }
 cd "$ROOT"
 f2vault f2j schema2
+python3 tools/mesh.py mark P001 > /dev/null 2>&1  # the fixture's new card is drawn on the PDF, or check names it (2.3.12) and the test below asks that P001-012 is not named
 f2edit "sources/P001-*/P001-012-*.md" "- input:: [[temperature]] — the rebinding temperature, in degC
 " ""
 f2edit "sources/P001-*/P001-009-*.md" "- assumption:: experimental; untested — no kinetic data are shown at either temperature
@@ -7219,7 +7221,8 @@ git add -A > /dev/null; git commit -qm init; git push -q -u origin main 2> /dev/
 git clone -q -b main "$T/igr.git" "$T/igo" && (cd "$T/igo" && git config user.email o@o && git config user.name o && echo "- [stated] elsewhere" > notes-other.md && git add -A && git commit -qm "elsewhere" && git push -q 2> /dev/null)
 git checkout -q -b side; echo "- [stated] side" > notes-side.md; git add -A; git commit -qm side; git checkout -q main; echo "- [stated] main" > notes-main.md; git add -A; git commit -qm main
 git merge -q --no-ff -m "joined by hand" side; python3 tools/mesh.py sync "after a merge" > s1.txt 2>&1 || true
-git log --merges --format=%s | grep -q "^joined by hand$" && [ -f notes-other.md ] && [ -f notes-side.md ] && git -C "$T/igr.git" log main --format=%s | grep -q "^joined by hand$" || bad=1
+git log --merges --format=%s > lg1.txt; git -C "$T/igr.git" log main --format=%s > lg2.txt  # read from files: git log writes a pipe commit by commit, and `grep -q` closing it early fails the pipeline under pipefail
+grep -q "^joined by hand$" lg1.txt && [ -f notes-other.md ] && [ -f notes-side.md ] && grep -q "^joined by hand$" lg2.txt || bad=1
 [ $bad = 0 ] && pass "sync merges GitHub's work into a local history holding a merge commit, and keeps the merge" || { cat s1.txt; git log --oneline --graph | head -12; fail "sync rebased a merge"; }
 cd "$ROOT"
 # 2.3.12: a gate that cannot be cleared truthfully does not stand: a count written as a word, a review with no result of its own, a label on its caption

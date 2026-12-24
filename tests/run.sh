@@ -3078,7 +3078,7 @@ t = re.sub(r" · bears: \?$", " · bears: the mechanism of the swelling step", t
 open(p, "w").write(t)
 PY2
 python3 tools/mesh.py hypothesis deepen H002 --write > /dev/null
-awk '/^## Connections/{c=1} /^## Codes/{c=0} c' $H | grep -q "bears: the mechanism of the swelling step" && pass "a judgment already written survives the next deepen" || fail "judgments lost"
+awk '/^## Connections/{c=1} /^## Codes/{c=0} c' $H > con.txt; grep -q "bears: the mechanism of the swelling step" con.txt && pass "a judgment already written survives the next deepen" || fail "judgments lost"  # read from a file: `grep -q` closing a pipe early fails the pipeline under pipefail
 (python3 tools/mesh.py check || true) > chk.txt; grep -q "H002: .* not yet judged" chk.txt && fail "check still asks for judgments that are written" || pass "check is satisfied once every card is weighed"
 python3 tools/mesh.py hypothesis deepen --text "solvent uptake sets the capacity lost on heating" > dp.txt
 grep -q "pertinent cards in" dp.txt && pass "deepen also works on a claim that has no card yet" || { head -5 dp.txt; fail "deepen --text"; }
@@ -7262,7 +7262,7 @@ PY
 python3 "$T/eqfix.py" isotherm line bars; printf 'kind,x,y,y_low,y_high,read_error\nbar,35,2.6,,,0.1\n' > $S1/P001-F1.csv
 python3 tools/mesh.py check > c0.txt 2>&1 || true; python3 tools/mesh.py health > h0.txt 2>&1
 grep -q "^warn  4 concept cards have equations or figures on the evidence cards that name them and the generated block does not show them as the cards now stand (analyte-x, binding-capacity, solvent, temperature): \`mesh.py build\` writes them" c0.txt \
-  && grep -A2 "^## Concept cards with equations or figures on their evidence cards that the generated block does not show" h0.txt | grep -q "^  binding-capacity$" \
+  && grep -q "^## Concept cards with equations or figures on their evidence cards that the generated block does not show (\`mesh.py build\` writes them) (4)$" h0.txt && grep -q "^  binding-capacity$" h0.txt \
   && grep -q "^warn  P001-022: a result read off a figure or table shows no crop of it (via:: figure)" c0.txt && pass "check and health count the concept cards a build has not caught up with, and a result read off a figure that does not show it" || { cat c0.txt; fail "stale concept cards, or the figure not shown"; }
 printf 'x' > $S1/P001-F1.webp; python3 tools/mesh.py build > b1.txt 2>&1 || true
 gen() { sed -n '/<!--AUTO:START/,/<!--AUTO:END/p' "$1"; }
@@ -7273,7 +7273,8 @@ grep -q "^check: 0 errors" b1.txt && ! grep -q "does not show them\|shows no cro
   && pass "a concept card gains its equations and figures from the evidence cards that name it, with no hand step" || { cat b1.txt g1.txt; fail "equations and figures on a concept card"; }
 [ "$(grep -c '^\$\$q = ' g1.txt)" = 1 ] && grep -q "^- \[\[P002-020-the-same-isotherm-in-acetonitrile|P002-020\]\] · Garcia & Chen (2023), eq. 1 · model$" g1.txt && [ "$(grep -n 'P001-020\]\]\|P002-020\]\]\|^\$\$Q(T)' g1.txt | cut -d: -f1 | tr '\n' ' ' | awk '{print ($2 == $1 + 1 && $3 > $2)}')" = 1 ] \
   && pass "identical LaTeX from two cards is shown once with both, and the equation more cards use comes first" || { cat g1.txt; fail "identical LaTeX"; }
-gen concepts/temperature.md | grep -qF '$$Q(T) = Q_0 - k\,(T - T_0)$$' && ! gen concepts/water.md | grep -q "Equations\|Figures" && ! gen concepts/film-thickness.md | grep -q "Equations\|Figures" \
+gen concepts/temperature.md > gt.txt; gen concepts/water.md > gw.txt; gen concepts/film-thickness.md > gf.txt
+grep -qF '$$Q(T) = Q_0 - k\,(T - T_0)$$' gt.txt && ! grep -q "Equations\|Figures" gw.txt gf.txt \
   && pass "an equation is shown on the concepts its card names, not on a concept that is only the value of a condition" || { gen concepts/water.md; fail "which concepts"; }
 cp -r . ../eq2; python3 tools/mesh.py build > b2.txt 2>&1 || true; diff -r -x b2.txt -x index -x '*_marked.pdf' . ../eq2 > /dev/null && pass "a second build changes no card" || { diff -rq -x index . ../eq2; fail "build twice"; }; rm -rf ../eq2
 # a reader's choice is not repeated; the cap, and the whole list on the page of every card

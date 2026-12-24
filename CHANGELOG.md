@@ -32,24 +32,56 @@ it and each symbol from a concept, so this is repaired before theory cards are b
   already names, as candidates for a reader and never written by the tool; `symbols --concept <concept>` lists every
   equation in which a symbol stands for the concept, with the notation each source uses. A concept card says, under
   each equation, which symbol stands for it there. A symbol line names its concept as a `concepts::` link does.
-- **A result read off a figure shows the figure, and completeness is counted.** `check` warns of a card with
-  `via:: figure` or `via:: table` that neither embeds a crop nor anchors a panel that has one. `mesh.py figures
+- **A result read off a figure shows the figure, one read off a table its transcription, and completeness is
+  counted.** `check` warns of a card with `via:: figure` that neither embeds a crop nor anchors a panel that has one,
+  and of a card with `via:: table` that shows neither the table's transcription (the card anchors `T2` and
+  `P012-T2.csv` is beside the source, or its text links the file) nor a crop of it. A captioned table held as a
+  transcription needs no crop. On the working vault 267 of 388 results that did not show their figure were read off
+  tables, most of them transcribed already; the two are now counted apart. `mesh.py figures
   [<P###>] --coverage` sets each source's captioned figures and tables against its crops, and the displayed equations
   `equations` lists against the equation lines carded, and says plainly that neither list is complete. A source card
   accounts for what needs no card: `- figures_not_needed:: <which> — <why>`, `- equations_not_needed:: <which> — <why>`.
 - **`mesh.py owed [<P###> ...]`** lays out what each source owes so that a reader or an agent can work one source
   from top to bottom inside its folder: each displayed equation on no card, with the command that crops it; each
   equation whose printed original has no crop, and each model card with no equation; each equation with symbols not
-  linked, with the candidates; each captioned figure or table with no crop; each result that does not show its figure.
-  It writes nothing, and its last line gives the counts by kind and its own size in tokens. `--kind` keeps one kind.
+  linked, with the candidates; each captioned figure with no crop and table with neither a transcription nor a crop;
+  each result that does not show its figure; each result read off a table that shows neither its transcription nor a
+  crop. It writes nothing, and its last line gives the counts by kind and its own size in tokens. `--kind` keeps one
+  kind.
+- **The reader of displayed equations lists what shows mathematics, by a rule the tests hold it to.** It took a
+  paper set whole in a font with a name for mathematics for 1,498 equations, and running heads, headings and
+  reference lists with them: 1,869 candidates in the working vault, where a few hundred equations are printed. The
+  page is now read as rows, measured from the baselines. A candidate carries an equation number at the end of its
+  line ((3), [2a], (S4)), or shows a relation or operator sign, stands off from the paragraph (indented, or with
+  white above and below) and is more than values stated (`n = 12; SD = 0.5`). The numerator, the denominator and the
+  limits of one equation are one candidate with one crop box. A font counts as mathematical only where it sets less
+  than a tenth of the document. Never a candidate: a running head or foot, a page number, a heading, a list of
+  keywords or abbreviations, a table's cells, a caption, a figure's lettering, a line of a reference list. The second
+  equation with a number the paper prints twice is named for its page too (`eq3p7`), and one with no number for its
+  page (`eqp4a`). The working vault now has 200 candidates in 37 sources, and the first read of 110 PDFs takes about a
+  quarter of a minute; `EQUATION_READER` is 2, so each PDF is read once more. `equations <P###> --why` lists what
+  shows a sign and was passed over, with the reason.
+- **A candidate that is not an equation is recorded once.** `mesh.py equations <P###> --not <n>[,<n> ...] "<why>"`
+  writes `- not_equation:: p<page> <x0>,<y0>,<x1>,<y1> — <why>` on the source card from the candidate's number in the
+  list. `owed` never asks for it again, says in each source's list how to record one, and counts those recorded in its
+  last lines; `figures --coverage` counts them apart from the displayed equations. A box written by hand holds where it
+  covers half the candidate, so a record outlives a change of the rule. `equations_not_needed` stays for an equation
+  that needs no card and for the source that prints none.
+- **A displayed equation is found on its card under the number the reader gave it.** A card anchored to the
+  candidate's page that carries the same number under a letter of its own (S3 for the supplement's 3, which the paper
+  prints as 3 a second time), in an equation line or in the name of its crop, holds the candidate; an equation line
+  the reader numbered where the paper prints no number holds an unnumbered candidate on its page.
+- **The PDF library's own messages** ("MuPDF error: …") no longer reach the output of `owed`, `health`, `sync` or
+  `equations`. A PDF the library cannot read does not stop them: the source's worklist says so.
 - **The pipeline has a step `complete` after `verify`**: owed while `owed <P###>` lists anything, so `ingest <P###>
   finish` refuses until the list is worked or accounted for. A source already finished, or integrated before the
   pipeline, is not reopened or demoted: what it owes is debt. `health` and `sync` say it in one line while anything is
-  owed (`Completeness owed: <n> equations, <n> symbols, <n> figures, <n> not shown, in <n> sources`), and
+  owed (`Completeness owed: <n> equations, <n> symbols, <n> figures, <n> off a figure not shown, <n> off a table not
+  shown, in <n> sources`, the same counts as the last line of `owed`), and
   `completeness_ceiling` in `MESH.json`, unset by default and set only by the user, stops new papers over it, by the
   mechanism of `proposal_ceiling`. `owed --run [--budget <tokens>]` gives the order for a calibration run: the sources
   a theory or a hypothesis card links, then those with model cards, then the rest by how much they owe.
-- **A condition the owner requires is a fifth kind of what a source owes.** On the working vault 267 of 568 result,
+- **A condition the owner requires is another kind of what a source owes.** On the working vault 267 of 568 result,
   model and oddity cards that name a concept of one topic did not state the condition without which a theory cannot be
   checked against them, and nothing asked for it. `"requires"` in `MESH.json` is the owner's statement, as the spaces
   are: `{"condition": "<concept>", "with": ["<concept>", …], "on": [<evidence types>]}` (observation, model and oddity

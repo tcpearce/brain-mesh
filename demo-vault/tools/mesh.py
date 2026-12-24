@@ -2449,7 +2449,8 @@ def cmd_upgrade(vault, quiet=False):
     if not quiet and os.path.exists(rg) and "Every contradiction in the brain: two or more cards that cannot both hold as stated. Each one logged" in rd(rg).split("<!--AUTO:START")[0]:
         print("note for 2.1.0: the opening paragraph of ledger/contradictions.md predates the three-way grade (conflict, scope difference, none) and the second reader. The tooling leaves that hand-kept paragraph as it is; the definition now heads the register's generated part, and only what a second reader confirmed is counted. Edit the paragraph by hand if you wish.")
     if not quiet and tuple(int(x) for x in re.findall(r"\d+", old)[:3]) < (2, 3, 15):
-        print("note for 2.3.15: the pipeline has a step `complete` after `verify`: a source is not finished while `mesh.py owed <P###>` lists anything for it (a displayed equation on no card, a symbol linked to no concept, a captioned figure with no crop, a result read off a figure that does not show it). "
+        print("note for 2.3.15: the pipeline has a step `complete` after `verify`: a source is not finished while `mesh.py owed <P###>` lists anything for it (a displayed equation on no card, a symbol linked to no concept, a captioned figure with no crop, a result read off a figure that does not show it, one read off a table that shows neither the table's transcription nor a crop). "
+              "The first `owed` or `health` reads each source's PDF once for its displayed equations (about a quarter of a minute for a hundred papers). "
               "A source already finished or integrated is not demoted and nothing is refused it: what it owes is counted as debt in the Completeness owed line of `health` and `sync`, and worked at calibration runs (`mesh.py owed --run`). "
               "`completeness_ceiling` in MESH.json is unset, so nothing is stopped; only the user sets it. Concept cards gain their equations and figures at the next build.")
     if not quiet: print(f"tooling {old} -> {VERSION}" + ("; instructions copied to .brain-mesh/" if os.path.isdir(docs) and me != dst else "") + ". Now run `python3 tools/mesh.py build` in the vault.")
@@ -3248,20 +3249,47 @@ MATHFONT = re.compile(r"math|symbol|cmmi|cmsy|cmex|cmr\d|msam|msbm|mtmi|mtsy|mte
 MATHCHAR = re.compile(r"[=∑∏√∫∂±×÷≤≥≈≠∈∝∞αβγδεζηθλμνξπρσςτφχψωΔΣΩΘΛΦΨ⋅·‖ˆ^_]")
 
 
-def cmd_equations(m, pid, part=""):
-    """Displayed equations of a source: lines set mostly in mathematical fonts, or carrying an equation number such
-    as (3) together with an operator. Each block is listed with its box, ready to crop and transcribe into LaTeX."""
+def cmd_equations(m, pid, args=()):
+    """`equations <P###> [--si] [--why]`: the displayed equations of a source by the rule of `equations_found`, each
+    with its number in the list and its box, ready to crop and transcribe into LaTeX; --why adds what shows a sign
+    or a number and was passed over, with the reason. `equations <P###> --not <n>[,<n> ...] "<why>"`: record on the
+    source card that candidates of the list are not equations, by page and box, so that `owed` never asks for them
+    again."""
+    o, rest = opts_any(list(args), ("--not",), ("--si", "--why"), "equations")
+    part = "_SI" if o.get("si") else ""
     try:
         try: import pymupdf as fitz
         except ImportError: import fitz
     except ImportError: sys.exit("equations needs PyMuPDF (pip install pymupdf)")
     pdf = J(SRC(m.root, pid), pid + part + ".pdf")
     if not os.path.exists(pdf): sys.exit(f"equations: no {relp(pdf, m.root)}")
-    found = equations_found(fitz, pdf)  # 2.3.15: one rule, which `owed` and `figures --coverage` read too
-    for pno, x0, y0, x1, y1, t, tag, name in found:
-        print(f"p{pno}  {x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f}  {'numbered ' + tag if tag else 'unnumbered'}  {one(t, 90)}\n"
-              f"     python3 tools/mesh.py figure {pid} {pno} {x0 - 4:.0f},{y0 - 4:.0f},{x1 + 4:.0f},{y1 + 4:.0f} {name}" + (" --si" if part else ""))
-    print(f"{len(found)} candidate equations in {os.path.basename(pdf)}. Equations drawn inside figures, and inline symbols, are not listed: look at the pages too.")
+    why = [] if o.get("why") else None
+    found = equations_found(fitz, pdf, why)  # 2.3.15: one rule, which `owed` and `figures --coverage` read too
+    gone = [] if part else not_equations(m, pid)
+    if "not" in o:
+        nums, said = [x for x in re.split(r"[,\s]+", o["not"].strip()) if x], " ".join(rest).strip()
+        if part: sys.exit("equations: --not records a candidate of the source's own PDF; `owed` does not count the supplement's")
+        if not nums or any(not x.isdigit() or not 1 <= int(x) <= len(found) for x in nums) or not said:
+            sys.exit(f"equations: equations {pid} --not <number in the list>[,<number> ...] \"<why it is not an equation>\" (`mesh.py equations {pid}` lists {len(found)} candidate{'s' * (len(found) != 1)} with their numbers)")
+        src = need(m, pid); raw = src.raw
+        for k in dict.fromkeys(int(x) for x in nums):
+            pno, x0, y0, x1, y1 = found[k - 1][:5]
+            if eq_dismissed(found[k - 1], gone) is not None: print(f"{k}. already recorded as not an equation"); continue
+            line = f"- not_equation:: p{pno} {x0 - 2:.0f},{y0 - 2:.0f},{x1 + 2:.0f},{y1 + 2:.0f} — {said}"
+            raw = append_code(raw, "not_equation", line); print(f"{k}. recorded on {src.id}: {line[2:]}")
+        if raw != src.raw: wr(src.path, raw)
+        return
+    n_gone = 0
+    for k, row in enumerate(found, 1):
+        pno, x0, y0, x1, y1, t, tag, name = row; said = eq_dismissed(row, gone); n_gone += said is not None
+        print(f"{k}. p{pno}  {x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f}  {'numbered ' + tag if tag else 'unnumbered'}  {one(t, 90)}\n"
+              + (f"     recorded as not an equation: {said}" if said is not None else f"     python3 tools/mesh.py figure {pid} {pno} {x0 - 4:.0f},{y0 - 4:.0f},{x1 + 4:.0f},{y1 + 4:.0f} {name}" + (" --si" if part else "")))
+    over = [w for w in (why or []) if w[2] and (w[3] or any(c in EQ_BOND.sub("", w[4]) for c in EQ_SIGNS))]
+    if over: print(f"\nPassed over, though it shows a sign or a number ({len(over)}):")
+    for pno, (x0, y0, x1, y1), no, tag, t in over: print(f"   p{pno}  {x0:.0f},{y0:.0f},{x1:.0f},{y1:.0f}  {no}: {one(t, 80)}")
+    print(f"{len(found) - n_gone} candidate equation{'s' * (len(found) - n_gone != 1)} in {os.path.basename(pdf)}" + (f", and {n_gone} recorded as not equations" if n_gone else "")
+          + ". Equations drawn inside figures, equations set in a line of prose, and inline symbols are not listed: look at the pages too."
+          + ("" if part or not found else f" A candidate that is not an equation: `python3 tools/mesh.py equations {pid} --not <its number> \"<why>\"`."))
 
 
 def cmd_latex(m, cid):
@@ -8661,10 +8689,11 @@ SYM_ACCENTS = ("hat", "widehat", "bar", "overline", "tilde", "widetilde", "dot",
 SYM_BOUND = ("sum", "prod", "coprod", "bigcup", "bigcap", "bigoplus", "bigotimes", "bigvee", "bigwedge", "max", "min", "sup", "inf", "lim", "argmax", "argmin")  # what stands under these is an index, not a symbol
 SYM_SKIP = ("begin", "end", "label", "tag", "ref", "eqref", "cite", "color", "textcolor", "hspace", "vspace", "phantom", "hphantom", "vphantom")  # their argument is not mathematics
 SYM_MARKS = ("*", "\\ast", "\\star", "\\prime", "\\dagger", "'")   # a superscript that is part of a symbol's name, not an exponent
-OWED_KINDS = ("equations", "symbols", "figures", "shown", "conditions")
-OWED_WORDS = {"equations": "equation", "symbols": "symbol", "figures": "figure", "shown": "not shown", "conditions": "condition"}
+OWED_KINDS = ("equations", "symbols", "figures", "shown", "tables", "conditions")   # shown: a result read off a figure with no crop of it; tables: one read off a table with neither its transcription nor a crop
+OWED_WORDS = {"equations": ("equation", "equations"), "symbols": ("symbol", "symbols"), "figures": ("figure", "figures"), "shown": ("off a figure not shown",) * 2, "tables": ("off a table not shown",) * 2, "conditions": ("condition", "conditions")}
+TABLE_DATA = re.compile(r"(P\d{3})-(S?T\d+)[a-z]*(?:-[a-z0-9]+)?\.(?:csv|tsv)")   # a table held as a transcription beside its source: P012-T2.csv, P012-ST1.csv
 REQUIRES_ON = ("observation", "model", "oddity")   # the evidence types an entry of `requires` asks for its condition, unless the entry says which
-EQUATION_READER = 1   # raised only when the rule that finds displayed equations (`equations_found`) changes: a PDF is read again for them when this or its checksum changes, never because the tool has a new version
+EQUATION_READER = 2   # raised only when the rule that finds displayed equations (`equations_found`) changes: a PDF is read again for them when this or its checksum changes, never because the tool has a new version
 
 
 def once(m, key, make):
@@ -9161,39 +9190,286 @@ def media_stale(m):
 
 # ---- what a source owes: displayed equations, captions, and what its card accounts for ----
 
-def equations_found(fitz, pdf):
-    """The displayed equations of a PDF, which `equations` prints: [[page, x0, y0, x1, y1, text, its number in brackets
-    or '', the name its crop takes]]. A line set mostly in mathematical fonts, or carrying an equation number such as
-    (3) together with an operator. Raise EQUATION_READER when this rule changes."""
-    out, found = [], 0
-    for pno, page in enumerate(fitz.open(pdf), 1):
-        lines_ = []
-        for bk in page.get_text("dict")["blocks"]:
-            if bk.get("type") != 0: continue
-            for ln in bk["lines"]:
-                spans = [sp for sp in ln["spans"] if sp["text"].strip()]
-                text = "".join(sp["text"] for sp in spans).strip()
-                if text: lines_.append([fitz.Rect(ln["bbox"]), text, spans])
-        for ln in [l for l in lines_ if re.fullmatch(r"\(\s*S?\d{1,3}[a-z]?\s*\)", l[1])]:  # an equation number set apart on the same baseline
-            mid = (ln[0].y0 + ln[0].y1) / 2
-            left = [l for l in lines_ if l is not ln and l[0].x1 <= ln[0].x0 + 1 and abs((l[0].y0 + l[0].y1) / 2 - mid) < 3]
-            if left:
-                o = max(left, key=lambda l: l[0].x1); o[0] = o[0] | ln[0]; o[1] = o[1] + " " + ln[1]; ln[1] = ""
-        cand = []
-        for r, text, spans in lines_:
-            if not text or len(text) > 220: continue
-            mathc = sum(len(sp["text"].strip()) for sp in spans if MATHFONT.search(sp["font"]))
-            share = mathc / max(1, sum(len(sp["text"].strip()) for sp in spans))
-            numbered = re.search(r"\(\s*(S?\d{1,3}[a-z]?)\s*\)\s*$", text) and len(MATHCHAR.findall(text)) >= 1 and len(text.split()) <= 25
-            if share >= 0.4 or numbered: cand.append((r, text, numbered))
-        cand.sort(key=lambda c: (c[0].y0, c[0].x0)); groups = []
-        for r, t, num in cand:  # lines of one displayed equation sit close together in the same column
-            if groups and r.y0 - groups[-1][0].y1 < 6 and abs(r.x0 - groups[-1][0].x0) < 120: groups[-1] = (groups[-1][0] | r, groups[-1][1] + " " + t, groups[-1][2] or num)
-            else: groups.append((fitz.Rect(r), t, num))
-        for r, t, num in groups:
-            if r.width < 25: continue
-            found += 1; tag = re.search(r"\(\s*(S?\d{1,3}[a-z]?)\s*\)\s*$", t)
-            out.append([pno, r.x0, r.y0, r.x1, r.y1, t, tag.group(0).strip() if tag else "", f"eq{tag.group(1).lower()}" if tag else f"eq{found}"])
+EQ_SIGNS = "=≈≃≅≡∝∼≤≥≠≪≫→←↔⇌⇄⇋⇆⟶⟵⟷⇒⇔∑∏∫∮∂∇√∈¼"   # a relation or operator sign that a displayed equation shows (¼ is how some publishers' fonts give =)
+EQ_OPS = re.compile(r"[+−×÷/^<>~{}|*±þ\x00-\x1f\uf8e0-\uf8ff]")   # an operator, or a glyph the font gives no letter for: two of them stand in for a sign the text layer lost
+EQ_TAG = re.compile(r"[(\[ð]\s*((?:S|[A-D]\.)?[1-9]\d{0,2}(?:\.\d{1,2})?[a-z]?)\s*[)\]Þ]")   # an equation's own number: (3), [2a], (S4), (A.1), and ð3Þ from a publisher's font
+EQ_PIFONT = re.compile(r"advp[0-9a-f]{4}|mathematicalpi|mathpi|advpi|\bpi\d", re.I)   # publishers' symbol fonts that MATHFONT does not name
+EQ_STOP = frozenset("the was are our its not has had can but".split())   # short words that no symbol with its subscript spells
+EQ_FUNC = frozenset("sinh cosh tanh coth sqrt asin acos atan const diag rank sign prob".split())
+EQ_CAPTION = re.compile(r"\s*(?:(?i:supplementary|supporting|extended\s+data)\s+)?((?i:fig(?:ure)?s?\.?|table|scheme|chart|box))\s*S?\d+(?![a-z]*\s+[a-z]{4})")   # a caption begins a block of the page; 'Figure 2 shows' begins a sentence
+EQ_REFLINE = re.compile(r"\b(?:19|20)\d\d[a-z]?\b.*(?:\d\s*[-–]\s*\d|\bet al)|\bet al\b.*\b(?:19|20)\d\d|\d\s*\(\d+\)\s*[:,]\s*\d|\d\s*:\s*\d+\s*[-–]\s*\d")   # a line of a reference list: a year with pages or 'et al.', volume(issue):pages
+EQ_BOND = re.compile(r"(?<=[A-Za-z\d)\]])\s?=\s?(?=CH)|(?<=[CNOSH\d()\]])=(?=[CNOS(\[])")   # a double bond in a formula or a line notation is no relation sign
+EQ_WEB = re.compile(r"://|\bdoi\b|www\.|\.org\b|\.com\b|[?&]\w+=|\binchi=", re.I)   # a web address or an identifier
+EQ_MATHALPHA = re.compile("[\U0001d400-\U0001d7ff]")   # the mathematical alphabets a word processor sets its equations in
+NOT_EQUATION = re.compile(r"\s*p(\d+)\s+(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*(?:—|$)")   # the page and box of a not_equation line
+
+
+def eq_words(text):
+    """What a piece of a page's text is made of: (characters in ordinary words, how many ordinary words, letters
+    outside them). An ordinary word has five letters or more, in lower case after the first or all in capitals, or
+    four in lower case that name no function, or is one of a few short words; every other letter is a symbol's."""
+    w = n = 0; sym = len(EQ_MATHALPHA.findall(text))
+    for tok in re.findall(r"[A-Za-zΑ-Ωα-ω]+", text):
+        if tok.isascii() and ((len(tok) >= 5 and (tok[1:].islower() or tok.isupper())) or (tok.islower() and (len(tok) == 4 and tok not in EQ_FUNC or tok in EQ_STOP))): w += len(tok); n += 1
+        else: sym += len(tok)
+    return w, n, sym
+
+
+def eq_values(text):
+    """Whether a row only states values ('n = 12', 'N = 50; R2 = 0.77; SD = 0.58', 'depth = +3.30 mm'): every relation
+    sign is followed by a number, then at most a unit and the next name, and nothing is computed on either side."""
+    parts, made = re.split(r"[=≈<>≤≥¼]", text), re.compile(r"[\w)\]]\s*[+−×·⋅∗*/^]\s*[\w(\[]|\s-\s")   # computed: an operator between two terms
+    if len(parts) < 2 or made.search(parts[0]): return False
+    for p in parts[1:]:
+        mo = re.match(r"\s*[-−–+]?\s*\d[\d.,:]*(?:\s*[×x·]\s*10\s*[-−–]?\s*\d+)?\s*%?", p)
+        rest = p[mo.end():] if mo else ""
+        if not mo or made.search("0" + rest) or len(re.findall(r"[^\W\d_]+", rest)) > 4 or EQ_MATHALPHA.search(rest): return False
+    return True
+
+
+def eq_box(rs):
+    """The box around rows of a page, with the band their lines of type take."""
+    return dict(x0=min(r["x0"] for r in rs), y0=min(r["y0"] for r in rs), x1=max(r["x1"] for r in rs), y1=max(r["y1"] for r in rs), b0=min(r["b0"] for r in rs), b1=max(r["b1"] for r in rs))
+
+
+def eq_overlap(a, b): return min(a["x1"], b["x1"]) > max(a["x0"], b["x0"])   # two boxes share a stretch of the page's width
+def eq_band(a, b): return min(a["b1"], b["b1"]) - max(a["b0"], b["b0"])   # how much of a line of type two rows share
+
+
+def eq_groups(items, joined):
+    """Items put together wherever `joined(a, b)` says two of them belong together, a later one with an earlier."""
+    top = list(range(len(items)))
+    def find(i):
+        while top[i] != i: top[i] = top[top[i]]; i = top[i]
+        return i
+    for i, a in enumerate(items):
+        for j in range(i + 1, len(items)):
+            go = joined(a, items[j])
+            if go is None: break   # the items are in order down the page: nothing further on can touch this one
+            if go: top[find(j)] = find(i)
+    out = {}
+    for i, it in enumerate(items): out.setdefault(find(i), []).append(it)
+    return list(out.values())
+
+
+def eq_rows(fitz, page):
+    """The rows of a page and its commonest type size. A row is the pieces of text the PDF library gives, joined where
+    they sit on one line of type and are no further apart than a word space, so that a paragraph's line with its
+    inline symbols, subscripts and superscripts is one row. Each is a dict with its box, its band (measured from the
+    baseline, because the box a font reports can run into the lines above and below), text, type size, fonts, place
+    in the page's own order and what `eq_words` counts. Words are counted span by span: a symbol and its subscript
+    are two spans and a word of prose is one; a word in small type beside the line names a symbol."""
+    flags = getattr(fitz, "TEXTFLAGS_DICT", fitz.TEXT_PRESERVE_LIGATURES | fitz.TEXT_PRESERVE_WHITESPACE) & ~fitz.TEXT_PRESERVE_IMAGES
+    pieces, blocks, sizes = [], page.get_text("dict", flags=flags)["blocks"], Counter()
+    for bk in blocks:
+        for ln in bk.get("lines", ()):
+            for sp in ln["spans"]: sizes[round(sp["size"] * 2) / 2] += len(sp["text"].strip())
+    body = sizes.most_common(1)[0][0] if sizes else 10.0
+    for bno, bk in enumerate(blocks):
+        for lno, ln in enumerate(bk.get("lines", ())):
+            if abs(ln.get("dir", (1, 0))[1]) > 0.1: continue   # text set at an angle (an axis title) is no equation
+            spans = [sp for sp in ln["spans"] if sp["text"].strip()]
+            text = re.sub("[\u200b\u00ad\ufeff]", "", "".join(sp["text"] for sp in ln["spans"])).strip()   # without the marks that only say where a line may break
+            if not text or not spans: continue
+            big = max(spans, key=lambda sp: (len(sp["text"].strip()), sp["size"]))
+            base, size = big["origin"][1], min(big["size"], 1.25 * body)   # one tall glyph (a root sign, a bracket) does not make its row a row of large type
+            words = [eq_words(sp["text"]) if sp["size"] >= 0.8 * body else (0, 0, sum(len(t) for t in re.findall(r"[^\W\d_]+", sp["text"]))) for sp in spans]
+            x0, y0, x1, y1 = ln["bbox"]
+            pieces.append(dict(x0=x0, y0=y0, x1=x1, y1=y1, b0=base - 0.75 * size, b1=base + 0.2 * size, text=text, size=size, fonts=[(sp["font"], len(sp["text"].strip())) for sp in spans], order=(bno, lno),
+                               w=sum(x[0] for x in words), n=sum(x[1] for x in words), sym=sum(x[2] for x in words)))
+    pieces.sort(key=lambda p: (p["b0"], p["x0"]))
+    same_line = lambda a, b: None if b["b0"] >= a["b1"] else eq_band(a, b) >= 0.5 * min(a["b1"] - a["b0"], b["b1"] - b["b0"]) and max(a["x0"], b["x0"]) - min(a["x1"], b["x1"]) <= 0.7 * max(a["size"], b["size"])
+    rows = []
+    for ps in eq_groups(pieces, same_line):
+        ps.sort(key=lambda p: (p["x0"], p["y0"])); big, head = max(ps, key=lambda p: (p["size"], len(p["text"]))), min(ps, key=lambda p: p["order"])
+        rows.append(dict(eq_box(ps), b0=big["b0"], b1=big["b1"], text=" ".join(p["text"] for p in ps), size=big["size"], fonts=[f for p in ps for f in p["fonts"]], order=head["order"], first=head["order"][1] == 0,
+                         block={p["order"][0] for p in ps}, zone="", w=sum(p["w"] for p in ps), n=sum(p["n"] for p in ps), sym=sum(p["sym"] for p in ps)))
+    rows.sort(key=lambda r: r["order"])
+    return rows, body
+
+
+def eq_columns(para):
+    """The columns of a page, from where the lines of its paragraphs begin and end: [(x0, x1)] left to right. A row
+    that lies inside one is in that column; a row that crosses two is in none."""
+    cols, edges = [], Counter(round(r["x0"] / 6) for r in para)
+    for k, n in edges.most_common():
+        if n < max(3, 0.12 * len(para)): break
+        rs = [r for r in para if round(r["x0"] / 6) == k]; x0, x1 = min(r["x0"] for r in rs), sorted(r["x1"] for r in rs)[int(0.9 * (len(rs) - 1))]
+        if all(x1 <= c[0] or x0 >= c[1] for c in cols): cols.append([x0, x1])
+    cols.sort()
+    for k, c in enumerate(cols):   # lines that begin a little further left or end further right are in the same column (a hanging indent, a long line)
+        lo, hi = cols[k - 1][1] + 2 if k else 0, cols[k + 1][0] - 2 if k + 1 < len(cols) else 1e9
+        ins = [r for r in para if r["x0"] >= max(lo, c[0] - 30) and r["x1"] <= min(hi, c[1] + 30) and min(r["x1"], c[1]) > max(r["x0"], c[0])]
+        if ins: c[0], c[1] = min(c[0], min(r["x0"] for r in ins)), max(c[1], max(r["x1"] for r in ins))
+    return [tuple(c) for c in cols]
+
+
+def eq_column(cols, r):
+    for k, (x0, x1) in enumerate(cols):
+        if x0 - 4 <= r["x0"] and r["x1"] <= x1 + 4: return k
+    return None
+
+
+def eq_tagged(text):
+    """A row that ends in an equation's own number: (the text without it, the number), or None."""
+    mo = None
+    for mo in EQ_TAG.finditer(text): pass
+    if mo and mo.end() == len(text.rstrip()) and mo.start() > 0 and (text[mo.start() - 1].isspace() or text[mo.start() - 1] in ",.;"): return text[:mo.start()].rstrip(), mo.group(1)
+    return None
+
+
+def equations_found(fitz, pdf, why=None):
+    """The displayed equations of a PDF, which `equations` lists and `owed` counts: [[page, x0, y0, x1, y1, text, its
+    own number as '(3)' or '', the name its crop takes]]. The rule, which the tests hold it to:
+
+    1. The page is read as rows (`eq_rows`). A row in which ordinary words are a third of the characters or less is
+       a row of mathematics, and so is one of one or two words with a relation sign where they are half or less.
+    2. Rows of mathematics that share a line of type, touch, or sit one under another within one type size (the
+       numerator and denominator of a fraction, the limits of a sum, the lines of one derivation) are one
+       candidate with one box; a row of a word or two on the same line or inside the box belongs to it.
+    3. A candidate with an equation number ((3), [2a], (S4), (A.1)) at the end of its line, with nothing after it,
+       is listed where it has a symbol. Where several numbers stand beside one block, each takes the rows
+       nearest it.
+    4. A candidate with no number is listed where it shows a relation or operator sign (EQ_SIGNS), or is set
+       mostly in a mathematical font and shows two operators; has two letters of symbols; is not only values
+       stated ('n = 12; SD = 0.5'); is in the page's own type size; and stands off from the paragraph: indented
+       from where the lines above and below begin, or with more white above and below than the paragraph's
+       lines have, and not the head or tail of a line of prose.
+    5. A font counts as mathematical only where it sets less than a tenth of the document: a paper set whole in
+       a font with 'math' in its name is not all equations.
+    6. Never a candidate: a running head or foot and a page number (the top and bottom twentieth of the page, and
+       a line repeated on three pages near them); a caption; what lies between a figure's caption and the
+       paragraph above it (the figure's lettering) and the rows under a table's caption down to the next full
+       line of prose (its cells); a line of a reference list; a web address; a row with no letters behind its
+       glyphs; and whatever reads as prose, which a heading and a list of keywords or abbreviations do.
+    7. A candidate is named for its own number (eq3; the second with that number for its page too, eq3p7) or,
+       with none, for its page (eqp4a).
+
+    `why`, a list, is given every block looked at with what was decided: (page, box, the reason it was passed over
+    or '', its number, its text). Raise EQUATION_READER when this rule changes."""
+    try: fitz.TOOLS.mupdf_display_errors(False); fitz.TOOLS.mupdf_display_warnings(False)   # the library's own messages are not the user's: it prints them among the command's output
+    except AttributeError: pass
+    pages, fonts, seen = [], Counter(), Counter()
+    for page in fitz.open(pdf):
+        rows, body = eq_rows(fitz, page); pages.append((page.rect.height, rows, body)); here = set()
+        for r in rows:
+            for f, n in r["fonts"]: fonts[f] += n
+            r["share"] = r["w"] / max(1, len(re.sub(r"\s", "", r["text"]))); r["tag"] = EQ_TAG.fullmatch(r["text"].strip())
+            r["math"] = r["share"] <= 0.34 or (r["n"] <= 2 and r["share"] <= 0.5 and any(s in r["text"] for s in EQ_SIGNS))
+            r["key"] = (re.sub(r"\d+", "#", r["text"].lower()), round(r["y0"] / 8))
+            if r["key"] not in here: here.add(r["key"]); seen[r["key"]] += 1
+    mathfonts = {f for f, n in fonts.items() if (MATHFONT.search(f) or EQ_PIFONT.search(f)) and n < 0.1 * max(1, sum(fonts.values()))}
+    found = []
+    for pno, (H, rows, body) in enumerate(pages, 1):
+        for r in rows:   # what is never a candidate
+            if sum(1 for ch in r["text"] if ch < " " or ch == "\ufffd") * 2 >= len(r["text"].replace(" ", "")): r["zone"] = "unreadable"
+            elif r["y1"] <= 0.05 * H or r["y0"] >= 0.95 * H or (seen[r["key"]] >= 3 and not r["tag"] and (r["y1"] <= 0.12 * H or r["y0"] >= 0.88 * H)): r["zone"] = "furniture"
+            elif EQ_REFLINE.search(r["text"]): r["zone"] = "references"
+        para = [r for r in rows if not r["zone"] and r["n"] >= 4 and r["share"] >= 0.5]   # the lines of the paragraphs
+        cols = eq_columns(para)
+        for r in rows: r["col"] = eq_column(cols, r)
+        apart = lambda a, b: a["col"] is not None and b["col"] is not None and a["col"] != b["col"]   # in two columns of the page
+        last = lambda t: not any(q is not t and not apart(q, t) and 0 <= q["x0"] - t["x1"] <= t["size"] and eq_band(q, t) >= 0.5 * min(q["b1"] - q["b0"], t["b1"] - t["b0"]) for q in rows)   # nothing follows it on its line: an equation's number, not a citation in a sentence
+        for i, r in enumerate(rows):   # a caption, the figure's lettering above it, the table's cells under it
+            mo = EQ_CAPTION.match(r["text"]) if not r["zone"] and r["first"] else None
+            if not mo: continue
+            cap = [r]
+            for q in rows[i + 1:]:   # the caption runs on while the rows are its block's, or prose close under it
+                if q["zone"]: continue
+                if q["block"] & r["block"] or (q["n"] >= 3 and -0.5 * q["size"] <= q["b0"] - cap[-1]["b1"] <= 0.7 * q["size"] and eq_overlap(q, cap[-1])): cap.append(q)
+                else: break
+            for q in cap: q["zone"] = "caption"
+            box = eq_box(cap); k = eq_column(cols, box)   # the figure or table is as wide as the caption's column; where the caption crosses columns, as the caption
+            box["x0"], box["x1"] = (cols[k][0] - 4, cols[k][1] + 4) if k is not None else (box["x0"] - 40, box["x1"] + 40)
+            if mo.group(1).lower().startswith("t"):
+                under = [p["y0"] for p in rows if p["zone"] != "caption" and p["n"] >= 8 and p["y0"] >= box["y1"] - 1 and eq_overlap(p, box)]
+                lo, hi, zone = box["y1"] - 1, min(under) if under else H, "table"
+            else:
+                above = [p["y1"] for p in para if p["zone"] != "caption" and p["y1"] <= box["y0"] + 1 and eq_overlap(p, box)]
+                lo, hi, zone = max(above) if above else 0, box["y0"] + 1, "figure"
+            for q in rows:
+                if not q["zone"] and q["y0"] >= lo - 1 and q["y1"] <= hi + 1 and eq_overlap(q, box): q["zone"] = zone
+        para = sorted((r for r in para if not r["zone"]), key=lambda r: r["b0"])
+        gaps = sorted(b["b0"] - a["b1"] for a, b in zip(para, para[1:]) if 0 <= b["b0"] - a["b1"] <= 1.5 * a["size"] and eq_overlap(a, b))
+        lead = gaps[len(gaps) // 2] if gaps else None   # the white between two lines of a paragraph on this page
+        math = sorted((r for r in rows if r["zone"] in ("", "figure", "unreadable") and not r["tag"] and (r["math"] or r["n"] <= 2)), key=lambda r: (r["b0"], r["x0"]))
+        def together(a, b):   # rule 2; a row of a word or two joins only what stands on its own line of type
+            gap, size, off = b["b0"] - a["b1"], max(a["size"], b["size"]), max(a["x0"], b["x0"]) - min(a["x1"], b["x1"])
+            if gap > 40: return None
+            if (a["zone"] != b["zone"] and "unreadable" not in (a["zone"], b["zone"])) or apart(a, b): return False
+            if a["math"] and b["math"]: return gap <= 1.01 * size and off <= (5 * size if gap < 0 else 0.5 * size)
+            return (a["math"] or b["math"]) and eq_band(a, b) >= 0.5 * min(a["b1"] - a["b0"], b["b1"] - b["b0"]) and off <= 2 * size
+        blocks = []
+        for g in eq_groups(math, together):
+            rs = [r for r in g if r["zone"] != "unreadable"] + [r for r in g if r["zone"] == "unreadable"]
+            if any(r["math"] and r["zone"] != "unreadable" for r in rs): blocks.append(dict(eq_box(rs), rows=rs, tags=[], zone=rs[0]["zone"]))
+        for a in [c for c in blocks if any(s in r["text"] for r in c["rows"] for s in EQ_SIGNS)]:   # what stands beside a candidate on its own lines is part of it (the factor after a fraction)
+            while any(c is a for c in blocks):
+                side = [b for b in blocks if b is not a and b["zone"] == a["zone"] and not apart(a["rows"][0], b["rows"][0]) and eq_band(a, b) >= 0.5 * min(a["b1"] - a["b0"], b["b1"] - b["b0"])
+                        and max(a["x0"], b["x0"]) - min(a["x1"], b["x1"]) <= 1.5 * max(r["size"] for r in a["rows"])]
+                if not side: break
+                for b in side: a["rows"] += b["rows"]
+                blocks = [c for c in blocks if not any(c is b for b in side)]; a.update(eq_box(a["rows"]))
+        held = {id(r) for r in math}
+        for c in blocks:   # a row of a word or two inside a candidate's box or beside it is part of it ('if', 'otherwise', 'Response =')
+            if len(c["rows"]) < 2: continue
+            for r in rows:
+                if (id(r) not in held and r["zone"] == c["zone"] and not r["tag"] and r["n"] <= 2 and not apart(r, c["rows"][0]) and c["y0"] <= (r["y0"] + r["y1"]) / 2 <= c["y1"]
+                        and max(r["x0"] - c["x1"], c["x0"] - r["x1"]) <= 2 * r["size"]): c["rows"].append(r); held.add(id(r))
+            c.update(eq_box(c["rows"]))
+        for c in blocks:   # rule 3: a row that ends in its number
+            whole = " ".join(q["text"] for q in c["rows"])
+            for r in c["rows"]:
+                tg = eq_tagged(r["text"])
+                if tg and last(r) and (any(s in whole for s in EQ_SIGNS) or len(EQ_OPS.findall(whole)) >= 2): r["shown"] = tg[0]; c["tags"].append((tg[1], (r["b0"] + r["b1"]) / 2, None))
+        for t in [r for r in rows if r["tag"] and r["zone"] in ("", "figure") and last(r)]:   # and a number set apart at the end of the line
+            mid = (t["b0"] + t["b1"]) / 2
+            left = [r for r in rows if r is not t and not r["tag"] and r["zone"] != "furniture" and not apart(r, t) and r["x1"] <= t["x0"] + 3 and r["b0"] - 1 <= mid <= r["b1"] + 1]
+            near = max(left, key=lambda r: r["x1"]) if left else None   # what stands on the number's own line of type
+            host = [c for c in blocks if near is not None and any(r is near for r in c["rows"])]   # the candidate that row belongs to; with nothing on the line, the one whose rows stand around it
+            if not host and (near is None or near["share"] <= 0.34): host = sorted((c for c in blocks if c["b0"] - 2 <= mid <= c["b1"] + 2 and c["x0"] < t["x0"] and not apart(c["rows"][0], t)), key=lambda c: -min(c["x1"], t["x0"]))[:1]
+            if host: host[0]["tags"].append((t["tag"].group(1), mid, t))
+            elif near is not None and not near["zone"] and near["n"] <= 14 and any(s in near["text"] for s in EQ_SIGNS) and t["x0"] - near["x1"] >= 1.2 * t["size"]:
+                blocks.append(dict(eq_box([near]), rows=[near], tags=[(t["tag"].group(1), mid, t)], zone=""))   # an equation written in words, with its number
+        for c in blocks:
+            c["tags"].sort(key=lambda t: t[1]); parts = [c]
+            if len(c["tags"]) > 1:   # several numbers: several equations, each with the rows nearest its number
+                cuts = [-1e9] + [(a[1] + b[1]) / 2 for a, b in zip(c["tags"], c["tags"][1:])] + [1e9]
+                parts = [dict(rows=[r for r in c["rows"] if cuts[k] <= (r["b0"] + r["b1"]) / 2 < cuts[k + 1]], tags=[t], zone=c["zone"]) for k, t in enumerate(c["tags"])]
+            for p in parts:
+                tag = p["tags"][0] if p["tags"] else None   # the number stands beside its equation and ends it
+                rs = sorted((r for r in p["rows"] if not tag or (abs((r["b0"] + r["b1"]) / 2 - tag[1]) <= 5 * r["size"] and not (tag[2] is not None and r["x0"] >= tag[2]["x1"] - 1))), key=lambda r: (round(r["b0"] / 4), r["x0"]))
+                if not rs: continue
+                bx, text, mine, size = eq_box(rs), " ".join(r.get("shown", r["text"]) for r in rs), {id(r) for r in rs}, max(r["size"] for r in rs)
+                if not tag and sum(r["w"] for r in rs) > 0.34 * max(1, len(re.sub(r"\s", "", text))): continue   # together the rows read as prose
+                shows = any(s in EQ_BOND.sub("", text) for s in EQ_SIGNS) or len(EQ_OPS.findall(text)) >= 2
+                if tag: no = "no symbol" if sum(r["sym"] for r in rs) < (1 if shows else 2) else "words and numbers" if not shows and sum(r["n"] for r in rs) else "a figure's lettering" if p["zone"] == "figure" and not (shows and size >= 0.85 * body) else ""
+                else:   # rule 4
+                    inmath = sum(n for r in rs for f, n in r["fonts"] if f in mathfonts) / max(1, sum(n for r in rs for _f, n in r["fonts"]))
+                    up = [q["b1"] for q in rows if id(q) not in mine and q["zone"] != "furniture" and q["b1"] <= bx["b0"] + 0.3 * size and eq_overlap(q, bx)]
+                    dn = [q["b0"] for q in rows if id(q) not in mine and q["zone"] != "furniture" and q["b0"] >= bx["b1"] - 0.3 * size and eq_overlap(q, bx)]
+                    pu = [q for q in para if eq_overlap(q, bx) and q["b1"] <= bx["b0"] + 0.3 * size and bx["b0"] - q["b1"] <= 4 * size]; pd = [q for q in para if eq_overlap(q, bx) and q["b0"] >= bx["b1"] - 0.3 * size and q["b0"] - bx["b1"] <= 4 * size]
+                    edge = [q["x0"] for q in (max(pu, key=lambda q: q["b1"]) if pu else None, min(pd, key=lambda q: q["b0"]) if pd else None) if q]   # where the paragraph's lines next above and below begin
+                    white = (lead if lead is not None else 0.25 * size) + 0.35 * size
+                    off = not edge or bx["x0"] >= max(edge) + 0.9 * size or bool((up or dn) and (not up or bx["b0"] - max(up) >= white) and (not dn or min(dn) - bx["b1"] >= white))
+                    rb = eq_box([r for r in rs if r["zone"] != "unreadable"] or rs)
+                    inline = bx["b1"] - bx["b0"] <= 2.5 * size and any(q["n"] >= 3 and not q["math"] and q["zone"] != "furniture" and not apart(q, rs[0]) and eq_band(q, bx) >= 0.5 * (q["b1"] - q["b0"])
+                                                                   and -0.5 * size <= max(q["x0"] - rb["x1"], rb["x0"] - q["x1"]) <= 1.8 * size for q in rows)
+                    no = ("too narrow" if bx["x1"] - bx["x0"] < 25 else "too tall for one equation" if bx["y1"] - bx["y0"] > 0.3 * H else "small type" if size < 0.85 * body else "a figure's lettering" if p["zone"] == "figure"
+                          else "a web address" if EQ_WEB.search(text) else "no letters behind its glyphs" if sum(len(r["text"]) for r in rs if r["zone"] == "unreadable") * 2 > len(text)
+                          else "no sign" if not (any(s in EQ_BOND.sub("", text) for s in EQ_SIGNS) or inmath >= 0.4 and len(EQ_OPS.findall(text)) >= 2) else "no symbols" if sum(r["sym"] for r in rs) < 2
+                          else "values stated" if eq_values(text) else "the head or tail of a line of prose" if inline else "" if off else "in the paragraph")
+                if why is not None: why.append((pno, [bx[k] for k in ("x0", "y0", "x1", "y1")], no, tag[0] if tag else "", text))
+                if no: continue
+                if tag and tag[2] is not None: bx = eq_box(rs + [tag[2]])
+                found.append((pno, bx["x0"], bx["y0"], bx["x1"], bx["y1"], text, tag[0] if tag else ""))
+    found.sort(key=lambda c: (c[0], round(c[2] / 6), c[1])); out, names, letters = [], set(), Counter()
+    for pno, x0, y0, x1, y1, text, tag in found:   # rule 7
+        if tag:
+            no = re.sub(r"[^0-9a-z]", "", tag.lower()); name = f"eq{no}" if f"eq{no}" not in names else f"eq{no}p{pno}"
+            while name in names: name += "x"
+        else: name = f"eqp{pno}" + "abcdefghijklmnopqrstuvwxyz"[letters[pno] % 26] * (1 + letters[pno] // 26); letters[pno] += 1
+        names.add(name); out.append([pno, x0, y0, x1, y1, text + (f" ({tag})" if tag else ""), f"({tag})" if tag else "", name])
     return out
 
 
@@ -9216,7 +9492,9 @@ def displayed_equations(m, pid):
         except ImportError: return None
         n_ = m.__dict__["_pdfs_read"] = m.__dict__.get("_pdfs_read", 0) + 1
         if n_ == 25: print("reading the sources' PDFs for their displayed equations, once on this computer (kept in index/.scratch/cache; a later run or a new version of the tool does not read them again) …", file=sys.stderr)
-        found = equations_found(fitz, pdf)
+        try: found = equations_found(fitz, pdf)
+        except Exception as e:   # a PDF the library cannot read does not stop `health` or `sync`: the source's worklist says so
+            m.__dict__.setdefault("_pdf_unread", {})[pid] = one(str(e) or type(e).__name__, 80); return None
         try:
             os.makedirs(os.path.dirname(f), exist_ok=True)
             with open(f + ".tmp", "w", encoding="utf-8") as h: json.dump({"key": key, "found": found}, h)
@@ -9226,26 +9504,58 @@ def displayed_equations(m, pid):
     return once(m, ("displayed", pid), make)
 
 
+def not_equations(m, pid):
+    """The candidates of the reader of displayed equations that someone looked at and recorded on the source card as
+    not equations: [(page, (x0, y0, x1, y1), why)], from '- not_equation:: p4 71,512,300,530 — a row of Table 2'.
+    `equations <P###> --not <n> "<why>"` writes the line from the candidate's number in the list."""
+    def make():
+        src = m.cards.get(pid)
+        return [(int(mo.group(1)), tuple(float(mo.group(k)) for k in (2, 3, 4, 5)), reason(v)) for v in (src.all("not_equation") if src else []) for mo in [NOT_EQUATION.match(v)] if mo]
+    return once(m, ("noteq", pid), make)
+
+
+def eq_dismissed(row, gone):
+    """Why a candidate was recorded as not an equation, or None: a record on its page whose box covers half of it or
+    more, so that a box written by hand, or one from before the reader's rule changed, still holds."""
+    pno, x0, y0, x1, y1 = row[:5]; area = max(1e-6, (x1 - x0) * (y1 - y0))
+    for p, (a0, b0, a1, b1), why in gone:
+        if p == pno and max(0.0, min(x1, a1) - max(x0, a0)) * max(0.0, min(y1, b1) - max(y0, b0)) >= 0.5 * area: return why or "recorded as not an equation"
+    return None
+
+
+def eq_number(tag): return re.sub(r"[^0-9a-z]", "", (tag or "").lower())   # '(2a)' and 'eq. 2a' as 2a
+
+
 def displayed_state(m, pid):
-    """What has become of each displayed equation of a source: {'carded': [...], 'waived': [...], 'owed': [...]}, or
-    None where they cannot be listed. One is on a card where an equation line carries its own number or a card
-    anchors its crop's name; one with no number, by its place: an equation line with no number on a card anchored
-    to that page. One the source card says is not needed is waived."""
+    """What has become of each displayed equation of a source: {'carded': [...], 'waived': [...], 'owed': [...],
+    'dismissed': [...]}, or None where they cannot be listed. One a reader recorded as not an equation is
+    dismissed and never owed. One is on a card where a card anchors its crop's name, or an equation line carries
+    its own number (a line numbered 10 answers for 10a and 10b), or a card anchored to its page has an equation
+    line or an equation crop with that number under a letter of its own (S3 for the supplement's 3, which the
+    paper prints as 3 a second time); one with no number, by its place: an equation line on a card anchored to that
+    page that has no number, or a number the reader gave it, which the paper does not print. One the source card says
+    is not needed is waived."""
     def make():
         de = displayed_equations(m, pid)
         if de is None: return None
-        ev, bl, eqs_nn = [c for c in source_evidence(m, pid) if c.all("equation")], m.blocks(pid), not_needed(m, pid)[1]
-        nums = {no.lower() for c in ev for _t, no in card_equations(c) if no}; names = {a for c in ev for a in eq_anchors(m, c)}
-        loose = Counter()   # equation lines with no number of their own, by the page their card is anchored on
-        for c in ev:
-            n_ = sum(1 for _t, no in card_equations(c) if not no)
-            for p in {int(a[1:]) for a in m.anchors(c) if re.fullmatch(r"p\d+", a)} | {bl[a][0] for a in m.anchors(c) if a in bl}: loose[p] += n_
-        st = dict(carded=[], waived=[], owed=[])
+        ev, bl, eqs_nn, gone = [c for c in source_evidence(m, pid) if c.all("equation")], m.blocks(pid), not_needed(m, pid)[1], not_equations(m, pid)
+        pages = lambda c: {int(a[1:]) for a in m.anchors(c) if re.fullmatch(r"p\d+", a)} | {bl[a][0] for a in m.anchors(c) if a in bl}
+        names, lines_ = {a for c in ev for a in eq_anchors(m, c)}, [(eq_number(no), pages(c)) for c in ev for _t, no in card_equations(c) if no]
+        nums, twice, loose = {n_ for n_, _ps in lines_}, Counter(eq_number(row[6]) for row in de if row[6]), Counter()
+        core = lambda no: re.sub(r"^[a-z]+", "", no); whole = lambda no: core(no).rstrip("abcdefghijklmnopqrstuvwxyz")   # S10a: 10a, and 10 for the whole of equation 10
+        here = [(pages(c), {core(eq_number(no)) for _t, no in card_equations(c) if no} | {core(a[2:]) for a in eq_anchors(m, c)} - {""}) for c in ev]   # by card: its pages, the numbers of its lines and crops
+        printed = {(row[0], x) for row in de if row[6] for x in (core(eq_number(row[6])), whole(eq_number(row[6])))}   # the numbers the paper prints, by page
+        for c in ev:   # equation lines with no number, or with one the paper does not print, by the page their card is anchored on
+            n_ = sum(1 for _t, no in card_equations(c) if not no or not (eq_number(no) in twice or any((p, core(eq_number(no))) in printed for p in pages(c))))
+            for p in pages(c): loose[p] += n_
+        st = dict(carded=[], waived=[], owed=[], dismissed=[])
         for row in de:
-            pno, tag, name = row[0], row[6], row[7]
-            if name in names or (tag and name[2:] in nums): st["carded"].append(row)
+            pno, tag, name = row[0], row[6], row[7]; no = eq_number(tag)
+            if eq_dismissed(row, gone) is not None: st["dismissed"].append(row)
+            elif name in names or (tag and (twice[no] == 1 and (no in nums or whole(no) in nums) or any(n_ == no and not ps for n_, ps in lines_)
+                                            or any(pno in ps and (core(no) in cs or whole(no) in cs) for ps, cs in here))): st["carded"].append(row)
             elif not tag and loose[pno] > 0: loose[pno] -= 1; st["carded"].append(row)
-            elif "all" in eqs_nn or name in eqs_nn or f"p{pno}" in eqs_nn: st["waived"].append(row)
+            elif "all" in eqs_nn or name in eqs_nn or (tag and "eq" + no in eqs_nn) or f"p{pno}" in eqs_nn: st["waived"].append(row)
             else: st["owed"].append(row)
         return st
     return once(m, ("dstate", pid), make)
@@ -9261,6 +9571,36 @@ def captioned(m, pid):
             if mo and not mo.group(1) and not mo.group(3): out.setdefault(("T" if mo.group(2).lower().startswith("t") else "F") + str(int(mo.group(4))), page)
         return out
     return once(m, ("captions", pid), make)
+
+
+def table_data(m, pid):
+    """The tables of a source that are held as a transcription in its folder: {'T2': 'P012-T2.csv', 'ST1': ...}, and
+    under '' every .csv and .tsv file there. A table is transcribed exactly as printed (`brain-mesh-add-paper`), so
+    its transcription shows it as a crop shows a figure."""
+    def make():
+        out = {"": set()}
+        try: names = sorted(os.listdir(SRC(m.root, pid)))
+        except OSError: names = []
+        for f in names:
+            if f.lower().endswith((".csv", ".tsv")):
+                out[""].add(f); mo = TABLE_DATA.fullmatch(f)
+                if mo and mo.group(1) == pid: out.setdefault(mo.group(2), f)
+        return out
+    return once(m, ("tables", pid), make)
+
+
+def card_tables(m, c):
+    """The transcriptions of tables that a card shows: a .csv or .tsv file of a source's folder that its text links
+    or names ([[P012-T2.csv]]), and the transcription of a table its anchors name (T2 for P012-T2.csv, SI-T1 for
+    P012-ST1.csv)."""
+    pid, out = c.id[:4], []
+    for mo in re.finditer(r"\b(P\d{3})[-_][\w.-]*?\.(?:csv|tsv)\b", c.raw):
+        if mo.group(0) in table_data(m, mo.group(1))[""] and mo.group(0) not in out: out.append(mo.group(0))
+    for a in m.anchors(c):
+        mo = re.fullmatch(r"(SI-)?(T\d+)[a-z]*", a)
+        f = table_data(m, pid).get(("S" if mo.group(1) else "") + mo.group(2)) if mo else None
+        if f and f not in out: out.append(f)
+    return out
 
 
 def has_crop(m, pid, key):
@@ -9299,12 +9639,13 @@ def not_needed(m, pid):
 def figure_waived(figs, key): return key in figs or "all" + key[0] in figs
 
 
-def unshown(m, c):
-    """Whether a card's result was read off a figure or a table (via figure, via table) and the card neither embeds
-    a crop nor anchors one. A figure the source card says needs no crop is not asked for."""
-    if c.get("via") not in ("figure", "table") or card_crops(m, c): return False
+def unshown(m, c, via="figure"):
+    """Whether a card's result was read off a figure (via figure) and the card neither embeds a crop nor anchors one;
+    or, asked of tables, was read off a table (via table) and the card shows neither the table's transcription nor a
+    crop of it. A figure or table the source card says needs no crop is not asked for."""
+    if c.get("via") != via or card_crops(m, c) or (via == "table" and card_tables(m, c)): return False
     keys, figs = figure_keys(m, c), not_needed(m, c.id[:4])[0]
-    if "allF" in figs and "allT" in figs: return False
+    if "all" + via[0].upper() in figs: return False
     return not (keys and all(figure_waived(figs, k) for k in keys))
 
 
@@ -9365,17 +9706,22 @@ def source_owed(m, pid):
     'figures': [...], 'shown': [...], 'notes': [text]}. An item is (what it is, the lines under it, how many it
     counts for). The source card's not-needed lines take items off."""
     def make():
-        out = {k: [] for k in OWED_KINDS}; out["notes"] = []
+        out = {k: [] for k in OWED_KINDS}; out["notes"], out["hints"] = [], []
         src, ev = m.cards.get(pid), source_evidence(m, pid)
         figs_nn, eqs_nn = not_needed(m, pid); have = crops_of(m, pid); tool = "python3 tools/mesh.py"
         eqcards = [c for c in ev if c.all("equation")]
         if "all" not in eqs_nn:
             ds = displayed_state(m, pid)   # 1a. a displayed equation that no equation line carries
-            if ds is None and os.path.exists(J(SRC(m.root, pid), pid + ".pdf")): out["notes"].append("its displayed equations are not listed here: PyMuPDF is not installed (pip install pymupdf)")
-            for pno, x0, y0, x1, y1, text, tag, name in (ds["owed"] if ds else []):
-                out["equations"].append((f"displayed equation {tag or 'with no number'} on page {pno}, on no card: {one(text, 90)}",
+            if ds is None and os.path.exists(J(SRC(m.root, pid), pid + ".pdf")):
+                bad = m.__dict__.get("_pdf_unread", {}).get(pid)
+                out["notes"].append(f"its displayed equations are not listed here: the PDF could not be read ({bad})" if bad else "its displayed equations are not listed here: PyMuPDF is not installed (pip install pymupdf)")
+            place = {id(row): k for k, row in enumerate(displayed_equations(m, pid) or [], 1)}   # a candidate's number in the list `equations` prints
+            for row in (ds["owed"] if ds else []):
+                pno, x0, y0, x1, y1, text, tag, name = row
+                out["equations"].append((f"displayed equation {tag or 'with no number'} on page {pno}, on no card (candidate {place[id(row)]}): {one(text, 90)}",
                                          [f"crop it: {tool} figure {pid} {pno} {x0 - 4:.0f},{y0 - 4:.0f},{x1 + 4:.0f},{y1 + 4:.0f} {name}",
-                                          "then read the crop and card it: the LaTeX in the prose as a $$ block with the crop under it; in Codes the equation line with the same LaTeX" + (f" and (eq. {name[2:]})" if tag else "") + f", the anchor '{name}, p{pno}', and one symbol line for each symbol"], 1))
+                                          "then read the crop and card it: the LaTeX in the prose as a $$ block with the crop under it; in Codes the equation line with the same LaTeX" + (f" and (eq. {eq_number(tag)})" if tag else "") + f", the anchor '{name}, p{pno}', and one symbol line for each symbol"], 1))
+            if ds and ds["owed"]: out["hints"] = [f"A candidate that is not an equation (a row of a table, a label, a line of text): `{tool} equations {pid} --not <its number>[,<number> …] \"<why>\"` records it on the source card, and it is not asked for again."]
             for c in eqcards:   # 1b. an equation whose printed original has no crop, or that has no anchor at all
                 if c.id in eqs_nn: continue
                 an, para = eq_anchors(m, c), any(re.fullmatch(r"[bsc]\d{4}", a) for a in m.anchors(c))
@@ -9403,15 +9749,22 @@ def source_owed(m, pid):
             out["symbols"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}", L, len(st["owed"])))
         caps = captioned(m, pid)   # 3. a captioned figure or table with no crop
         for key in sorted(caps, key=lambda k: (k[0] != "F", int(k[1:]))):
-            if has_crop(m, pid, key) or figure_waived(figs_nn, key): continue
-            out["figures"].append((("Figure " if key[0] == "F" else "Table ") + f"{key[1:]}, captioned on page {caps[key]}, has no crop",
-                                   [f"`{tool} figure {pid} {caps[key]}` draws the page with a grid; choose the box, then `{tool} figure {pid} {caps[key]} <x0,y0,x1,y1> {key}` (for one panel: {key}a)",
-                                    f"a card that reads a result off it anchors '{key}, p{caps[key]}' and embeds the crop; or say on the source card why it needs none: '- figures_not_needed:: {key} — <why>'"], 1))
-        for c in ev:   # 4. a result read off a figure or a table that does not show it
-            if not unshown(m, c): continue
-            fa = [a for a in m.anchors(c) if re.fullmatch(r"(SI-)?[TF]\d+[a-z]*", a)]
-            out["shown"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: read off a {c.get('via')}" + (f" ({', '.join(fa)})" if fa else ", and anchors none") + " and shows no crop of it",
-                                 [f"crop the panel (`{tool} figure {pid} <page> <x0,y0,x1,y1> " + (fa[0].replace("SI-", "S") if fa else "<F2c>") + "`) and embed it in the card's prose; a crop named as the anchor is found without the embed"], 1))
+            if has_crop(m, pid, key) or key in table_data(m, pid) or figure_waived(figs_nn, key): continue
+            tab = key[0] == "T"
+            out["figures"].append((("Table " if tab else "Figure ") + f"{key[1:]}, captioned on page {caps[key]}, has " + ("neither a transcription nor a crop" if tab else "no crop"),
+                                   ([f"transcribe it exactly as printed to {pid}-{key}.csv in the source's folder, and a card that reads a result off it anchors '{key}, p{caps[key]}'; or crop it:"] if tab else [])
+                                   + [f"`{tool} figure {pid} {caps[key]}` draws the page with a grid; choose the box, then `{tool} figure {pid} {caps[key]} <x0,y0,x1,y1> {key}`" + ("" if tab else f" (for one panel: {key}a)"),
+                                      (f"or say on the source card why it needs neither: '- figures_not_needed:: {key} — <why>'" if tab else f"a card that reads a result off it anchors '{key}, p{caps[key]}' and embeds the crop; or say on the source card why it needs none: '- figures_not_needed:: {key} — <why>'")], 1))
+        for c in ev:   # 4. a result read off a figure that does not show it; 5. one read off a table that shows neither its transcription nor a crop
+            if unshown(m, c):
+                fa = [a for a in m.anchors(c) if re.fullmatch(r"(SI-)?[TF]\d+[a-z]*", a)]
+                out["shown"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: read off a figure" + (f" ({', '.join(fa)})" if fa else ", and anchors none") + " and shows no crop of it",
+                                     [f"crop the panel (`{tool} figure {pid} <page> <x0,y0,x1,y1> " + (fa[0].replace("SI-", "S") if fa else "<F2c>") + "`) and embed it in the card's prose; a crop named as the anchor is found without the embed"], 1))
+            elif unshown(m, c, "table"):
+                fa = [a for a in m.anchors(c) if re.fullmatch(r"(SI-)?T\d+[a-z]*", a)]; name = f"{pid}-" + (fa[0].replace("SI-", "S") if fa else "<T2>")
+                out["tables"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: read off a table" + (f" ({', '.join(fa)})" if fa else ", and anchors none") + " and shows neither its transcription nor a crop of it",
+                                      [f"transcribe the table exactly as printed to {name}.csv in the source's folder" + ("" if fa else " and anchor the card to the table ('T2, p5')") + ": the transcription of a table the card anchors is found, and so is one its text links ([[" + name + ".csv]]); or crop the table "
+                                       f"(`{tool} figure {pid} <page> <x0,y0,x1,y1> " + (fa[0].replace("SI-", "S") if fa else "<T2>") + "`)"], 1))
         for c, cond, trig in conditions_owed(m, pid):   # 5. a condition the vault's owner requires, which the card does not state
             out["conditions"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: names " + ", ".join(f"[[{t}]]" for t in trig) + f" and does not state its [[{cond}]]",
                                       [f"file: {relp(c.path, m.root)}", f"read: {anchors_to_read(m, c)}",
@@ -9426,9 +9779,10 @@ def owed_counts(m, pid):
 
 
 def owed_words(cnt, every=False):
-    """'3 equations, 5 symbols, 2 figures, 1 not shown' from the counts by kind; without `every`, only the kinds owed.
-    The conditions are named only where there are some: a vault whose owner requires none is not told of them."""
-    return ", ".join(f"{cnt[k]} {OWED_WORDS[k]}{'s' * (cnt[k] != 1 and k != 'shown')}" for k in OWED_KINDS if cnt[k] or (every and k != "conditions"))
+    """'3 equations, 5 symbols, 2 figures, 1 off a figure not shown, 0 off a table not shown' from the counts by kind;
+    without `every`, only the kinds owed. The conditions are named only where there are some: a vault whose owner
+    requires none is not told of them."""
+    return ", ".join(f"{cnt[k]} {OWED_WORDS[k][cnt[k] != 1]}" for k in OWED_KINDS if cnt[k] or (every and k != "conditions"))
 
 
 def owed_sources(m, every=False):
@@ -9441,18 +9795,28 @@ def owed_text(m, pid, kinds=OWED_KINDS, top=None):
     o, cnt, src = source_owed(m, pid), owed_counts(m, pid), m.cards.get(pid)
     L = [f"## {pid} {short_cite(src) if src else ''}".rstrip() + (f" [{src.status}]" if src else "") + ": " + (("owes " + owed_words(cnt)) if sum(cnt.values()) else "owes nothing")]
     if sum(cnt[k] for k in kinds): L.append(f"Work it from top to bottom, inside {relp(SRC(m.root, pid), m.root)}/ and nowhere else. Transcribe an equation from its crop, never from the text layer or from memory; choose a symbol's concept from the candidates, or say none and why.")
-    titles = {"equations": "Equations", "symbols": "Symbols not linked to a concept", "figures": "Figures and tables with no crop", "shown": "Results read off a figure or a table that do not show it",
-              "conditions": "Conditions the vault's owner requires that a card does not state"}
+    titles = {"equations": "Equations", "symbols": "Symbols not linked to a concept", "figures": "Figures with no crop, and tables with neither a transcription nor a crop", "shown": "Results read off a figure that do not show it",
+              "tables": "Results read off a table that show neither its transcription nor a crop of it", "conditions": "Conditions the vault's owner requires that a card does not state"}
     for n_, k in enumerate(OWED_KINDS, 1):
         if k not in kinds or not o[k]: continue
         L += ["", f"{n_}. {titles[k]} ({cnt[k]}" + (f", on {len(o[k])} card{'s' * (len(o[k]) != 1)}" if k == "symbols" else "") + ")"]
+        if k == "equations": L += o["hints"]
         for head, more, _n in (o[k] if top is None else o[k][:top]):
             L.append(f"- {head}"); L += ["    " + x for x in more]
         if top is not None and len(o[k]) > top: L.append(f"- … {len(o[k]) - top} more (`mesh.py owed {pid} --all`)")
     for x in o["notes"]: L += ["", f"Note: {x}."]
     acc = [f"{k}:: {v}" for k in ("equations_not_needed", "figures_not_needed") for v in (src.all(k) if src else [])]
     if acc: L += ["", "On the source card: " + "; ".join(acc)]
+    gone = dismissed_count(m, pid)
+    if gone: L += ["", f"Recorded as not equations, and not asked for: {gone} candidate{'s' * (gone != 1)} (the source card's not_equation lines; `mesh.py equations {pid}` lists them)."]
     return "\n".join(L)
+
+
+def dismissed_count(m, pid):
+    """How many candidates of the reader of displayed equations a source's card records as not equations."""
+    if not not_equations(m, pid): return 0
+    ds = displayed_state(m, pid)
+    return len(ds["dismissed"]) if ds else 0
 
 
 def completeness_counts(m):
@@ -9494,13 +9858,15 @@ def completeness_gate(m, what):
 
 
 def check_completeness(s, E, W, notes, only=None):
-    """2.3.15 in `check`: the symbol lines of every equation, a result read off a figure or a table that does not show
-    it, the not-needed lines of a source card, and the concept cards whose equations and figures are not shown as the
-    cards now stand."""
+    """2.3.15 in `check`: the symbol lines of every equation, a result read off a figure that shows no crop of it and
+    one read off a table that shows neither its transcription nor a crop, the not-needed and not-equation lines of a
+    source card, and the concept cards whose equations and figures are not shown as the cards now stand."""
     for c in sorted(s.evidence(only), key=lambda c: c.id):
         if c.all("equation") or c.all("symbol"): check_symbols(s, c, E, W)
         if unshown(s, c):
-            W.append(f"{c.id}: a result read off a figure or table shows no crop of it (via:: {c.get('via')}): embed the crop in the prose, or crop the panel its anchor names (`mesh.py figure {c.id[:4]} <page> <x0,y0,x1,y1> <name>`); `mesh.py owed {c.id[:4]}` lists what the source owes")
+            W.append(f"{c.id}: a result read off a figure shows no crop of it (via:: figure): embed the crop in the prose, or crop the panel its anchor names (`mesh.py figure {c.id[:4]} <page> <x0,y0,x1,y1> <name>`); `mesh.py owed {c.id[:4]}` lists what the source owes")
+        elif unshown(s, c, "table"):
+            W.append(f"{c.id}: a result read off a table shows neither the table's transcription nor a crop of it (via:: table): transcribe the table to {c.id[:4]}-T<n>.csv beside the source and anchor the card to it (T<n>) or link the file, or crop the table; `mesh.py owed {c.id[:4]}` lists what the source owes")
         for v in c.all("not_applicable"):
             ts = s.ids(v.split(" — ", 1)[0])[0]
             if not ts or any(s.cards[t].fam != "concept" for t in ts) or len(reason(v).split()) < 2: W.append(f"{c.id}: 'not_applicable:: {one(v, 50)}' names the condition as a concept link and then, after ' — ', says why it does not apply to this card")
@@ -9508,6 +9874,8 @@ def check_completeness(s, E, W, notes, only=None):
         for k in ("figures_not_needed", "equations_not_needed"):
             for v in src.all(k):
                 if len(reason(v).split()) < 3: W.append(f"{src.id}: '{k}:: {one(v, 50)}' says which and then, after ' — ', why in a few words")
+        for v in src.all("not_equation"):
+            if not NOT_EQUATION.match(v) or not reason(v): W.append(f"{src.id}: 'not_equation:: {one(v, 50)}' gives the candidate's page and box and then, after ' — ', a word of why, as `mesh.py equations {src.id} --not <its number> \"<why>\"` writes it: 'p4 71,512,300,530 — a row of Table 2'")
         rows = conditions_owed(s, src.id)
         if rows: W.append(f"{src.id}: cards that name a concept asking for a condition and do not state it: {len(rows)} ({', '.join(f'{c.id} [[{cond}]]' for c, cond, _t in rows[:4])}{' …' if len(rows) > 4 else ''}). `mesh.py owed {src.id} --kind conditions` lists each with the passage to read; the condition is asked by `requires` in MESH.json, the owner's statement")
     if not only: E.extend(requires_rules(s)[1])
@@ -9523,18 +9891,19 @@ def figure_coverage(m, only=None):
         rows = []
         for pid in owed_sources(m, every=True):
             caps, figs_nn = captioned(m, pid), not_needed(m, pid)[0]
-            with_ = [k for k in caps if has_crop(m, pid, k)]; waived = [k for k in caps if k not in with_ and figure_waived(figs_nn, k)]
+            with_ = [k for k in caps if has_crop(m, pid, k)]; data = [k for k in caps if k not in with_ and k in table_data(m, pid)]; waived = [k for k in caps if k not in with_ + data and figure_waived(figs_nn, k)]
             ds, n_lines = displayed_state(m, pid), sum(len(c.all("equation")) for c in source_evidence(m, pid))
+            real = {k: len(ds[k]) for k in ("carded", "waived", "owed")} if ds else None   # a candidate recorded as not an equation is no displayed equation
             if not caps and not (ds and sum(len(v) for v in ds.values())) and not n_lines: continue
-            none_ = [k for k in caps if k not in with_ and k not in waived]
-            rows.append(dict(pid=pid, caps=caps, figs=len(caps), figs_crop=len(with_), figs_waived=len(waived), figs_none=len(none_), waived=waived, none=none_,
-                             disp=sum(len(v) for v in ds.values()) if ds else None, disp_carded=len(ds["carded"]) if ds else None, disp_waived=len(ds["waived"]) if ds else None,
-                             disp_none=len(ds["owed"]) if ds else None, eq_lines=n_lines))
+            none_ = [k for k in caps if k not in with_ + data + waived]
+            rows.append(dict(pid=pid, caps=caps, figs=len(caps), figs_crop=len(with_), figs_data=len(data), figs_waived=len(waived), figs_none=len(none_), data=data, waived=waived, none=none_,
+                             disp=sum(real.values()) if ds else None, disp_carded=real["carded"] if ds else None, disp_waived=real["waived"] if ds else None,
+                             disp_none=real["owed"] if ds else None, disp_not=len(ds["dismissed"]) if ds else None, eq_lines=n_lines))
         return rows
     return [r for r in once(m, "coverage", make) if not only or r["pid"] in only]
 
 
-COVERAGE_KEYS = ("figs", "figs_crop", "figs_waived", "figs_none", "disp", "disp_carded", "disp_waived", "disp_none", "eq_lines")
+COVERAGE_KEYS = ("figs", "figs_crop", "figs_data", "figs_waived", "figs_none", "disp", "disp_carded", "disp_waived", "disp_none", "disp_not", "eq_lines")
 
 
 def health_completeness(m, sec):
@@ -9548,8 +9917,9 @@ def health_completeness(m, sec):
     for r in cv:
         for k in COVERAGE_KEYS: t[k] += r[k] or 0
     sec("What the sources' figures, tables and displayed equations have come to (`mesh.py figures --coverage`; neither list is complete)",
-        [f"figures and tables captioned in the anchored text: {t['figs']}; with a crop {t['figs_crop']}, said not to need one {t['figs_waived']}, with none {t['figs_none']}",
-         f"displayed equations that `equations` lists: {t['disp']}; on a card {t['disp_carded']}, said not to be needed {t['disp_waived']}, on none {t['disp_none']}; equation lines carded: {t['eq_lines']}"] if cv else [])
+        [f"figures and tables captioned in the anchored text: {t['figs']}; with a crop {t['figs_crop']}," + (f" tables held as a transcription {t['figs_data']}," if t["figs_data"] else "") + f" said not to need one {t['figs_waived']}, with none {t['figs_none']}",
+         f"displayed equations that `equations` lists: {t['disp']}; on a card {t['disp_carded']}, said not to be needed {t['disp_waived']}, on none {t['disp_none']}; equation lines carded: {t['eq_lines']}"
+         + (f"; candidates recorded as not equations: {t['disp_not']}" if t["disp_not"] else "")] if cv else [])
 
 
 def cmd_figures(m, args):
@@ -9568,15 +9938,18 @@ def cmd_figures(m, args):
     for r in rows:
         src = m.cards.get(r["pid"])
         print(f"{r['pid']} {short_cite(src) if src else ''}".rstrip())
-        print(f"  figures and tables captioned in the anchored text: {r['figs']}; with a crop {r['figs_crop']}" + (f"; said not to need one {r['figs_waived']} ({', '.join(lab(k) for k in order(r['waived']))})" if r["figs_waived"] else "")
+        print(f"  figures and tables captioned in the anchored text: {r['figs']}; with a crop {r['figs_crop']}" + (f"; held as a transcription {r['figs_data']} ({', '.join(lab(k) for k in order(r['data']))})" if r["figs_data"] else "")
+              + (f"; said not to need one {r['figs_waived']} ({', '.join(lab(k) for k in order(r['waived']))})" if r["figs_waived"] else "")
               + f"; with none {r['figs_none']}" + (": " + ", ".join(f"{lab(k)} (p{r['caps'][k]})" for k in order(r["none"])) if r["figs_none"] else ""))
         if r["disp"] is None: print(f"  displayed equations: not listed (the PDF or PyMuPDF is not here); equation lines carded: {r['eq_lines']}")
-        else: print(f"  displayed equations that `equations` lists: {r['disp']}; on a card {r['disp_carded']}" + (f"; said not to be needed {r['disp_waived']}" if r["disp_waived"] else "") + f"; on none {r['disp_none']}; equation lines carded: {r['eq_lines']}")
+        else: print(f"  displayed equations that `equations` lists: {r['disp']}; on a card {r['disp_carded']}" + (f"; said not to be needed {r['disp_waived']}" if r["disp_waived"] else "") + f"; on none {r['disp_none']}; equation lines carded: {r['eq_lines']}"
+                    + (f"; candidates recorded as not equations: {r['disp_not']}" if r["disp_not"] else ""))
         for k in COVERAGE_KEYS: t[k] += r[k] or 0
-    print(("\n" if rows else "") + f"Total, {len(rows)} source{'s' * (len(rows) != 1)}: {t['figs']} figures and tables captioned, {t['figs_crop']} with a crop, {t['figs_waived']} said not to need one, {t['figs_none']} with none; "
-          f"{t['disp']} displayed equations listed, {t['disp_carded']} on a card, {t['disp_waived']} said not to be needed, {t['disp_none']} on none; {t['eq_lines']} equation lines carded.")
-    print("Neither list is complete: a caption is found only at the start of a paragraph of the anchored text, and equations drawn inside figures, equations given in words and inline symbols are not listed. Look at the pages too. "
-          "`mesh.py owed <P###>` lays out what is left as a worklist; a source card accounts for what needs no card with '- figures_not_needed:: <which> — <why>' and '- equations_not_needed:: <which> — <why>'.")
+    print(("\n" if rows else "") + f"Total, {len(rows)} source{'s' * (len(rows) != 1)}: {t['figs']} figures and tables captioned, {t['figs_crop']} with a crop, " + (f"{t['figs_data']} tables held as a transcription, " if t["figs_data"] else "") + f"{t['figs_waived']} said not to need one, {t['figs_none']} with none; "
+          f"{t['disp']} displayed equations listed, {t['disp_carded']} on a card, {t['disp_waived']} said not to be needed, {t['disp_none']} on none; {t['eq_lines']} equation lines carded" + (f"; {t['disp_not']} candidate{'s' * (t['disp_not'] != 1)} recorded as not equations" if t["disp_not"] else "") + ".")
+    print("Neither list is complete: a caption is found only at the start of a paragraph of the anchored text, and equations drawn inside figures, equations set in a line of prose, equations given in words and inline symbols are not listed. Look at the pages too. "
+          "`mesh.py owed <P###>` lays out what is left as a worklist; a source card accounts for what needs no card with '- figures_not_needed:: <which> — <why>' and '- equations_not_needed:: <which> — <why>', "
+          "and `mesh.py equations <P###> --not <n> \"<why>\"` records a listed candidate that is not an equation.")
 
 
 def owed_run_order(m):
@@ -9594,12 +9967,12 @@ def owed_run_order(m):
 
 
 def cmd_owed(m, args):
-    """`owed [<P###> ...] [--kind equations|symbols|figures|shown|conditions] [--top <n>] [--all]`: what each source owes
-    of its equations, their symbols, its figures and the conditions the vault's owner requires, laid out so that a
+    """`owed [<P###> ...] [--kind equations|symbols|figures|shown|tables|conditions] [--top <n>] [--all]`: what each source owes
+    of its equations, their symbols, its figures and tables and the conditions the vault's owner requires, laid out so that a
     reader or an agent can work one source from top to bottom inside its folder. Naming no source lists the sources that owe, most first. `owed --run [--budget
     <tokens>]`: the order for a calibration run. The command writes nothing; its last line gives the counts by kind
     and an estimate of its own size in tokens (characters / 4), as a reader's budget."""
-    use = "owed: owed [<P###> ...] [--kind equations|symbols|figures|shown|conditions] [--top <n>] [--all] | owed --run [--kind <kind>] [--budget <tokens>]"
+    use = "owed: owed [<P###> ...] [--kind equations|symbols|figures|shown|tables|conditions] [--top <n>] [--all] | owed --run [--kind <kind>] [--budget <tokens>]"
     o, rest = opts_any(args, ("--kind", "--top", "--budget"), ("--all", "--run"), "owed")
     for k in ("top", "budget"):
         if k in o and not str(o[k]).isdigit(): sys.exit(f"owed: --{k} takes a number\n{use}")
@@ -9638,8 +10011,10 @@ def cmd_owed(m, args):
         out += [f"{pid} {short_cite(m.cards[pid])} [{m.cards[pid].status}]: {owed_words(cnt)}" for pid, cnt in rows[:cap]]
         if len(rows) > cap: out.append(f"… {len(rows) - cap} more sources (`--top <n>`, `--all`)")
     text = "\n".join(out).rstrip("\n"); n = sum(tot[k] for k in kinds)
+    gone = sum(dismissed_count(m, pid) for pid in (rest or owed_sources(m))) if "equations" in kinds else 0   # of the sources this list is about
     if text: print(text + "\n")
-    print("Owed: " + (owed_words(part(tot), every=len(kinds) > 1) + f", in {len(who)} source{'s' * (len(who) != 1)}" if n else "nothing") + f" · about {len(text) // 4} tokens to read this list (characters / 4)")
+    print("Owed: " + (owed_words(part(tot), every=len(kinds) > 1) + f", in {len(who)} source{'s' * (len(who) != 1)}" if n else "nothing") + (f" · {gone} candidate{'s' * (gone != 1)} recorded as not equations" if gone else "")
+          + f" · about {len(text) // 4} tokens to read this list (characters / 4)")
 
 
 def scan_notkey(m, pid):
@@ -22208,11 +22583,12 @@ sync ["<message>"]            pull from GitHub, build, commit and push: at the s
 refs <P###> [--force]         extract a source's reference list into P###_refs.md, with where each reference is cited
 cite <P###> [--update] [--force]  turn the checked reference list into reference cards (references/R####), one per cited work; --update rewrites the cards only this source cites from the checked list, and stops if the list looks shifted against the cards (--force to go on); an entry marked `kind:: note` (the authors' note, a funding note) is skipped
 place <P###|id> [--by-card]   where new evidence goes: findings, tensions, gaps and hypotheses each card bears on, and what each match calls for
-equations <P###> [--si]       displayed equations of a source, with boxes to crop (figure ... eq4) and transcribe into LaTeX
+equations <P###> [--si]       displayed equations of a source, with boxes to crop (figure ... eq4) and transcribe into LaTeX; --why adds what was passed over
+equations <P###> --not <n>[,<n> ...] "<why>"   record on the source card that candidates of that list are not equations: `owed` never asks for them again
 latex <card id>               render a card's equation:: lines beside the cropped original, to check the transcription
 symbols [<P###>|<card>]       the equations with symbols not yet linked to a concept: the LaTeX, the symbols owed, the variables the card names
 symbols --concept <concept>   every equation in which a symbol stands for the concept, with the symbol each source uses: the map between notations
-owed [<P###> ...] [--kind equations|symbols|figures|shown|conditions] [--top n] [--all]   what each source owes of its equations, their
+owed [<P###> ...] [--kind equations|symbols|figures|shown|tables|conditions] [--top n] [--all]   what each source owes of its equations, their
                               symbols, its figures and the conditions the owner requires (`requires` in MESH.json), as a worklist for one
                               source's folder; `owed --run [--kind <kind>] [--budget <tokens>]`: the order for a calibration run
 figures [<P###> ...] --coverage   each source's captioned figures and tables against its crops, and its displayed equations against those carded
@@ -22358,6 +22734,7 @@ MARKERS = {
     "doi": dict(on=["source", "reference", "dataset", "code"], form="<DOI>", means="The work's DOI, by which works are matched and looked up.", reads=["build", "check", "cite", "queue", "forward"], writes=["cite", "queue"] + _ADD),
     "coverage": dict(on=["source"], many=True, form="<unit> | <depth> | <what it holds>", values=DEPTHS, means="How closely one section, table, figure or supplementary item was read; the record of what has not been.", reads=["build", "check", "progress", "gaps", "health", "report"], writes=["experiment"] + _ADD),
     "equations_not_needed": dict(on=["source"], many=True, form="<which: eq. 3, p4, a card's id, or all> — <why>", means="Displayed equations of the source, or model cards, that need no equation card, with the reason: they are accounted for, and `owed` does not list them.", reads=["owed", "figures", "ingest", "health", "check"], writes=_ADD),
+    "not_equation": dict(on=["source"], many=True, form="p<page> <x0>,<y0>,<x1>,<y1> — <why>", means="A candidate of the list `equations` prints that someone looked at and found is not an equation, by its page and box: `owed` never asks for it again.", reads=["owed", "equations", "figures", "ingest", "health", "check"], writes=["equations"]),
     "figures_not_needed": dict(on=["source"], many=True, form="<which: Fig. 3, Table 1, Figures 2 to 4, or all> — <why>", means="Captioned figures or tables of the source that need no crop, with the reason: they are accounted for, and `owed` does not list them.", reads=["owed", "figures", "ingest", "health", "check"], writes=_ADD),
     "finished": dict(on=["source"], form="<date> | <cards, and how each was drawn> | every gate passed, 0 check lines", means="The source went through every gate of the ingestion pipeline; only `ingest <P###> finish` writes it, and a source integrated since 2.3.12 without it is an error.", reads=["ingest", "check"], writes=["ingest"]),
     "pass": dict(on=["source"], many=True, form="<date> | <kind> | <cards> | <verification>", means="One extraction pass over the source.", reads=["progress", "chronology", "report"], writes=_ADD),
@@ -22532,14 +22909,14 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-concept-scan"], keyword="symbol::",
          survives="a concept merge points a symbol line's link at the concept kept, as it does every link; a retired card's equations and figures leave the concept cards at the next build; upgrade leaves cards alone, and the sections appear at the first build after it",
          tested_by="a concept card gains its equations and figures from the evidence cards that name it, with no hand step"),
-    dict(name="what a source owes of its equations, symbols and figures", weekly="reports the Completeness owed line, from `health`, and the first sources of `owed --run`", since="2.3.15", lines=["equations_not_needed", "figures_not_needed", "not_applicable"], settings=["completeness_ceiling", "requires"],
-         stored="nothing of its own: worked out at each run from the cards, the crops in each source's folder, the captions of its anchored text and the displayed equations of its PDF (kept on each computer in index/.scratch/cache against the PDF's checksum and the reader's version); `- equations_not_needed::` and `- figures_not_needed::` lines on a source card; `- not_applicable::` lines on evidence cards; in MESH.json the ceiling, and `requires`, the owner's statement of the conditions a card must state",
-         written_by="owed (it writes nothing: it lays out what a reader writes; the not-needed lines are written by hand as brain-mesh-add-paper says)",
-         checked_by="check warns of a not-needed line with no reason, of a result read off a figure or a table that does not show it, once a source of the cards that lack a condition the owner requires, and of a not_applicable line with no reason; it gives an error for an entry of `requires` that cannot be read or names a concept the vault does not hold; `ingest` holds a source at the step complete while `owed` lists anything for it, so `ingest <P###> finish` refuses",
+    dict(name="what a source owes of its equations, symbols and figures", weekly="reports the Completeness owed line, from `health`, and the first sources of `owed --run`", since="2.3.15", lines=["equations_not_needed", "figures_not_needed", "not_equation", "not_applicable"], settings=["completeness_ceiling", "requires"],
+         stored="nothing of its own: worked out at each run from the cards, the crops in each source's folder, the captions of its anchored text and the displayed equations of its PDF (kept on each computer in index/.scratch/cache against the PDF's checksum and the reader's version); `- equations_not_needed::`, `- figures_not_needed::` and `- not_equation::` lines on a source card; a table's transcription beside its source (P012-T2.csv); `- not_applicable::` lines on evidence cards; in MESH.json the ceiling, and `requires`, the owner's statement of the conditions a card must state",
+         written_by="owed (it writes nothing: it lays out what a reader writes; the not-needed lines are written by hand as brain-mesh-add-paper says); equations --not (the not_equation lines)",
+         checked_by="check warns of a not-needed line with no reason, of a not_equation line without its page, box and reason, of a result read off a figure that shows no crop of it and of one read off a table that shows neither its transcription nor a crop, once a source of the cards that lack a condition the owner requires, and of a not_applicable line with no reason; it gives an error for an entry of `requires` that cannot be read or names a concept the vault does not hold; `ingest` holds a source at the step complete while `owed` lists anything for it, so `ingest <P###> finish` refuses",
          reminded_by="health and sync say what is owed while anything is; over the ceiling the user set no new paper is started; `owed --run` gives the order for a calibration run", marks=["def completeness_line", "def completeness_gate", "Completeness owed"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-housekeeping"], keyword="mesh.py owed",
          survives="a source finished or integrated before 2.3.15 is not reopened or demoted: what it owes is debt, counted and worked at calibration runs; a merge keeps the lines of the card kept, as any Codes line; a PDF is read again for its displayed equations only when it or the rule that finds them changes, not at an upgrade",
-         tested_by="owed lists each of the four kinds, a carded equation leaves the list by its own number, and --kind keeps one kind"),
+         tested_by="owed lists each kind, a carded equation leaves the list by its own number, and --kind keeps one kind"),
     dict(name="a model's interface", weekly="none needed: input and output are optional and owed by no source, and so is parameter, under trial: two independent readers did not yet agree on it reliably", since="2.0.0", lines=["input", "output", "parameter"],
          stored="`- input::`, `- output::` and `- parameter::` lines in the Codes of an evidence card of type model, the first two linking a variable concept, a parameter named by a link or by the paper's own name for it",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
@@ -23084,7 +23461,7 @@ def main():
     elif c == "mentions": cmd_mentions(m, a[0])
     elif c == "remove": cmd_remove(m, a[0], "--force" in a, a[a.index("--why") + 1] if "--why" in a else "")
     elif c == "cite": cmd_cite(m, a[0], "--update" in a, "--force" in a)
-    elif c == "equations": cmd_equations(m, a[0], "_SI" if "--si" in a else "")
+    elif c == "equations": cmd_equations(m, a[0], a[1:])
     elif c == "latex": cmd_latex(m, a[0])
     elif c == "symbols": cmd_symbols(m, a)
     elif c == "owed": cmd_owed(m, a)

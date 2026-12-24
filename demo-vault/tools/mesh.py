@@ -1967,6 +1967,7 @@ class Mesh:
         if not only:
             s.dupes(E, W); s.retraction_warnings(W)
             W.extend(review_due_lines(s))
+            W.extend(correction_due_lines(s))  # 2.3.12
             dkey = {}
             for d in [c for c in s.pages("DC") if not c.get("retired")]:
                 for k_ in [d.id[0] + ":" + x.lower().rstrip("/") for x in (d.get("doi"), d.get("accession"), d.get("repo")) if x] + ([d.id[0] + ":" + " ".join(d.get("name").lower().split())] if d.get("name") else []):  # not url: one portal or repository holds many data sets
@@ -5326,6 +5327,7 @@ def ingest_own(pid, lines):
     head = re.compile(r"^(\[\[[^\]]+\]\] )?" + pid + r"(?![0-9])")
     for w in lines:
         if head.match(w) or (pid + "-" in w and "parallel results from different sources" in w) or re.search(r"(?<![A-Za-z0-9])" + pid + r" bears on", w) \
+                or re.search(r": links " + pid + r"-\d{3}, corrected on ", w) \
                 or ("is a proposed concept" in w and f"({pid}" in w):
             (waits if any(k in w for k in INGEST_WAITS + INGEST_FACTS) else own).append(w)
     return own, waits
@@ -5377,7 +5379,8 @@ def ingest_state(m, pid):
     rdy = [x for x in handover_items(m, pid) if x[2] == "ready"]
     bears = [w for w in own_w if re.search(r"(?<![A-Za-z0-9])" + pid + r" bears on", w)]
     cl = [w for w in own_w + own_e if w.startswith(pid + "-claims")]
-    owed = ([f"{len(rdy)} handover items not applied"] if rdy else []) + ([f"{len(bears)} gaps, tensions or contradictions it bears on with no decision recorded (e.g. {bears[0].split(':')[0]})"] if bears else []) + ([f"claims card: {one(cl[0], 90)}"] if cl else [])
+    carry = [w for w in own_w if re.search(r": links " + pid + r"-\d{3}, corrected on ", w)]
+    owed = ([f"{len(carry)} hub or synthesis lines rest on cards corrected since they were written (e.g. {carry[0].split(':')[0]})"] if carry else []) + ([f"{len(rdy)} handover items not applied"] if rdy else []) + ([f"{len(bears)} gaps, tensions or contradictions it bears on with no decision recorded (e.g. {bears[0].split(':')[0]})"] if bears else []) + ([f"claims card: {one(cl[0], 90)}"] if cl else [])
     rows.append(("integrate", not owed, "; ".join(owed), f"`handover {pid} --apply` (run by `ingest {pid} next`), then add-paper step 8: a decision on every finding, gap, tension and contradiction it bears on, its findings linked into the claims card"))
     # 8. close: the cited works indexed, the citing works searched
     unidx = [r.id for r in m.cards.values() if r.fam == "reference" and not r.get("retired") and r.status != "held" and not r.all("concepts") and not concepts_none(r) and any(p == pid for p, _n, _b in ref_cites(r))]
@@ -5458,12 +5461,37 @@ def review_due_lines(m):
             for p, src, best, sc in review_due(m)]
 
 
+def correction_due(m):
+    """[(shared card, evidence card, the date it was corrected)] for each hub or synthesis card whose prose links an
+    evidence card corrected after the shared card was last updated: a card a reader corrects must not stay wrong in the
+    lines that repeat it (2.3.12)."""
+    fixed = {}
+    for c in m.cards.values():
+        if c.fam == "evidence" and not c.get("retired"):
+            ds = [d for v in c.all("corrected") for d in re.findall(r"^\s*(\d{4}-\d{2}-\d{2})", v)]
+            if ds: fixed[c.id] = max(ds)
+    out = []
+    for p in (m.cards.values() if fixed else []):
+        if p.fam not in ("concept", "page") or p.get("retired"): continue
+        upd, seen = str(p.fm.get("updated") or "")[:10], set()
+        for tg, _a, _d in WIKI.findall(p.prose()):
+            r = m.resolve(tg)
+            if r in fixed and fixed[r] > upd and r not in seen: seen.add(r); out.append((p, r, fixed[r]))
+    return out
+
+
+def correction_due_lines(m):
+    """The check lines for correction_due (shared by check and ingest)."""
+    return [f"{p.id}: links {cid}, corrected on {d} after {p.id} was last updated ({str(p.fm.get('updated') or 'no date')[:10]}): carry the correction into each line that rests on {cid}, or confirm the line still holds; then set its 'updated:' date"
+            for p, cid, d in correction_due(m)]
+
+
 def ingest_check(m, pid):
     """check, scoped to one source for speed: its own cards in full, and the two vault-wide passes whose lines can
     name it (parallel results between sources, and the decisions owed on synthesis cards it bears on)."""
     m.err, m.warn = [], []; m.check(pid)
     E_, W_ = [], []; m.dupes(E_, W_)
-    m.err += E_; m.warn += W_ + review_due_lines(m)
+    m.err += E_; m.warn += W_ + review_due_lines(m) + correction_due_lines(m)
 
 
 def proposal_files(root):
@@ -21202,7 +21230,7 @@ MARKERS = {
     "kind": dict(on=["source", "concept", "reference", "gap", "contradiction"], form="<the kind, from the list for the card's type>", values={"source": SOURCE_KINDS, "concept": CONCEPT_KINDS, "gap": GAP_KINDS, "contradiction": CONTRA_KINDS}, means="What sort of thing the card is: a source's kind of work, a concept's kind, a cited work's BibTeX type, a gap's or a contradiction's kind.", reads=["build", "check", "concept", "table", "contradictions", "gaps"], writes=["propose", "adopt", "build", "cite", "contradictions", "experiment"] + _ADD),
     "concepts": dict(on=["evidence", "reference"] + [p[1] for p in PAGES.values()], many=True, form="[[<concept>]], [[<concept>]] (on a cited work also: none — <why>)", means="Every concept the card involves beyond its values and conditions, which puts it on their hubs.", reads=["build", "check", "ask", "zoom", "scan", "literature"], writes=["contradictions", "experiment", "scan", "resolve", "tidy", "brain-mesh-citation-index"] + _ADD),
     "origin": dict(on=["evidence", "concept"], form="claude | made by the user, <date>", values=ORIGIN, means="Whose reading the statement is (the authors' unless it says claude), or that the user made the concept from a note of their own.", reads=["check", "report"], writes=["build"] + _ADD),
-    "corrected": dict(on=CARD_KINDS, many=True, form="<date> — <what changed>", means="The card was fixed after a published correction, which its anchor points into.", reads=["check", "health"], writes=["brain-mesh-housekeeping"]),
+    "corrected": dict(on=CARD_KINDS, many=True, form="<date> — <what changed>", means="The card was fixed: after a published correction, which its anchor points into, or when a verifying reader found it wrong against the page. Every hub and synthesis card whose prose links it and was last updated before that date owes a look (2.3.12).", reads=["check", "health", "ingest"], writes=["brain-mesh-housekeeping", "brain-mesh-add-paper"]),
     "retraction_checked": dict(on=["evidence", "claims"] + [p[1] for p in PAGES.values()], many=True, form="<P### or card> — <what changed>", means="The card was reviewed after a retraction of something it rests on.", reads=["check", "health"], writes=["brain-mesh-housekeeping"]),
     "retracted": dict(on=["source", "evidence"], form="<date and reason>", means="The source, or the single card, was retracted.", reads=["build", "check", "health", "mark", "ask", "draft"], writes=["brain-mesh-housekeeping"]),
     # evidence cards

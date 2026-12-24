@@ -36,6 +36,12 @@ Three gates that no reader could clear truthfully, found by the verifying reader
 - `mark` put a figure or table label on the first match on the page, which could be inside "Supplementary Figure 2"
   or an in-text mention: it now goes on the caption, a block that opens with the label, and never inside a longer label.
 
+A correction now reaches the lines that repeat it. The readers corrected 114 cards; 90 hub and synthesis cards linked
+them and 19 of those still said the old, wrong thing (a direction, a scope, a number), with nothing to say so. A card
+a reader changes gets `- corrected:: <date> — <what changed>`; a hub or synthesis card whose prose links it and was
+last updated before that date is listed by `check`, and holds the paper's integrate gate in `ingest`, until the
+correction is carried or the line confirmed and the card's `updated:` date set.
+
 Two faults found on the same run are mended:
 
 - `cite --update` rewrote a reference card cited only by the paper from its checked list entry and dropped every

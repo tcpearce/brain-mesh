@@ -7245,6 +7245,13 @@ assert mesh.label_spot(fitz, d, ["Figure 2"], [2], fl) is None
 PY
   [ $bad = 0 ] && pass "a figure or table label goes on its caption, never inside a longer label" || fail "label placement"
 else echo "skip PyMuPDF is not installed: label placement is not tested"; fi
+rm -rf "$T/ig3"; cp -r "$ROOT/demo-vault" "$T/ig3"; cd "$T/ig3"; cp "$MESH" tools/mesh.py; bad=0
+EC=$(ls sources/P001-*/P001-003-*.md); KC=$(ls findings/K001-*.md)
+sed -i 's/^## Codes$/## Codes\n- corrected:: 2027-01-05 — the capacity is 4.1, not 4.2, read again from the table/' $EC
+python3 tools/mesh.py check > k1.txt 2>&1 || true; grep -q "K001: links P001-003, corrected on 2027-01-05 after K001 was last updated (2026-11-20)" k1.txt || bad=1
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py ingest P001 > k2.txt 2>&1 || true; grep -q "^  OWED  integrate .*hub or synthesis lines rest on cards corrected since they were written" k2.txt || bad=1
+sed -i 's/^updated: .*/updated: 2027-01-06/' $KC; python3 tools/mesh.py check > k3.txt 2>&1 || true; ! grep -q "K001: links P001-003, corrected on" k3.txt || bad=1
+[ $bad = 0 ] && pass "a hub or finding that links a card corrected after it was written owes a look, and ingest holds the paper's integrate gate on it" || { grep -i "corrected\|integrate" k1.txt k2.txt k3.txt | head; fail "correction not carried"; }
 cd "$ROOT"
 
 echo "ALL TESTS PASSED"

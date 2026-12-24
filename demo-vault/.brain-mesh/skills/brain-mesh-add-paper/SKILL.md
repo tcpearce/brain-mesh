@@ -41,6 +41,11 @@ line left on the source but a proposed concept that waits on the user, or a note
   and the draw gate reads it.
 - Every paper gets the independent reader of step 7, not only a high-priority one: a reader who did not write the
   cards finds what the writer cannot.
+- **calibrate** (2.3.13) stands between link and integrate: it is owed while the paper has results whose pairs with
+  a conclusion's line are not judged, the list `mesh.py calibrate digest P012` prints (step 8, **Judge the paper's
+  evidence**). It holds `finish` back for a paper first read on or after 2.3.13's date. For an earlier paper the step
+  shows as passed and its pairs stay in what calibration owes (`mesh.py calibrate`); a vault may set
+  `"calibrate_from"` in `MESH.json` to an earlier date to hold such papers too, never to a later one.
 
 ## 0. Gather the whole source first
 
@@ -455,6 +460,16 @@ Then follow the change through the ontology:
 
 Once the source is integrated, `check` warns about every open gap, tension or hypothesis it bears on that still has no decision.
 
+### Judge the paper's evidence against the conclusions it bears on (2.3.13)
+
+Once the paper's cards are verified and linked, and while the paper is still open, its results are judged against every conclusion they could bear on: this is the calibrate step of `ingest`, which stands between link and integrate. The cost grows with the paper, never with the brain, because the tool hands over only the lines this paper's cards are paired with:
+
+1. **Digest.** `python3 tools/mesh.py calibrate digest P012` prints, by conclusion, each expectation line (`expects::`, or a format-2 `predicts::` line) that names a variable one of the paper's observation, model or oddity cards reports, under conditions that card does not exclude, with the card's value, statistic and conditions beside it. A card that does not state a condition of the line is kept and marked "condition not stated".
+2. **Judge.** For each pair, one verdict with its reason: `supports`, `contradicts`, `narrows` (it holds only under a condition the line does not state: name the condition), `outside` (the card does not test the line) or `unclear` (it cannot be told from the card). Judge what the card measured, not what its authors conclude from it. A pair the tool did not offer may be judged too; it is recorded as the reader's, and counts in the pairing's miss rate.
+3. **Record.** `python3 tools/mesh.py calibrate judge <conclusion> <evidence> <verdict> "<reason>" [--line <n>] --by <who>`, or all at once from a table (`--from <file>`, the columns `| conclusion | evidence | verdict | reason | line | by |`; one faulty row and the whole file is refused). The command prints every standing the judgements moved. The digest ends with what the paper's results did to the theories and hypotheses (`mesh.py calibrate data P012` sets each result beside every account): a result that separates two rivals, one an account forbids, and one no account bears on are each worth a line in the report to the user.
+
+The tool never judges and never changes a conclusion's text. A standing that moved puts the card on the list of text to be revised (`mesh.py calibrate moved`); a theory's text changes on the user's word.
+
 ### The claims card
 
 Every paper, preprint, thesis or report gets a claims card, `P012-claims.md`, written once the source's cards are linked to the findings.
@@ -510,5 +525,7 @@ Use this when a question needs a detail the cards do not hold but the papers may
 5. Update the coverage lines of sources read more deeply, then run steps 6 to 10.
 
 ## Own results
+
+**Own results are kept apart (2.3.13).** A judgement whose evidence is a result of the brain's own (a source of kind `own-result`, the sealed run of an experiment, or a card marked `origin:: claude`) never moves a conclusion's standing against the literature: it shows on a second line, with the brain's own results, naming the experiment.
 
 The user's own experimental results enter exactly like a paper, with `kind:: own-result` on the source card and `- experiment:: [[E001]]` when they come from a registered experiment. Anchor the lab note or results file. When it is not a PDF, cards link to the paragraph with `[[P003_text#^b0002|open passage]]` in the Source line. Card every measured value, including nulls and failed runs, and card protocol deviations as limitations. Link the cards to the literature cards they replicate, contradict or extend. Own results get no special weight: a conflict with a paper is a tension. Then use `brain-mesh-experiment` to assess the outcome.

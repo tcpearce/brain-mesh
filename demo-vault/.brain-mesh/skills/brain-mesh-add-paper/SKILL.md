@@ -263,7 +263,6 @@ number. The examples are the demo vault's.
   - A fit to one statistic of a data set scored on another statistic of the same data is `same data`.
   - Parameters fitted on one kind of sample and tested on separately measured samples of another kind is `independent data`.
   - A card that already has `fitted_on::` or `tested_on::` keeps them and gains the `test_kind::` line.
-  - A method card that carries `fitted_on::` or `test_kind::` may carry the `parameter::` lines too.
 - **Which model a result tests, `tests_model::` (2.3.15).** Whenever a result compares a model with data, on the
   observation or oddity card of that result, one line for each model:
   `- tests_model:: [[P003-040]] — holds; our own capacity at 45 °C against the line through Smith and Jones's two points`.

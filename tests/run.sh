@@ -8329,7 +8329,7 @@ grep -q "^2\. New data against theory: " w1.txt && grep -Eq "^   [0-9]+ pairs ne
 grep -q "^3\. New data sets: 1 added since $D; untested lines of theories and hypotheses they could test: 1 (\`mesh.py calibrate untested --since $D\`" w1.txt && grep -q "^   D060: H001 line 1: binding-capacity | solvent = water; temperature = 60 degC" w1.txt || bad=1
 grep -q "^5\. Premises: not built in this version (there is no premise card yet)$" w1.txt && grep -q "^6\. Standings and measures: the standing of every one of the [0-9]* conclusions is worked out again at each command" w1.txt && grep -Eq "^11\. Sweep: [0-9]+ of [0-9]+ conclusions due" w1.txt && grep -q "^15\. Report: \`mesh.py calibrate report --since $D\`" w1.txt || bad=1
 for k in 1 7 8 9 10 12 13; do grep -q "^$k\. [A-Z][a-z ]*: not built in this version" w1.txt || { echo "stage $k"; bad=1; }; done
-[ "$(grep -o '^[0-9]*\. ' w1.txt | tr -d '. \n')" = "01234567891011121314" ] || bad=1
+[ "$(grep -o '^[0-9]*\. ' w1.txt | tr -d '. \n')" = "0123456789101112131415" ] || bad=1
 [ $bad = 0 ] && pass "calibrate run prints the worklist in stage order, naming the new source, the new data set and the sealed run, and the stages not built" || { cat w1.txt; fail "calibration run: the worklist"; }
 python3 tools/mesh.py calibrate run --since $D --budget 300 > w2.txt; set -- $(sed -n 's/^   \([0-9]*\) pairs never judged; \([0-9]*\) printed within the budget of 300 tokens, \([0-9]*\) left as owed and carried to the next run:$/\1 \2 \3/p' w2.txt)
 [ "${2:-0}" -ge 1 ] && [ "${3:-0}" -ge 1 ] && [ $(($2 + $3)) = "$1" ] && [ "$(grep -Ec '^     [0-9]+\. P0' w2.txt)" = "$2" ] || bad=1

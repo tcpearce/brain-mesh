@@ -7343,6 +7343,19 @@ assert S(r"A = \int_0^{\tau} c(t)\,dt") == ["A", "\\tau", "c", "t"] and S(r"d = 
 assert S(r"q_{\mathrm{max}} + q_{max} + q_{\max}") == ["q_{max}"] and S(r"\hat{y} = \beta x + \mathbf{w}") == ["\\hat{y}", "\\beta", "x", "w"]
 assert set(("e", "\\pi", "d", "\\sum", "\\log", "\\exp", "\\ln")) <= M.SYMBOL_EXEMPT
 PY
+python3 - <<'PY' && pass "a name of several letters is one symbol where a symbol line gives it, where digits follow it, where it stands alone beside an equals sign, where it names a concept or is set in roman type; any other run is a product of letters" || fail "eq_symbols: names of several letters"
+import sys; sys.path.insert(0, "tools"); import mesh as M
+S = lambda t, *a: M.eq_symbols(t, *a)[0]
+assert S(r"q = \frac{q_{max} c / BC50_i}{1 + c / BC50_i + x / BC50_1}") == ["q", "q_{max}", "c", "BC50_i", "x", "BC50_1"], S(r"q = \frac{q_{max} c / BC50_i}{1 + c / BC50_i + x / BC50_1}")
+assert S(r"RSS_j = \sum_i (q_i - y_i)^2") == ["RSS_j", "q_i", "y_i"] and S(r"y = AB + KT") == ["y", "A", "B", "K", "T"]
+assert S(r"y = AB + KT", ["KT"]) == ["y", "A", "B", "KT"] and S(r"y = kT + T", ["kT"]) == ["y", "kT", "T"] and S(r"y = AB + KT", (), lambda run: run == "AB") == ["y", "AB", "K", "T"]
+assert S(r"y = BC_{50} x", (), lambda run: run == "BC50") == ["y", "BC_{50}", "x"] and S(r"y = BC_{50} x") == ["y", "B", "C_{50}", "x"]
+assert S(r"y = \mathrm{BC}_i + \operatorname{loss} x + \text{gain}_2 \text{ where } \mathrm{Log}(z) + 5\,\mathrm{mM}") == ["y", "BC_i", "loss", "x", "gain_2", "z"]
+N = M.sym_name
+assert [N(x) for x in ("BC50_i", r"\mathrm{BC50}_{12}", "$RSS$", "k", "T_0", "K c", r"q_{max}", "log")] == ["BC50", "BC50", "RSS", "", "", "", "", ""]
+C = lambda a, b: M.sym_covers(a, b, set())
+assert C("BC50_i", "BC50_1") and C("BC50", "BC50_{12}") and C("BC50_i", "BC50_i") and not C("BC50_1", "BC50_2") and not C("BC50", "BC50_{max}") and not C("K_i", "K_1")
+PY
 python3 tools/mesh.py check > s0.txt 2>&1 || true
 grep -q "^warn  P001-021: equation with symbols not linked: Q, T, Q_0, k, T_0 — write one '- symbol:: <LaTeX of the symbol> = \[\[<concept>\]\] — <what it is here>' line for each" s0.txt && grep -q "^warn  P001-020: equation with symbols not linked: q, q_{max}, K, c " s0.txt \
   && pass "check warns of an equation with symbols not linked, and lists them" || { cat s0.txt; fail "symbols owed"; }
@@ -7364,6 +7377,13 @@ printf -- '- symbol:: z = [[temperature]] — a letter the equation does not hol
 python3 tools/mesh.py check P001 > s2.txt 2>&1 || true
 grep -q "^ERROR P001-021: 'symbol:: z' names a symbol the card's equations do not contain (they hold Q, T, Q_0, k, T_0)" s2.txt && grep -q "^ERROR P001-021: 'symbol:: k' links P001-003, which is not a concept" s2.txt && grep -q "^ERROR P001-021: 'symbol:: Q_0 \[\[binding-capacity\]\]' is not in the form" s2.txt \
   && grep -q "^warn  P001-021: 'symbol:: T' gives the unit K, and \[\[temperature\]\] is a variable in degC, another unit" s2.txt && pass "a symbol line that links no concept, names a symbol the equation lacks or is out of form is refused, and another unit is warned of" || { cat s2.txt; fail "symbol errors"; }
+cp "$T/c21.md" $C21
+# a name of several letters on a card: read whole, linked by one line, refused where the equation does not hold it
+sed -i 's/^- equation:: .*$/- equation:: Q = Q_0 \\frac{1 - T \/ BC50_i}{RSS + BC50_1} (eq. 3)/' $C21
+python3 tools/mesh.py symbols P001-021 > z1.txt; printf -- '- symbol:: BC50_i = [[temperature]] — the temperature at which half the capacity of film i is lost; unit degC\n- symbol:: RSS = none — the misfit of the line, which no concept holds\n' >> $C21
+python3 tools/mesh.py symbols P001-021 > z2.txt; python3 tools/mesh.py check P001 > z3.txt 2>&1 || true; sed -i 's/^- symbol:: RSS = /- symbol:: BD50_i = /' $C21; python3 tools/mesh.py check P001 > z4.txt 2>&1 || true
+grep -q "^  owed: Q, Q_0, T, BC50_i, R, S, BC50_1$" z1.txt && grep -q "^  owed: Q, Q_0, T$" z2.txt && ! grep -q "ERROR P001-021" z3.txt && grep -q "^ERROR P001-021: 'symbol:: BD50_i' names a symbol the card's equations do not contain" z4.txt \
+  && pass "a symbol line for a name of several letters with an index is accepted, answers for its numbered members, and owes none of its letters" || { cat z1.txt z2.txt z4.txt; grep "P001-021" z3.txt; fail "symbol lines: names of several letters"; }
 cp "$T/c21.md" $C21; cd "$ROOT"
 # 2.3.15: what a source owes of its equations, symbols and figures: the worklist, the step that holds back `ingest finish`, the debt and its ceiling
 if python3 -c "import pymupdf" 2> /dev/null || python3 -c "import fitz" 2> /dev/null; then

@@ -8721,6 +8721,13 @@ SYMBOL_EXEMPT = frozenset(["e", "\\pi", "d", "\\sum", "\\prod", "\\int", "\\oint
                            "\\arcsin", "\\arccos", "\\arctan", "\\max", "\\min", "\\sup", "\\inf", "\\lim", "\\arg", "\\argmax", "\\argmin", "\\det", "\\dim", "\\ker", "\\gcd", "\\deg", "\\Pr", "\\sgn", "\\erf",
                            "\\partial", "\\nabla", "\\infty"])
 SYM_FONTS = ("mathrm", "mathbf", "mathit", "boldsymbol", "bm", "text", "textrm", "textit", "textbf", "mathsf", "mathtt", "operatorname", "mbox", "mathnormal")   # type that does not change which symbol a letter is
+SYM_NAMED = ("mathrm", "text", "textrm", "operatorname", "mathit", "textit", "mathsf", "mathtt", "mbox", "mathnormal")   # type in which a word of letters and digits is a name, and so one symbol: \mathrm{SNR}
+# Words in roman type that are no symbol: the functions and statistics written as words, the words that join two
+# equations, and, after a number, a unit.
+SYM_WORDS = frozenset("log ln lg exp sin cos tan sinh cosh tanh max min sup inf lim arg argmax argmin det dim ker deg sgn sign erf erfc sqrt abs round floor ceil rank diag tr trace mod "
+                      "mean median var cov corr cor std and or if is of in for with where when while else otherwise as at to on by from then so such that the a an are was not all each every per i.e e.g".split())
+SYM_UNITS = frozenset("s ms us min h hr Hz kHz M mM uM nM pM g mg ug ng kg L mL uL m cm mm um nm V mV A mA nA pA J kJ kcal cal mol K Pa kPa ppm ppb degC C".split())
+SYM_RUN = re.compile(r"\s*((?:\\(?:mathrm|text|textrm|operatorname|mathit|textit|mathsf|mathtt|mbox|mathnormal)\s*\{\s*)?)([A-Za-z][A-Za-z0-9]+)\s*(\}?)((?:\s*(?:_|\^)\s*(?:\{(?:[^{}]|\{[^{}]*\})*\}|\\[A-Za-z]+|[^\s{}])|')*)\s*")   # a name of several letters or digits, with any subscript: EC50_i, \mathrm{SNR}, RMSE_{12}
 SYM_ACCENTS = ("hat", "widehat", "bar", "overline", "tilde", "widetilde", "dot", "ddot", "vec", "check", "breve", "mathcal", "mathbb", "mathfrak", "mathscr")  # marks and alphabets that do
 SYM_BOUND = ("sum", "prod", "coprod", "bigcup", "bigcap", "bigoplus", "bigotimes", "bigvee", "bigwedge", "max", "min", "sup", "inf", "lim", "argmax", "argmin")  # what stands under these is an index, not a symbol
 SYM_SKIP = ("begin", "end", "label", "tag", "ref", "eqref", "cite", "color", "textcolor", "hspace", "vspace", "phantom", "hphantom", "vphantom")  # their argument is not mathematics
@@ -8816,13 +8823,48 @@ def _sub_text(a):
     return re.sub(r"\s+", "", a)
 
 
-def eq_symbols(tex):
+def sym_name(sym):
+    """The name of several letters or digits that a symbol line gives, without its subscript: SNR for SNR_i, SNR_{12}
+    and \\mathrm{SNR}; '' where the line names a letter, a function or an expression."""
+    mo = SYM_RUN.fullmatch(str(sym).replace("$", " "))
+    return mo.group(2) if mo and bool(mo.group(1)) == bool(mo.group(3)) and "\\" + mo.group(2) not in SYMBOL_EXEMPT else ""
+
+
+def sym_alone(tex):
+    """The runs of capitals that stand alone on one side of an equals sign, with any subscript: {'SNR'} of
+    SNR = S / N. Such a run is the name of what the equation gives and no product of letters."""
+    out = set()
+    for side in re.split(r"\\\\|&|=|\\q?quad(?![A-Za-z])", str(tex).replace("$", " ")) if "=" in str(tex) else []:
+        mo = SYM_RUN.fullmatch(side.strip().rstrip(".,;"))
+        if mo and re.fullmatch(r"[A-Z]{2,}", mo.group(2)): out.add(mo.group(2))
+    return out
+
+
+def eq_symbols(tex, names=(), whole=None):
     """The letter-like symbols of an equation, each once in the order met, and its indices: (['Q', 'Q_0', 'k', 'T',
     'T_0'], {'i'}). A symbol is a Latin or a Greek letter with any subscript, a prime or a star, and a label above it
     that is a word (k^{on}; one letter above a symbol is an exponent); an accent or another alphabet makes another symbol (\\hat{y}, \\mathcal{L}), roman or bold type does not. Operators, numerals,
-    functions, words in roman type and the names in SYMBOL_EXEMPT are not symbols; the letters under a sum or a product
-    are indices, and a letter that is only an index is left out."""
-    out, idx = [], set()
+    functions and the names in SYMBOL_EXEMPT are not symbols; the letters under a sum or a product
+    are indices, and a letter that is only an index is left out.
+
+    A name of several letters is one symbol, by the first of these that holds: it is in `names`, which a card's symbol
+    lines give (`sym_name`), and then wherever it stands; it is a run of two capitals or more, written without spaces,
+    that is followed directly by digits (SNR50), stands alone on one side of an equals sign, or is a name `whole` knows
+    (the names and aliases of the vault's concepts); it is a word in roman type (\\mathrm{SNR}, \\text{SNR},
+    \\operatorname{SNR}) that is no function, no joining word and no unit after a number. Any other run is read letter
+    by letter, as a product."""
+    out, idx, alone = [], set(), sym_alone(tex)
+    names = sorted({n for n in names if n}, key=len, reverse=True)
+    def run_at(s, i):
+        """The name of several letters that begins at s[i], or ''."""
+        for n in names:
+            if s.startswith(n, i) and not (n[-1].isdigit() and s[i + len(n):i + len(n) + 1].isdigit()): return n
+        if i and s[i - 1].isascii() and s[i - 1].isupper(): return ""   # inside a run already read letter by letter
+        mo = re.match(r"([A-Z]{2,})(\d*)", s[i:])
+        if not mo: return ""
+        if mo.group(2): return mo.group(0)
+        sub = re.match(r"\s*_\s*(?:\{\s*(\d+)\s*\}|(\d))", s[i + mo.end():])   # XY_{50}, where XY50 is the name of a concept
+        return mo.group(1) if mo.group(1) in alone or (whole and (whole(mo.group(1)) or (sub and whole(mo.group(1) + (sub.group(1) or sub.group(2)))))) else ""
     def add(tok):
         if tok and tok not in out: out.append(tok)
     def tail(s, i, base):
@@ -8873,6 +8915,10 @@ def eq_symbols(tex):
                         for a in exps: scan(a)
                         continue
                     if name in SYM_ACCENTS: scan(g)   # \overline{x + y}: the letters under the mark
+                    elif re.fullmatch(r"[A-Za-z][A-Za-z0-9]+", inner) and (inner in names or name in SYM_NAMED and inner.lower() not in SYM_WORDS and not (inner in SYM_UNITS and re.search(r"\d\s*$", s[:i]))):
+                        tok, i, exps = tail(s, k2, inner); add(tok)   # a name in roman type is one symbol
+                        for a in exps: scan(a)
+                        continue
                     _t, i, exps = tail(s, k2, "")     # a word in roman type is not a letter; its subscript goes with it
                     for a in exps: scan(a)
                     continue
@@ -8897,6 +8943,11 @@ def eq_symbols(tex):
                     continue
                 i = j; continue   # any other command is an operator or a function: its arguments are read as the scan goes on
             if ch.isascii() and ch.isalpha():
+                run = run_at(s, i)
+                if run:
+                    tok, i, exps = tail(s, i + len(run), run); add(tok)
+                    for a in exps: scan(a)
+                    continue
                 word = re.match(r"[A-Za-z]{2,}", s[i:])
                 if word and (len(word.group(0)) > 2 or word.group(0) in ("ln", "lg")) and "\\" + word.group(0) in SYMBOL_EXEMPT: i += word.end(); continue   # log, exp, max written without the backslash
                 tok, i, exps = tail(s, i + 1, ch)
@@ -8915,15 +8966,27 @@ def sym_flat(s):
 
 def sym_covers(named, tok, idx):
     """Whether a symbol line that names `named` accounts for the equation's symbol `tok`: the same symbol, or its
-    letter where the subscript is only indices (a line for x covers x_i under a sum over i)."""
+    letter where the subscript is only indices (a line for x covers x_i under a sum over i). A name of several letters
+    given with no subscript or with an index letter (SNR, SNR_i) accounts for it with any number (SNR_1, SNR_{12}) or
+    index; one given with a subscript of its own (SNR_1, SNR_{max}) for that symbol alone."""
     if named == tok: return True
+    mn, mt = [re.fullmatch(r"([A-Za-z][A-Za-z0-9]+)(?:_(?:\{([^{}]*)\}|(.)))?", x) for x in (named, tok)]
+    if mn and mt and mn.group(1) == mt.group(1) and re.fullmatch(r"[i-n]?", mn.group(2) or mn.group(3) or ""): return bool(re.fullmatch(r"(?:\d+|[i-n])(?:,?(?:\d+|[i-n]))*", mt.group(2) or mt.group(3) or ""))
     if not tok.startswith(named + "_"): return False
     sub = tok[len(named) + 1:].strip("{}")
     letters = re.findall(r"[A-Za-z]", sub)
     return bool(letters) and "\\" not in sub and all(l in idx for l in letters)
 
 
-def symbol_lines(m, c):
+def concept_run(m):
+    """Whether a run of letters or digits is a name or an alias of a concept in the vault: a function of the run."""
+    def known(run):
+        k = run.lower(); t = m.alias.get(k) or (k if k in m.cards else "")
+        return bool(t) and m.cards[t].fam == "concept" and not m.cards[t].get("retired")
+    return known
+
+
+def symbol_lines(m, c, names=(), whole=None):
     """A card's symbol lines read: one dict each with the symbol's LaTeX, the symbols it names, the concept (None
     for `none` or a link that is no card), the link as written, what it is here, the unit, and `bad` where the line is
     not in the form."""
@@ -8938,24 +9001,29 @@ def symbol_lines(m, c):
         unit = um.group(1).strip() if um else ""
         if um: what = what[:um.start()].strip()
         link = lk_.group(1).strip() if lk_ else ""
-        out.append(dict(raw=v, sym=sym, tokens=eq_symbols(sym)[0], concept=m.resolve(link) if link else None, link=link, what=what, unit=unit, bad=False))
+        out.append(dict(raw=v, sym=sym, tokens=eq_symbols(sym, names, whole)[0], concept=m.resolve(link) if link else None, link=link, what=what, unit=unit, bad=False))
     return out
 
 
 def card_symbols(m, c):
     """What `check`, `symbols`, `owed` and the concept cards read of one evidence card's equations: `eqs`, each
-    (LaTeX, its own number, its symbols); `lines`, the symbol lines read; `owed`, the symbols no line names; `idx`."""
+    (LaTeX, its own number, its symbols); `lines`, the symbol lines read; `owed`, the symbols no line names; `idx`;
+    `read`, how this card's LaTeX is read. A name of several letters that a symbol line gives is one symbol in every
+    equation of the card, and so is one that stands alone on one side of any of them."""
     def make():
         eqs, idx = [], set()
+        names = {n for v in c.all("symbol") for mo in [SYMBOL_LINE.match(v)] if mo for n in [sym_name(mo.group(1))] if n}
+        alone, known = {n for tex, _no in card_equations(c) for n in sym_alone(tex)}, concept_run(m); whole = lambda run: run in alone or known(run)
+        read = lambda tex: eq_symbols(tex, names, whole)
         for tex, no in card_equations(c):
-            syms, ix = eq_symbols(tex); eqs.append((tex, no, syms)); idx |= ix
-        lines = symbol_lines(m, c)
+            syms, ix = read(tex); eqs.append((tex, no, syms)); idx |= ix
+        lines = symbol_lines(m, c, names, whole)
         named = [t for l in lines for t in l["tokens"]]
         owed = []
         for _tex, _no, syms in eqs:
             for t in syms:
                 if t not in owed and not any(sym_covers(n, t, idx) for n in named): owed.append(t)
-        return dict(eqs=eqs, lines=lines, owed=owed, idx=idx)
+        return dict(eqs=eqs, lines=lines, owed=owed, idx=idx, read=read)
     return once(m, ("symbols", c.id), make)
 
 
@@ -8972,7 +9040,7 @@ def candidates_text(m, c):
 
 def symbol_here(m, c, con, tex):
     """The symbols that stand for a concept in one equation of a card, as its symbol lines give them."""
-    st = card_symbols(m, c); toks, flat = set(eq_symbols(tex)[0]), sym_flat(tex)
+    st = card_symbols(m, c); toks, flat = set(st["read"](tex)[0]), sym_flat(tex)
     return [l["sym"] for l in st["lines"] if l["concept"] == con and not l["bad"]
             and (any(sym_covers(n, t, st["idx"]) for n in l["tokens"] for t in toks) or (sym_flat(l["sym"]) and sym_flat(l["sym"]) in flat))]
 

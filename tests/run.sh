@@ -5456,7 +5456,7 @@ t = re.sub(r"(?ms)\n## (?:Concept cards with equations or figures on their evide
 if re.search(r"(?m)^warn  \d+ concept cards? ha(?:ve|s) equations or figures on the evidence cards", t):  # 2.3.15: check says when a build has not caught up with the cards, which the older release does not
     t = re.sub(r"(?m)^warn  \d+ concept cards? ha(?:ve|s) equations or figures on the evidence cards.*\n", "", t)
     t = re.sub(r"(?m)^check: (\d+) errors, (\d+) warnings", lambda mo: f"check: {mo.group(1)} errors, {int(mo.group(2)) - 1} warnings", t)
-t = re.sub(r"(?m)^(?:Calibration owed: |Theories and hypotheses that state no mathematics: |PLAN\.md: ).*\n", "", t)  # 2.3.14
+t = re.sub(r"(?m)^(?:Calibration owed: |Completeness owed: |Theories and hypotheses that state no mathematics: |PLAN\.md: ).*\n", "", t)  # 2.3.14
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
 find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|tests_model\|measured_in\|space_map\|space_geometry\|parameter\|fitted_on\|tested_on\):: /d' {} +  # the demo's 2.2.0 lines, which the older release does not know

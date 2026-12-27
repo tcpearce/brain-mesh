@@ -24,7 +24,7 @@ PARAMETER_STATES = ["fitted", "fixed", "free", "assumed"]  # a model's parameter
 TEST_DATA_KINDS = ["held out", "cross-validated", "the fitting data"]  # what a result was tested on, measured against what it was fitted on
 PREDICTION_DIRECTIONS = ["rises", "falls", "unchanged", "equals"]  # what a prediction says of its variable (`= <value>` is equals)
 PREDICTION_BASES = ["deduced", "computed", "plausible", "speculative"]  # how a prediction was reached: proved from the commitments, computed from a model, argued, or guessed
-EVIDENCE_RELS = ["obtained_by", "based_on", "qualifies", "underlies", "supports", "contradicts", "replicates", "extends", "superseded_by", "uses_data", "uses_code"]
+EVIDENCE_RELS = ["obtained_by", "based_on", "qualifies", "underlies", "supports", "contradicts", "replicates", "extends", "superseded_by", "uses_data", "uses_code", "tests_model"]
 ACCESS = ["open", "on-request", "restricted", "unavailable", "unknown"]
 PRIORITY = ["high", "normal", "low"]  # attention, never evidence: front matter `priority:`, absent = normal
 SETTER_NAMES = {"you": "by you", "indexer": "by the indexer", "unrecorded": "setter not recorded"}
@@ -81,7 +81,7 @@ SOURCE_STATUS = ["registered", "extracted", "integrated"]
 DEPTHS = ["full", "skim", "none", "missing"]
 SOURCE_KINDS = ["paper", "preprint", "thesis", "report", "dataset", "own-result", "other"]
 LINK_KEYS = list(dict.fromkeys(EVIDENCE_RELS + sorted({k for p in PAGES.values() for k in p[3]}) + CONCEPT_RELS + ["also_cited_by"] + UNIVERSAL + CLAIM_KEYS))
-INVERSE = {"obtained_by": "used_to_obtain", "based_on": "basis_for", "qualifies": "qualified_by", "underlies": "rests_on", "supports": "supported_by",
+INVERSE = {"tests_model": "tested_by_result", "obtained_by": "used_to_obtain", "based_on": "basis_for", "qualifies": "qualified_by", "underlies": "rests_on", "supports": "supported_by",
            "contradicts": "contradicted_by", "replicates": "replicated_by", "extends": "extended_by", "superseded_by": "supersedes", "support": "supports_finding", "against": "counts_against",
            "sides": "side_of", "from": "raises", "closed_by": "closes", "explains": "explained_by", "rivals": "rival_of", "tests": "tested_by",
            "addresses": "addressed_by", "uses": "used_by", "results": "result_for", "also_cited_by": "also_cites",
@@ -582,7 +582,7 @@ def assumption_parts(c):
     return (parts[0], parts[1] if len(parts) > 1 else "", note.strip())
 F2_LINES = {  # 2.0.0: where each format-2 line belongs: (kinds of card, evidence types or None, in words)
     "input": (("evidence",), ("model",), "an evidence card of type model"), "output": (("evidence",), ("model",), "an evidence card of type model"),
-    "parameter": (("evidence",), ("model",), "an evidence card of type model"),
+    "parameter": (("evidence",), ("model", "method"), "an evidence card of type model, or the method card, with a fitted_on:: or test_kind:: line, where the analysis is described only there"),
     "fitted_on": (("evidence",), ("model", "observation", "method"), "an evidence card of type model, method or observation"),
     "tested_on": (("evidence",), ("model", "observation", "method"), "an evidence card of type model, method or observation"),
     "commits": (("theory",), None, "a theory card"), "predicts": (("theory", "hypothesis"), None, "a theory or hypothesis card"),
@@ -2451,7 +2451,7 @@ def cmd_upgrade(vault, quiet=False):
     if not quiet and os.path.exists(rg) and "Every contradiction in the brain: two or more cards that cannot both hold as stated. Each one logged" in rd(rg).split("<!--AUTO:START")[0]:
         print("note for 2.1.0: the opening paragraph of ledger/contradictions.md predates the three-way grade (conflict, scope difference, none) and the second reader. The tooling leaves that hand-kept paragraph as it is; the definition now heads the register's generated part, and only what a second reader confirmed is counted. Edit the paragraph by hand if you wish.")
     if not quiet and tuple(int(x) for x in re.findall(r"\d+", old)[:3]) < (2, 3, 15):
-        print("note for 2.3.15: the pipeline has a step `complete` after `verify`: a source is not finished while `mesh.py owed <P###>` lists anything for it (a displayed equation on no card, a symbol linked to no concept, a captioned figure with no crop, a result read off a figure that does not show it, one read off a table that shows neither the table's transcription nor a crop). "
+        print("note for 2.3.15: the pipeline has a step `complete` after `verify`: a source is not finished while `mesh.py owed <P###>` lists anything for it (a displayed equation on no card, a symbol linked to no concept, a captioned figure with no crop, a result read off a figure that does not show it, one read off a table that shows neither the table's transcription nor a crop, a model card with no `test_kind::` line). "
               "The first `owed` or `health` reads each source's PDF once for its displayed equations (about a quarter of a minute for a hundred papers). "
               "A source already finished or integrated is not demoted and nothing is refused it: what it owes is counted as debt in the Completeness owed line of `health` and `sync`, and worked at calibration runs (`mesh.py owed --run`). "
               "`completeness_ceiling` in MESH.json is unset, so nothing is stopped; only the user sets it. Concept cards gain their equations and figures at the next build.")
@@ -8726,14 +8726,14 @@ SYM_NAMED = ("mathrm", "text", "textrm", "operatorname", "mathit", "textit", "ma
 # equations, and, after a number, a unit.
 SYM_WORDS = frozenset("log ln lg exp sin cos tan sinh cosh tanh max min sup inf lim arg argmax argmin det dim ker deg sgn sign erf erfc sqrt abs round floor ceil rank diag tr trace mod "
                       "mean median var cov corr cor std and or if is of in for with where when while else otherwise as at to on by from then so such that the a an are was not all each every per i.e e.g".split())
-SYM_UNITS = frozenset("s ms us min h hr Hz kHz M mM uM nM pM g mg ug ng kg L mL uL m cm mm um nm V mV A mA nA pA J kJ kcal cal mol K Pa kPa ppm ppb degC C".split())
+SYM_UNITS = frozenset("s ms us min h hr Hz kHz M mM uM nM pM g mg ug ng kg Da kDa L mL uL m cm mm um nm V mV A mA nA pA J kJ kcal cal mol K Pa kPa ppm ppb degC C".split())
 SYM_RUN = re.compile(r"\s*((?:\\(?:mathrm|text|textrm|operatorname|mathit|textit|mathsf|mathtt|mbox|mathnormal)\s*\{\s*)?)([A-Za-z][A-Za-z0-9]+)\s*(\}?)((?:\s*(?:_|\^)\s*(?:\{(?:[^{}]|\{[^{}]*\})*\}|\\[A-Za-z]+|[^\s{}])|')*)\s*")   # a name of several letters or digits, with any subscript: EC50_i, \mathrm{SNR}, RMSE_{12}
 SYM_ACCENTS = ("hat", "widehat", "bar", "overline", "tilde", "widetilde", "dot", "ddot", "vec", "check", "breve", "mathcal", "mathbb", "mathfrak", "mathscr")  # marks and alphabets that do
 SYM_BOUND = ("sum", "prod", "coprod", "bigcup", "bigcap", "bigoplus", "bigotimes", "bigvee", "bigwedge", "max", "min", "sup", "inf", "lim", "argmax", "argmin")  # what stands under these is an index, not a symbol
 SYM_SKIP = ("begin", "end", "label", "tag", "ref", "eqref", "cite", "color", "textcolor", "hspace", "vspace", "phantom", "hphantom", "vphantom")  # their argument is not mathematics
 SYM_MARKS = ("*", "\\ast", "\\star", "\\prime", "\\dagger", "'")   # a superscript that is part of a symbol's name, not an exponent
-OWED_KINDS = ("equations", "symbols", "figures", "shown", "tables", "conditions")   # shown: a result read off a figure with no crop of it; tables: one read off a table with neither its transcription nor a crop
-OWED_WORDS = {"equations": ("equation", "equations"), "symbols": ("symbol", "symbols"), "figures": ("figure", "figures"), "shown": ("off a figure not shown",) * 2, "tables": ("off a table not shown",) * 2, "conditions": ("condition", "conditions")}
+OWED_KINDS = ("equations", "symbols", "figures", "shown", "tables", "tests", "conditions")   # tests: a model card that does not say how the model was tested; shown: a result read off a figure with no crop of it; tables: one read off a table with neither its transcription nor a crop
+OWED_WORDS = {"equations": ("equation", "equations"), "symbols": ("symbol", "symbols"), "figures": ("figure", "figures"), "shown": ("off a figure not shown",) * 2, "tables": ("off a table not shown",) * 2, "tests": ("model with no test_kind line", "models with no test_kind line"), "conditions": ("condition", "conditions")}
 TABLE_DATA = re.compile(r"(P\d{3})-(S?T\d+)[a-z]*(?:-[a-z0-9]+)?\.(?:csv|tsv)")   # a table held as a transcription beside its source: P012-T2.csv, P012-ST1.csv
 REQUIRES_ON = ("observation", "model", "oddity")   # the evidence types an entry of `requires` asks for its condition, unless the entry says which
 EQUATION_READER = 2   # raised only when the rule that finds displayed equations (`equations_found`) changes: a PDF is read again for them when this or its checksum changes, never because the tool has a new version
@@ -8823,6 +8823,9 @@ def _sub_text(a):
     return re.sub(r"\s+", "", a)
 
 
+SYM_TRANSPOSE = re.compile(r"\s*-?\s*(?:T|\\(?:top|intercal)|\\(?:mathsf|mathrm|mathbf|mathit|text|textsf|operatorname)\s*(?:\{\s*T\s*\}|T)|\\(?:sf|rm)\s+T)\s*")   # A^T, A^{\mathsf T}, A^\top, A^{-T}: the transpose
+
+
 def sym_name(sym):
     """The name of several letters or digits that a symbol line gives, without its subscript: SNR for SNR_i, SNR_{12}
     and \\mathrm{SNR}; '' where the line names a letter, a function or an expression."""
@@ -8850,9 +8853,10 @@ def eq_symbols(tex, names=(), whole=None):
     A name of several letters is one symbol, by the first of these that holds: it is in `names`, which a card's symbol
     lines give (`sym_name`), and then wherever it stands; it is a run of two capitals or more, written without spaces,
     that is followed directly by digits (SNR50), stands alone on one side of an equals sign, or is a name `whole` knows
-    (the names and aliases of the vault's concepts); it is a word in roman type (\\mathrm{SNR}, \\text{SNR},
+    (the names and aliases of the vault's concepts); it is a word of three small letters or more that is called as a
+    function (score(x)); it is a word in roman type (\\mathrm{SNR}, \\text{SNR},
     \\operatorname{SNR}) that is no function, no joining word and no unit after a number. Any other run is read letter
-    by letter, as a product."""
+    by letter, as a product. A T above a letter or a bracket is the transpose and no symbol, unless `names` holds T."""
     out, idx, alone = [], set(), sym_alone(tex)
     names = sorted({n for n in names if n}, key=len, reverse=True)
     def run_at(s, i):
@@ -8877,6 +8881,7 @@ def eq_symbols(tex, names=(), whole=None):
             if j < len(s) and s[j] == "'": mark += "'"; i = j + 1; continue
             if j < len(s) and s[j] == "^":
                 a, i = _tex_atom(s, j + 1)
+                if base and base not in SYMBOL_EXEMPT and "T" not in names and SYM_TRANSPOSE.fullmatch(a): continue   # the transpose of a matrix or a vector
                 if a.strip() in SYM_MARKS: mark += "^" + a.strip()
                 elif base and base not in SYMBOL_EXEMPT and re.fullmatch(r"[A-Za-z]{2,}", _sub_text(a)): mark += "^{" + _sub_text(a) + "}"   # k^{on}: a word above a symbol is a label, part of its name
                 else: exps.append(a)
@@ -8942,8 +8947,13 @@ def eq_symbols(tex, names=(), whole=None):
                     for a in exps: scan(a)
                     continue
                 i = j; continue   # any other command is an operator or a function: its arguments are read as the scan goes on
+            if ch == "^" and "T" not in names and s[:i].rstrip()[-1:] in (")", "]"):   # (X w)^T
+                a, j = _tex_atom(s, i + 1)
+                if SYM_TRANSPOSE.fullmatch(a): i = j; continue
             if ch.isascii() and ch.isalpha():
-                run = run_at(s, i)
+                call = re.match(r"([a-z]{3,}\d*)\s*\(", s[i:]) if not (i and s[i - 1].isascii() and s[i - 1].isalnum()) else None   # zscore(x): a call shows that the letters are one name
+                if call and call.group(1) in SYM_WORDS: i += call.end(1); continue
+                run = run_at(s, i) or (call.group(1) if call else "")
                 if run:
                     tok, i, exps = tail(s, i + len(run), run); add(tok)
                     for a in exps: scan(a)
@@ -9013,6 +9023,7 @@ def card_symbols(m, c):
     def make():
         eqs, idx = [], set()
         names = {n for v in c.all("symbol") for mo in [SYMBOL_LINE.match(v)] if mo for n in [sym_name(mo.group(1))] if n}
+        names |= {"T"} if any(mo and mo.group(1).strip().strip("$").strip() == "T" for v in c.all("symbol") for mo in [SYMBOL_LINE.match(v)]) else set()   # the card says what T is, so a T above a letter is that
         alone, known = {n for tex, _no in card_equations(c) for n in sym_alone(tex)}, concept_run(m); whole = lambda run: run in alone or known(run)
         read = lambda tex: eq_symbols(tex, names, whole)
         for tex, no in card_equations(c):
@@ -9727,6 +9738,7 @@ def not_needed(m, pid):
                 if mo.group(1): kind = "T" if mo.group(1).lower().startswith("t") else "F"
                 elif mo.group(2): figs.update(kind + str(n) for n in range(int(mo.group(2)), min(int(mo.group(3)), int(mo.group(2)) + 200) + 1))
                 else: figs.add(kind + str(int(mo.group(4))))
+        eqs |= {c.id for c in source_evidence(m, pid) if any((reason(v) or v).strip() for v in c.all("equations_not_needed"))}   # said on the model card itself
         for v in (src.all("equations_not_needed") if src else []):
             which, kind = v.split(" — ", 1)[0], "eq"
             if re.search(r"\ball\b", which, re.I): eqs.add("all")
@@ -9838,7 +9850,8 @@ def source_owed(m, pid):
             bare = [c for c in ev if c.type == "model" and not c.all("equation") and c.id not in eqs_nn]   # 1c. a model card with no equation
             for c in bare:
                 out["equations"].append((f"{c.id} [model] {one(plain(c.title), 90)}: a model card with no equation line",
-                                         ["write the relation the source states as LaTeX, read from the page image; an equation the source gives only in words is written out too, anchored to its paragraph, and the prose says that the source prints none"], 1))
+                                         ["write the relation the source states as LaTeX, read from the page image; an equation the source gives only in words is written out too, anchored to its paragraph, and the prose says that the source prints none",
+                                          "a model that is no relation (a structure, an alignment, an architecture) says so on its own card: '- equations_not_needed:: <why>'"], 1))
             if src is not None and not eqcards and not [c for c in ev if c.type == "model"] and any(d == "computational-model" for d, _w in study(src)["designs"]):
                 out["equations"].append((f"{pid}: a computational-model study, and none of its cards carries an equation line",
                                          ["card the model with its equation on a card of type model, or say on the source card why none is needed: '- equations_not_needed:: all — <why>'"], 1))
@@ -9869,6 +9882,13 @@ def source_owed(m, pid):
                 out["tables"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: read off a table" + (f" ({', '.join(fa)})" if fa else ", and anchors none") + " and shows neither its transcription nor a crop of it",
                                       [f"transcribe the table exactly as printed to {name}.csv in the source's folder" + ("" if fa else " and anchor the card to the table ('T2, p5')") + ": the transcription of a table the card anchors is found, and so is one its text links ([[" + name + ".csv]]); or crop the table "
                                        f"(`{tool} figure {pid} <page> <x0,y0,x1,y1> " + (fa[0].replace("SI-", "S") if fa else "<T2>") + "`)"], 1))
+        for c in ev:   # a model card that does not say how the model was tested
+            if c.type != "model" or c.all("test_kind"): continue
+            old = [k for k, _w in test_kinds(c)]
+            out["tests"].append((f"{c.id} [model] {one(plain(c.title), 90)}: no line says how the model was tested",
+                                 [f"file: {relp(c.path, m.root)}", f"read: {anchors_to_read(m, c)}, and where the source compares the model with data",
+                                  "then write '- test_kind:: " + (old[0] if old else " | ".join(reversed(TEST_KINDS))) + " — <one clause in the paper's terms>'" + (" (its older tested_on:: line says so)" if old else "")
+                                  + "; and on each result card that compares the model with data '- tests_model:: [[" + c.name + "]] — " + " | ".join(MODEL_OUTCOMES) + "; <what was compared with what>'"], 1))
         for c, cond, trig in conditions_owed(m, pid):   # 5. a condition the vault's owner requires, which the card does not state
             out["conditions"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: names " + ", ".join(f"[[{t}]]" for t in trig) + f" and does not state its [[{cond}]]",
                                       [f"file: {relp(c.path, m.root)}", f"read: {anchors_to_read(m, c)}",
@@ -9900,7 +9920,7 @@ def owed_text(m, pid, kinds=OWED_KINDS, top=None):
     L = [f"## {pid} {short_cite(src) if src else ''}".rstrip() + (f" [{src.status}]" if src else "") + ": " + (("owes " + owed_words(cnt)) if sum(cnt.values()) else "owes nothing")]
     if sum(cnt[k] for k in kinds): L.append(f"Work it from top to bottom, inside {relp(SRC(m.root, pid), m.root)}/ and nowhere else. Transcribe an equation from its crop, never from the text layer or from memory; choose a symbol's concept from the candidates, or say none and why.")
     titles = {"equations": "Equations", "symbols": "Symbols not linked to a concept", "figures": "Figures with no crop, and tables with neither a transcription nor a crop", "shown": "Results read off a figure that do not show it",
-              "tables": "Results read off a table that show neither its transcription nor a crop of it", "conditions": "Conditions the vault's owner requires that a card does not state"}
+              "tables": "Results read off a table that show neither its transcription nor a crop of it", "tests": "Models that do not say how they were tested", "conditions": "Conditions the vault's owner requires that a card does not state"}
     for n_, k in enumerate(OWED_KINDS, 1):
         if k not in kinds or not o[k]: continue
         L += ["", f"{n_}. {titles[k]} ({cnt[k]}" + (f", on {len(o[k])} card{'s' * (len(o[k]) != 1)}" if k == "symbols" else "") + ")"]
@@ -9974,6 +9994,9 @@ def check_completeness(s, E, W, notes, only=None):
         for v in c.all("not_applicable"):
             ts = s.ids(v.split(" — ", 1)[0])[0]
             if not ts or any(s.cards[t].fam != "concept" for t in ts) or len(reason(v).split()) < 2: W.append(f"{c.id}: 'not_applicable:: {one(v, 50)}' names the condition as a concept link and then, after ' — ', says why it does not apply to this card")
+    for c in sorted(s.evidence(only), key=lambda c: c.id):
+        for v in c.all("equations_not_needed"):
+            if len((reason(v) or v).split()) < 3: W.append(f"{c.id}: 'equations_not_needed:: {one(v, 50)}' says why the card needs no equation in a few words: 'an alignment of sequences; the source gives no formula'")
     for src in sorted((c for c in s.cards.values() if c.fam == "source" and (not only or c.id == only)), key=lambda c: c.id):
         for k in ("figures_not_needed", "equations_not_needed"):
             for v in src.all(k):
@@ -10071,12 +10094,12 @@ def owed_run_order(m):
 
 
 def cmd_owed(m, args):
-    """`owed [<P###> ...] [--kind equations|symbols|figures|shown|tables|conditions] [--top <n>] [--all]`: what each source owes
+    """`owed [<P###> ...] [--kind equations|symbols|figures|shown|tables|tests|conditions] [--top <n>] [--all]`: what each source owes
     of its equations, their symbols, its figures and tables and the conditions the vault's owner requires, laid out so that a
     reader or an agent can work one source from top to bottom inside its folder. Naming no source lists the sources that owe, most first. `owed --run [--budget
     <tokens>]`: the order for a calibration run. The command writes nothing; its last line gives the counts by kind
     and an estimate of its own size in tokens (characters / 4), as a reader's budget."""
-    use = "owed: owed [<P###> ...] [--kind equations|symbols|figures|shown|tables|conditions] [--top <n>] [--all] | owed --run [--kind <kind>] [--budget <tokens>]"
+    use = "owed: owed [<P###> ...] [--kind equations|symbols|figures|shown|tables|tests|conditions] [--top <n>] [--all] | owed --run [--kind <kind>] [--budget <tokens>]"
     o, rest = opts_any(args, ("--kind", "--top", "--budget"), ("--all", "--run"), "owed")
     for k in ("top", "budget"):
         if k in o and not str(o[k]).isdigit(): sys.exit(f"owed: --{k} takes a number\n{use}")
@@ -20923,7 +20946,7 @@ def cmd_migrate(m, args):
             elif b["key"] not in MIGRATION_KEYS: bad.append(f"{b['n']} ({b['card']}): '{b['key']}::' is not a line migration writes ({', '.join(MIGRATION_KEYS)})")
             elif not migrate_line_ok(b["key"], b["value"]): bad.append(f"{b['n']} ({b['card']}): '{b['line']}' is not in the form format 2 takes for {b['key']}::")
             elif not c or c.fam != "evidence" or not c.id.startswith(pid + "-"): bad.append(f"{b['n']}: {b['card']} is not an evidence card of {pid}")
-            elif b["key"] in ("input", "output", "parameter") and c.type != "model": bad.append(f"{b['n']} ({b['card']}): {b['key']}:: belongs on a model card, and this is a {c.type} card")
+            elif b["key"] in ("input", "output", "parameter") and c.type != "model" and not (b["key"] == "parameter" and parameter_place(c)): bad.append(f"{b['n']} ({b['card']}): {b['key']}:: belongs on a model card, and this is a {c.type} card")
             elif b["key"] in ("fitted_on", "tested_on") and c.type not in ("model", "method", "observation"): bad.append(f"{b['n']} ({b['card']}): {b['key']}:: belongs on a model, method or observation card")
             elif b["key"] == "assumption" and c.type != "assumption": bad.append(f"{b['n']} ({b['card']}): assumption:: belongs on an assumption card")
             elif b["key"] in ("parameter", "fitted_on", "tested_on") and not WIKI.search(b["value"].split(" — ")[0]): pass  # a plain name, or data with no card
@@ -21973,6 +21996,7 @@ READING_LINES = {  # the evidence types each line sits on (None: any), in words
     "n": (None, "an evidence card with a value:: line"),
     "panel": (("method", "observation", "model", "oddity"), "the first method card that describes the set"),
     "test_kind": (("model", "method", "observation"), "the model card, or the method card where the analysis is described only there"),
+    "tests_model": (("observation", "oddity"), "the result that tests the model, an evidence card of type observation or oddity"),
     "tested": (("assumption",), "an evidence card of type assumption"),
     "measured_in": (("observation", "model"), "an observation or model card"),
     "space_map": (("observation", "model", "oddity"), "a result or model card that reports the relation, with its statistic, as its result"),
@@ -22062,6 +22086,12 @@ def parameters_of(c):
         head, _d, rest = v.partition(" — "); st, _s, note = rest.partition(";"); state, _e, val = st.partition("=")
         out.append(dict(name=plain(head).strip(), link=(f2_links(head) or [""])[0], state=" ".join(state.split()).lower(), value=val.strip(), note=note.strip()))
     return out
+
+
+def parameter_place(c):
+    """Whether a card may carry parameter:: lines: a model card, or a method card that says what its analysis was fitted on
+    or how it was tested."""
+    return c.type == "model" or c.type == "method" and bool(c.all("fitted_on") or c.all("test_kind"))
 
 
 def parameter_problem(p):
@@ -22194,9 +22224,41 @@ def geometry_over(x):
     return f"dimension {x['value']} over {x['items']:,} items" + (f" x {x['units']:,} units" if x["units"] is not None else "") + f" cannot exceed {b:,}: check the estimate, the counts or the estimator"
 
 
+MODEL_OUTCOMES = ["holds", "fails", "in part"]   # what a result says of the model it tests
+
+
+def model_test(m, v):
+    """A `tests_model::` line read: dict(ids the cards it links, outcome, clause, problem "" or what is wrong with it).
+    [[P012-004-…]] — holds | fails | in part; <what was compared with what>."""
+    head, _dash, rest = v.partition(" — "); word, _semi, clause = rest.partition(";")
+    ids, outcome, p = m.ids(head)[0], " ".join(plain(word).lower().split()), ""
+    if len(WIKI.findall(head)) != 1: p = "it names one model card as a link, before ' — '; a result that tests two models takes two lines"
+    elif not ids: p = "it links no card the vault holds"
+    else:
+        t = m.cards[ids[0]]
+        if t.fam != "evidence" or t.type not in ("model", "method"): p = f"it links {t.id}, {'an evidence card of type ' + t.type if t.fam == 'evidence' else 'a ' + card_kind(t) + ' card'}: the target is a card of type model, or the method card where the analysis is described only there"
+        elif t.get("retired"): p = f"it links {t.id}, which is retired ({one(t.get('retired'), 60)}): name the card that replaced it"
+    if not p and outcome not in MODEL_OUTCOMES: p = (f"'{one(outcome, 40)}' is not one of " if outcome else "it gives no outcome: ") + f"{', '.join(MODEL_OUTCOMES)}; write '[[<model card>]] — holds | fails | in part; <what was compared with what>'"
+    return dict(ids=ids, outcome=outcome, clause=clause.strip(), problem=p)
+
+
+def model_results(m):
+    """{model or method card: [(the result that tests it, outcome, clause)]}, from the tests_model:: lines of live
+    observation and oddity cards. A line that cannot be read is left out (check names it)."""
+    def make():
+        out = defaultdict(list)
+        for c in sorted(m.evidence(), key=lambda c: c.id):
+            for v in (c.all("tests_model") if c.type in READING_LINES["tests_model"][0] and not c.get("retired") else []):
+                x = model_test(m, v)
+                if not x["problem"]: out[x["ids"][0]].append((c, x["outcome"], x["clause"]))
+        return out
+    return once(m, "model_results", make)
+
+
 def tested_card(m, c):
-    """Whether a card describes a model or an analysis that has a fit or a test: a model card, or one with the lines."""
-    return c.type == "model" or (c.type in READING_LINES["test_kind"][0] and bool(c.all("fitted_on") or c.all("tested_on") or c.all("test_kind")))
+    """Whether a card describes a model or an analysis that has a fit or a test: a model card, or one with the lines, or
+    one a result says it tests."""
+    return c.type == "model" or c.id in model_results(m) or (c.type in READING_LINES["test_kind"][0] and bool(c.all("fitted_on") or c.all("tested_on") or c.all("test_kind")))
 
 
 def check_reading_lines(m, E, W, notes, only=None):
@@ -22237,9 +22299,15 @@ def check_reading_lines(m, E, W, notes, only=None):
                 elif "not tested" in ks: W.append(f"{i}: not tested: the paper reports no test of the fit. Say so where the result is used")
             elif not ks and not c.all("test_kind") and (c.all("fitted_on") or c.all("tested_on")): unsaid += 1
         for v, p in zip(c.all("parameter"), parameters_of(c)):
+            place = parameter_place(c)
+            if c.type == "method" and not place: E.append(f"{i}: 'parameter::' sits on a method card only where the analysis is described only there, and then the card says what it was fitted on or how it was tested (fitted_on::, test_kind::): add the line, or move the parameter to the model card"); continue
             if WIKI.search(v.split(" — ")[0]): continue  # the [[variable]] form is format 2's (check_f2)
-            if c.type != "model": E.append(f"{i}: 'parameter::' belongs on an evidence card of type model, not on an evidence card of type {c.type or '?'}; move it or remove it") if not format2(m) else None
+            if not place: E.append(f"{i}: 'parameter::' belongs on an evidence card of type model, or the method card where the analysis is described only there, not on an evidence card of type {c.type or '?'}; move it or remove it") if not format2(m) else None
             elif parameter_problem(p): bad("parameter", v, parameter_problem(p) + ": write '<name as the paper gives it> — fitted', '— fixed = <value with unit>' or '— assumed = <value with unit>'")
+        for v in ok("tests_model"):
+            x = model_test(m, v)
+            if x["problem"]: bad("tests_model", v, x["problem"])
+            elif not x["clause"]: W.append(f"{i}: 'tests_model:: {one(v, 60)}' does not say what was compared with what: add '; <one clause>' after the outcome")
         for v in ok("tested"):
             k_, _ids, why, p = tested_parts(m, c, v)
             if p: bad("tested", v, p)
@@ -22290,8 +22358,9 @@ def cell(t): return " ".join(plain(str(t)).split()).replace("|", "\\|")
 
 
 def cmd_tests(m, args):
-    """`tests [P###|concept]`: every model and analysis with what it was fitted on, tested on and how, those tested only
-    on their fitting data or not at all first, and the parameters that were assumed."""
+    """`tests [P###|concept]`: every model and analysis with what it was fitted on, tested on and how, and the results that
+    say they test it with their outcome (tests_model::), those tested only on their fitting data or not at all first,
+    and the parameters that were assumed."""
     a = " ".join(args).strip(); ev = sorted(m.evidence(), key=lambda c: c.id); scope = ""
     if re.fullmatch(r"P\d{3}", a):
         if a not in m.cards: sys.exit(f"tests: no source {a}")
@@ -22304,7 +22373,7 @@ def cmd_tests(m, args):
     for c in rows:
         ks = [k for k, _w in test_kinds(c)]
         if ks: groups[max(ks, key=TEST_KINDS.index)].append(c)   # tested on more than one thing: the strongest test it had
-        elif c.all("fitted_on") or c.all("tested_on") or c.all("test_kind"): groups["not stated"].append(c)
+        elif c.all("fitted_on") or c.all("tested_on") or c.all("test_kind") or model_results(m).get(c.id): groups["not stated"].append(c)
         else: bare.append(c)
     print(f"# How the models and analyses{scope} were tested ({len(rows)})\n")
     heads = [("same data", "Tested only on the data it was fitted on"), ("not tested", "Not tested: the paper reports no test of the fit"), ("not stated", "How it was tested is not stated"),
@@ -22317,6 +22386,7 @@ def cmd_tests(m, args):
             print(f"- {c.id} [{c.type}] {one(plain(c.title), 130)} · {source_label(m, c)}")
             for lab, key in (("fitted on", "fitted_on"), ("tested on", "tested_on")): print(f"    {lab}: " + ("; ".join(one(plain(v), 160) for v in c.all(key)) or "not stated"))
             print("    how: " + ("; ".join(k_ + (f" — {w}" if w else "") for k_, w in test_kinds(c)) or "how it was tested is not stated"))
+            for r, outcome, clause in model_results(m).get(c.id, []): print(f"    result: {outcome} · {r.id} [{r.type}] {one(plain(r.title), 110)} · {source_label(m, r)}" + (f" · {one(plain(clause), 160)}" if clause else ""))
         print()
     if bare: print(f"## Model cards with none of these lines ({len(bare)}): how they were tested is not stated\n" + (", ".join(c.id for c in bare[:60]) + (f" … and {len(bare) - 60} more" if len(bare) > 60 else "") if not a else "\n".join(f"- {c.id} {one(plain(c.title), 130)}" for c in bare)) + "\n")
     ps = [(c, p) for c in rows for p in parameters_of(c) if p["state"] == "assumed"]
@@ -22605,6 +22675,7 @@ CALIB_THROUGH = "TH"   # the cards whose explains:: and conflicts_with:: lines r
 CALIB_SEED_REASON = "cited on the card before calibration"
 CALIB_VIA = re.compile(r", through ([A-Z]\d{3,4}(?:, [A-Z]\d{3,4})*)$")   # how a ledger line says that a card's own judgement reaches the evidence through a finding
 CALIB_CITED = "cited by the card itself"
+CALIB_TESTS_MODEL = "tests a model this card rests on"   # a result with a tests_model:: line to a model that the theory or hypothesis links in its own text
 CALIB_NOT_BORNE = re.compile(r"·\s*bears:\s*(?:\?|irrelevant\b)", re.I)   # in the list `hypothesis deepen` sweeps into a card: a line nobody has weighed yet, or one the card says does not bear on it
 CALIB_MADE_OF = {"X": ("sides",), "V": ("sides",), "G": ("from",)}   # the lines on which a card says what it is made of or where it arose: the sides of a tension or a contradiction, the cards that raised a gap's question. Those cards are its subject, and are not cited for or against it
 CALIB_POSSIBLE = "possible, a condition not stated"
@@ -22854,6 +22925,16 @@ class Calib:
                     t = m.resolve(mo.group(1))
                     if t in s.ev and t not in made and t not in d: d[t] = f"{where}: '{calib_around(text, mo, t)}'"
             s.cites[cid] = d
+        s.model_tests = defaultdict(dict)   # theory or hypothesis -> {result: why}: the results whose tests_model:: line names a model the card links in its own text, whatever variables they are filed under
+        res = model_results(m)
+        for cid, c in s.concl.items() if res else ():
+            if cid[0] not in CALIB_ACCOUNTS: continue
+            texts = [v for _k, v in c.codes if "[[" in v] + [l for l in c.prose().splitlines() if "[[" in l]
+            for t in dict.fromkeys(m.resolve(mo.group(1)) for text in texts if not CALIB_NOT_BORNE.search(text) for mo in WIKI.finditer(text)):
+                for r, outcome, clause in res.get(t, []) if t else []:
+                    if r.id not in s.ev: continue
+                    said = f"{t} {outcome}" + (f" ({one(plain(clause), 120)})" if clause else ""); have = s.model_tests[cid].get(r.id)
+                    s.model_tests[cid][r.id] = have + "; " + said if have else f"{CALIB_TESTS_MODEL}: {said}"
         runs = defaultdict(set)   # experiment -> the sources that are its sealed runs
         for e in m.pages("E"):
             if not e.get("retired"): runs[e.id] |= {t for v in e.all("results") for t in m.ids(v)[0] if m.cards[t].fam == "source"}
@@ -22924,12 +23005,13 @@ class Calib:
                     said = (f"its value is of {val[0]}" if val else f"it names {mine[0]} on its {sorted(nm[mine[0]], key=lambda k: (k != 'concepts', k))[0]} line only, with no value of it") + ("; its value for the condition could not be read: " + ", ".join(unread) if unread else "")
                     unnamed = [w for w in conds if w not in nm]
                     s._how[(cid, n, eid)] = 0 if val else 1
-                    if unnamed and eid in cites: s._near[(cid, eid)].append((n, unnamed))
+                    if unnamed and (eid in cites or eid in s.model_tests.get(cid, {})): s._near[(cid, eid)].append((n, unnamed))
                     elif unnamed: poss[eid] = said + "; condition not stated: " + ", ".join(unnamed)
                     else: owed[eid] = said + ("; it names the condition and gives no value for it: " + ", ".join(miss) if miss else "")
             for eid, exp in s.runs.get(cid, {}).items():
                 if eid not in owed: s._how[(cid, n, eid)] = 2; owed[eid] = f"from a sealed run of {exp}, which tests {cid}"; poss.pop(eid, None)
             for eid in owed:
+                if eid in s.model_tests.get(cid, {}): owed[eid] = s.model_tests[cid][eid] + "; " + owed[eid]
                 if eid in cites: owed[eid] = f"{CALIB_CITED}, {cites[eid]}; " + owed[eid]
             s._match[(cid, n)] = (owed, poss)
         return s._match[(cid, n)]
@@ -22937,14 +23019,17 @@ class Calib:
     def pairs(s, cid, n):
         """{evidence card: why it is a pair that is owed a judgement}. On line n: `match`. On the card as a whole (n = 0):
         each observation, model or oddity card the conclusion links in its own text that is owed on none of its lines,
-        whatever it names; and a card its explains:: and conflicts_with:: lines reach through findings on both sides."""
+        whatever it names; for a theory or a hypothesis, each result that says it tests a model the card links in its own
+        text (tests_model::), whatever it is filed under; and a card its explains:: and conflicts_with:: lines reach
+        through findings on both sides."""
         if n: return s.match(cid, n)[0]
         if cid not in s._card:
             s.seeds(); on = {e for l in s.lines[cid] for e in s.match(cid, l["n"])[0]}; out = {}
-            for e, where in s.cites.get(cid, {}).items():
+            mt, cs = s.model_tests.get(cid, {}), s.cites.get(cid, {})
+            for e in list(cs) + [e for e in mt if e not in cs]:
                 if e in on: continue
                 near = s._near.get((cid, e), [])
-                out[e] = f"{CALIB_CITED}, {where}" + ("; " + "; ".join(f"it names a variable of line {k} and leaves a condition unnamed ({', '.join(un)})" for k, un in near) if near else "")
+                out[e] = "; ".join([f"{CALIB_CITED}, {cs[e]}" for _x in (1,) if e in cs] + [mt[e] for _x in (1,) if e in mt]) + ("; " + "; ".join(f"it names a variable of line {k} and leaves a condition unnamed ({', '.join(un)})" for k, un in near) if near else "")
             for e, by in s.split.get(cid, {}).items():
                 if e not in on and e not in out: out[e] = f"{CALIB_CITED}, on both sides: " + " and ".join(f"through {', '.join(ks)} {'for' if v == 'supports' else 'against'} it" for v, ks in sorted(by.items(), reverse=True))
             s._card[cid] = out
@@ -23461,7 +23546,7 @@ def calib_pairs_text(m, rows, cap, head, tail=(), how=True, source="", owed=True
             L += [f"  {calib_line_text(m, B.lines[cid][n - 1])}"] + [f"  standing of the line {x}" for x in V.standing(cid, n)] + [f"  owed on the line: {len(ow)}{mine(ow)} · {CALIB_POSSIBLE}: {len(ps)}{mine(ps)}"]
         else:
             ow = V.open(cid, 0) + [e["eid"] for e in V.reopened(cid, 0)]
-            L += ["  the card as a whole: evidence it links in its own text" + (", owed on none of its lines" if B.lines[cid] else "; it states no expectation line")] + [f"  standing of the card {x}" for x in V.standing(cid)] + [f"  owed on the card as a whole: {len(ow)}{mine(ow)}"]
+            L += ["  the card as a whole: evidence it links in its own text" + (f", or a result that {CALIB_TESTS_MODEL}" if any(r[3] in B.model_tests.get(cid, {}) for r in rs) else "") + (", owed on none of its lines" if B.lines[cid] else "; it states no expectation line")] + [f"  standing of the card {x}" for x in V.standing(cid)] + [f"  owed on the card as a whole: {len(ow)}{mine(ow)}"]
         for _rk, _c, _n, eid, note in rs:
             k += 1; h, codes = calib_card_lines(m, eid)
             L.append(f"  {k}. {h}"); L += [f"     {codes}"] * bool(codes) + [f"     note: {note}"] * bool(note)
@@ -23880,7 +23965,7 @@ def calib_run_lines(m, since, ids, source="", budget=0, scope=""):
     debt = completeness_line(m)   # 2.3.15: what the sources already read owe of their equations, symbols, figures, tables and required conditions, as `health` and `sync` say it
     if source: debt = ("Completeness owed: " + owed_words(owed_counts(m, source)) + f" (mesh.py owed {source})") if sum(owed_counts(m, source).values()) else ""
     stage(14, (debt[len("Completeness owed: "):] + "; the sources most worth working first, one agent a source: `mesh.py owed --run" + (f" --budget {budget}" if budget else "") + "`" if debt and not source else debt[len("Completeness owed: "):] if debt
-               else "nothing (no equation, symbol, figure, table or condition the owner requires is owed" + (f" by {source}" if source else "") + "; `mesh.py owed`)"))
+               else "nothing (no equation, symbol, figure, table, model's test or condition the owner requires is owed" + (f" by {source}" if source else "") + "; `mesh.py owed`)"))
     stage(15, "`mesh.py calibrate report" + (f" --since {since}" if since else "") + "`, then close the run: `mesh.py calibrate run --close --tokens <what the session used> --by <who>`")
     return out
 
@@ -24289,7 +24374,7 @@ grep "<words or /regex/>" [--abstracts] [--sources] [--in <P###|concept>] [--lim
 quote <card id> "<text>"      whether the text is on the card word for word (whitespace, case and link syntax ignored), else the nearest sentence
 stated "<one sentence>"       is it already stated? evidence cards sharing its key terms, the findings, gaps, hypotheses and experiments aimed at it, the abstracts on file, then `No card states this` or `Cards state this or part of it`
 dataset holds [D###] | fits <H###|E###|S###>   what a data-set card says its data hold (units, conditions, repeats, matched, value, selection, access) and what it does not state yet; a test's needs of the data set beside them: met, not met or not stated
-tests [P###|<concept>]         every model and analysis with what it was fitted on, tested on and how, those tested only on their fitting data or not at all first, and the parameters that were assumed
+tests [P###|<concept>]         every model and analysis with what it was fitted on, tested on and how, and the results that test it with their outcome, those tested only on their fitting data or not at all first, and the parameters that were assumed
 pool <variable>               every value of a variable across sources as one table: value, unit, what was counted (n), stimulus panel, conditions, source and year
 challenge packet <S###|H###|G###|E### ...> | packet --from <file.jsonl> | record <id> new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"] [--dry-run]
                               what a second reader gets (each proposal's statement and proposed test only), and the verdict (brain-mesh-discover, The challenge)
@@ -24342,7 +24427,7 @@ equations <P###> --not <n>[,<n> ...] "<why>"   record on the source card that ca
 latex <card id>               render a card's equation:: lines beside the cropped original, to check the transcription
 symbols [<P###>|<card>]       the equations with symbols not yet linked to a concept: the LaTeX, the symbols owed, the variables the card names
 symbols --concept <concept>   every equation in which a symbol stands for the concept, with the symbol each source uses: the map between notations
-owed [<P###> ...] [--kind equations|symbols|figures|shown|tables|conditions] [--top n] [--all]   what each source owes of its equations, their
+owed [<P###> ...] [--kind equations|symbols|figures|shown|tables|tests|conditions] [--top n] [--all]   what each source owes of its equations, their
                               symbols, its figures and the conditions the owner requires (`requires` in MESH.json), as a worklist for one
                               source's folder; `owed --run [--kind <kind>] [--budget <tokens>]`: the order for a calibration run
 figures [<P###> ...] --coverage   each source's captioned figures and tables against its crops, and its displayed equations against those carded
@@ -24508,7 +24593,7 @@ MARKERS = {
     "venue": dict(on=["source"], form="<journal> <volume>, <pages>", means="Where the source was published.", reads=["build", "gapsdoc"], writes=_ADD),
     "doi": dict(on=["source", "reference", "dataset", "code"], form="<DOI>", means="The work's DOI, by which works are matched and looked up.", reads=["build", "check", "cite", "queue", "forward"], writes=["cite", "queue"] + _ADD),
     "coverage": dict(on=["source"], many=True, form="<unit> | <depth> | <what it holds>", values=DEPTHS, means="How closely one section, table, figure or supplementary item was read; the record of what has not been.", reads=["build", "check", "progress", "gaps", "health", "report"], writes=["experiment"] + _ADD),
-    "equations_not_needed": dict(on=["source"], many=True, form="<which: eq. 3, p4, a card's id, or all> — <why>", means="Displayed equations of the source, or model cards, that need no equation card, with the reason: they are accounted for, and `owed` does not list them.", reads=["owed", "figures", "ingest", "health", "check"], writes=_ADD),
+    "equations_not_needed": dict(on=["source", "evidence"], types=["model"], many=True, form="on a source card <which: eq. 3, p4, a card's id, or all> — <why>; on a model card <why>", means="Displayed equations of the source, or model cards, that need no equation card, with the reason: they are accounted for, and `owed` does not list them.", reads=["owed", "figures", "ingest", "health", "check"], writes=_ADD),
     "not_equation": dict(on=["source"], many=True, form="p<page> <x0>,<y0>,<x1>,<y1> — <why>", means="A candidate of the list `equations` prints that someone looked at and found is not an equation, by its page and box: `owed` never asks for it again.", reads=["owed", "equations", "figures", "ingest", "health", "check"], writes=["equations"]),
     "figures_not_needed": dict(on=["source"], many=True, form="<which: Fig. 3, Table 1, Figures 2 to 4, or all> — <why>", means="Captioned figures or tables of the source that need no crop, with the reason: they are accounted for, and `owed` does not list them.", reads=["owed", "figures", "ingest", "health", "check"], writes=_ADD),
     "finished": dict(on=["source"], form="<date> | <cards, and how each was drawn> | every gate passed, 0 check lines", means="The source went through every gate of the ingestion pipeline; only `ingest <P###> finish` writes it, and a source integrated since 2.3.12 without it is an error.", reads=["ingest", "check"], writes=["ingest"]),
@@ -24636,11 +24721,12 @@ MARKERS = {
     # format 2 (2.0.0): what theories need, checked only in a vault at format 2 and owed only on migrated sources
     "input": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable that goes into the model. Valid and optional: owed by no source since 2.3.0.", reads=["check"], writes=["split"]),
     "output": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable the model gives. Valid and optional: owed by no source since 2.3.0.", reads=["check"], writes=["split"]),
-    "parameter": dict(on=["evidence"], types=["model"], many=True, form="<name as the paper gives it> — fitted | fixed = <value with unit> | assumed = <value with unit>; or [[<variable concept>]] — fitted | fixed = <value> | assumed = <value> | free [; <note>]", values=PARAMETER_STATES, means="Optional, under trial. A parameter of the model, and whether it was fitted to data, fixed at a stated value, assumed (taken from other work or chosen without fitting) or left free.", reads=["check", "tests"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
+    "parameter": dict(on=["evidence"], types=["model", "method"], many=True, form="<name as the paper gives it> — fitted | fixed = <value with unit> | assumed = <value with unit>; or [[<variable concept>]] — fitted | fixed = <value> | assumed = <value> | free [; <note>]", values=PARAMETER_STATES, means="Optional, under trial. A parameter of the model, and whether it was fitted to data, fixed at a stated value, assumed (taken from other work or chosen without fitting) or left free.", reads=["check", "tests"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
     "fitted_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>", means="The data set, or the part of it, that the model or analysis was fitted on; written once, on its own card.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     "tested_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>; the form of 2.0.0, — held out | cross-validated | the fitting data [; <note>], is still read", values=TEST_DATA_KINDS, means="The data the model or analysis was tested on; how it was tested is the test_kind:: line's to say.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     # 2.3.0: lines recorded at reading time, and the optional ones (a `trial` field says why), read by check, health and their own commands, and by no signal miner
     "test_kind": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="independent data | held-out part | cross-validated | same data | not tested — <one clause in the paper's terms>", values=TEST_KINDS, means="How the model or analysis was tested, on its own card; two lines where it was tested in two ways, the stronger first. No line: the paper does not say.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
+    "tests_model": dict(on=["evidence"], types=["observation", "oddity"], many=True, form="[[<model card, or the method card where the analysis is described only there>]] — holds | fails | in part; <what was compared with what>", values=MODEL_OUTCOMES, means="The model this result tests, of any source, and what the result says of it.", reads=_LINK + ["tests", "calibrate"], writes=_ADD),
     "n": dict(on=["evidence"], many=True, form="<number> <unit of analysis>[; <number> trials]; the older form, with [(for <the value's variable>)] or [(reader's count)] at the end, is still read", means="The independent things the card's statistic is taken over, one count, plus trials where the paper gives them. No line: the paper gives no one clear count.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
     "panel": dict(on=["evidence"], types=["method", "observation", "model", "oddity"], many=True, form="<number> <what the set is made of> — <its name or how it was chosen>[; list in [[D###]]]", means="One distinct stimulus or sample set of the paper, on the first method card that describes it; never written on a result card.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
     "tested": dict(on=["evidence"], types=["assumption"], many=True, form="in this paper by [[<card>]] | not in this paper | by [[<card of another source>]] | contested by [[<card>]] [— <what the test shows, one clause>]", means="Whether an assumption is tested, and by what.", reads=["check", "health"], writes=["split"] + _ADD),
@@ -24711,6 +24797,14 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="test_kind::",
          survives="a data-set merge points the links at the card kept, as it does every link; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads test_kind",
          tested_by="a result tested on its fitting data is marked as not an independent test"),
+    dict(name="which model a result tests", weekly="none needed: a result owes no line, since the tool cannot know that one is missing; `tests` shows the lines there are", since="2.3.15", lines=["tests_model"],
+         stored="`- tests_model::` lines in the Codes of an observation or oddity card, mirrored on the model's card as tested_by_result",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check: an error for a target the vault does not hold, a target that is no model or method card or is retired, an outcome outside the list, and a line on a card of another type; a warning where it does not say what was compared",
+         reminded_by="the `owed` worklist names the line beside each model card that does not say how it was tested; `calibrate` owes a judgement of the result to every theory and hypothesis that links the model in its own text", marks=["def model_results", "tests a model this card rests on"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-batch"], keyword="tests_model::",
+         survives="a merge follows the link to the card kept, as any link; the line is no part of what reopens a judged pair, so adding it to an old result reopens nothing",
+         tested_by="a result says which model it tests: tests shows it under the model with its outcome, and the model's card links back"),
     dict(name="what was counted, the panel, and whether an assumption is tested", weekly="reports how many cards state each, from `health`", since="2.3.0", lines=["n", "panel", "tested"],
          stored="`- n::` on evidence cards with a value, `- panel::` on the first method card that describes the set, `- tested::` on assumption cards, all in Codes",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",

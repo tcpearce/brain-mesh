@@ -19,11 +19,11 @@ At 45 °C in [[water]] the [[binding-capacity|binding capacity]] was 1.4 ± 0.2 
 - concepts:: [[imprinted-polymer-film]], [[analyte-x]], [[batch-rebinding-assay]]
 - replicates:: [[P001-004-capacity-1-3-at-45c-water]] — same conditions and assay; values agree within error
 - obtained_by:: [[P003-005-own-batch-rebinding-uv-n4]]
+- tests_model:: [[P003-040-line-through-smiths-capacities]] — holds; our own capacity at 45 °C against the line through Smith and Jones's two points
 - anchor:: [[P003_text#^b0002]]
 - loc:: "1.4 ± 0.2 at 45 °C"
 
 ## Linked from
 - in_source:: [[P003-own-2026-heat-cool-cycle-results|Own result (2026) Heat-then-cool cycle in water and acetonitrile, experiment E001]]
 - mentioned_in:: [[H001-loss-is-reversible-swelling|The loss of binding capacity on heating in water is reversible swelling, not damage]]
-- mentioned_in:: [[P003-040-line-through-smiths-capacities|A straight line through Smith and Jones's two capacities in water predicts our own films …]]
 - supports_finding:: [[K001-capacity-falls-on-heating-in-water|In water, binding capacity of the imprinted film for analyte X falls about threefold betw…]]

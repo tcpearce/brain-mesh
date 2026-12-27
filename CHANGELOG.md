@@ -61,6 +61,23 @@ it and each symbol from a concept, so this is repaired before theory cards are b
   page (`eqp4a`). The working vault now has 200 candidates in 37 sources, and the first read of 110 PDFs takes about a
   quarter of a minute; `EQUATION_READER` is 2, so each PDF is read once more. `equations <P###> --why` lists what
   shows a sign and was passed over, with the reason.
+- **A name of several letters is one symbol.** `BC50_i` was read as B, C and 50, and `RSS` as R, S and S, so the list
+  asked for symbols that do not exist and a right line for the name was refused. A name a `symbol::` line gives is one
+  symbol wherever it stands on the card; with no line, so is a run of capitals followed by digits, alone beside an
+  equals sign or known to the vault as a concept, a word in roman type that is no function, and a word called as a
+  function (`score(x)`). A line with an index (`BC50_i`) answers for the numbered members. `A^T` is a transpose and asks
+  for no `T`.
+- **`- tests_model:: [[<model card>]] — holds | fails | in part; <what was compared with what>`** on an observation or
+  oddity card says which model the result tests, of any source (foundation test 2). `check` refuses a target that is
+  missing, retired or no model or method card, and any other outcome. The model's card links back
+  (`tested_by_result`); `mesh.py tests` shows the results under each model; and `calibrate` owes a judgement of the
+  result to every theory and hypothesis that links the model in its own text, on the card as a whole where none of its
+  lines is paired with the result, marked "tests a model this card rests on".
+- **A model card says how the model was tested.** One with no `test_kind::` line is a kind of what a source owes
+  (`owed --kind tests`), under the step `complete` for a new paper and in the debt line for the others.
+- **`parameter::` is allowed on a method card** that carries `fitted_on::` or `test_kind::`, where the analysis is
+  described only there; and **`equations_not_needed:: <why>` on a model card** says that the model is no relation (a
+  structure, an alignment, an architecture), so no equation is owed on it.
 - **A candidate that is not an equation is recorded once.** `mesh.py equations <P###> --not <n>[,<n> ...] "<why>"`
   writes `- not_equation:: p<page> <x0>,<y0>,<x1>,<y1> — <why>` on the source card from the candidate's number in the
   list. `owed` never asks for it again, says in each source's list how to record one, and counts those recorded in its
@@ -77,7 +94,7 @@ it and each symbol from a concept, so this is repaired before theory cards are b
   finish` refuses until the list is worked or accounted for. A source already finished, or integrated before the
   pipeline, is not reopened or demoted: what it owes is debt. `health` and `sync` say it in one line while anything is
   owed (`Completeness owed: <n> equations, <n> symbols, <n> figures, <n> off a figure not shown, <n> off a table not
-  shown, in <n> sources`, the same counts as the last line of `owed`), and
+  shown, <n> models with no test_kind line, in <n> sources`, the same counts as the last line of `owed`), and
   `completeness_ceiling` in `MESH.json`, unset by default and set only by the user, stops new papers over it, by the
   mechanism of `proposal_ceiling`. `owed --run [--budget <tokens>]` gives the order for a calibration run: the sources
   a theory or a hypothesis card links, then those with model cards, then the rest by how much they owe. `calibrate

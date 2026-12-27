@@ -151,7 +151,7 @@ Write the source card in the first batch, so that the next `build` names the sou
 
 ### Reading values from figures
 
-Values that appear only in a figure are evidence like any other, but each carries a reading error. Take them from, in order of preference:
+Values that appear only in a figure are evidence like any other, but each carries a reading error. A count (`= 12 films`, `= 24 of 25`, or a value that ends ` (count)`) and a number printed in the figure as text (`(printed in Fig. 2)`) need none: write no `± 0`, which `check` warns of. Take them from, in order of preference:
 
 1. **Released data**: the paper's source data or repository. Store the file with `anchor P012 --si <file>` and cite it as `SI-<name>`. `check` reads such a file and confirms each value against it, allowing the rounding the card prints. A value the authors computed from the rows, a mean or an s.e.m., is in no cell: say how it was computed and `check` recomputes it, for example `- computed:: mean of LH (ng/ml) where Group = CNO` (`FORMATS.md`, evidence Codes).
 2. **Numbers in the text or a table.**

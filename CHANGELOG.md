@@ -78,6 +78,11 @@ it and each symbol from a concept, so this is repaired before theory cards are b
 - **`parameter::` is allowed on a method card** that carries `fitted_on::` or `test_kind::`, where the analysis is
   described only there; and **`equations_not_needed:: <why>` on a model card** says that the model is no relation (a
   structure, an alignment, an architecture), so no equation is owed on it.
+- **A count and a printed number need no reading error.** `check` asked every value on a card read off a figure for a ±,
+  and readers wrote `± 0` on counts. A whole number of things (`12 films`), one of so many (`24 of 25`), a value that
+  ends ` (count)` and a number its note says is printed in the figure are not asked, and `± 0` is warned of.
+- **`parameter:: <name> — free; <note>`** is accepted for a parameter named in words, as for a linked one: a derived model
+  leaves its parameters as symbols.
 - **A candidate that is not an equation is recorded once.** `mesh.py equations <P###> --not <n>[,<n> ...] "<why>"`
   writes `- not_equation:: p<page> <x0>,<y0>,<x1>,<y1> — <why>` on the source card from the candidate's number in the
   list. `owed` never asks for it again, says in each source's list how to record one, and counts those recorded in its

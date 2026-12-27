@@ -1289,6 +1289,23 @@ class Card:
         return {k: s.get(k) for k in REF_FIELDS}
     def prose(s): return re.sub(r"<!--AUTO:START.*?<!--AUTO:END-->", "", re.sub(r"^# .+$", "", s.human, count=1, flags=re.M), flags=re.S).strip()
 
+MEASURE_WORDS = frozenset("seconds minutes hours days weeks months years degrees volts millivolts amperes amps ohms grams kilograms milligrams micrograms litres liters metres meters millimetres micrometres nanometres "
+                          "millimeters micrometers nanometers spikes pulses moles joules calories pascals newtons watts hertz units points times percents standards folds series versus less plus minus across this thus yields gives equals falls rises".split())   # words that end in s and count nothing
+
+
+def needs_no_error(rest):
+    """Whether a value read off a figure needs no reading error: a number printed in the figure as text, which its note
+    says ('printed in Fig. 2'); or a count: a value that ends ' (count)' or whose note says it was counted, one of so
+    many ('24 of 25'), or a whole number of things ('12 films'), which is a plural noun and no unit of measurement."""
+    t = plain(rest).replace("−", "-"); head = re.split(r"[(;]", t, maxsplit=1)[0]
+    if re.search(r"\bprinted\b|\bcount(?:ed)?\b", t[len(head):], re.I): return True
+    mo = re.match(r"\s*(\d[\d,]*)(?![.\d])\s*(.*)$", head, re.S)
+    if not mo: return False
+    if re.match(r"of\s+(?:the\s+)?\d", mo.group(2)): return True
+    words = re.split(r"\b(?:of|at|in|on|for|from|with|per|above|below|against|that|which|and|or|to)\b|[,:]", mo.group(2), maxsplit=1)[0].split()
+    return bool(words) and len(words) <= 4 and "/" not in mo.group(2).split()[0] and bool(re.fullmatch(r"[a-z-]{3,}s", words[-1])) and words[-1] not in MEASURE_WORDS
+
+
 class Mesh:
     def __init__(s, root):
         s.root, s.err, s.warn, s._blocks, s._terms, s.absent = root, [], [], {}, {}, []
@@ -2112,7 +2129,8 @@ class Mesh:
         """A value read from a figure needs its reading error, and must match a row of the panel's data file
         (sources/P###/P###-F2.csv, written by `mesh.py figure`) within that error."""
         i = c.id
-        if any("±" not in r for _v, r in vals): W.append(f"{i}: a value read from a figure needs its reading error, e.g. '= 0.52 ± 0.01 (Fig. 2, vector read)'")
+        if any("±" not in r and not needs_no_error(r) for _v, r in vals): W.append(f"{i}: a value read from a figure needs its reading error, e.g. '= 0.52 ± 0.01 (Fig. 2, vector read)'; a count ('= 12 films', '= 24 of 25', or a value that ends ' (count)') and a number printed in the figure ('(printed in Fig. 2)') need none")
+        if any(re.search(r"±\s*0(?:\.0+)?(?![\d.]*\d)", r) for _v, r in vals): W.append(f"{i}: '± 0' says nothing: give the reading error, or, for a count or a number printed in the figure, leave the ± out and say so ('(count)', '(printed in Fig. 2)')")
         figs = [a for a in an if re.fullmatch(r"(SI-)?F\d+[a-z]*", a)]
         files = [f for a in figs for f in glob.glob(J(SRC(s.root, pid), f"{pid}-{'S' if a.startswith('SI') else ''}{a.split('-')[-1]}*.csv"))]
         if figs and not files: W.append(f"{i}: values read from {', '.join(figs)} but there is no figure data file; read the panel with `mesh.py figure {pid} <page>`"); return
@@ -22096,8 +22114,8 @@ def parameter_place(c):
 
 def parameter_problem(p):
     if not p["name"]: return "it gives no name"
-    if p["state"] not in ("fitted", "fixed", "assumed"): return f"'{p['state'] or 'nothing'}' does not say how it was set"
-    if p["state"] != "fitted" and not p["value"]: return f"it is {p['state']} but gives no value"
+    if p["state"] not in ("fitted", "fixed", "assumed", "free"): return f"'{p['state'] or 'nothing'}' does not say how it was set"
+    if p["state"] not in ("fitted", "free") and not p["value"]: return f"it is {p['state']} but gives no value"
     return ""
 
 
@@ -22303,7 +22321,7 @@ def check_reading_lines(m, E, W, notes, only=None):
             if c.type == "method" and not place: E.append(f"{i}: 'parameter::' sits on a method card only where the analysis is described only there, and then the card says what it was fitted on or how it was tested (fitted_on::, test_kind::): add the line, or move the parameter to the model card"); continue
             if WIKI.search(v.split(" — ")[0]): continue  # the [[variable]] form is format 2's (check_f2)
             if not place: E.append(f"{i}: 'parameter::' belongs on an evidence card of type model, or the method card where the analysis is described only there, not on an evidence card of type {c.type or '?'}; move it or remove it") if not format2(m) else None
-            elif parameter_problem(p): bad("parameter", v, parameter_problem(p) + ": write '<name as the paper gives it> — fitted', '— fixed = <value with unit>' or '— assumed = <value with unit>'")
+            elif parameter_problem(p): bad("parameter", v, parameter_problem(p) + ": write '<name as the paper gives it> — fitted', '— fixed = <value with unit>', '— assumed = <value with unit>' or '— free' (left as a symbol, with no value given)")
         for v in ok("tests_model"):
             x = model_test(m, v)
             if x["problem"]: bad("tests_model", v, x["problem"])
@@ -24721,7 +24739,7 @@ MARKERS = {
     # format 2 (2.0.0): what theories need, checked only in a vault at format 2 and owed only on migrated sources
     "input": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable that goes into the model. Valid and optional: owed by no source since 2.3.0.", reads=["check"], writes=["split"]),
     "output": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable the model gives. Valid and optional: owed by no source since 2.3.0.", reads=["check"], writes=["split"]),
-    "parameter": dict(on=["evidence"], types=["model", "method"], many=True, form="<name as the paper gives it> — fitted | fixed = <value with unit> | assumed = <value with unit>; or [[<variable concept>]] — fitted | fixed = <value> | assumed = <value> | free [; <note>]", values=PARAMETER_STATES, means="Optional, under trial. A parameter of the model, and whether it was fitted to data, fixed at a stated value, assumed (taken from other work or chosen without fitting) or left free.", reads=["check", "tests"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
+    "parameter": dict(on=["evidence"], types=["model", "method"], many=True, form="<name as the paper gives it> — fitted | fixed = <value with unit> | assumed = <value with unit> | free [; <note>]; or [[<variable concept>]] — the same states [; <note>]", values=PARAMETER_STATES, means="Optional, under trial. A parameter of the model, and whether it was fitted to data, fixed at a stated value, assumed (taken from other work or chosen without fitting) or left free.", reads=["check", "tests"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
     "fitted_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>", means="The data set, or the part of it, that the model or analysis was fitted on; written once, on its own card.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     "tested_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>; the form of 2.0.0, — held out | cross-validated | the fitting data [; <note>], is still read", values=TEST_DATA_KINDS, means="The data the model or analysis was tested on; how it was tested is the test_kind:: line's to say.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     # 2.3.0: lines recorded at reading time, and the optional ones (a `trial` field says why), read by check, health and their own commands, and by no signal miner

@@ -7677,6 +7677,22 @@ sed -i 's/^- id:: P001-002$/&\n- parameter:: rebinding time — fixed = 60 min/'
 sed -i 's/^- id:: P001-002$/&\n- test_kind:: held-out part — a third film kept out of the calibration line/' $ME; python3 tools/mesh.py check > c4.txt 2>&1 || true
 grep -q "^ERROR P001-002: 'parameter::' sits on a method card only where the analysis is described only there" c3.txt && ! grep -q "^ERROR P001-002" c4.txt && pass "a parameter line sits on a method card that says what its analysis was fitted on or how it was tested, and on no other method card" || { grep "P001-002" c3.txt c4.txt; fail "parameter on a method card"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
+# 2.3.15: a count and a number printed in a figure need no reading error; a parameter named in words may be free
+python3 - "$MESH" <<'PY' && pass "a count, one of so many and a number printed in the figure need no reading error; a measurement does" || fail "needs_no_error"
+import importlib.util, sys; sp = importlib.util.spec_from_file_location("mesh", sys.argv[1]); M = importlib.util.module_from_spec(sp); sp.loader.exec_module(M)
+N = M.needs_no_error
+for t in ("12 films", "12 polymer films of 14 tested", "24 of 25 films (Fig. 2)", "24 of 25", "7 (count)", "1,200 samples", "0.46 (printed in Fig. 2)", "0.46 (r, a printed panel title)", "31 cells (Fig. 1b, counted by eye)"): assert N(t), t
+for t in ("0.52 (Fig. 2, vector read)", "60 min", "12 hours", "2.5 films", "4.2", "25 degrees", "30 % of films", "3 mg/films", "12", "5 mM"): assert not N(t), t
+PY
+rm -rf "$T/ct"; cp -r "$ROOT/demo-vault" "$T/ct"; cd "$T/ct"; cp "$MESH" tools/mesh.py; cp "$T/eqfix.py" fix.py; export BRAIN_MESH_NO_MARK=1; python3 fix.py bars; B=$(ls sources/P001-*/P001-022-*.md); M4=$(ls sources/P003-*/P003-040-*.md)
+sed -i 's/= 2.6 ± 0.1 (Fig. 1, read from the bars)/= 12 films (Fig. 1)/' $B; python3 tools/mesh.py check P001 > c1.txt 2>&1 || true
+sed -i 's/= 12 films (Fig. 1)/= 12 ± 0 films (Fig. 1)/' $B; python3 tools/mesh.py check P001 > c2.txt 2>&1 || true; sed -i 's/= 12 ± 0 films (Fig. 1)/= 2.6 (Fig. 1)/' $B; python3 tools/mesh.py check P001 > c3.txt 2>&1 || true
+! grep -q "P001-022: .*reading error" c1.txt && grep -q "^warn  P001-022: '± 0' says nothing" c2.txt && grep -q "^warn  P001-022: a value read from a figure needs its reading error" c3.txt && ! grep -q "'± 0'" c3.txt \
+  && pass "check asks no reading error of a count on a figure card, and warns of one written as ± 0" || { grep "P001-022" c1.txt c2.txt c3.txt; fail "a count on a figure card"; }
+sed -i 's/^- parameter:: slope of capacity against temperature — fitted$/- parameter:: slope of capacity against temperature — free; left as a symbol/' $M4; python3 tools/mesh.py check P003 > c4.txt 2>&1 || true
+sed -i 's/ — free; left as a symbol$/ — loose; left as a symbol/' $M4; python3 tools/mesh.py check P003 > c5.txt 2>&1 || true
+! grep -q "parameter::" c4.txt && grep -q "^ERROR P003-040: 'parameter:: slope of capacity against temperature — loose; .* or '— free'" c5.txt && pass "a parameter named in words may be free, as a linked one may" || { grep "P003-040" c4.txt c5.txt; fail "a free parameter named in words"; }
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 # 2.3.15: a condition the vault's owner requires of the cards that name a concept (`requires` in MESH.json): another kind of what a source owes
 rm -rf "$T/cn"; cp -r "$ROOT/demo-vault" "$T/cn"; cd "$T/cn"; cp "$MESH" tools/mesh.py; bad=0
 req() { python3 -c "import json, sys; d = json.load(open('MESH.json')); d['requires'] = json.loads(sys.argv[1]); json.dump(d, open('MESH.json', 'w'), indent=1)" "$1"; }

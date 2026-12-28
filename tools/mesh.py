@@ -408,6 +408,17 @@ def read_on_page(m, c):
         elif tidy(r[0]) not in own: bad.append(f"'read_on_page:: {r[0]}' is the number of no value:: line of this card; it clears nothing")
         else: seen.add(tidy(r[0]))
     return seen, bad
+def value_limit(rest):
+    """'<' or '>' where a `value::` line gives an upper or a lower limit and no number of its own (`= < 5 mg g-1`,
+    `= ≥ 1000`), '' otherwise (2.3.16)."""
+    mo = re.match(r"\s*(<|>|≤|≥)=?\s*[-+−]?\d", plain(rest))
+    return "" if not mo else "<" if mo.group(1) in "<≤" else ">"
+def values_apart(xa, la, xb, lb):
+    """How far two values stand apart: a number is a point, a limit everything on its side, so a limit and a number it
+    allows stand 0 or less apart and are no disagreement (2.3.16)."""
+    ends = lambda x, l: (-math.inf if l == "<" else x, math.inf if l == ">" else x)
+    (a0, a1), (b0, b1) = ends(xa, la), ends(xb, lb)
+    return max(a0, b0) - min(a1, b1)
 NUM_TXT = r"[-+−]?\d+(?:\.\d+)?(?:[eE][-+−]?\d+)?"
 UNIT_TOKEN = re.compile(r"(?:[A-Za-zµμÅ°Ω%][A-Za-zµμÅ°Ω/·^]*(?:\^?[-−]?\d+)?)(?:/[A-Za-zµμÅ°Ω]+(?:\^?[-−]?\d+)?)*")
 UNIT_NOT = {"and", "or", "of", "in", "at", "for", "with", "than", "the", "a", "an", "to", "from", "vs", "versus", "by", "on", "is", "was", "were", "not", "no", "p", "higher", "lower", "more", "less", "increase",
@@ -423,6 +434,7 @@ def value_parts(rest):
     if len(ns) == 1: out["n"] = ns.pop()  # two different counts: which is the value's own cannot be told
     mo = value_number(rest)
     if not mo: return out
+    if value_limit(rest): out["limit"] = value_limit(rest)
     f = lambda x: float(x.replace("−", "-"))
     out["number"] = f(mo.group(0)); i = mo.end(); before = head[:mo.start()]
     pct = re.match(r"\s?%", head[i:])
@@ -1507,6 +1519,7 @@ class Mesh:
             out.append(ms[k].group(0)); k += 1
         return out
     def same_value(s, a, b):  # the same number; or, with no number on either side, the same words (issue #34)
+        if value_limit(s.pair(a.get("value"))[1]) != value_limit(s.pair(b.get("value"))[1]): return False  # '< 5' is not 5 (2.3.16)
         ia, ib = s.value_items(a), s.value_items(b)
         if any(isinstance(x, tuple) for x in ia + ib): return set(ia) == set(ib)  # a range is never a single value, and ranges match only end for end (issue #50)
         na, nb = s.num(a), s.num(b)
@@ -1643,7 +1656,7 @@ class Mesh:
                 firstlink = lambda v: (WIKI.search(v).group(1).strip() if WIKI.search(v) else "")
                 for (var, _r), v_ in zip(vals, c.all("value")):
                     if not var and firstlink(v_) in s.proposed(): continue
-                    if not var or s.cards[var].fam != "concept": E.append(f"{i}: 'value::' must start with a [[variable]] concept link then ' = '")
+                    if not var or s.cards[var].fam != "concept": E.append(f"{i}: 'value::' must start with a [[variable]] concept link then ' = '" + ("; a limit keeps the equals sign: '= < 5 mg g-1', '= > 1000'" if re.search(r"\]\]\s*[<>≤≥]", v_) else ""))
                 for wv, val, is_term in s.whens(c):
                     if not wv and any(firstlink(v_) in s.proposed() for v_ in c.all("when")): continue
                     if not wv or s.cards[wv].fam != "concept": E.append(f"{i}: 'when::' must start with a [[variable]] concept link then ' = '")
@@ -1682,7 +1695,7 @@ class Mesh:
                 if c.get("read_on_page"): W += [f"{i}: {x}" for x in read_on_page(s, c)[1]]
                 if via == "figure" and vals: s.figure_values(c, pid, an, vals, W)
                 if c.type == "observation" and not vals and not c.get("stat") and result_numbers(c.prose()):
-                    W.append(f"{i}: the prose states result numbers ({', '.join(result_numbers(c.prose())[:4])}) but Codes have no '- value::' or '- stat::' line, so searches and comparisons cannot see them")
+                    W.append(f"{i}: the prose states result numbers ({', '.join(result_numbers(c.prose())[:4])}) but Codes have no '- value::' or '- stat::' line, so searches and comparisons cannot see them; a number whose quantity no concept holds goes on '- stat:: <the quantity in words> = <number> <unit> (<what it is>; no concept)'")
                 for k, v in c.codes:
                     if k in EVIDENCE_RELS and any(t[:4] != pid and s.cards[t].fam == "evidence" for t in s.ids(v)[0]) and len(reason(v).split()) < 3: E.append(f"{i}: '{k}::' links another source, so it needs ' — ' and a reason of a few words")
                 digits = re.sub(r"\s|(?<=\d),(?=\d{3}\b)", "", plain(c.prose()))
@@ -2226,18 +2239,19 @@ class Mesh:
                 for y in range(x + 1, len(cs)):
                     a_, b_ = cs[x], cs[y]
                     if a_.id[:4] == b_.id[:4] or s.told_apart(a_, b_): continue
+                    la, lb = value_limit(s.pair(a_.get("value"))[1]), value_limit(s.pair(b_.get("value"))[1])
                     if f2:  # format 2: only values in units that come down to one base, compared in that base, weighed against their stated errors
                         pa, pb = value_parts(s.pair(a_.get("value"))[1]), value_parts(s.pair(b_.get("value"))[1])
                         if pa["number"] is None or pb["number"] is None: continue
                         if not comparable(s, pa, pb): s._not_comparable += 1; continue
                         (xa, ua), (xb, ub) = in_base(s, pa), in_base(s, pb)
                         tol = 2 * math.sqrt((ua or 0) ** 2 + (ub or 0) ** 2) if (ua or ub) else 0.1 * max(abs(xa), abs(xb))
-                        if abs(xa - xb) > tol: out.append((a_, b_, pa["number"], pb["number"]))
+                        if values_apart(xa, la, xb, lb) > tol: out.append((a_, b_, pa["number"], pb["number"]))
                         continue
                     (va, ua), (vb, ub) = s.numval(s.pair(a_.get("value"))[1]), s.numval(s.pair(b_.get("value"))[1])
                     if va is None or vb is None: continue
                     tol = 2 * math.sqrt((ua or 0) ** 2 + (ub or 0) ** 2) if (ua or ub) else 0.1 * max(abs(va), abs(vb))
-                    if abs(va - vb) > tol: out.append((a_, b_, va, vb))
+                    if values_apart(va, la, vb, lb) > tol: out.append((a_, b_, va, vb))
         return out
 
     def dependants(s, seeds):
@@ -5558,7 +5572,8 @@ def cmd_health(m):
     days = lambda d: (datetime.date.today() - datetime.date.fromisoformat(str(d)[:10])).days if re.match(r"\d{4}-\d\d-\d\d", str(d)) else 0
     row = lambda c: f"{c.id} {one(c.title, 100)}"
     if completeness_line(m): print(completeness_line(m))  # 2.3.15: what the sources owe of their equations, symbols and figures
-    if self_read_line(m): print(self_read_line(m))  # 2.3.16
+    for x in (self_read_line(m), unnamed_quantities_line(m)):  # 2.3.16
+        if x: print(x)
     use, cited = defaultdict(list), {t for c in m.pages("KXGHETA") for k in PAGES[c.id[0]][3] for v in c.all(k) for t in m.ids(v)[0]}
     for c in m.cards.values():
         if c.fam in ("evidence", "page") and not c.get("retired"):
@@ -5956,6 +5971,23 @@ def self_read(src):
     rows = [[x.strip() for x in v.split("|")] for v in src.all("pass")]
     if any(len(r) > 1 and r[1].lower().startswith("verif") for r in rows): return ""
     return max((r[0] for r in rows if len(r) > 1 and r[1].lower().startswith("self-check")), default="")
+
+
+def unnamed_quantities(m):
+    """The quantities on `stat::` lines marked `no concept` that three or more cards of two or more sources now give
+    under the same words: {words: [cards]}. Each is owed a proposal as a variable (2.3.16)."""
+    by = defaultdict(set)
+    for c in m.evidence():
+        for v in c.all("stat"):
+            head, eq, rest = plain(v).partition("=")
+            if eq and re.search(r"\bno concept\b", rest, re.I): by[" ".join(head.lower().split())].add(c.id)
+    return {q: sorted(cs) for q, cs in sorted(by.items()) if len(cs) >= 3 and len({x[:4] for x in cs}) >= 2}
+
+
+def unnamed_quantities_line(m):
+    """Said in `health` while a quantity with no concept has reached the number of cards at which it is proposed."""
+    q = unnamed_quantities(m)
+    return "Quantities to propose as variables: " + "; ".join(f"{w} ({len(cs)} cards of {len({x[:4] for x in cs})} sources: {', '.join(cs[:6])}{' …' if len(cs) > 6 else ''})" for w, cs in q.items()) + ". Each stands on stat:: lines marked 'no concept' (`mesh.py propose <slug> \"<definition>\" --kind variable`; once adopted, move the numbers to value:: lines)" if q else ""
 
 
 def self_read_line(m):
@@ -8880,6 +8912,7 @@ def same_in_base(m, a, b):
     """Format 2's 'the same value' for two read values (1.52.0): equal once both are in their base unit. A range is the
     same only as a range with the same two ends, and values with no number only when their words are the same."""
     if a["number"] is None or b["number"] is None: return a["number"] is None and b["number"] is None and a["note"].lower() == b["note"].lower()
+    if a.get("limit") != b.get("limit"): return False
     ra, rb = a["uncertainty_kind"] == "range", b["uncertainty_kind"] == "range"
     if ra != rb or not comparable(m, a, b): return False
     fa = unit_base(m, a["unit"])[1] if a["unit"] else 1.0; fb = unit_base(m, b["unit"])[1] if b["unit"] else 1.0
@@ -16785,7 +16818,8 @@ user's word, or where a vault rule below tells it to. Proposals must not pile up
 the numbers they give, before any other work. The list applies four rules and the commands enforce them: a proposal
 that numbers or conditions hang on stays a variable; one that three or more papers name is adopted; any other gets no
 card, and its cards are filed under a parent concept (`under`); and every adoption carries a parent link (`--broader`
-or `--part-of`). Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
+or `--part-of`). A number whose quantity no concept holds is not proposed for its own sake: it goes on a `stat::` line
+marked `no concept` (`brain-mesh` FORMATS.md), and `health` says when three cards of two sources make it a variable. Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
 tooling starts no new paper; only the user changes that number. The same holds for `calibration_ceiling`, which is
 unset until the user sets it: the pairs of a conclusion and an evidence card that wait for a reader's judgement
 (`python3 tools/mesh.py calibrate`). After a new concept, `python3 tools/mesh.py scan <concept>`
@@ -25097,8 +25131,8 @@ MARKERS = {
     "retraction_checked": dict(on=["evidence", "claims"] + [p[1] for p in PAGES.values()], many=True, form="<P### or card> — <what changed>", means="The card was reviewed after a retraction of something it rests on.", reads=["check", "health"], writes=["brain-mesh-housekeeping"]),
     "retracted": dict(on=["source", "evidence"], form="<date and reason>", means="The source, or the single card, was retracted.", reads=["build", "check", "health", "mark", "ask", "draft"], writes=["brain-mesh-housekeeping"]),
     # evidence cards
-    "value": dict(on=["evidence"], many=True, form="[[<variable>]] = <number> ± <uncertainty> <unit> (<kind of uncertainty>, n = <N>)", means="One quantity the card states, in a form the checks can read and compare across sources.", reads=["check", "parallels", "contradictions", "table", "ask", "facts", "report"], writes=["split"] + _ADD),
-    "stat": dict(on=["evidence"], many=True, form="<statistic> = <value>, d.f. = <n>, P < <p> (<what was compared>)", means="A test statistic the source reports, which is not a quantity of any variable.", reads=["check"], writes=_ADD),
+    "value": dict(on=["evidence"], many=True, form="[[<variable>]] = <number> ± <uncertainty> <unit> (<kind of uncertainty>, n = <N>) | [[<variable>]] = < <number> <unit> (a limit: < or >)", means="One quantity the card states, in a form the checks can read and compare across sources.", reads=["check", "parallels", "contradictions", "table", "ask", "facts", "report"], writes=["split"] + _ADD),
+    "stat": dict(on=["evidence"], many=True, form="<statistic> = <value>, d.f. = <n>, P < <p> (<what was compared>) | <a quantity in words> = <number> <unit> (<what it is>; no concept)", means="A number that is on no value:: line: a test statistic, or a quantity no concept of the vault holds.", reads=["check", "health"], writes=_ADD),
     "when": dict(on=["evidence", "finding"], many=True, form="[[<variable>]] = <value or [[concept]]> (on an entity class: = <the member's name>)", means="One condition the result holds under, or on a finding one part of its scope; on an entity class, which member the card is about.", reads=["check", "parallels", "matrix", "contradictions", "table", "place"], writes=["split", "brain-mesh"] + _ADD),
     "glyphs_read": dict(on=["source"], many=True, form="<date> | <n> places | <who> — <what was looked at on the page and what was corrected; a card named here stands as it is>", means="Somebody looked at the characters of the anchored text that are not what the page prints.", reads=["check"], writes=["anchor", "brain-mesh-add-paper"]),
     "anchor": dict(on=["evidence"], form="[[P###_text#^b####]] | T<n> | F<n><panel> | p<n> | eq<n> | SI-… (several, separated by commas)", means="Where in the source the statement comes from: a paragraph, table, figure, page or equation.", reads=["build", "check", "mark", "unread", "progress", "show", "scan"], writes=["split", "experiment"] + _ADD),
@@ -25306,6 +25340,14 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
+    dict(name="a number whose quantity no concept holds", weekly="reports the quantities that three cards of two sources now give, from `health`", since="2.3.16", lines=["stat"],
+         stored="`- stat:: <the quantity in words> = <number> <unit> (<what it is>; no concept)` lines in the Codes of an evidence card, beside the stat lines of test statistics, which do not carry the words `no concept`",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check asks an observation whose prose states numbers for a value or a stat line and accepts either",
+         reminded_by="health names each quantity that three or more cards of two or more sources give under the same words, to be proposed as a variable", marks=["Quantities to propose as variables: "],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-concept-scan"], keyword="stat::",
+         survives="a merge keeps the lines of the card kept, as any Codes line; a retired card is not counted; once the variable is adopted the numbers are moved to value lines by hand and health falls silent; upgrade leaves cards alone",
+         tested_by="a number no concept holds goes on a stat:: line that check accepts, and health says when it is owed a variable"),
     dict(name="a value read on the page image where the text layer garbles it", weekly="none needed: a line that does not hold is among the warnings of `check`", since="2.3.16", lines=["read_on_page"],
          stored="`- read_on_page:: <number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>` lines in the Codes of an evidence card, one for each number",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",

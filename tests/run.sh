@@ -2005,7 +2005,7 @@ print("hub page ok", len(cards), len(hub))
 PY
 grep -q "^hub page ok" hp.txt && pass "every card that names the concept is on the page, and the hub carries no second copy of the list" || { cat hp.txt; fail "hub page content"; }
 ! grep -q "broken link \[\[binding-capacity--all\]\]" b1.txt && cp $HUB hub1.md && cp $PG pg1.md && (python3 tools/mesh.py build > b2.txt 2>&1 || true) && cmp -s $HUB hub1.md && cmp -s $PG pg1.md && pass "the link to the page is no broken link, and a second build changes neither the hub nor the page" || { grep "broken" b1.txt | head -3; fail "hub page settles"; }
-grep -q "^warn  [0-9]* warnings of [0-9]* kinds, counted here with an example of each. Every line: index/check.txt" b1.txt && grep -q "^warn  *6[0-9] x value … not found in the anchored source.* · e.g. P001-1[0-9][0-9]: value" b1.txt && [ "$(grep -c '^warn ' b1.txt)" -lt 20 ] && pass "past forty warnings, build counts them by kind with an example of each" || { grep "^warn" b1.txt | head -5 | cut -c1-160; fail "check summary"; }
+grep -q "^warn  [0-9]* warnings of [0-9]* kinds, counted here with an example of each. Every line: index/check.txt" b1.txt && grep -q "^warn  *6[0-9] x value … not found in the anchored source · e.g. P001-1[0-9][0-9]: value" b1.txt && [ "$(grep -c '^warn ' b1.txt)" -lt 20 ] && pass "past forty warnings, build counts them by kind with an example of each" || { grep "^warn" b1.txt | head -5 | cut -c1-160; fail "check summary"; }
 [ "$(grep -c 'not found in the anchored source' index/check.txt)" -ge 60 ] && (python3 tools/mesh.py check --all > ca.txt 2>&1 || true) && [ "$(grep -c '^warn  P001-1[0-9][0-9]: value' ca.txt)" -ge 60 ] && (python3 tools/mesh.py check P002 > cp2.txt 2>&1 || true) && ! grep -q "kinds, counted here" cp2.txt && pass "every warning is in index/check.txt and under check --all; a short list is printed as before" || { wc -l index/check.txt ca.txt; fail "check full list"; }
 python3 tools/mesh.py gaps > g1.txt; python3 tools/mesh.py gaps --all > g2.txt
 grep -q "… [0-9]* more (.mesh.py gaps --all.)" g1.txt && ! grep -q "more (.mesh.py gaps --all.)" g2.txt && [ "$(wc -l < g2.txt)" -gt "$(( $(wc -l < g1.txt) + 40 ))" ] && pass "gaps shows the head of each section; --all shows every row" || { wc -l g1.txt g2.txt; fail "gaps cap"; }
@@ -8466,6 +8466,20 @@ rp "8.4 | p40 | reader-a — the page prints 8.4 ± 2.1" r4.txt; grep -q "P001-0
 rp "9.9 | p1 | reader-a — the page prints 9.9 ± 2.1" r5.txt; grep -q "P001-004: value 8.4 not found" r5.txt && grep -q "P001-004: 'read_on_page:: 9.9' is the number of no value:: line" r5.txt || bad=1
 cp c4.keep "$C4"
 [ $bad = 0 ] && pass "a value the text layer garbles is cleared by a line that names the page and who looked, for that number only" || { grep -H "P001-004" r?.txt; fail "read_on_page"; }
+
+# a number no concept holds, and a limit: one form each, which check accepts
+bad=0; C5=$(ls sources/P001-*/P001-005-*.md); cp "$C5" c5.keep; NC="stat:: rinsing time = 12 min (mean, n = 4; no concept)"
+sed -i '/^- \(value\|stat\|n\)::/d; s/^- concepts:: /&[[film-thickness]], /' "$C5"; python3 tools/mesh.py check P001 > s1.txt 2>&1 || true; grep -q "^warn  P001-005: the prose states result numbers .*'- stat:: <the quantity in words> = <number> <unit> (<what it is>; no concept)'" s1.txt || bad=1
+sed -i "s/^- anchor:: /- $NC\n&/" "$C5"; python3 tools/mesh.py check P001 > s2.txt 2>&1 || true; ! grep -q "P001-005: " s2.txt || bad=1
+cp c5.keep "$C5"; for f in P001-003 P002-002; do sed -i "s/^- anchor:: /- $NC\n&/" sources/*/$f-*.md; done; python3 tools/mesh.py health > s3.txt; ! grep -q "^Quantities to propose" s3.txt || bad=1
+sed -i "s/^- anchor:: /- ${NC/12 min/9 min}\n&/" sources/*/P002-003-*.md; python3 tools/mesh.py health > s4.txt; grep -q "^Quantities to propose as variables: rinsing time (3 cards of 2 sources: P001-003, P002-002, P002-003)" s4.txt || bad=1
+sed -i '/rinsing time/d' sources/*/P00[12]-00[23]-*.md
+[ $bad = 0 ] && pass "a number no concept holds goes on a stat:: line that check accepts, and health says when it is owed a variable" || { grep -H "P001-005" s?.txt; grep -H "^Quant" s?.txt; fail "a number no concept holds"; }
+bad=0; C4=$(ls sources/P001-*/P001-004-*.md); C3=$(ls sources/P003-*/P003-002-*.md); lim() { sed -i "s/^- value:: \[\[binding-capacity\]\].*/- value:: [[binding-capacity]] $1/" "$C3"; }; cp "$C3" c3.keep
+dis() { python3 -c 'import sys; sys.path.insert(0, "tools"); import mesh as M; m = M.Mesh("."); a, b = m.cards["P001-004"], m.cards["P003-002"]; print(len(m.disagreements([a, b])), m.same_value(a, b))'; }
+lim "= 3.0 ± 0.1"; [ "$(dis)" = "1 False" ] || bad=1; lim "= < 3.0"; [ "$(dis)" = "0 False" ] || bad=2; lim "= > 3.0"; [ "$(dis)" = "1 False" ] || bad=3; lim "= < 1.3"; [ "$(dis)" = "0 False" ] || bad=4; lim "= 1.3"; [ "$(dis)" = "0 True" ] || bad=5
+lim "< 3.0"; python3 tools/mesh.py check P003 > l1.txt 2>&1 || true; grep -q "^ERROR P003-002: 'value::' must start with .*a limit keeps the equals sign" l1.txt || bad=6; lim "= < 3.0"; python3 tools/mesh.py check P003 > l2.txt 2>&1 || true; ! grep -q "^ERROR P003-002" l2.txt || bad=7
+cp c3.keep "$C3"; [ $bad = 0 ] && pass "a limit is written after the equals sign, agrees with the values it allows and is not the bare number" || { dis; cat l1.txt l2.txt; fail "a limit on a value line ($bad)"; }
 
 # 2.3.16, part C ends here
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"

@@ -139,10 +139,10 @@ Make four passes. Each pass is exhaustive for its types, with no judgement about
 3. **Claims**: what the authors conclude in the abstract, discussion and conclusion, each tied to the observations it rests on.
 4. **Residue**: assumptions, limitations, the authors' open questions, their own definitions, background they rely on, and oddities, meaning anything unexpected, unexplained or said in passing.
 
-Writing each card:
+**What each card type must carry is one table: FORMATS.md, Evidence cards.** `check` asks for exactly that, so write from the table and not from what `check` says afterwards. Beyond it, in writing each card:
 
 - Every number that states a result is coded: one `value::` line per quantity (a card may have several), and `stat::` for a test statistic and for a number whose quantity no concept holds (`rinsing time = 12 min (mean, n = 4; no concept)`; FORMATS.md, **A number no concept holds**). A limit keeps the equals sign: `= < 0.2 mg g-1`. Write the unit, the uncertainty with its kind, and n, as `= 3.2 ± 0.4 µM (mean ± SD, n = 6)`: a format-2 vault reads these parts and compares values only in units it can convert (`mesh.py units`).
-- Link each observation to the method card that produced it (`obtained_by`) and each claim to the evidence it rests on (`based_on`). When the source does not say, record that instead: `- missing:: method — the paper does not say how the 500,000 molecules were chosen`, or `missing:: basis`, `data`, `statistics`, `sample-size`, `definition`. Check the supplementary material first. These lines are evidence about the evidence, and `brain-mesh-gaps` uses them.
+- Where the source does not give what a card needs, record that instead: `- missing:: method — the paper does not say how the 500,000 molecules were chosen` (kinds in FORMATS.md). Check the supplementary material first.
 - One statement per card, readable alone. Name the system, the conditions and the direction of the effect. Put conditions on every card even when the paper gives them once.
 - One card per finding-bearing statement or comparison, not one per table cell. Expect roughly 40 to 150 cards for a paper.
 - Keep the authors' strength of claim in `status`. A hedge is `speculated`; an interpretation is `inferred`; only what was measured is `measured`.
@@ -152,7 +152,6 @@ Writing each card:
 - Give every card a way back to the page. End the **Source:** line with `[[P012.pdf#page=5|open page]]`; `build` re-points it at the card's highlight in the marked PDF. Take the `loc::` phrase from the sentence that carries the statement, because that phrase is what gets highlighted.
 - Choose locator phrases made of plain words. Avoid stretches containing symbols or operators (=, <, ±, ~), citation numbers, and words the PDF breaks across lines with a hyphen: PDFs often encode these oddly, and the phrase then fails to match the page even though it reads correctly.
 - For a table or figure give the page as well, `- anchor:: T2, p7`, so the mark lands on the right caption. Extended Data figures and tables belong to the main PDF (`F6a, p32`); an `SI-` anchor points into the supplementary PDF.
-- A value read from a plot is `via:: figure` and approximate; say so in the prose.
 - Doubt about the extraction goes in `flag::`, not in silence.
 
 Write cards in batches of 20 to 40 in one file, each card starting with a line `=== <file name without .md>`, then run `python3 tools/mesh.py split <batch file>`. Number evidence cards upward from `python3 tools/mesh.py id P012`. `split` adds the `id::` code and refuses a card that duplicates one already in the source.

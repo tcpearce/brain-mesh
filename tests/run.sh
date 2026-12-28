@@ -8497,6 +8497,38 @@ python3 tools/mesh.py ingest P002 finish > f3.txt 2>&1 && bad=4; grep -q "^calib
 python3 tools/mesh.py calibrate judge K001 P002-002 outside "another solvent: the finding is of water" --by reader-a > /dev/null; python3 tools/mesh.py ingest P002 finish > f4.txt 2>&1 || bad=6; grep -q "^ingest P002 finish: integrated" f4.txt || bad=7
 [ $bad = 0 ] && pass "ingest finish reads the calibrate gate last and names each pair that became owed when the paper's cards were written into a conclusion" || { cat b1.txt f1.txt f2.txt f3.txt f4.txt; fail "ingest: calibrate read last ($bad)"; }
 
+# what each card type must carry: the table of FORMATS.md is held to what check and the owed list demand, both ways
+cd "$T/rd2"; bad=0; python3 - "$ROOT/skills/brain-mesh/FORMATS.md" > ct.txt 2>&1 <<'PY' || bad=1
+import glob, os, re, sys
+sys.path.insert(0, "tools"); import mesh as M
+text = open(sys.argv[1], encoding="utf-8").read(); text = text[text.index("**What each type must carry"):text.index("**Every evidence card carries**")]
+rows = {mo.group(1): mo.group(2) for mo in re.finditer(r"(?m)^\| `([a-z]+)` \| [^|]+ \| [^|]+ \| ([^|]+) \|$", text)}
+assert set(rows) == set(M.EVIDENCE_TYPES), sorted(set(rows) ^ set(M.EVIDENCE_TYPES))
+line = {"obtained_by": "obtained_by:: [[P001-002]]", "value": "value:: [[binding-capacity]] = 4.2 ± 0.3 (± unspecified, n = 3)", "equation": "equation:: q = 4 (eq. 1)", "symbol": "symbol:: q = [[binding-capacity]] — the capacity",
+        "test_kind": "test_kind:: independent data — the second batch was made after the fit", "based_on": "based_on:: [[P001-003]]", "cites": "cites:: ref 1 — the statement", "oddity_kind": "oddity_kind:: unexplained"}
+alt = {"missing", "equations_not_needed", "stat", "ref", "assumption"}   # the other way to meet a demand, and the one of format 2
+status = dict(method="reported", observation="measured", model="derived", claim="inferred", assumption="asserted", limitation="reported", question="reported", definition="reported", cited="cited", oddity="measured")
+odd = glob.glob("sources/P001-*/P001-006-*.md")[0]; t = open(odd, encoding="utf-8").read()   # an oddity of the vault says its kind, so each owes it
+if "oddity_kind::" not in t: open(odd, "w", encoding="utf-8").write(t.replace("\n- anchor::", "\n- oddity_kind:: unexplained\n- anchor::", 1))
+src = os.path.dirname(odd); p = src + "/P001-090-test-card.md"
+def said(ty, keys):
+    codes = "".join(f"- {line[k]}\n" for k in keys); num = "The capacity was 4.2 ± 0.3." if ty == "observation" else ""; eq = "\n\n$$ q = 4 $$\n" if "equation" in keys else ""
+    open(p, "w", encoding="utf-8").write(f"---\ntype: {ty}\nstatus: {status[ty]}\nupdated: 2026-12-01\n---\n# A statement of type {ty} that no other card makes\n\nThe film of the test holds what the title says of it. {num}{eq}\n\n**Source:** test · [[P001.pdf#page=1|open page]]\n\n## Codes\n- id:: P001-090\n{codes}- concepts:: [[binding-capacity]]\n- anchor:: [[P001_text#^b0004]]\n- loc:: \"the binding capacity was 4.2\"\n")
+    m = M.Mesh("."); m.check("P001"); owed = M.owed_text(m, "P001")
+    return [x for x in m.err + m.warn if x.startswith("P001-090")] + [x for x in owed.splitlines() if "P001-090" in x]
+for ty, cell in rows.items():
+    keys = [k for k in dict.fromkeys(re.findall(r"`([a-z_]+)::", cell)) if k not in alt]
+    assert all(k in line for k in keys), (ty, keys)
+    got = said(ty, keys); assert not got, (ty, "carries what the table says and is still asked for", got)
+    for k in keys:
+        if k == "symbol": less = [x for x in keys if x != k]
+        elif k == "equation": less = [x for x in keys if x not in ("equation", "symbol")]
+        else: less = [x for x in keys if x != k]
+        assert said(ty, less), (ty, k, "is in the table and nothing asks for it")
+os.remove(p); print("table held")
+PY
+[ $bad = 0 ] && grep -q "^table held$" ct.txt && pass "the table of what each card type must carry says exactly what check and owed demand" || { cat ct.txt; fail "the table of card types"; }
+
 # 2.3.16, part C ends here
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 

@@ -394,6 +394,11 @@ def value_number(rest):
     A digit inside a name or label (pEC50, OR1A1, GCaMP6f, TM5, C6–C25, 6x55) is not a value, and nothing in the note
     is; a unit may follow the number (5 nM, 5nM, 25%). None when the value is given in words."""
     return OWN_NUMBER.search(re.split(r"[(\[]", plain(rest), maxsplit=1)[0])
+def works_named(m, c):
+    """The works a card's `cites::` lines name, as one key: reference cards and sources by id, an entry not yet linked by
+    its number in the source's list ('' where they name none)."""
+    ws = {t for v in c.all("cites") for t in m.ids(v)[0]} | {f"{c.id[:4]} {mo.group(0)}" for v in c.all("cites") for mo in [re.match(r"ref\s+S?\d+\b", v)] if mo}
+    return ", ".join(sorted(ws))
 def read_on_page(m, c):
     """The numbers of a card's `value::` lines that somebody read on the page image because the text layer garbles them
     (`read_on_page::`, 2.3.16), as written there, and what is wrong with a line that does not hold: ({number}, [why])."""
@@ -1709,7 +1714,7 @@ class Mesh:
                         what = "its anchored paragraph" if any(k["how"] == "paragraph" for k in ks) else "a figure or table label" if any(k["how"] == "label" for k in ks) else "a page-level marker"
                         W.append(f"{i}: its loc phrase could not be found in the source's PDFs, so it is marked by {what} only; correct the loc or the anchor")
                 rels = {k for k, _v in c.codes}
-                if c.type == "cited" and not c.get("ref"): W.append(f"{i}: cited card has no '- ref::'")
+                if c.type == "cited" and not c.get("ref") and not works_named(s, c): W.append(f"{i}: cited card has no '- ref::' and no '- cites::' line that names the work: add '- cites:: [[R…]] — what it supports', or, where no reference card exists, '- ref::' with the authors and year as the paper gives them")
                 eqs = c.all("equation")
                 if c.human.count("$$") % 2 or (re.sub(r"\$\$.*?\$\$", "", c.human, flags=re.S).count("$") % 2): W.append(f"{i}: unbalanced $ signs in the prose, so Obsidian will not render its mathematics")
                 for v in eqs:
@@ -2341,9 +2346,14 @@ class Mesh:
         cited = defaultdict(list)
         for c in ev:
             if c.type == "cited" and c.get("ref"): cited[" ".join(c.get("ref").lower().split())].append(c)
+        for c in ev:  # a card that names its work on cites:: alone is set beside every card of the same works (2.3.16)
+            if c.type == "cited" and works_named(s, c): cited[works_named(s, c)].append(c)
+        done_ = set()
         for ref, g in cited.items():
             for x in range(len(g)):
                 for y in range(x + 1, len(g)):
+                    if (g[x].id, g[y].id) in done_: continue
+                    done_.add((g[x].id, g[y].id))
                     if jac(s.terms(g[x]), s.terms(g[y])) >= 0.99 and not s.linked(g[x], g[y]): W.append(f"{g[y].id}: repeats the background claim already carded as {g[x].id} ({ref}); add '- also_cited_by::' to {g[x].id} and retire this card")
         con, idx = [c for c in s.cards.values() if c.fam == "concept"], defaultdict(set)
         names = {c.id: {" ".join(str(a).lower().split()) for a in [c.id.replace("-", " "), c.title] + aliases(c)} for c in con}
@@ -25161,7 +25171,7 @@ MARKERS = {
     "via": dict(on=["evidence"], form="table | figure | si | inferred", values=VIA, means="Where the statement came from when not from the running text.", reads=["check"], writes=_ADD),
     "null": dict(on=["evidence"], form="true [— bound <effect size with unit> | — no bound given | — <how sensitive the test was>]", means="The card reports a null or negative result, and where the source gives it, the smallest effect the test could have seen.", reads=["build", "contradictions", "facts", "table", "routes"], writes=_ADD),
     "flag": dict(on=["evidence"], many=True, form="<a doubt about the extraction>", means="A doubt about how the card was extracted, for a person to settle.", reads=["check", "health", "progress", "report"], writes=_ADD),
-    "ref": dict(on=["evidence"], types=["cited"], form="<the reference as the source gives it>", means="On a cited card, the work the background statement is taken from.", reads=["check", "genealogy"], writes=_ADD),
+    "ref": dict(on=["evidence"], types=["cited"], form="<authors and year, as the source gives them>", means="On a cited card whose work has no reference card to name on cites::, the work the background statement is taken from.", reads=["check", "genealogy"], writes=_ADD),
     "also_cited_by": dict(on=["evidence"], types=["cited"], many=True, form="[[P###]] — <why>", means="Another source that cites the same background claim, so it is carded once.", reads=_LINK, writes=["brain-mesh-add-paper"]),
     "lens": dict(on=["evidence"], form="L<###>", means="The lens pass that added the card.", reads=[], writes=["brain-mesh-add-paper"]),
     "asof": dict(on=["evidence"], form="<year>", means="The year a claim is true as of, where it is older than the paper reporting it.", reads=["build", "chronology", "tidy", "handover"], writes=["brain-mesh-add-paper"]),

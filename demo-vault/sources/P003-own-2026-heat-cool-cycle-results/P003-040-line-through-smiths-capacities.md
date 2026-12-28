@@ -28,3 +28,4 @@ The brain's own reading, not a statement of the record. A straight line through 
 
 ## Linked from
 - in_source:: [[P003-own-2026-heat-cool-cycle-results|Own result (2026) Heat-then-cool cycle in water and acetonitrile, experiment E001]]
+- tested_by_result:: [[P003-002-capacity-1-4-at-45c-water|Own films: binding capacity falls to 1.4 at 45 °C in water]] — holds; our own capacity at 45 °C against the line through Smith and Jones's two points

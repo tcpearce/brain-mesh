@@ -31,6 +31,21 @@ line left on the source but a proposed concept that waits on the user, or a note
   the paper again (about half a minute) and names the next step that needs reading, with what to do.
 - `ingest P012 --lines` prints every check line the paper still owes. `ingest` with no source lists every paper
   not yet finished and the first step it owes.
+- **complete** (2.3.15) is the step after verify: the paper owes nothing of its equations, their symbols and its
+  figures. `python3 tools/mesh.py owed P012` lays out what is left as a worklist, to be worked from top to bottom
+  inside the paper's folder: each displayed equation on no card, with the command that crops it; each equation whose
+  symbols are not linked to a concept, with the candidates; each captioned figure with no crop and each captioned
+  table with neither a transcription nor a crop; each result read off a figure that does not show it; each result
+  read off a table that shows neither the table's transcription nor a crop; each model card that does not say how the
+  model was tested (`test_kind::`); and each result, model or oddity card that names a concept for which the
+  vault's owner requires a condition (`"requires"` in `MESH.json`, the owner's statement) and does not state it, with
+  its file and the passage to read: write `- when:: [[solvent]] = …` from the passage, or, where the condition does
+  not apply to the card, `- not_applicable:: [[solvent]] — <why>`. **Nothing in it is optional.** Run it before the paper is finished and work
+  it; what truly needs no card is said on the source card, with the reason (`- equations_not_needed:: <which> — <why>`,
+  `- figures_not_needed:: <which> — <why>`), and a candidate the list of displayed equations proposes that is no
+  equation is recorded once: `python3 tools/mesh.py equations P012 --not <its number> "<why>"`; a model that is no
+  relation (a structure, an alignment, an architecture) says so on its own card, `- equations_not_needed:: <why>`. A paper finished before 2.3.15 is not reopened: what it owes is counted
+  in the **Completeness owed** line of `health` and `sync`, and worked at calibration runs (`owed --run`).
 - **Only `ingest P012 finish` sets a paper `integrated`**, and it refuses while any gate is owed. `check` gives an
   error for a paper set integrated by hand, and for an integrated paper with cards never drawn on its PDF, so
   `build` and `sync` stop on either.
@@ -136,7 +151,7 @@ Write the source card in the first batch, so that the next `build` names the sou
 
 ### Reading values from figures
 
-Values that appear only in a figure are evidence like any other, but each carries a reading error. Take them from, in order of preference:
+Values that appear only in a figure are evidence like any other, but each carries a reading error. A count (`= 12 films`, `= 24 of 25`, or a value that ends ` (count)`) and a number printed in the figure as text (`(printed in Fig. 2)`) need none: write no `± 0`, which `check` warns of. Take them from, in order of preference:
 
 1. **Released data**: the paper's source data or repository. Store the file with `anchor P012 --si <file>` and cite it as `SI-<name>`. `check` reads such a file and confirms each value against it, allowing the rounding the card prints. A value the authors computed from the rows, a mean or an s.e.m., is in no cell: say how it was computed and `check` recomputes it, for example `- computed:: mean of LH (ng/ml) where Group = CNO` (`FORMATS.md`, evidence Codes).
 2. **Numbers in the text or a table.**
@@ -148,15 +163,19 @@ Then look at the image and the rows together. Delete rows that are not data, nam
 
 A card that cites a figure value has `via:: figure`, an anchor such as `F2c, p6`, and the value with its reading error and how it was read: `- value:: [[x]] = 0.354 ± 0.002 (Fig. 5C, POM Linear, read from the picture)`. The prose says the same, including what the error bars are. `check` compares each such value with the panel's .csv. Where the text also states a value, compare the two; a difference larger than the reading error is an `oddity` card.
 
+**A result read off a figure or a table shows it (2.3.15).** For a figure the card embeds the crop in its prose (`![[P012-F2c.webp|400]]`), or its anchor names a panel that has a crop (`F2c, p6` with `P012-F2c.webp` in the folder). A table is shown by its transcription: the card anchors the table (`T2, p5`, with `P012-T2.csv` in the folder) or links the file in its text (`[[P012-T2.csv]]`); a crop of the table (`T2`) does as well. `check` warns of a card with `via:: figure` that shows no crop and of one with `via:: table` that shows neither, and `owed P012` lists the two under separate counts. The concept cards then show the figure by themselves: `build` puts every crop a card embeds or anchors on the cards of the concepts that card names.
+
 ### Equations
 
 Extract every equation the source states, printed or defined in words, as LaTeX. Text extraction garbles mathematics, so equations are transcribed from the page image, never from the anchored text.
 
-1. `python3 tools/mesh.py equations P012` lists displayed equations (lines set in mathematical fonts, or carrying an equation number) with their boxes. It cannot see equations drawn inside figures or defined only in words: look at the pages, the figures and the methods too.
+1. `python3 tools/mesh.py equations P012` lists the displayed equations with their boxes, each numbered in the list: a block that carries an equation number at the end of its line, or shows a relation or operator sign, stands off from the paragraph and is more than values stated; the numerator, the denominator and the limits of one equation are one candidate with one box. A running head, a heading, a list of keywords, a table's cells, a caption, a figure's lettering and a reference are never listed. It cannot see equations drawn inside figures, set in a line of prose or defined only in words: look at the pages, the figures and the methods too (`--why` lists what shows a sign and was passed over, with the reason). A candidate that is no equation (a key to sample names, a row of an uncaptioned table) is recorded once and never asked for again: `python3 tools/mesh.py equations P012 --not <its number> "<why>"`.
 2. Crop each printed equation: `python3 tools/mesh.py figure P012 <page> x0,y0,x1,y1 eq4`, using the equation's own number, or the figure it sits in (`eqf5b` for one inside Fig. 5B). This writes `P012-eq4.webp` (a `.png` where Pillow is not installed); `figure` prints the name to embed.
 3. Read the image and write the LaTeX. Put it on the card that states the relation (usually a `model`, `definition` or `method` card): in the prose as a `$$ ... $$` block followed by `![[P012-eq4.webp]]`, with each symbol explained and linked to its concept; in Codes as `- equation:: <the same LaTeX> (eq. 4)`; and `eq4, p3` in the anchors.
+   **The symbol lines are part of transcribing an equation (2.3.15).** Under the equation line write one line for each symbol, a Latin or Greek letter with its subscript: `- symbol:: q_{max} = [[binding-capacity]] — the capacity the film levels off at; unit 1`, or, where the vault holds no concept for it, `- symbol:: K = none — the affinity constant, which no concept holds`. Choose the concept from the page and from the variables the card already names (`python3 tools/mesh.py symbols P012` lists the symbols owed and those candidates; it never writes a line). A name of several letters is one symbol: `- symbol:: BC50_i = …` answers for `BC50_1` and `BC50_2` and owes none of its letters, so write the line for the name where `symbols` lists its letters one by one. No line is owed for an operator, a numeral, `e`, `\pi`, a function such as `\log`, the d of a derivative or an integral, or the index of a sum. `check` warns of an equation with a symbol no line names, and refuses a line that links a card that is no concept or names a symbol the equation does not hold. An extraction agent in a batch writes these lines on its own paper's cards. It is these lines that let a concept card say which symbol stands for it in each source (`symbols --concept <concept>`), and a theory card take its mathematics by link.
 4. An equation defined only in words ("the square root of the sum of squared differences") is written out too, anchored to its paragraph, and the prose says that the paper prints none. Add nothing the source does not state: where it leaves a choice open (a sign convention, a normalisation), say so instead of filling it in.
 5. Check each transcription: `python3 tools/mesh.py latex P012-007` draws the LaTeX beside the cropped original. Compare symbol by symbol: subscripts, signs, limits of sums, and what is in a numerator.
+6. **At the end of extraction every captioned figure and every displayed equation is carded or accounted for (2.3.15).** `python3 tools/mesh.py figures P012 --coverage` sets the figures and tables that the anchored text captions against the crops, and the displayed equations that `equations` lists against the equation lines carded; `mesh.py owed P012` lists what is left. One that needs no card is named on the source card with the reason: `- figures_not_needed:: Table 1 — its rows are in the anchored text`, `- equations_not_needed:: eq. 3 — a step of a derivation whose result is carded as eq. 4`. A table transcribed to `P012-T1.csv` needs no crop. Neither list is complete: equations inside figures, equations set in a line of prose, equations given in words and inline symbols are not listed, so look at the pages too.
 
 ### Oddities: say which kind (2.2.0)
 
@@ -244,6 +263,14 @@ number. The examples are the demo vault's.
   - A fit to one statistic of a data set scored on another statistic of the same data is `same data`.
   - Parameters fitted on one kind of sample and tested on separately measured samples of another kind is `independent data`.
   - A card that already has `fitted_on::` or `tested_on::` keeps them and gains the `test_kind::` line.
+- **Which model a result tests, `tests_model::` (2.3.15).** Whenever a result compares a model with data, on the
+  observation or oddity card of that result, one line for each model:
+  `- tests_model:: [[P003-040]] — holds; our own capacity at 45 °C against the line through Smith and Jones's two points`.
+  The outcome is `holds`, `fails` or `in part`, as the paper's own comparison shows it, then what was compared with
+  what in one clause. The target is the model card, or the method card where the analysis is described only there, and it
+  may be of another source: a result that tests an earlier paper's model names that paper's card. Nothing asks for a
+  missing line, because the tool cannot know of one, so look for it on every result: a result with no such line can sit
+  under a general statistic, and no theory that rests on the model is set against it.
 - **Whether an assumption is tested, `tested::`**, on every assumption card: `- tested:: not in this paper`, or
   `- tested:: in this paper by [[card]] — <what the test shows>`, `by [[card of another source]] — …`,
   `contested by [[card]] — …`. `python3 tools/mesh.py stated "<the assumption as a statement>"` looks for a test elsewhere.
@@ -494,7 +521,7 @@ This is what the user reads, so it is not optional. In a batch the extraction ag
 - add to **What is known**, one line per point, citing the finding or evidence card;
 - add or revise lines under **Relationships**, and the matching relation in Codes (`affects`, `measured_by`, `part_of`, `broader`, `related`). Every `affects` line starts its reason with its basis (`tested`, `correlational`, `proposed`, `inferred`), judged from the design of the study behind it, and the wording of the hub line follows that basis: causal words only for `tested` (`brain-mesh`, **Concept cards**);
 - add to **Open questions**; extend **How it is measured** when the source uses a new method;
-- put the source's key equations and figure panels for the concept under **Key equations and figures**, each with its evidence card and the works that card cites (`brain-mesh-concept-scan` step 7; `scan P012` lists the candidates);
+- **Key equations and figures** is for the reader's choice and commentary (2.3.15): the one or two equations and panels that define the concept or show its principal result, each with a name, what it shows, its evidence card and the works that card cites (`brain-mesh-concept-scan` step 7; `scan P012` lists the candidates). Completeness is not this section's job: `build` shows every equation and every figure of the cards that name the concept in the generated block below it, and does not repeat one chosen here;
 - revise a line that the new source has overtaken, and do not leave contradictory lines standing;
 - cite the works each point rests on. A line that states a fact from an evidence card cites the works that card cites, as `[[R0042-…|Keller et al. 2017]]` (or `[[P001-…|Lee et al. 2023]]` for a source in the brain), beside the evidence card, with the matching `- cites:: [[R0042]] — what it supports` line in Codes; `check` flags lines that leave them out. The generated block shows the works each evidence card cites and, under **Key references**, the works cited where its evidence cards are anchored. Cite no work just because it is listed;
 - set `updated` to today.

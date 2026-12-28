@@ -45,6 +45,7 @@ updated: 2026-11-20
 - coverage:: all | full | five capacity values and the method line
 - coverage:: Supplementary material | none | not applicable
 - pass:: 2026-11-20 | full | 5 cards | verified 5 of 5
+- equations_not_needed:: P003-040 — the straight line is our own reading of two stated points, given in words with its slope; the record prints no equation
 
 ## Linked from
 - listed_in:: [[acetonitrile|Acetonitrile]]

@@ -7219,7 +7219,7 @@ unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 # 2.3.12: the ingestion pipeline: a gate at every step, only `ingest finish` integrates; cite --update keeps identifiers; sync keeps a merge
 rm -rf "$T/ig"; cp -r "$ROOT/demo-vault" "$T/ig"; cd "$T/ig"; cp "$MESH" tools/mesh.py; unset BRAIN_MESH_NO_MARK; bad=0
 python3 tools/mesh.py build > b1.txt 2>&1 || true; python3 tools/mesh.py ingest P001 > i1.txt 2>&1 || true
-for s in gather references extract draw verify link integrate close clean; do grep -Eq "^  (done|OWED)  $s" i1.txt || bad=1; done
+for s in gather references extract draw verify link tests integrate close clean; do grep -Eq "^  (done|OWED)  $s" i1.txt || bad=1; done
 grep -q "^  OWED  verify .*no '- pass:: <date> | verification" i1.txt && grep -q "^next: " i1.txt || bad=2
 [ $bad = 0 ] && pass "ingest prints the gate of every step and names the next one owed" || { cat b1.txt i1.txt; fail "ingest: gates ($bad)"; }
 SC=$(ls sources/P001-*/P001-smith-*.md); st() { sed -n 's/^status: //p' $SC; }
@@ -7699,6 +7699,35 @@ sed -i "s/^- id:: P001-002$/&\n- test_kind:: independent data — another labora
 grep -q "^warn  P001-002: a method card that a result tests as a model (P003-002 (holds)) and that does not say how the model was tested" b1.txt && ! grep -q "P001-002" b2.txt \
   && pass "a method card that a result tests as a model and that says nothing of how it was tested is reported" || { cat b1.txt b2.txt; fail "a method card as a target"; }
 cd "$ROOT"
+# 2.3.16: the step that makes the reader look: the results beside each model, the line that says they were gone through, and the gate that asks for it
+rm -rf "$T/lk"; cp -r "$ROOT/demo-vault" "$T/lk"; cd "$T/lk"; cp "$MESH" tools/mesh.py; export BRAIN_MESH_NO_MARK=1; bad=0
+SC=$(ls sources/P001-*/P001-smith-*.md); C4=$(ls sources/P001-*/P001-004-*.md); C6=$(ls sources/P001-*/P001-006-*.md); C7=$(ls sources/P001-*/P001-007-*.md); M8=$(ls sources/P001-*/P001-008-*.md)
+python3 tools/mesh.py ingest P001 > i0.txt 2>&1 || true; grep -q "^  done  tests  *$" i0.txt || bad=1   # no model, nothing to go through
+f2edit "$M8" "type: $(sed -n 's/^type: //p' $M8)" "type: model" "- id:: P001-008
+" "- id:: P001-008
+- equation:: Q = Q_0 - k T
+- test_kind:: independent data — the line drawn through older films, set against these
+- concepts:: [[temperature]]
+"
+sed -i 's/^# .*/# The swelling model says that distorted cavities lose the analyte/; /^- \(based_on\|supports\):: /d' $C7
+sed -i '/^- \(when\|value\|concepts\):: /d' $C6
+python3 tools/mesh.py tests P001 --look > l1.txt 2>&1 || bad=2
+grep -q "^# Which results of Smith & Jones (2021) P001 test a model: 1 model, 4 result cards, 4 with no tests_model:: line$" l1.txt && grep -q "^- P001-008 \[model\] " l1.txt && grep -q "^    first: .*P001-004 (solvent, temperature)" l1.txt && grep -q "^    then: the other 1 above$" l1.txt || bad=2
+grep -q "^## Said to be tested, and no result names it (1)" l1.txt && grep -q "^- P001-007 \[claim\] The swelling model says" l1.txt && grep -q "^- P001-009 .* · share a variable or a condition: P001-003" l1.txt && grep -q "^## With an equation, and nothing on how its parameters were set (1)" l1.txt || bad=3
+[ $bad = 0 ] && pass "tests --look lays a source's results beside each model, those that share a variable or a condition first, and names what is missing round them" || { cat i0.txt l1.txt; fail "tests --look ($bad)"; }
+sed -i 's/^status: integrated$/status: extracted/' $SC; python3 tools/mesh.py ingest P001 > i1.txt 2>&1 || true; python3 tools/mesh.py ingest P001 finish > i2.txt 2>&1 && bad=1
+grep -q "^  OWED  tests      1 model and 4 result cards, and no line says that somebody went through" i1.txt && grep -q "finish: refused" i2.txt || bad=2
+python3 tools/mesh.py tests P001 --looked "3 results, reader B" > w1.txt 2>&1 && bad=3; python3 tools/mesh.py tests P001 --looked "4 results, <who>" > w2.txt 2>&1 && bad=3; ! grep -q "^- tests_looked::" $SC || bad=3
+BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py tests P001 --looked "4 results, reader B" > w3.txt 2>&1 && bad=4; grep -q "refused: this session is read-only" w3.txt && BRAIN_MESH_READ_ONLY=1 python3 tools/mesh.py tests P001 --look > /dev/null || bad=4
+sed -i "s/^- id:: P001-004$/&\n- tests_model:: [[P001-008]] — holds; the capacity at 45 °C against the line/" $C4
+python3 tools/mesh.py tests P001 --looked "4 results, reader B" > w4.txt 2>&1 && grep -Eq "^- tests_looked:: [0-9-]{10} \| 4 results \| reader B \| 1 tests_model line, 1 model$" $SC || bad=5
+python3 tools/mesh.py ingest P001 > i3.txt 2>&1 || true; grep -q "^  done  tests  *$" i3.txt || bad=6
+sed 's/P001-006/P001-012/' $C6 > "$(dirname $C6)/P001-012-another.md"
+python3 tools/mesh.py ingest P001 > i4.txt 2>&1 || true; grep -q "^  OWED  tests      1 of its 5 result cards came after the last look" i4.txt || bad=7
+sed -i '/^- tests_looked::/d; s/^status: extracted$/status: integrated/' $SC; python3 tools/mesh.py ingest P001 > i5.txt 2>&1 || true; python3 tools/mesh.py health > h5.txt 2>&1; python3 tools/mesh.py check > c5.txt 2>&1 || true
+grep -q "^  done  tests      1 model and 5 result cards, and no line .* (finished before this step: counted in health" i5.txt && grep -q "(tests_looked::): 0 of 2; 2 without" h5.txt && ! grep -q "tests_looked" c5.txt || bad=8
+[ $bad = 0 ] && pass "ingest finish asks that every result was gone through, the number is checked, a later result reopens it, and an earlier source only owes it" || { cat i1.txt w1.txt w4.txt i4.txt i5.txt; grep "tests_looked" h5.txt; fail "tests --looked ($bad)"; }
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 # 2.3.16: the decisions a source bears on are owed while it is being ingested, not from the moment `finish` has made it integrated
 rm -rf "$T/dd"; cp -r "$ROOT/demo-vault" "$T/dd"; cd "$T/dd"; cp "$MESH" tools/mesh.py; export BRAIN_MESH_NO_MARK=1; bad=0
 sed -i '/^- reviewed:: .* P002 — /d' gaps/G002-*.md; sed -i 's/^status: integrated$/status: extracted/' sources/P002-*/P002-garcia-*.md
@@ -8399,7 +8428,7 @@ PY
 }
 N2=$(python3 tools/mesh.py calibrate pairs --source P002 --n 999 | grep -Ec "^  [0-9]+\. P002-"); [ "$N2" = 3 ] || bad=1   # T002 against P002-003, never judged, and against the corrected P002-004; and P002-004 again, which the finding links in its own text
 python3 tools/mesh.py ingest P002 > i1.txt 2>&1; grep -q "^  done  calibrate  3 pairs of its results with a conclusion's line not judged (first passed before $CF: they do not hold it back, and stay in what calibration owes)$" i1.txt || bad=1
-for s in gather references extract draw verify link calibrate integrate close clean; do grep -Eq "^  (done|OWED)  $s" i1.txt || bad=1; done; [ "$(grep -En '^  (done|OWED)  (link|calibrate|integrate)' i1.txt | cut -d: -f1 | tr '\n' ' ' | awk '{print ($2 == $1 + 1 && $3 == $2 + 1)}')" = 1 ] || bad=1
+for s in gather references extract draw verify link tests calibrate integrate close clean; do grep -Eq "^  (done|OWED)  $s" i1.txt || bad=1; done; [ "$(grep -En '^  (done|OWED)  (link|tests|calibrate|integrate)' i1.txt | cut -d: -f1 | tr '\n' ' ' | awk '{print ($2 == $1 + 1 && $3 == $2 + 1 && $4 == $3 + 1)}')" = 1 ] || bad=1
 S=$(ls sources/P002-*/P002-garcia-*.md); sed -i "s/^- pass:: 2026-11-20 /- pass:: $D /" "$S"   # read today: a new paper
 python3 tools/mesh.py ingest P002 > i2.txt 2>&1; grep -q "^  OWED  calibrate  3 pairs of its results with a conclusion's line not judged$" i2.txt || bad=1
 python3 tools/mesh.py ingest P002 finish > i3.txt 2>&1 && bad=1; grep -q "^ingest P002 finish: refused, " i3.txt && grep -q "^  OWED  calibrate " i3.txt && ! grep -q "^- finished::" "$S" || bad=1

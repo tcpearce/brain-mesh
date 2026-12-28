@@ -47,7 +47,8 @@ present one as a gap.
 
 **Lines recorded at reading time (2.3.0).** `health` counts how many models and analyses say what they were fitted on,
 tested on and how (`fitted_on::`, `tested_on::`, `test_kind::`), how many model cards with an equation say how each
-parameter was set (`parameter::`, 2.3.16; none where the relation has no parameter), how many assumption cards say whether they are tested
+parameter was set (`parameter::`, 2.3.16; none where the relation has no parameter), how many sources with a model had their
+results gone through for those that test it (`tests_looked::`; `tests P012 --look` lays them out, a source at a time), how many assumption cards say whether they are tested
 (`tested::`) and, where the vault declares spaces, how many cards say which space the quantity lives in
 (`measured_in::`). A card without one: the source does not state the fact, or nobody has looked. How many cards with a
 value have no `n::`, and how many method cards describe a `panel::`, are given for information and are no fault. The

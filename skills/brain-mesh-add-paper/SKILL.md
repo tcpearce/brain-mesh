@@ -23,7 +23,8 @@ file, its anchored text, its supplement anchored or recorded as absent), **refer
 every work a passage cites on its card), **extract** (cards, coverage, claims card, concept scan decided), **draw**
 (every card drawn on the marked PDF, none by a page-level marker), **verify** (a `pass:: <date> | verification |`
 line from a reader who did not write the cards), **link** (every parallel result with another source linked or
-told apart, a closed contradictions pass), **integrate** (handover applied, a decision on every gap, tension,
+told apart, a closed contradictions pass), **tests** (every result gone through for those that test a model, 2.3.16),
+**integrate** (handover applied, a decision on every gap, tension,
 finding and contradiction it bears on), **close** (cited works indexed, forward search run) and **clean** (no check
 line left on the source but a proposed concept that waits on the user, or a note of what the paper did).
 
@@ -56,6 +57,9 @@ line left on the source but a proposed concept that waits on the user, or a note
   and the draw gate reads it.
 - Every paper gets the independent reader of step 7, not only a high-priority one: a reader who did not write the
   cards finds what the writer cannot.
+- **tests** (2.3.16) is owed by a paper with a model and results until `tests P012 --looked "<n> results, <who>"` has
+  recorded that all of its results were gone through, and owed again when result cards are added (step 6, **Go through the
+  results for those that test a model**).
 - **calibrate** (2.3.14) stands between link and integrate: it is owed while the paper has results whose pairs with
   a conclusion's line are not judged, the list `mesh.py calibrate digest P012` prints (step 8, **Judge the paper's
   evidence**). A possible pair, where the card leaves a condition of the line unnamed, never holds it. It holds `finish` back for a paper first read on or after 2.3.14's date. For an earlier paper the step
@@ -435,6 +439,25 @@ The web grows from the bottom up, card to card.
 - **Across sources.** Run `python3 tools/mesh.py neighbours P012`. For every candidate ask: where does this card fit, and does it replicate, contradict, support, extend or qualify that one? Add the link with a reason, or decide the two are unrelated.
 
 A link should tell a reader something they would want to follow. Do not link cards merely because they share a concept; the concept hub already does that.
+
+### Go through the results for those that test a model (2.3.16)
+
+A reader who only cards what the paper says misses about one in four of the links between a result and the model it tests, so
+this is a step of its own. `python3 tools/mesh.py tests P012 --look` lists the paper's results that name no model, and beside
+each model card, and each method card that alone describes one, the results to hold against it, those that link it or share a
+variable or a condition with it first. Go through all of them, for every model, with the paper open; the eight rules of
+**Which model a result tests** decide. The list also names:
+
+- a model said to be tested that no result names: card the outcome of the fit or test, and give that card the line;
+- a claim, cited or definition card that states a model, theory or hypothesis: where the paper sets it against a result it is
+  a rival, and owed a model card;
+- an assumption marked `not in this paper`: look for a result of the same paper that contradicts it;
+- a model card with an equation and no `parameter::` line.
+
+Then record it: `python3 tools/mesh.py tests P012 --looked "31 results, second reader"` writes
+`- tests_looked:: <date> | 31 results | second reader | …` on the source card. The number is that of all the paper's result
+cards, and the command refuses another. Record only what was done. Where the paper has a second reader (step 7), that reader
+goes through the list, because the links missed are nearly always the first reader's.
 
 ### Read for contradictions and propose them
 

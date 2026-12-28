@@ -5975,6 +5975,10 @@ def ingest_state(m, pid):
     ps = [p for p in read_passes(m.root) if pid in (p.get("sources") if isinstance(p.get("sources"), (list, tuple, set)) else re.findall(r"P\d{3}", str(p.get("sources") or "")))]
     owed = ([f"{len(par)} parallel results with another source not linked or set apart"] if par else []) + ([] if any(p.get("closed") for p in ps) else ["no closed contradictions pass reads it"])
     rows.append(("link", not owed, "; ".join(owed), f"`mesh.py neighbours {pid}`: link each candidate with a reason or decide they are unrelated; every 'parallel results' line `check {pid}` prints gets a link or is set apart; then `contradictions pass start --by <who> --how <how> {pid}`, propose what is found, `contradictions pass close`"))
+    # tests (2.3.16): the results gone through beside each model for those that test one
+    look = tests_look_owed(m, pid)
+    rows.append(("tests", done_ or not look, look + (" (finished before this step: counted in health, under Lines recorded at reading time)" if done_ and look else ""),
+                 f"`mesh.py tests {pid} --look` lays the results with no tests_model:: line beside each model, those that share a variable or a condition first: go through all of them, write the lines (brain-mesh-add-paper, **Which model a result tests**), card what it says is missing, then record it with `mesh.py tests {pid} --looked \"<n> results, <who>\"`"))
     # 6a. calibrate (2.3.14): the source's results judged against every conclusion's line they are paired with: what
     # `calibrate digest P###` lists. The pairing is worked out once a run and shared (calib_source_owed).
     owes = calib_source_owed(m).get(pid, []); held = calibrate_held(m, src)
@@ -22848,6 +22852,8 @@ def reading_counts(m):
     owed += row("models and analyses that say what they were tested on (tested_on::; those marked not tested left out)", lambda c: model(c) and not untested(c), has("tested_on"))
     owed += row("models and analyses that say how they were tested (test_kind::)", model, lambda c: bool(test_kinds(c)))
     owed += row("model cards with an equation that say how each parameter was set (parameter::; none where the relation has no parameter)", lambda c: c.type == "model" and bool(c.all("equation")), has("parameter"))  # 2.3.16
+    sr = [c.id for c in m.cards.values() if c.fam == "source" and not c.get("retired") and c.status in ("extracted", "integrated") and models_of(m, c.id) and results_of(m, c.id)]; un = [p for p in sorted(sr) if tests_look_owed(m, p)]  # 2.3.16
+    if sr: owed.append(f"sources with a model whose results were gone through for those that test it (tests_looked::): {len(sr) - len(un)} of {len(sr)}" + (f"; {len(un)} without (`mesh.py tests {un[0]} --look`)" if un else ""))
     owed += row("assumption cards that say whether it is tested (tested::)", lambda c: c.type == "assumption", has("tested"))
     if spaces_declared(m): owed += row("observation and model cards that say which space the quantity lives in (measured_in::)", lambda c: c.type in ("observation", "model"), has("measured_in"))
     vals = [c for c in ev if c.all("value")]; meth = [c for c in ev if c.type == "method"]; info = []
@@ -22862,10 +22868,105 @@ def source_label(m, c): return f"{short_cite(m.cards[c.id[:4]])} {c.id[:4]}" if 
 def cell(t): return " ".join(plain(str(t)).split()).replace("|", "\\|")
 
 
+# 2.3.16: which of a source's results test a model. Single readers miss about one of these links in four, so the pipeline has a
+# step that lays the results out beside each model, and a line on the source card that says somebody went through them.
+MODEL_WORD = re.compile(r"\b(?:models?|theor(?:y|ies)|hypothes[ie]s)\b", re.I)
+
+
+def results_of(m, pid): return [c for c in source_evidence(m, pid) if c.type in READING_LINES["tests_model"][0] and not c.get("retired")]
+
+
+def models_of(m, pid):
+    """A source's model cards, and its method cards that alone describe one: with a line that says what it was fitted or
+    tested on, or named as a target by a result."""
+    return [c for c in source_evidence(m, pid) if c.type in ("model", "method") and not c.get("retired") and tested_card(m, c)]
+
+
+def tests_looked(m, pid):
+    """(how many results the last look of a source went through, its line), or (None, "")."""
+    vs = m.cards[pid].all("tests_looked") if pid in m.cards else []; mo = re.search(r"\|\s*(\d+) results?\b", vs[-1]) if vs else None
+    return (int(mo.group(1)), vs[-1]) if mo else (None, "")
+
+
+def tests_look_owed(m, pid):
+    """What a source owes of the look at its results, in words, or "": it has a model and results, and no line says that they
+    were gone through, or results came after that."""
+    ms, rs = models_of(m, pid), results_of(m, pid); n, _l = tests_looked(m, pid)
+    if not ms or not rs or n is not None and n >= len(rs): return ""
+    if n is not None: return f"{len(rs) - n} of its {len(rs)} result cards came after the last look at which results test a model"
+    return f"{len(ms)} model{'s' * (len(ms) != 1)} and {len(rs)} result card{'s' * (len(rs) != 1)}, and no line says that somebody went through the results for those that test a model"
+
+
+def tests_open(m, pid):
+    """What the look lays out beside the models: (models said to be tested that no result names, cards that state a model
+    and are none, assumptions marked not tested in the paper, model cards with an equation and no parameter:: line)."""
+    ev, ms = source_evidence(m, pid), models_of(m, pid); mids = {c.id for c in ms}
+    said = [c for c in ms if (set(k for k, _w in test_kinds(c)) - {"not tested"} or (c.all("tested_on") and not c.all("test_kind"))) and not model_results(m).get(c.id)]
+    rival = [c for c in ev if c.type in ("claim", "cited", "definition") and not c.get("retired") and MODEL_WORD.search(plain(c.title))
+             and not any(t in mids or t in m.cards and m.cards[t].type == "model" for k in EVIDENCE_RELS for v in c.all(k) for t in m.ids(v)[0])]
+    bare = [c for c in ev if c.type == "assumption" and not c.get("retired") and any(tested_parts(m, c, v)[0] == "not in this paper" for v in c.all("tested"))]
+    return said, rival, bare, [c for c in ms if c.type == "model" and c.all("equation") and not c.all("parameter")]
+
+
+def cmd_tests_look(m, pid, args):
+    """`tests P012 --look`: a source's result cards with no tests_model:: line, and beside each of its models the ones to hold
+    against it, those that link it or share a variable or a condition with it first; then what is missing round them.
+    `--looked "<n> results, <who>"` writes the dated line on the source card that says the list was gone through."""
+    if pid not in m.cards or m.cards[pid].fam != "source": sys.exit(f"tests --look: name one source (P###)")
+    ms, rs, res = models_of(m, pid), results_of(m, pid), model_results(m); tool = "python3 tools/mesh.py"
+    lines = [(r, mid) for r in rs for mid, xs in res.items() if any(x.id == r.id for x, _o, _c in xs)]; has = {r.id for r, _mid in lines}
+    said, rival, untested, bare = tests_open(m, pid)
+    cnt = Counter(t for r in rs for t in {m.pair(v)[0] for v in r.all("when")} if t); common = {t for t, k in cnt.items() if len(rs) >= 8 and k > len(rs) / 2}   # a condition most results state tells none of them apart
+    if "--looked" in args:
+        k = args.index("--looked") + 1; mo = re.fullmatch(r"\s*(\d+) results?\s*,\s*([^<>|]*[^\W\d_][^<>|]*)", args[k]) if k < len(args) else None
+        if not mo: sys.exit(f"tests --looked: write \"{len(rs)} results, <who went through them>\"")
+        if int(mo.group(1)) != len(rs): sys.exit(f"tests --looked: refused: {pid} has {len(rs)} result cards (observation and oddity), not {mo.group(1)}. `tests {pid} --look` lists them; go through all of them")
+        line = f"- tests_looked:: {TODAY} | {len(rs)} result{'s' * (len(rs) != 1)} | {' '.join(mo.group(2).split())} | {len(lines)} tests_model line{'s' * (len(lines) != 1)}, {len(ms)} model{'s' * (len(ms) != 1)}"
+        wr(m.cards[pid].path, add_code_line(m.cards[pid].raw, "tests_looked", line)); print(f"{pid}: {line[2:]}")
+        if said: print(f"Still open: {len(said)} said to be tested that no result names ({', '.join(c.id for c in said)})")
+        return
+    print(f"# Which results of {source_label(m, m.cards[pid])} test a model: {len(ms)} model{'s' * (len(ms) != 1)}, {len(rs)} result card{'s' * (len(rs) != 1)}, {len(rs) - len(has)} with no tests_model:: line\n")
+    if not ms or not rs: print("Nothing to go through: " + ("no model card, and no method card that says what a model was fitted or tested on." if not ms else "no observation or oddity card."))
+    else:
+        print("Go through every result for every model: does the paper set the one against the other, in a number, a figure or words? Then write on the result card '- tests_model:: [[<model card>]] — "
+              + " | ".join(MODEL_OUTCOMES) + "; <what was compared with what>', by the eight rules of brain-mesh-add-paper (**Which model a result tests**). A result that has a line for one model may test its rival too.\n")
+        todo = [r for r in rs if r.id not in has]
+        print(f"## Results with no line ({len(todo)})"); [print(f"- {r.id} [{r.type}] {one(plain(r.title), 140)}") for r in todo]
+        print("\n## The models, each with the results to hold against it" + (f" (most results state their {', '.join(sorted(common))}, which therefore singles none out)" if common else ""))
+        for c in ms:
+            own = m.terms(c) | {t for k in ("input", "output", "parameter") for v in c.all(k) for t in m.ids(v)[0] if m.cards[t].fam == "concept"}
+            print(f"- {c.id} [{c.type}] {one(plain(c.title), 140)}")
+            print("    how it was tested: " + ("; ".join(k_ + (f" — {one(w, 120)}" if w else "") for k_, w in test_kinds(c)) or "not stated: add its test_kind:: line"))
+            for r, o_, cl in res.get(c.id, []): print(f"    has: {o_} · {r.id}" + (f" · {one(plain(cl), 80)}" if cl else ""))
+            rows = []
+            for r in todo:
+                link = any(c.id in m.ids(v)[0] for k in EVIDENCE_RELS for v in r.all(k)) or any(r.id in m.ids(v)[0] for k in EVIDENCE_RELS for v in c.all(k))
+                va, wh = (sorted({m.pair(v)[0] for v in r.all(k)} & own - (common if k == "when" else set())) for k in ("value", "when"))
+                rows.append((not link, -len(va), -len(wh), r.id, "linked" if link else ", ".join(va + wh)))
+            near = [x for x in sorted(rows) if x[4]]; far = len(rows) - len(near)
+            if near: print("    first: " + "; ".join(f"{x[3]} ({x[4]})" for x in near))
+            if far: print(f"    then: {'the other ' + str(far) + ' above' if near else 'all ' + str(far) + ' above'}")
+    if said:
+        print(f"\n## Said to be tested, and no result names it ({len(said)}): the outcome of a fit or a test gets an observation card of its own, and that card the line")
+        for c in said: print(f"- {c.id} [{c.type}] {one(plain(c.title), 120)}" + (" · on the data it was fitted to only: a line for a failure there, for a rival that does better, or for a quantity left free, and otherwise none" if {k_ for k_, _w in test_kinds(c)} == {"same data"} else ""))
+    if rival:
+        print(f"\n## A model, theory or hypothesis that stands only on a claim, cited or definition card ({len(rival)}): where the paper sets one against a result, it is owed a model card, and the result its line")
+        for c in rival: print(f"- {c.id} [{c.type}] {one(plain(c.title), 140)}")
+    if untested and rs:
+        print(f"\n## Assumptions marked 'not in this paper' ({len(untested)}): does a result here contradict one, though nobody set it up as a test?")
+        for c in untested:
+            near = [r.id for r in rs if {m.pair(v)[0] for k in ("value", "when") for v in r.all(k)} & m.terms(c) - common]
+            print(f"- {c.id} {one(plain(c.title), 120)}" + (f" · share a variable or a condition: {', '.join(near[:12])}" + (f" and {len(near) - 12} more" if len(near) > 12 else "") if near else ""))
+    if bare: print(f"\n## With an equation, and nothing on how its parameters were set ({len(bare)}): a parameter:: line for each, or none where the relation has no parameter\n" + ", ".join(c.id for c in bare))
+    n, l = tests_looked(m, pid)
+    if ms and rs: print(f"\n{'Last gone through: ' + l if l else 'Not yet gone through'}. When every result has been held against every model: `{tool} tests {pid} --looked \"{len(rs)} results, <who>\"`")
+
+
 def cmd_tests(m, args):
     """`tests [P###|concept]`: every model and analysis with what it was fitted on, tested on and how, and the results that
     say they test it with their outcome (tests_model::), those tested only on their fitting data or not at all first,
-    and the parameters that were assumed."""
+    and the parameters that were assumed. `tests P### --look` and `--looked`: cmd_tests_look."""
+    if "--look" in args or "--looked" in args: return cmd_tests_look(m, next((x for x in args if re.fullmatch(r"P\d{3}", x)), ""), args)
     a = " ".join(args).strip(); ev = sorted(m.evidence(), key=lambda c: c.id); scope = ""
     if re.fullmatch(r"P\d{3}", a):
         if a not in m.cards: sys.exit(f"tests: no source {a}")
@@ -24790,7 +24891,7 @@ WRITES_WHEN = {  # command: the subcommands or options that write; any other use
     "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
     "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
     "queue": ("add", "mark"), "literature": ("judge", "record"), "capture": ("--apply",), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
-    "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish"),
+    "tests": ("--looked",), "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish"),
 }
 DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
            "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry", "literature": "literature judge|record", "capture": "capture"}
@@ -24882,6 +24983,7 @@ quote <card id> "<text>"      whether the text is on the card word for word (whi
 stated "<one sentence>"       is it already stated? evidence cards sharing its key terms, the findings, gaps, hypotheses and experiments aimed at it, the abstracts on file, then `No card states this` or `Cards state this or part of it`
 dataset holds [D###] | fits <H###|E###|S###>   what a data-set card says its data hold (units, conditions, repeats, matched, value, selection, access) and what it does not state yet; a test's needs of the data set beside them: met, not met or not stated
 tests [P###|<concept>]         every model and analysis with what it was fitted on, tested on and how, and the results that test it with their outcome, those tested only on their fitting data or not at all first, and the parameters that were assumed
+tests P### --look | --looked "<n> results, <who>"   the source's results that name no model, beside each of its models, those that share a variable or a condition first; and the dated line that says somebody went through them, which `ingest finish` asks for
 pool <variable>               every value of a variable across sources as one table: value, unit, what was counted (n), stimulus panel, conditions, source and year
 challenge packet <S###|H###|G###|E### ...> | packet --from <file.jsonl> | record <id> new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"] [--dry-run]
                               what a second reader gets (each proposal's statement and proposed test only), and the verdict (brain-mesh-discover, The challenge)
@@ -25235,6 +25337,7 @@ MARKERS = {
     # 2.3.0: lines recorded at reading time, and the optional ones (a `trial` field says why), read by check, health and their own commands, and by no signal miner
     "test_kind": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="independent data | held-out part | cross-validated | same data | not tested — <one clause in the paper's terms>", values=TEST_KINDS, means="How the model or analysis was tested, on its own card; two lines where it was tested in two ways, the stronger first. No line: the paper does not say.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     "tests_model": dict(on=["evidence"], types=["observation", "oddity"], many=True, form="[[<model card, or the method card where the analysis is described only there>]] — holds | fails | in part; <what was compared with what>", values=MODEL_OUTCOMES, means="The model this result tests, of any source, and what the result says of it.", reads=_LINK + ["tests", "calibrate"], writes=_ADD),
+    "tests_looked": dict(on=["source"], many=True, form="<date> | <n> results | <who> | <k> tests_model lines, <j> models", means="Somebody went through all of the source's result cards for those that test one of its models.", reads=["ingest", "health", "tests"], writes=["tests", "brain-mesh-add-paper"]),
     "n": dict(on=["evidence"], many=True, form="<number> <unit of analysis>[; <number> trials]; the older form, with [(for <the value's variable>)] or [(reader's count)] at the end, is still read", means="The independent things the card's statistic is taken over, one count, plus trials where the paper gives them. No line: the paper gives no one clear count.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
     "panel": dict(on=["evidence"], types=["method", "observation", "model", "oddity"], many=True, form="<number> <what the set is made of> — <its name or how it was chosen>[; list in [[D###]]]", means="One distinct stimulus or sample set of the paper, on the first method card that describes it; never written on a result card.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
     "tested": dict(on=["evidence"], types=["assumption"], many=True, form="in this paper by [[<card>]] | not in this paper | by [[<card of another source>]] | contested by [[<card>]] [— <what the test shows, one clause>]", means="Whether an assumption is tested, and by what.", reads=["check", "health"], writes=["split"] + _ADD),
@@ -25313,11 +25416,11 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="test_kind::",
          survives="a data-set merge points the links at the card kept, as it does every link; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads test_kind",
          tested_by="a result tested on its fitting data is marked as not an independent test"),
-    dict(name="which model a result tests", weekly="none needed: a result owes no line, since the tool cannot know that one is missing; `tests` shows the lines there are", since="2.3.15", lines=["tests_model"],
-         stored="`- tests_model::` lines in the Codes of an observation or oddity card, mirrored on the model's card as tested_by_result",
-         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+    dict(name="which model a result tests", weekly="reports how many sources with a model had their results gone through for those that test it, from `health`", since="2.3.15", lines=["tests_model", "tests_looked"],
+         stored="`- tests_model::` lines in the Codes of an observation or oddity card, mirrored on the model's card as tested_by_result; one `- tests_looked::` line on the source card for each time its results were gone through for them (2.3.16)",
+         written_by="tests (the tests_looked:: line, with --looked); split writes tests_model:: from a batch file; otherwise by hand as brain-mesh-add-paper says",
          checked_by="check: an error for a target the vault does not hold, a target that is no model or method card or is retired, an outcome outside the list, and a line on a card of another type; a warning where it does not say what was compared, and where it says holds of a model tested only on the data it was fitted to and names neither other data nor a quantity left free (2.3.16)",
-         reminded_by="the `owed` worklist names the line beside each model card that does not say how it was tested; `calibrate` owes a judgement of the result to every theory and hypothesis that links the model in its own text", marks=["def model_results", "tests a model this card rests on"],
+         reminded_by="the pipeline's step tests holds back `ingest finish` until the results of a source with a model were gone through, all of them (2.3.16); health counts the sources where nobody did; the `owed` worklist names the line beside each model card that does not say how it was tested; `calibrate` owes a judgement of the result to every theory and hypothesis that links the model in its own text", marks=["def model_results", "tests a model this card rests on"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch"], keyword="tests_model::",
          survives="a merge follows the link to the card kept, as any link; the line is no part of what reopens a judged pair, so adding it to an old result reopens nothing",
          tested_by="a result says which model it tests: tests shows it under the model with its outcome, and the model's card links back"),

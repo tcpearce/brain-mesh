@@ -8442,4 +8442,112 @@ python3 tools/mesh.py calibrate run | grep -q "^   [0-9]* possible, a condition 
 [ $bad = 0 ] && pass "a sweep lists a conclusion's possible pairs first, a judgement on one counts in the miss rate as what the stricter pairing cost, and a run's worklist counts them apart from what is owed" || { cat w9a.txt j10.txt; python3 tools/mesh.py calibrate; python3 tools/mesh.py calibrate run | head -12; fail "calibration: the sweep and the possible pairs"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 
+# 2.3.16: the characters a PDF's text layer loses
+if python3 -c "import pymupdf" 2>/dev/null || python3 -c "import fitz" 2>/dev/null; then
+export BRAIN_MESH_NO_MARK=1; rm -rf "$T/gl"; cp -r "$ROOT/demo-vault" "$T/gl"; cd "$T/gl"; cp "$MESH" tools/mesh.py; bad=0
+cat > "$T/glyphpdf.py" <<'PY'
+# a paper of the demo's subject whose symbol font draws a micro sign under the letter m, as some publishers' PDFs do, and whose
+# minus has a glyph name (C0) and no character. The font is the one PyMuPDF carries, the drawings of its m and its mu exchanged.
+import re, sys
+try: import pymupdf as fitz
+except ImportError: import fitz
+d = bytearray(fitz.Font("helv").buffer); u = lambda o, n: int.from_bytes(d[o:o + n], "big")
+def index(o):
+    n, sz = u(o, 2), d[o + 2]; off = [u(o + 3 + k * sz, sz) for k in range(n + 1)]; b = o + 2 + (n + 1) * sz
+    return n, sz, off, b, b + off[-1]
+at = index(index(d[2])[4])[3] + 1   # the Top DICT: the operand of operator 17 is where the drawings begin
+k, stack = at, []
+while d[k] != 17:
+    b = d[k]
+    if b <= 21: k += 1 + (b == 12); stack = []
+    elif b == 28: stack.append(u(k + 1, 2)); k += 3
+    elif b == 29: stack.append(u(k + 1, 4)); k += 5
+    elif b == 30:
+        k += 1
+        while d[k] & 15 != 15: k += 1
+        k += 1
+    elif b <= 246: stack.append(b - 139); k += 1
+    else: stack.append(0); k += 2
+o = stack[-1]; n, sz, off, b, e = index(o); items = [bytes(d[b + x:b + y]) for x, y in zip(off, off[1:])]
+items[78], items[152] = items[152], items[78]   # glyphs 78 and 152 of this font are m and mu
+p = 1
+for j, it in enumerate(items): d[o + 3 + j * sz:o + 3 + (j + 1) * sz] = p.to_bytes(sz, "big"); p += len(it)
+d[b + 1:e] = b"".join(items)
+doc = fitz.open(); pg = doc.new_page(width=460, height=300)
+body = [("The films were loaded with the template at 25 ", "m", "M in water for one hour, and rinsed."), ("A second set was loaded at 40 mM in water and kept as the control.", "", ""),
+        ("Heating shifted the binding free energy by ", "\x01", "12 percent in the films of the first batch."), ("The capacity of the films fell when they were heated in water,", "", ""), ("and it did not recover when they were cooled to room temperature.", "", "")]
+w = lambda t: fitz.get_text_length(t, fontname="helv", fontsize=10)
+out = []
+for r, (a, s, c) in enumerate(body):
+    y = 250 - 30 * r; esc = lambda t: t.replace("(", "\\(")
+    out.append(f"BT /helv 10 Tf 40 {y} Td ({esc(a)}) Tj ET")
+    if s: out += [f"BT /{'S1' if s == 'm' else 'S2'} 10 Tf {40 + w(a):.2f} {y} Td <{ord(s):02x}> Tj ET", f"BT /helv 10 Tf {40 + w(a) + 6.5:.2f} {y} Td ({esc(c)}) Tj ET"]
+name = {"S1": sys.argv[2], "S2": "AdvP4C4E74"}
+simple = "<</Type/Font/Subtype/Type1/BaseFont/{n}/FirstChar 1/LastChar 109/Widths[{w}]/FontDescriptor {fd} 0 R/Encoding<</Type/Encoding/Differences[{enc}]>>>>"
+ff = doc.get_new_xref(); doc.update_object(ff, "<</Subtype/Type1C>>"); doc.update_stream(ff, bytes(d), new=True); res = {}
+for key, enc in (("S1", "109/m"), ("S2", "1/C0")):
+    fd = doc.get_new_xref(); doc.update_object(fd, f"<</Type/FontDescriptor/FontName/{name[key]}/Flags 4/FontBBox[-200 -300 1100 1000]/ItalicAngle 0/Ascent 800/Descent -300/CapHeight 700/StemV 80/FontFile3 {ff} 0 R>>")
+    x = doc.get_new_xref(); doc.update_object(x, simple.format(n=name[key], w=" ".join(["600"] * 109), fd=fd, enc=enc)); res[key] = x
+helv = doc.get_new_xref(); doc.update_object(helv, "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>")
+c = doc.get_new_xref(); doc.update_object(c, "<<>>"); doc.update_stream(c, "\n".join(out).encode("latin-1"), new=True)
+doc.xref_set_key(pg.xref, "Contents", f"{c} 0 R"); doc.xref_set_key(pg.xref, "Resources", f"<</Font<</helv {helv} 0 R/S1 {res['S1']} 0 R/S2 {res['S2']} 0 R>>>>")
+doc.save(sys.argv[1], garbage=3)
+PY
+python3 "$T/glyphpdf.py" "$T/sym.pdf" FilmSymbols; python3 tools/mesh.py anchor P009 "$T/sym.pdf" > g1.txt 2>&1; X=sources/P009/P009_text.md
+grep -q "^The films were loaded with the template at 25 ⟦m|μ?⟧M in water" $X && grep -q "template was\|loaded at 40 mM in water" $X && grep -q "energy by −12 percent" $X || bad=1   # the drawing decides: the m of the text font is left alone
+grep -q "^glyphs: 1 characters .* the name of the glyph: − 1$" g1.txt && grep -q "^warn: 1 letters or signs are drawn on the page as something else" g1.txt && grep -q "^      m → μ  1  .* page 1$" g1.txt || bad=1
+[ $bad = 0 ] && pass "anchor writes a sign from the name of its glyph and marks a micro sign that the text layer gives as m" || { cat g1.txt $X; fail "lost characters: anchor"; }
+# a source anchored by an older release: its text is what that release wrote, and is only reported on
+python3 - $X <<'PY'
+import re, sys
+t = open(sys.argv[1], encoding="utf-8").read().replace(", glyphs read)", ")").replace("⟦m|μ?⟧", "m").replace("by −12", "by \x0112"); open(sys.argv[1], "w", encoding="utf-8").write(t)
+PY
+cat > gb.md <<'CARDS'
+=== P009-demo-2024-loading
+---
+type: source
+status: extracted
+updated: 2026-12-01
+---
+# Demo (2024) Loading of imprinted films
+
+**What it is.** Written for the test.
+
+## Cards from this source
+<!--AUTO:START-->
+<!--AUTO:END-->
+
+## Codes
+- kind:: paper
+- authors:: Demo, A.
+- year:: 2024
+- coverage:: all | full | one page
+CARDS
+python3 tools/mesh.py split gb.md > /dev/null; mkdir -p sources; S9=$(dirname "$(ls sources/P009*/P009_text.md)")
+cat > gb2.md <<'CARDS'
+=== P009-001-films-loaded-at-25-mm
+---
+type: method
+status: measured
+updated: 2026-12-01
+---
+# The films were loaded at 25 mM in water
+
+The films were loaded with the template at 25 mM in [[water]] for one hour.
+
+## Codes
+- concepts:: [[water]], [[binding-capacity]]
+- anchor:: b0001
+- loc:: "films were loaded with the template"
+CARDS
+python3 tools/mesh.py split gb2.md > /dev/null; cksum "$S9/P009_text.md" > ck1; C9=$(ls sources/P009*/P009-001-*.md); python3 tools/mesh.py check P009 > g2.txt 2>&1 || true
+grep -q "^warn  P009-001: says '25 mM' where the page prints '25 μM' (^b0001, page 1; the PDF's text layer gives 'm')" g2.txt && grep -q "^warn  P009: 2 characters of its anchored text are not what the page prints" g2.txt || bad=1
+python3 tools/mesh.py anchor P009 --glyphs > g3.txt; grep -q "the page prints 25 μM, not 25 mM · CARD TO CORRECT: P009-001 says '25 mM'" g3.txt && grep -q "^  .x01    → −     1  by the font's own encoding" g3.txt || bad=1
+python3 tools/mesh.py anchor P009 --glyphs --read "both places read on the page" --by reader-a > /dev/null; sed -i 's/25 mM/25 µM/g' $C9; python3 tools/mesh.py check P009 > g4.txt 2>&1 || true
+grep -q "^- glyphs_read:: [0-9-]* | 2 places | reader-a — both places read on the page$" sources/P009*/P009-demo*.md && ! grep -q "where the page prints\|characters of its anchored text" g4.txt || bad=1
+cksum "$S9/P009_text.md" | cmp -s - ck1 || bad=1   # ground truth is not rewritten
+[ $bad = 0 ] && pass "a source anchored by an older release is only reported on: check names the card that took the wrong unit, and is quiet once it is corrected and the look recorded" || { cat g2.txt g3.txt g4.txt; fail "lost characters: an older source"; }
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"
+else echo "skip the lost-character tests: PyMuPDF not installed"; fi
+
 echo "ALL TESTS PASSED"

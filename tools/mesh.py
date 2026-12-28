@@ -1411,7 +1411,7 @@ class Mesh:
         For a large file both are also kept between runs."""
         if key not in s._parts:
             text = lambda: s.blocks(key[1])[key[2]][1] if key[0] == "b" else sheet_text(key[1]) if key[0] == "x" else rd(key[1])
-            sq = lambda t: [bool(t.strip()), squeeze(t)]
+            sq = lambda t: [bool(t.strip()), squeeze(t if "⟦" not in t else glyph_unmark(t)) + (" " + squeeze(glyph_unmark(t, True)) if "⟦" in t else "")]   # a marked character reads either way (2.3.16)
             prose = text_numbers  # digits and number words (2.3.12)
             # a delimited file is read cell by cell, or its field separator is taken for a thousands separator and two
             # fields join into one number: "pCI,3637.33,898.23" would hold 3637.33898 and not 3637.33 (issue #78)
@@ -2045,6 +2045,7 @@ class Mesh:
                 if not k_: W.append(f"{c.id}: an oddity card says which kind it is: '- oddity_kind:: unexplained' (a result nobody accounts for) or '- oddity_kind:: reporting' (an inconsistency in how the paper reports)")
                 elif k_ not in ODDITY_KINDS: W.append(f"{c.id}: oddity_kind is unexplained or reporting, not '{k_}'")
         check_completeness(s, E, W, notes, only)  # 2.3.15: symbols linked, figures shown, concept cards up to date
+        check_glyphs(s, W, only)  # 2.3.16: what the text layer lost, and the cards that took it over
         return notes
 
     def check_f2(s, E, W, only=None):
@@ -2532,7 +2533,269 @@ def still_in_codes(doc, base, m):
         if nc + nx >= 200: break
     return nc > nx
 
-def page_blocks(page, gmaps=None):
+# ---- 2.3.16: the characters a PDF's text layer loses. A symbol font may give a sign no Unicode value, so the text comes
+# out with a control character where the page prints a minus, or name the glyph of a micro sign "m", so that 25 µM reads
+# 25 mM and nothing looks wrong. The glyph on the page is the truth. What the font's own encoding or the name of the
+# glyph settles is written as it is printed; what only the drawn shape suggests is marked, ⟦m|µ?⟧, and never guessed. ----
+GLYPH_READER = 1   # raised only when the rule that reads glyphs changes: a PDF is read again for them when this or its checksum changes
+GLYPH_MARK = re.compile(r"⟦([^⟦⟧|]?)\|?([^⟦⟧]?)\?⟧")   # ⟦m|µ?⟧: the text layer gives m, the drawn glyph looks like µ; ⟦m|?⟧: it does not look like m; ⟦?⟧: the text layer gives nothing
+GLYPHS_READ_HEAD = "glyphs read"   # in the title of an anchored text whose PDF was read for its glyphs: what is left to look at is marked in the text itself
+SYMBOL_CODES = dict(zip(range(0x21, 0x7f), "!∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_‾αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼"))   # the Symbol font's own encoding
+SYMBOL_CODES.update(zip(range(0xa1, 0xff), "ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊⟨®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪\0⟩∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭"))
+PUA_SIGNS = dict(zip([0xf8e8, 0xf8e9, 0xf8ea] + list(range(0xf8eb, 0xf8ff)), "®©™⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪⎮⎞⎟⎠⎤⎥⎦⎫⎬⎭"))   # Adobe's private-use values for the signs and bracket pieces of Symbol
+TEX_SYMBOLS = {0: "−", 1: "·", 2: "×", 3: "*", 4: "÷", 6: "±", 7: "∓", 14: "°", 15: "•", 17: "≡", 20: "≤", 21: "≥", 24: "∼", 25: "≈", 28: "≪", 29: "≫", 32: "←", 33: "→", 36: "↔", 47: "∝", 48: "′", 49: "∞", 50: "∈", 138: "]"}
+TEX_ITALIC = dict(zip(range(32), "ΓΔΘΛΞΠΣΥΦΨΩαβγδϵζηθικλμνξπρστυϕχ"))
+TEX_ACCENTS = {18: "`", 19: "´", 20: "ˇ", 21: "˘", 22: "¯", 23: "˚", 24: "¸"}
+TEX_BIG = {0: "(", 1: ")", 2: "[", 3: "]", 8: "{", 9: "}", 12: "|", 14: "/", 16: "(", 17: ")", 18: "(", 19: ")", 20: "[", 21: "]", 26: "{", 27: "}"}
+GLYPH_FONTS = [   # publishers' fonts laid out as TeX's or as Symbol: (the font's name, its glyphs named C<code>, its glyphs that carry a letter's name and draw another sign)
+    (re.compile(r"AdvP4C4E74|AdvMacMthSy|CM_Maths_Symbols"), TEX_SYMBOLS, dict(zip("¼½¾ðÞþ01fghijp!/6", "=[]()+′∞{}⟨⟩|√→∝/"))),
+    (re.compile(r"AdvP4C4E51|CM_Maths_Italic"), TEX_ITALIC, {"=": "/", ":": ".", ";": ",", "!": "ω"}),
+    (re.compile(r"AdvP4C4E59|CM_Roman"), TEX_ACCENTS, {}),
+    (re.compile(r"AdvP4C4E46|CM_Maths_Extension"), TEX_BIG, dict(zip("!\"#(),0123@ABC4567PXQYRZpqrs", ")[]{}/⎛⎞⎡⎤⎝⎠⎜⎟⎣⎦⎢⎥∑∑∏∏∫∫√√√√"))),
+    (re.compile(r"^(AdvPSSym$|Symbol(MT|Std|PS)?\b)"), SYMBOL_CODES, {chr(k): v for k, v in SYMBOL_CODES.items() if k < 0x7f and chr(k) != v}),
+]
+GLYPH_NAMES = {   # glyph names that say which sign they are: those of the Mathematical Pi and Universal Greek fonts (H and a number), and a few spelled out
+    "H11001": "+", "H11002": "−", "H11003": "×", "H11005": "=", "H11006": "±", "H11009": "∞", "H11011": "∼", "H11013": "≡", "H11015": "≈", "H11021": "<", "H11022": ">", "H11032": "′", "H11033": "″",
+    "H11034": "°", "H11349": "≤", "H11350": "≥", "H11502": "−", "H11506": "±", "H11545": "+", "H11554": "·", "H11569": "*", "H11601": "∼", "H14061": "/", "H20841": "|", "H20849": "(", "H20850": ")", "H20844": "√", "H20862": "/", "H20873": "(", "H20874": ")", "H20881": "√", "H9004": "Δ", "H9018": "Σ", "H9021": "Φ",
+    "H9024": "Ω", "H9251": "α", "H9252": "β", "H9253": "γ", "H9254": "δ", "H9257": "η", "H9258": "θ", "H9260": "κ", "H9261": "λ", "H9262": "μ", "H9266": "π", "H9267": "ρ", "H9268": "σ", "H9270": "τ", "H9271": "υ",
+    "H9273": "χ", "H9274": "ψ", "H9275": "ω", "H9280": "ε", "betatwo": "β", "khi": "χ", "checkbld": "✓", "xmarkbld": "✗", "parenleft": "(", "parenright": ")", "bracketleft": "[", "bracketright": "]", "braceleft": "{", "braceright": "}"}
+GLYPH_GREEK = "αβγδεζηθκλμνξπρστυφχψωΔΓΘΛΞΠΣΦΨΩ"   # no iota: a bare stroke is a bar far more often
+GLYPH_SIGNS = "+−=<>±×÷≤≥≠≈∼°′″∞→←↔∝√∑∫·•*†‡§®©{}[]()|/■▲▼●○□△◆★✓≡"
+GLYPH_SAME = {"μ": "µ", "∼": "~", "∗": "*"}   # one sign under two code points: the second is what a base font may hold
+is_lost = lambda ch: ch == "\ufffd" or (unicodedata.category(ch) in ("Cc", "Co", "Cn") and ch not in "\n\r\t\f")
+
+
+def cff_encoding(data):
+    """{code: glyph name} of a bare CFF font program (a PDF's FontFile3), for the glyphs whose names the font defines
+    itself; the standard names are resolved by the PDF library already. {} for a font it cannot follow."""
+    try:
+        u = lambda o, n: int.from_bytes(data[o:o + n], "big")
+        def index(o):
+            n = u(o, 2)
+            if not n: return [], o + 2
+            sz = data[o + 2]; off = [u(o + 3 + k * sz, sz) for k in range(n + 1)]; base = o + 2 + (n + 1) * sz
+            return [data[base + a:base + b] for a, b in zip(off, off[1:])], base + off[-1]
+        _names, p = index(data[2]); tops, p = index(p); strings, _p = index(p)
+        ops, stack, k, d = {}, [], 0, tops[0]
+        while k < len(d):   # the Top DICT: numbers, then the operator they belong to
+            b = d[k]
+            if b <= 21:
+                op = b if b != 12 else 1200 + d[k + 1]; k += 1 + (b == 12); ops[op] = stack; stack = []
+            elif b == 28: stack.append(int.from_bytes(d[k + 1:k + 3], "big", signed=True)); k += 3
+            elif b == 29: stack.append(int.from_bytes(d[k + 1:k + 5], "big", signed=True)); k += 5
+            elif b == 30:
+                k += 1
+                while (d[k] & 15) != 15 and (d[k] >> 4) != 15: k += 1
+                k += 1; stack.append(0)
+            elif b <= 246: stack.append(b - 139); k += 1
+            elif b <= 250: stack.append((b - 247) * 256 + d[k + 1] + 108); k += 2
+            else: stack.append(-(b - 251) * 256 - d[k + 1] - 108); k += 2
+        if 1230 in ops: return {}   # a CID font has no names
+        nglyphs = u(ops[17][0], 2); at = ops.get(15, [0])[0]; enc = ops.get(16, [0])[0]
+        if at <= 2 or enc <= 1: return {}   # a predefined charset or encoding holds standard names only
+        sids, fmt, o = [0], data[at], at + 1
+        while len(sids) < nglyphs:
+            if fmt == 0: sids.append(u(o, 2)); o += 2
+            else: n = u(o + 2, fmt); sids += range(u(o, 2), u(o, 2) + n + 1); o += 2 + fmt
+        name = lambda gid: strings[sids[gid] - 391].decode("latin-1") if 0 <= gid < len(sids) and 0 <= sids[gid] - 391 < len(strings) else ""
+        fmt, n, out, gid = data[enc] & 127, data[enc + 1], {}, 1
+        for j in range(n):
+            if fmt == 0: codes = [data[enc + 2 + j]]
+            else: first, left = data[enc + 2 + 2 * j], data[enc + 3 + 2 * j]; codes = range(first, first + left + 1)
+            for c in codes: out[c] = name(gid); gid += 1
+        return {c: x for c, x in out.items() if x}
+    except (IndexError, KeyError, ValueError, TypeError): return {}
+
+
+def glyph_names_of(doc, xref):
+    """{code: glyph name} as a font of a PDF names its glyphs: the /Differences of its encoding, over the encoding of the
+    font program itself."""
+    out = {}
+    try:
+        obj = doc.xref_object(xref, compressed=True); fd = re.search(r"/FontDescriptor\s+(\d+)\s+0\s+R", obj)
+        ff = re.search(r"/FontFile(3?)\s+(\d+)\s+0\s+R", doc.xref_object(int(fd.group(1)), compressed=True)) if fd else None
+        if ff:
+            data = doc.xref_stream(int(ff.group(2))) or b""
+            out = cff_encoding(data) if ff.group(1) else {int(a): b.decode("latin-1") for a, b in re.findall(rb"dup\s+(\d+)\s*/(\S+)\s+put", data)}
+        ind = re.search(r"/Encoding\s+(\d+)\s+0\s+R", obj); enc = doc.xref_object(int(ind.group(1)), compressed=True) if ind else obj
+        diff, code = re.search(r"/Differences\s*\[(.*?)\]", enc, re.S), 0
+        for tok in re.findall(r"\d+|/[^\s/\[\]<>()]+", diff.group(1)) if diff else []:
+            if tok[0] == "/": out[code] = tok[1:]; code += 1
+            else: code = int(tok)
+    except Exception: pass   # a font that cannot be followed settles nothing
+    return out
+
+
+def glyph_named(base, name):
+    """The sign a glyph's name says it is, or "": from the name itself, or from the code in a name C<code> where the
+    font is one laid out as TeX's symbol fonts or as Symbol."""
+    name = re.sub(r"\.(s|size)\d+$", "", name or "")
+    if name in GLYPH_NAMES: return GLYPH_NAMES[name]
+    mo = re.fullmatch(r"C(\d{1,3})", name)
+    return next((codes.get(int(mo.group(1)), "") for rx, codes, _l in GLYPH_FONTS if rx.search(base)), "") if mo else ""
+
+
+GLYPH_GRID, GLYPH_SIZE = 12, 48.0
+_GLYPH_REF = {}
+
+
+def glyph_ink(px, ox, oy):
+    """A drawn glyph as (left, top, right, bottom) in em from its origin and the share of ink in each cell of a grid laid
+    over its own box; None where nothing is drawn."""
+    W, H, s, st, G = px.width, px.height, px.samples, px.stride, GLYPH_GRID
+    rows = [y for y in range(H) if min(s[y * st:y * st + W]) < 140] if W else []
+    if not rows: return None
+    y0, y1 = rows[0], rows[-1] + 1; cols = [x for x in range(W) if any(s[y * st + x] < 140 for y in range(y0, y1))]; x0, x1 = cols[0], cols[-1] + 1
+    cells = lambda lo, hi, k, n: range(int(lo + (hi - lo) * k / G), min(n, max(int(lo + (hi - lo) * k / G) + 1, math.ceil(lo + (hi - lo) * (k + 1) / G))))
+    grid = []
+    for a in range(G):
+        ys = cells(y0, y1, a, H)
+        for b in range(G):
+            xs = cells(x0, x1, b, W); grid.append(sum(255 - s[y * st + x] for y in ys for x in xs) / (255 * max(1, len(ys) * len(xs))))
+    return (x0 - ox) / GLYPH_SIZE, (y0 - oy) / GLYPH_SIZE, (x1 - ox) / GLYPH_SIZE, (y1 - oy) / GLYPH_SIZE, grid
+
+
+GLYPH_PLAIN = {"○": 0, "●": 1, "□": 0, "■": 1, "△": 0, "▲": 1}   # the plain marks of a figure's key, drawn here since no base font has them: 1 filled
+
+
+def glyph_drawn(fitz, font, ch):
+    """The glyph a font draws for a character, by itself on an empty page; with no font, one of the plain marks."""
+    try:
+        d = fitz.open(); pg = d.new_page(width=140, height=110)
+        if font is None:
+            sh = pg.new_shape(); x0, y0, x1, y1 = 43, 36, 71, 64
+            if ch in "○●": sh.draw_circle(((x0 + x1) / 2, (y0 + y1) / 2), 14)
+            elif ch in "□■": sh.draw_rect(fitz.Rect(x0, y0, x1, y1))
+            else: sh.draw_polyline([(x0, y1), ((x0 + x1) / 2, y0), (x1, y1), (x0, y1)])
+            sh.finish(color=(0, 0, 0), fill=(0, 0, 0) if GLYPH_PLAIN[ch] else None, width=1.5, closePath=True); sh.commit()
+        else: tw = fitz.TextWriter(pg.rect); tw.append((40, 68), ch, font=font, fontsize=GLYPH_SIZE); tw.write_text(pg)
+        return glyph_ink(pg.get_pixmap(colorspace=fitz.csGRAY, alpha=False), 40, 68)
+    except Exception: return None
+
+
+def glyph_distance(a, fitz, ch, faces):
+    """How far a drawn glyph is from a character as the base fonts draw it: the ink of the two grids, and the difference
+    of their heights and widths. 0 is the same drawing; two faces of one letter are some 0.05 to 0.3 apart."""
+    best = 9.0
+    for face in faces:
+        if (face, ch) not in _GLYPH_REF:
+            if face not in _GLYPH_REF: _GLYPH_REF[face] = fitz.Font(face)
+            f = _GLYPH_REF[face]; c = next((x for x in (ch, GLYPH_SAME.get(ch, ch)) if f.has_glyph(ord(x))), None)
+            _GLYPH_REF[face, ch] = glyph_drawn(fitz, f, c) if c else glyph_drawn(fitz, None, ch) if ch in GLYPH_PLAIN else None
+        b = _GLYPH_REF[face, ch]
+        if b: best = min(best, sum(abs(p - q) for p, q in zip(a[4], b[4])) / len(a[4]) + abs(a[1] - b[1]) + abs(a[3] - b[3]) + 0.5 * abs(a[2] - a[0] - b[2] + b[0]))
+    return best
+
+
+GLYPH_LATIN, GLYPH_OTHER = ("helv", "tiro", "heit", "tiit"), ("symb", "tiro", "helv", "tiit", "heit")
+
+
+def glyphs_of_font(fitz, base, drawn):
+    """What a font's drawn glyphs say of the characters its text layer gives: {character: (the sign it is, how)}, `how`
+    being "name" where the font's known layout and the drawing agree, and "shape" where only the drawing says so (the sign
+    is then a reading to be looked at, "" where the glyph is not the character and looks like nothing known). `drawn` is
+    {character: its drawing}. A font is taken for a symbol font where half of its characters are drawn as other signs, so
+    an italic v that resembles a Greek letter is left alone."""
+    letters = next((l for rx, _c, l in GLYPH_FONTS if rx.search(base)), {}); big = letters.get("P") == "∑"
+    out, look = {}, {}
+    for ch, a in drawn.items():
+        if ch in "±×÷°·®": continue   # a sign the font names as a sign
+        own = min(glyph_distance(a, fitz, x, GLYPH_LATIN) for x in {ch, ch.upper(), ch.lower()} if len(x) == 1)
+        if ch in letters and own > 0.3:
+            t = glyph_distance(a, fitz, letters[ch], GLYPH_OTHER)
+            if big or own > 0.5 or t == 9.0 or t < own - 0.1: out[ch] = (letters[ch], "name"); continue
+        d, sign = min((glyph_distance(a, fitz, x, GLYPH_OTHER) + 0.1 * (x in "©®"), x) for x in GLYPH_GREEK + GLYPH_SIGNS if x != ch)   # a plain circle is no copyright sign
+        look[ch] = (own, d, sign)
+    strong = {ch for ch, (own, d, _s) in look.items() if own >= 0.3 and d <= 0.34 and own - d >= 0.12}
+    symbol = len(strong) + len(out) >= 0.5 * max(1, len(look) + len(out))
+    for ch, (own, d, sign) in look.items():
+        if symbol and ch in strong: out[ch] = (sign, "shape")
+        elif own >= (0.5 if symbol else 0.9) and not big: out[ch] = ("", "shape")
+    return out
+
+
+def read_glyphs(fitz, doc):
+    """A PDF's pages read for the characters its text layer loses: (pages, finds). `pages` is {page number: its text blocks
+    with each such character put right or marked}, only for the pages that have one; `finds` lists them: (page, what the
+    text layer gives, the sign the page prints or "" where it could not be told, how: "name", "shape" or "none", the text
+    before, the text after, the font). A character the library cannot resolve is found by reading the page twice, once with
+    the font's codes for such characters and once without; a letter that is drawn as another sign, by its drawing."""
+    codes = getattr(fitz, "TEXT_CID_FOR_UNKNOWN_UNICODE", 0); flags = fitz.TEXT_PRESERVE_LIGATURES | fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_MEDIABOX_CLIP
+    at = lambda c: (round(c["origin"][0], 1), round(c["origin"][1], 1)); subset = getattr(fitz.TOOLS, "set_subset_fontnames", None)
+    if subset: subset(True)   # two subsets of one font on a page may code their glyphs differently
+    try:
+        raws, unread, fonts, names, seen, where = [], [], [], {}, {}, {}
+        for pno in range(doc.page_count):
+            pg = doc[pno]; raw = [b for b in pg.get_text("rawdict", flags=flags | codes)["blocks"] if b.get("type") == 0]; raws.append(raw)
+            unread.append({at(c) for b in pg.get_text("rawdict", flags=flags)["blocks"] if b.get("type") == 0 for ln in b["lines"] for sp in ln["spans"] for c in sp["chars"] if c["c"] == "\ufffd"} if codes else set())
+            by = defaultdict(list)
+            for f in pg.get_fonts(full=True): by[f[3][:31]].append(f[0])
+            fonts.append(by)
+            for ln in (ln for b in raw for ln in b["lines"]):
+                for sp in ln["spans"]:
+                    st = seen.setdefault(sp["font"], [Counter(), 0, 0]); word = 0   # its characters, its letters, its letters in words
+                    for c in sp["chars"] + [None]:
+                        ch = c["c"] if c else " "
+                        if ch.isalpha(): word += 1
+                        else: st[2] += word if word >= 3 else 0; word = 0
+                        if ch.isspace() or is_lost(ch) or at(c) in unread[-1]: continue
+                        st[0][ch] += 1; st[1] += ch.isalpha()
+                        if ln.get("dir", (1, 0))[0] > 0.99: where.setdefault((sp["font"], ch), (pno, c["origin"], c["bbox"], sp["size"]))
+        drawn_as = {}
+        for font, (chars, letters, inword) in seen.items():
+            base = font.split("+")[-1]
+            if inword > 0.1 * letters or len(chars) > 45: continue   # a font words are set in
+            prog = None
+            for x in dict.fromkeys(x for by in fonts for x in by.get(font[:31], [])):
+                try: prog = fitz.Font(fontbuffer=doc.extract_font(x)[3]); break
+                except Exception: continue
+            known, drawn = any(rx.search(base) for rx, _c, _l in GLYPH_FONTS), {}
+            for ch in (c for c in chars if "!" <= c <= "ÿ"):
+                a = glyph_drawn(fitz, prog, ch) if prog is not None and prog.has_glyph(ord(ch)) else None
+                if a is None and known and (font, ch) in where:   # a font program without names, as in a TrueType Symbol: the glyph as the page draws it
+                    pno, o, bb, sz = where[font, ch]; z = GLYPH_SIZE / sz
+                    try: px = doc[pno].get_pixmap(matrix=fitz.Matrix(z, z), clip=fitz.Rect(bb[0], o[1] - 1.1 * sz, bb[2], o[1] + 0.4 * sz), colorspace=fitz.csGRAY, alpha=False); a = glyph_ink(px, o[0] * z - px.x, o[1] * z - px.y)
+                    except Exception: a = None
+                if a: drawn[ch] = a
+            if drawn: drawn_as[font] = glyphs_of_font(fitz, base, drawn)
+        pages, finds = {}, []
+        for pno, raw in enumerate(raws):
+            here = 0
+            for b in raw:
+              line, spots = "", []   # the whole block's text, so that a place at the end of a line has its context
+              for ln in b["lines"]:
+                line += " " if line else ""
+                for sp in ln["spans"]:
+                    base, text = sp["font"].split("+")[-1], ""
+                    for c in sp["chars"]:
+                        ch, new, how, sign = c["c"], c["c"], "", ""; dark = at(c) in unread[pno]   # dark: the library has no character for it
+                        if dark or is_lost(ch):
+                            if dark:
+                                ns = set()
+                                for x in fonts[pno].get(sp["font"][:31], []):
+                                    if x not in names: names[x] = glyph_names_of(doc, x)
+                                    if names[x].get(ord(ch)): ns.add(glyph_named(base, names[x][ord(ch)]))
+                                if len(ns) == 1: sign = ns.pop()
+                            elif ord(ch) in PUA_SIGNS: sign = PUA_SIGNS[ord(ch)]
+                            elif 0xf020 < ord(ch) < 0xf0ff and base.startswith("Symbol"): sign = SYMBOL_CODES.get(ord(ch) - 0xf000, "").strip("\0")
+                            if not sign and not dark and unicodedata.category(ch) == "Cc":   # a control character the font itself gives: often a glyph that draws nothing
+                                try: px = doc[pno].get_pixmap(clip=fitz.Rect(c["bbox"]), colorspace=fitz.csGRAY, alpha=False); blank = not px.samples or max(px.samples) - min(px.samples) < 16
+                                except Exception: blank = False
+                                if blank: text += " "; line += " "; here += 1; continue
+                            new, how = (sign, "name") if sign else ("⟦?⟧", "none")
+                        elif ch in drawn_as.get(sp["font"], {}):
+                            sign, how = drawn_as[sp["font"]][ch]; new = sign if how == "name" else f"⟦{ch}|{sign}?⟧"
+                        if how: spots.append((len(line), ch, sign, how, base)); here += 1
+                        text += "" if new == "⟦?⟧" and text.endswith("⟦?⟧") else new; line += ch
+                    sp["text"] = text
+              finds += [(pno + 1, ch, sign, how, line[max(0, k - 24):k], line[k + 1:k + 13], base) for k, ch, sign, how, base in spots]
+            if here: pages[pno] = raw
+        return pages, finds
+    finally:
+        if subset: subset(False)
+
+
+def page_blocks(page, gmaps=None, glyphs=None):
     """A page's text blocks in reading order (issue #47). PyMuPDF gives blocks in the order the page draws them; on a
     two-column page that draws its lines across the whole width, as Cell, Nature and Science did before about 2000,
     one block then holds lines of both columns in turn, and the anchored text splices them ('recent eviIsolation of
@@ -2541,13 +2804,14 @@ def page_blocks(page, gmaps=None):
     blocks hold a third of the page's lines, every line is taken left column then right column, band by band
     between the lines that cross the gutter (a title, a caption across the page), which stay whole. Paragraphs are
     cut where the gap between lines widens or a short line is followed by an indented one. Any other page is read
-    exactly as before, so a page whose blocks already follow its columns is not touched."""
-    blks = [bk for bk in page.get_text("dict")["blocks"] if bk.get("type") == 0]
+    exactly as before, so a page whose blocks already follow its columns is not touched. `glyphs`, given only for a page
+    whose text layer loses characters, is its blocks with those put right or marked (`read_glyphs`, 2.3.16)."""
+    blks = glyphs if glyphs is not None else [bk for bk in page.get_text("dict")["blocks"] if bk.get("type") == 0]
     gm = lambda sp: (gmaps or {}).get((sp.get("font") or "").split("+")[-1])
     dec = lambda sp: sp["text"].translate(gm(sp)) if gm(sp) else sp["text"]
     lt = lambda ln: "".join(dec(sp) for sp in ln["spans"])
     # a page set in a /G<hex> subset font is rebuilt from its spans, the only form that carries the font (issue #75)
-    if gmaps and any(gm(sp) for bk in blks for ln in bk.get("lines", []) for sp in ln["spans"]):
+    if glyphs is not None or gmaps and any(gm(sp) for bk in blks for ln in bk.get("lines", []) for sp in ln["spans"]):
         plain = ["\n".join(lt(ln) for ln in bk.get("lines", [])) + "\n" for bk in blks]
     else: plain = [b[4] for b in page.get_text("blocks") if b[6] == 0]
     lines = [(k, *ln["bbox"], lt(ln)) for k, bk in enumerate(blks) for ln in bk.get("lines", []) if lt(ln).strip()]  # (block, x0, y0, x1, y1, text)
@@ -2613,7 +2877,9 @@ def weak_text_layer(pages):
     tight = sum(len([c for c in b if not c.isspace()]) for pg in pages for b in pg)
     return tight > 500 and letter_share(pages) < 0.55
 
-def pdf_pages(pdf):
+def pdf_pages(pdf, finds=None):
+    """The text of a PDF, a list of paragraphs a page, and the extractor that read it. The characters the text layer loses
+    are put right or marked where PyMuPDF reads the file (2.3.16); `finds`, a list, is filled with them (`read_glyphs`)."""
     ciphered, weak = False, None
     try:
         try: import pymupdf as fitz
@@ -2621,7 +2887,11 @@ def pdf_pages(pdf):
         doc = fitz.open(pdf); gmaps = glyph_cipher_maps(doc)
         pages = [page_blocks(pg, gmaps) for pg in doc]
         if not unreadable_text_layer(pages):
-            if not weak_text_layer(pages): return pages, "PyMuPDF"
+            if not weak_text_layer(pages):
+                if gmaps: return pages, "PyMuPDF"
+                fixed, found = read_glyphs(fitz, doc)
+                if finds is not None: finds += found
+                return [page_blocks(doc[n], gmaps, fixed[n]) if n in fixed else pg for n, pg in enumerate(pages)], f"PyMuPDF, {GLYPHS_READ_HEAD}"
             weak = pages  # a cipher onto printable characters (issue #106): kept, in case nothing reads better
         else: ciphered = True  # try another extractor: poppler reads such fonts where PyMuPDF cannot
     except ImportError: pass
@@ -2699,7 +2969,7 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False, add=False)
     if os.path.exists(out) and not force: sys.exit(f"{os.path.basename(out)} exists and anchors are permanent. --force only if no card cites it yet."
                                                   + (f" A supplementary file that arrived later is added with `anchor {pid} --si --add <files...>`: data files are"
                                                      " sealed beside the supplement, and a PDF's pages are appended with paragraph ids after the last." if si else ""))
-    note = ""
+    note, finds = "", []
     if si:
         pdfs = [f for f in srcs if f.lower().endswith(".pdf")]
         for f in [f for f in srcs if not f.lower().endswith(".pdf")]:  # data files, spreadsheets, code: stored and sealed, cited as SI-<name>
@@ -2716,11 +2986,11 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False, add=False)
             for f in pdfs:
                 n0 = len(doc); doc.insert_pdf(fitz.open(f)); spans.append(f"pages {n0 + 1}-{len(doc)}: {os.path.basename(f)}")
             doc.save(dst); note = "Merged from " + "; ".join(spans) + "."
-        pages, how = pdf_pages(dst)
+        pages, how = pdf_pages(dst, finds)
     elif srcs[0].lower().endswith(".pdf"):
         dst = J(d, pid + ".pdf")
         if os.path.abspath(srcs[0]) != os.path.abspath(dst): shutil.copy(srcs[0], dst)
-        pages, how = pdf_pages(dst)
+        pages, how = pdf_pages(dst, finds)
     else:
         dst = J(d, f"{pid}_original{os.path.splitext(srcs[0])[1]}")
         if os.path.abspath(srcs[0]) != os.path.abspath(dst): shutil.copy(srcs[0], dst)
@@ -2731,7 +3001,7 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False, add=False)
     body, n, chars = anchor_paragraphs(pages, letter)
     wr(out, "\n".join(head + body))
     print(f"{pid}{part}: {len(pages)} pages, {n} paragraph blocks, {chars} chars via {how} -> {relp(out, m.root)}")
-    anchor_text_warnings(body, chars, len(pages))
+    anchor_text_warnings(body, chars, len(pages)); glyphs_said(pid, finds, body)
 
 
 def anchor_paragraphs(pages, letter, first_page=1, n=0):
@@ -2792,10 +3062,10 @@ def anchor_si_add(m, pid, srcs):
     doc = fitz.open(dst); n0 = len(doc)
     last_page = max([int(x) for x in re.findall(r"(?m)^## Page (\d+)", text)] or [n0])
     if last_page != n0: doc.close(); sys.exit(f"anchor: {pid}_SI_text.md runs to page {last_page} but {pid}_SI.pdf has {n0} pages: they disagree, so pages cannot be added safely")
-    spans, pages, hows = [], [], []
+    spans, pages, hows, finds = [], [], [], []
     for f in pdfs:
         k0 = len(doc); doc.insert_pdf(fitz.open(f)); spans.append(f"pages {k0 + 1}-{len(doc)}: {os.path.basename(f)}")
-        pg, how = pdf_pages(f); pages += pg; hows.append(how)
+        found = []; pg, how = pdf_pages(f, found); finds += [[x[0] + n0 + len(pages)] + list(x[1:]) for x in found]; pages += pg; hows.append(how)
     tmp = dst + ".adding"; doc.save(tmp); doc.close(); os.replace(tmp, dst)
     seal(m.root, dst); maybe_link(m.root, dst, source_origin(m, pid, si=True))
     body, n, chars = anchor_paragraphs(pages, "s", n0 + 1, last_id)
@@ -2807,7 +3077,203 @@ def anchor_si_add(m, pid, srcs):
     wr(out, "\n".join(lines + [""] + body))
     print(f"{pid}_SI: {len(pages)} pages added after page {n0} ({'; '.join(spans)}), paragraphs s{last_id + 1:04d} to s{n:04d}, "
           f"{chars} chars via {', '.join(dict.fromkeys(hows))} -> {relp(out, m.root)}")
-    anchor_text_warnings(body, chars, len(pages))
+    anchor_text_warnings(body, chars, len(pages)); glyphs_said(pid, finds, body)
+
+
+def glyph_unmark(t, second=False):
+    """An anchored text with each mark ⟦m|µ?⟧ read one way: what the text layer gives, or the sign the page seems to print."""
+    return GLYPH_MARK.sub(lambda mo: (mo.group(2) or mo.group(1)) if second else mo.group(1), t)
+
+
+def glyph_finds(m, pid, part=""):
+    """What `read_glyphs` finds in a source's PDF, kept on this computer against the PDF's checksum and GLYPH_READER as the
+    displayed equations are; None where the PDF or PyMuPDF is not here or the file cannot be read."""
+    def make():
+        name = f"{pid}{part}.pdf"; pdf = J(SRC(m.root, pid), name)
+        if not os.path.exists(pdf): return None
+        key = (m.sums().get(name) or sha(pdf)) + f"-g{GLYPH_READER}"; f = J(m.root, "index", ".scratch", "cache", f"glyphs-{pid}{part}.json")
+        try:
+            d = json.loads(rd(f)) if os.path.exists(f) else {}
+            if d.get("key") == key: return d["finds"]
+        except (ValueError, KeyError, OSError): pass
+        try:
+            try: import pymupdf as fitz
+            except ImportError: import fitz
+        except ImportError: return None
+        n_ = m.__dict__["_glyphs_read"] = m.__dict__.get("_glyphs_read", 0) + 1
+        if n_ == 25: print("reading the sources' PDFs for the characters their text layers lose, once on this computer (kept in index/.scratch/cache; a later run or a new version of the tool does not read them again) …", file=sys.stderr)
+        finds = []
+        try: pdf_pages(pdf, finds)
+        except (Exception, SystemExit): return None
+        try:
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            with open(f + ".tmp", "w", encoding="utf-8") as h: json.dump({"key": key, "finds": finds}, h)
+            os.replace(f + ".tmp", f)
+        except OSError: pass
+        return finds
+    return once(m, ("glyphs", pid, part), make)
+
+
+def glyph_places(m, pid):
+    """The places of a source's anchored text that are not what the page prints, or that nobody could read:
+    [dict(para, page, got, sign, how, before, after)]. In a text anchored since 2.3.16 they are marked, ⟦m|µ?⟧, and read from
+    the text; in one anchored before, a control or private-use character is in the text, and a letter that is another sign
+    is found by reading the PDF again. Anchored text is ground truth and is never rewritten: it is only reported on."""
+    def make():
+        out, bl = [], m.blocks(pid)
+        for part, letter in PARTS.items():
+            p = J(SRC(m.root, pid), pid + part + "_text.md")
+            if not os.path.exists(p): continue
+            mine, pages = [(a, pg, t) for a, (pg, t) in bl.items() if a[0] == letter], defaultdict(list)
+            known = Counter()   # the lost characters of a paragraph that a find of the PDF accounts for
+            if not re.match(r"# .*" + GLYPHS_READ_HEAD, rd(p)[:300]):
+                for a, pg, t in mine: pages[pg].append((a, t, squeeze(t)))
+                for pg, got, sign, how, before, after, _font in glyph_finds(m, pid, part) or []:
+                    key, lost = squeeze(before[-14:] + got + after[:8]), is_lost(got)
+                    if len(key) < 4 and not lost: continue   # a piece of a displayed equation, which is read from its image
+                    a = next((a for a, t, sq in pages[pg] if key in sq and (not lost or t.count(got) > known[a, got])), None)
+                    if a: known[a, got] += 1; out.append(dict(para=a, page=pg, got=got, sign=sign, how=how, before=before, after=after))
+            for a, pg, t in mine:
+                for mo in GLYPH_MARK.finditer(t): out.append(dict(para=a, page=pg, got=mo.group(1), sign=mo.group(2), how="shape" if mo.group(1) else "none", before=glyph_unmark(t[max(0, mo.start() - 40):mo.start()])[-24:], after=glyph_unmark(t[mo.end():mo.end() + 30])[:12]))
+                for k, ch in enumerate(t):
+                    if is_lost(ch):
+                        if known[a, ch] > 0: known[a, ch] -= 1; continue
+                        out.append(dict(para=a, page=pg, got=ch, sign="", how="none", before=t[max(0, k - 24):k], after=t[k + 1:k + 13]))
+        return out
+    return once(m, ("glyph-places", pid), make)
+
+
+GLYPH_BEFORE_NUMBER = {"−": r"[-−–]|minus|negative|below|decreas|reduc|less|lower|loss|fall|drop", "∼": r"[~∼≈]|\b(?:about|approx\w*|around|roughly|nearly|almost|circa|ca\.|some|estimated)\b"}
+GLYPH_BEFORE_NUMBER.update({"≈": GLYPH_BEFORE_NUMBER["∼"], "<": r"[<≤]|less|below|under|fewer|smaller|lower|within|up to|at most", ">": r"[>≥]|more|above|over|greater|larger|exceed|at least|higher|beyond"})
+GLYPH_BEFORE_NUMBER.update({"≤": GLYPH_BEFORE_NUMBER["<"], "≥": GLYPH_BEFORE_NUMBER[">"]})
+
+
+def glyph_misread(x):
+    """What a place does to a number: ("unit", the number, the unit as the anchored text gives it, the unit the page prints),
+    ("sign", the number, "", the sign lost before it), or None where no number hangs on it."""
+    if x["sign"] and x["sign"] in "μµ°Ω":
+        pre, post = re.search(r"[A-Za-z]*$", x["before"]).group(0) if x["got"].strip() else "", re.match(r"[A-Za-z]*", x["after"]).group(0)
+        num = re.search(r"(\d+(?:[.,]\d+)*)[\s-]*$", x["before"][:len(x["before"]) - len(pre)])
+        got = x["got"] if not is_lost(x["got"]) and x["got"] else ""
+        return ("unit", num.group(1), pre + got + post, pre + x["sign"] + post) if num and got else None
+    if x["sign"] in GLYPH_BEFORE_NUMBER and not re.search(r"[\d.)]\s*$|\w$", x["before"]):   # not a range, nor the exponent of κ−1 or ml−1
+        num = re.match(r"\s?(\d+(?:[.,]\d+)*)", x["after"])
+        return ("sign", num.group(1), "", x["sign"]) if num and not x["got"].isdigit() else None
+    return None
+
+
+def glyph_shown(ch): return ch if ch and not is_lost(ch) else f"\\x{ord(ch):02x}" if ch else "nothing"
+
+
+def glyphs_looked(m, pid):
+    """The `glyphs_read` lines of a source card: (how many places the last look covered, the text of every line)."""
+    vs = m.cards[pid].all("glyphs_read") if pid in m.cards else []
+    ns = [int(mo.group(1)) for v in vs for mo in [re.search(r"\|\s*(\d+) places?\s*\|", v)] if mo]
+    return (max(ns) if ns else 10 ** 9 if vs else 0), " ".join(vs)
+
+
+def glyph_cards(m, pid):
+    """[(card, place, what it does)] for each live card of a source whose own words carry a number with the unit or without
+    the sign that the text layer lost at its anchored passage: {"unit": 36 mM where the page prints 36 μM}."""
+    def make():
+        by, out, looked = defaultdict(list), [], glyphs_looked(m, pid)[1]
+        for x in glyph_places(m, pid):
+            w = glyph_misread(x)
+            if w: by[x["para"]].append((x, w))
+        for c in (source_evidence(m, pid) if by else []):
+            if re.search(r"(?<!\d)" + c.id + r"(?!\d)", looked): continue   # the reader who looked says the card stands
+            said = unicodedata.normalize("NFKC", " ".join([c.title, plain(c.prose())] + [plain(v) for k in ("value", "when", "stat") for v in c.all(k)]))
+            for a in m.anchors(c):
+                for x, (kind, num, wrong, right) in by.get(a, []):
+                    n = r"(?<![\d.,])" + re.escape(num)
+                    if kind == "unit":
+                        if not re.search(n + r"\s*-?" + re.escape(wrong) + r"(?![A-Za-z])", said): continue
+                        out.append((c, x, f"says '{num} {wrong}' where the page prints '{num} {right}'"))
+                    elif any(mo and mo.group(0).lstrip("+-−") == num for v in c.all("value") for mo in [value_number(m.pair(v)[1])]) and not re.search(GLYPH_BEFORE_NUMBER[right], said, re.I):
+                        out.append((c, x, f"gives {num} where the page prints '{right}{num}'"))
+        seen = set(); return [(c, x, w) for c, x, w in out if (c.id, w) not in seen and not seen.add((c.id, w))]
+    return once(m, ("glyph-cards", pid), make)
+
+
+def glyph_sources(m, only=None):
+    """The sources whose anchored text is there to be read for lost characters."""
+    return [c.id for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and not c.get("retired") and (not only or c.id == only) and m.blocks(c.id)]
+
+
+def check_glyphs(m, W, only=None):
+    """2.3.16 in `check`: a source whose anchored text holds characters that are not what the page prints, until its card
+    says somebody looked at them; and a card that took over a unit or a number from such a place."""
+    for pid in glyph_sources(m, only):
+        xs = glyph_places(m, pid)
+        for c, x, w in glyph_cards(m, pid):
+            W.append(f"{c.id}: {w} (^{x['para']}, page {x['page']}; the PDF's text layer gives '{glyph_shown(x['got'])}'): read the page and correct the card, or name the card in the source's glyphs_read line as standing")
+        if len(xs) > glyphs_looked(m, pid)[0]:
+            top = ranked(Counter((x["got"], x["sign"]) for x in xs))[:4]
+            W.append(f"{pid}: {len(xs)} characters of its anchored text are not what the page prints, or could not be read (" + ", ".join(f"{glyph_shown(g)} → {s or '?'} {n}" for (g, s), n in top) + (" …" if len({(x['got'], x['sign']) for x in xs}) > 4 else "")
+                     + f"): `mesh.py anchor {pid} --glyphs` lists them and the cards they touch; look at those on the page, then record it with `--read \"<what was looked at and corrected>\"`")
+
+
+def cmd_anchor_glyphs(m, pid, args):
+    """`anchor P012 --glyphs [--all]`: the characters of a source's anchored text that are not what the page prints, by kind,
+    then each place where a number or a unit hangs on one, with the cards anchored there. The text is ground truth and is
+    not rewritten. `--read "<what was looked at and corrected>" [--by <who>]` writes the `glyphs_read` line on the source card."""
+    if pid not in m.cards or m.cards[pid].fam != "source": sys.exit(f"anchor --glyphs: no source card {pid}")
+    xs = glyph_places(m, pid); o, _rest = opts(args, ("--read", "--by"), ("--glyphs", "--all"))
+    if o.get("read"):
+        if len(o["read"].split()) < 3: sys.exit("anchor --glyphs --read: say in a few words what was looked at and what was corrected; name a card that stands as it is")
+        line = f"- glyphs_read:: {TODAY} | {len(xs)} place{'s' * (len(xs) != 1)} | {o.get('by') or 'a reader'} — {' '.join(o['read'].split())}"
+        wr(m.cards[pid].path, add_code_line(m.cards[pid].raw, "glyphs_read", line)); print(f"{pid}: {line[2:]}"); return
+    if not xs: print(f"{pid}: no character of its anchored text is known to differ from the page" + ("" if glyph_finds(m, pid) is not None else " (the PDF is not here, so only the text itself was looked at)")); return
+    print(f"{pid}: {len(xs)} characters of its anchored text are not what the page prints, or could not be read, in {len({x['para'] for x in xs})} paragraphs. The anchored text is ground truth and is not rewritten: this list says what the page prints.")
+    groups = defaultdict(list)
+    for x in xs: groups[x["got"], x["sign"], x["how"]].append(x)
+    how = {"name": "by the font's own encoding or the glyph's name", "shape": "by its drawn shape: look at the page", "none": "not known: read the page"}
+    say = lambda x: f"^{x['para']} (page {x['page']}): “{''.join(ch if not is_lost(ch) else '·' for ch in x['before'])}[{glyph_shown(x['got'])}]{''.join(ch if not is_lost(ch) else '·' for ch in x['after'])}”"
+    for (got, sign, h), ys in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        print(f"  {glyph_shown(got):<7} → {sign or '?'}  {len(ys):>4}  {how[h]}; e.g. {say(ys[0])}")
+    num = [(x, w) for x in xs for w in [glyph_misread(x)] if w]; at = defaultdict(list)
+    for c in source_evidence(m, pid):
+        for a in m.anchors(c): at[a].append(c.id)
+    hit = defaultdict(list)
+    for c, x, w in glyph_cards(m, pid): hit[id(x)].append(f"{c.id} {w}")
+    if num:
+        num.sort(key=lambda t: (not hit.get(id(t[0])), not at.get(t[0]["para"]), t[0]["para"])); show = num if "--all" in args else num[:40]
+        print(f"\nWhere a number hangs on one ({len(num)}), those a card took over first:")
+        for x, (kind, n, wrong, right) in show:
+            print(f"  {say(x)}: the page prints " + (f"{n} {right}, not {n} {wrong}" if kind == "unit" else f"{right}{n}") + (" · CARD TO CORRECT: " + "; ".join(hit[id(x)]) if hit.get(id(x)) else f" · cards anchored there: {', '.join(at[x['para']][:6])}" if at.get(x["para"]) else ""))
+        if len(show) < len(num): print(f"  … {len(num) - len(show)} more (`--all`)")
+    done = glyphs_looked(m, pid)[1]
+    print("\n" + (f"On the source card: {done}" if done else f"When the places that matter have been read on the page and the cards corrected: python3 tools/mesh.py anchor {pid} --glyphs --read \"<what was looked at and corrected>\" --by \"<who>\""))
+
+
+def glyphs_said(pid, finds, body):
+    """What `anchor` prints of the characters the text layer lost: those written as the page prints them, those marked in the
+    text for a reader, and those nothing could read, each with a count, a sample and its page."""
+    text = "\n".join(body); cnt = Counter((x[1], x[2], x[3]) for x in finds); first = {}
+    for x in finds: first.setdefault((x[1], x[2], x[3]), x)
+    say = lambda x: "“" + "".join(ch if not is_lost(ch) else "·" for ch in x[4][-18:]) + f"[{glyph_shown(x[1])}]" + "".join(ch if not is_lost(ch) else "·" for ch in x[5][:10]) + f"” page {x[0]}"
+    named = Counter()
+    for (_g, sign, how), n in cnt.items(): named[sign] += n if how == "name" else 0
+    if +named: print(f"glyphs: {sum(named.values())} characters that the PDF's text layer loses are written as the page prints them, from the font's own encoding or the name of the glyph: " + ", ".join(f"{s} {n}" for s, n in ranked(+named)))
+    marked = [(k, n) for k, n in ranked(cnt) if k[2] == "shape"]
+    if marked:
+        print(f"warn: {sum(n for _k, n in marked)} letters or signs are drawn on the page as something else than the text layer says; each is marked in the text, ⟦m|µ?⟧: the text layer's, then what the drawing looks like. Read the page where one touches a number or a unit:")
+        for (g, s, h), n in marked[:12]: print(f"      {glyph_shown(g)} → {s or '?'}  {n}  {say(first[g, s, h])}")
+        if len(marked) > 12: print(f"      … {len(marked) - 12} more kinds")
+    unread, left = [(k, n) for k, n in ranked(cnt) if k[2] == "none"], Counter(ch for ch in text if is_lost(ch))
+    if unread:
+        print(f"warn: {sum(n for _k, n in unread)} characters could not be read; each run of them is marked ⟦?⟧ in the text:")
+        for (g, s, h), n in unread[:8]: print(f"      {glyph_shown(g)}  {n}  {say(first[g, s, h])} (font {first[g, s, h][6]})")
+        if len(unread) > 8: print(f"      … {len(unread) - 8} more kinds")
+    if left:
+        print(f"warn: {sum(left.values())} control or private-use characters are left in the anchored text:")
+        for ch, n in ranked(left)[:8]:
+            page, l = 0, ""
+            for l in body:
+                mo = re.match(r"## Page (\d+)", l); page = int(mo.group(1)) if mo else page
+                if ch in l: break
+            k = l.find(ch); print(f"      {glyph_shown(ch)}  {n}  “{''.join(c if not is_lost(c) else '·' for c in l[max(0, k - 18):k])}[{glyph_shown(ch)}]{''.join(c if not is_lost(c) else '·' for c in l[k + 1:k + 11])}” page {page}")
+    if marked or unread or left: print(f"      `mesh.py anchor {pid} --glyphs` lists the places once the source card exists; `check` asks until the card says they were looked at (`--glyphs --read`).")
 
 
 NUMLABEL = re.compile(r"[-−–]?\d+(?:\.\d+)?%?")
@@ -24311,6 +24777,7 @@ DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose",
 
 def writes(c, a):
     """Whether this use of a command writes to the vault."""
+    if c == "anchor" and "--glyphs" in a: return "--read" in a
     if c in WRITES_ALWAYS: return True
     w = WRITES_WHEN.get(c)
     if w is None: return False
@@ -24351,6 +24818,7 @@ def help_marks():
 
 HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
+anchor <P###> --glyphs [--all] what the PDF's text layer lost: the characters of the anchored text that are not what the page prints, and the cards they touch; --read "<what was looked at>" [--by <who>] records the look
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
 anchor <P###> --si <files...> register supplementary material: PDFs anchored as P###_SI_text.md (s####), data files sealed as P###_SI-<name>.*
 figure <P###> <page> [--si]   page image with a coordinate grid, to choose a panel's box
@@ -24579,6 +25047,7 @@ MARKERS = {
     "value": dict(on=["evidence"], many=True, form="[[<variable>]] = <number> ± <uncertainty> <unit> (<kind of uncertainty>, n = <N>)", means="One quantity the card states, in a form the checks can read and compare across sources.", reads=["check", "parallels", "contradictions", "table", "ask", "facts", "report"], writes=["split"] + _ADD),
     "stat": dict(on=["evidence"], many=True, form="<statistic> = <value>, d.f. = <n>, P < <p> (<what was compared>)", means="A test statistic the source reports, which is not a quantity of any variable.", reads=["check"], writes=_ADD),
     "when": dict(on=["evidence", "finding"], many=True, form="[[<variable>]] = <value or [[concept]]> (on an entity class: = <the member's name>)", means="One condition the result holds under, or on a finding one part of its scope; on an entity class, which member the card is about.", reads=["check", "parallels", "matrix", "contradictions", "table", "place"], writes=["split", "brain-mesh"] + _ADD),
+    "glyphs_read": dict(on=["source"], many=True, form="<date> | <n> places | <who> — <what was looked at on the page and what was corrected; a card named here stands as it is>", means="Somebody looked at the characters of the anchored text that are not what the page prints.", reads=["check"], writes=["anchor", "brain-mesh-add-paper"]),
     "anchor": dict(on=["evidence"], form="[[P###_text#^b####]] | T<n> | F<n><panel> | p<n> | eq<n> | SI-… (several, separated by commas)", means="Where in the source the statement comes from: a paragraph, table, figure, page or equation.", reads=["build", "check", "mark", "unread", "progress", "show", "scan"], writes=["split", "experiment"] + _ADD),
     "loc": dict(on=["evidence"], form="\"<six to twelve consecutive words of the anchored paragraph>\"", means="A short phrase that confirms the anchor and places the card's highlight on the PDF.", reads=["check", "mark", "split", "scan"], writes=_ADD),
     "missing": dict(on=["evidence"], many=True, form="<kind> — <what the source does not give>", values=MISSING, means="Something the card needs that the source itself does not give: a hole in the evidence.", reads=["check", "gaps"], writes=_ADD),
@@ -24783,6 +25252,14 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
+    dict(name="the characters a PDF's text layer loses", weekly="reports the sources whose lost characters nobody looked at and the cards that took a unit or a number over from one, from `check`", since="2.3.16", lines=["glyphs_read"],
+         stored="in a text anchored since 2.3.16, the marks ⟦m|µ?⟧ and ⟦?⟧ where only the drawn shape speaks or nothing could be read; for a text anchored before, nothing: the PDF is read again (kept on each computer in index/.scratch/cache against the PDF's checksum and the reader's version); `- glyphs_read::` lines on a source card",
+         written_by="anchor (the marks as the text is written; the glyphs_read line with --glyphs --read)",
+         checked_by="check warns of a source whose anchored text holds more such characters than its card says were looked at, and of a card that gives a number with the unit, or without the sign, that the text layer lost",
+         reminded_by="anchor prints the counts with a sample and the page when a source is anchored; check repeats its warning until the source card has the line, so `ingest <P###> finish` refuses a new source without it", marks=["def check_glyphs", "characters of its anchored text are not what the page prints"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="--glyphs",
+         survives="anchored text is never rewritten, so a source anchored before 2.3.16 is only reported on; a PDF is read again only when it or the rule that reads glyphs changes, not at an upgrade; the line stays with the source card",
+         tested_by="anchor writes a sign from the name of its glyph and marks a micro sign that the text layer gives as m"),
     dict(name="equations and figures on a concept card, and the symbols of an equation", weekly="reports the concept cards a build has not caught up with and the equations with symbols not linked, from `health`", since="2.3.15", lines=["symbol"], settings=["concept_equations_shown", "concept_figures_shown"],
          stored="`- symbol::` lines in the Codes of an evidence card that has an `- equation::` line, one a symbol; the Equations and Figures sections of a concept card's generated block and of its page of every card (index/hubs/), rewritten at every build; the two caps in MESH.json",
          written_by="build (the sections of a concept card); the symbol lines by hand as brain-mesh-add-paper says",
@@ -25332,7 +25809,7 @@ ARGS_NEEDED = {  # commands that cannot start without their arguments: (how many
     "init": (3, "give the folder, the vault's name and its topic", "init <dir> <name> <topic>"),
     "upgrade": (1, "name the vault to update, running this from the repository copy", "upgrade <vault>"),
     "repoinfo": (1, "give the repository's address", "repoinfo <github-url>"),
-    "anchor": (1, "name the source and its file", "anchor <P###> <file> [--force] | anchor <P###> --si <files...> | anchor <P###> --si --add <files...> | anchor <P###> --correction <pdf>"),
+    "anchor": (1, "name the source and its file", "anchor <P###> <file> [--force] | anchor <P###> --si <files...> | anchor <P###> --si --add <files...> | anchor <P###> --correction <pdf> | anchor <P###> --glyphs [--read \"<what was looked at>\"]"),
     "progress": (1, "name the source", "progress <P###>"), "place": (1, "name the source or the card", "place <P###|id> [--by-card]"),
     "refs": (1, "name the source", "refs <P###> [--force]"), "claims": (1, "name the source", "claims <P###>"),
     "mentions": (1, "name the source", "mentions <P###>"), "remove": (1, "name the card", "remove <id> [--force] [--why \"<reason>\"]"),
@@ -25374,7 +25851,8 @@ def main():
     if c == "build": return cmd_build(root)
     if c == "sync": return cmd_sync(root, " ".join(x for x in a if not x.startswith("--")) or None, "--no-push" not in a)
     m = Mesh(root)
-    if c == "anchor": cmd_anchor(m, a[0], [x for x in a[1:] if not x.startswith("--")], "--force" in a, "--si" in a, "--correction" in a, "--add" in a)
+    if c == "anchor" and "--glyphs" in a: cmd_anchor_glyphs(m, a[0], a[1:])
+    elif c == "anchor": cmd_anchor(m, a[0], [x for x in a[1:] if not x.startswith("--")], "--force" in a, "--si" in a, "--correction" in a, "--add" in a)
     elif c == "figure": cmd_figure(m, a)
     elif c == "crops": cmd_crops(m, a)
     elif c == "progress": cmd_progress(m, a[0])

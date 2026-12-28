@@ -266,6 +266,17 @@ A source finished before the pipeline had its step **complete** is not reopened.
 
 The concept cards need nothing from this stage but the build: each shows the equations and figures of the cards that name it. `python3 tools/mesh.py figures --coverage` gives, source by source, the captioned figures against the crops and the displayed equations against those carded.
 
+## Characters the text layer lost (2.3.16)
+
+`check` warns once of each source whose anchored text holds characters that are not what the page prints, and of each card
+that took over a unit or a number from one. A µ that came out as m is an error of a factor of a thousand which no other
+check can see, because the card and the anchored text agree, so work the card warnings first. For each source run
+`python3 tools/mesh.py anchor P012 --glyphs`: it lists the kinds, then every place where a number hangs on one, with the
+cards anchored there. Look at those on the page image and correct the cards (`- corrected:: …`); the anchored text is
+ground truth and stays as it is. Then record the look with `--read "<what was looked at and corrected>" --by "<who>"`,
+naming a card that stands as it is. A page set in a font no extractor can read shows as thousands of `?`: read that
+source from its page images only.
+
 ## Moving a vault to format 2 (2.0.0)
 
 Format 2 adds the card lines that theories need: the data a model or result was fitted and tested on (`fitted_on::`, `tested_on::`), an assumption's kind and standing (`assumption::`), and the bound of a null result (how a model's parameters were set, `parameter::`, is optional). A vault built at format 1 is brought up to them with `python3 tools/mesh.py migrate`, source by source, in three levels:

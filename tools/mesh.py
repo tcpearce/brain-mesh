@@ -6052,7 +6052,7 @@ def ingest_state(m, pid):
     # 3. extract: cards, coverage, claims card, concept scan
     owed = []
     if not ev: owed.append("no evidence cards")
-    if src.status not in ("extracted", "integrated"): owed.append(f"source status is {src.status}")
+    if src.status not in ("extracted", "integrated"): owed.append(f"source status is {src.status} (set it to extracted by hand once its cards are written)")
     if not src.all("coverage"): owed.append("no coverage lines")
     if paper and pid + "-claims" not in m.cards: owed.append("no claims card")
     if m.blocks(pid) and scan_todo(m, pid): owed.append(f"{len(scan_todo(m, pid))} concepts named in passages with no decision (`scan {pid}`)")
@@ -6127,7 +6127,7 @@ def ingest_print(m, pid, rows):
     src = m.cards[pid]; first = ingest_first(m, pid, rows)
     print(f"{pid} [{src.status}{', finished' if src.get('finished') else ''}] {one(src.title, 80)}")
     for st, ok, owed, _how in rows: print(f"  {'done' if ok else 'OWED'}  {st:<10} {owed}")
-    if first: print(f"next: {first[0]} — {first[3]}\nread for it, if not read yet: {ingest_read(first[0])}")
+    if first: print(f"next: {first[0]} — {first[3]}" + (f"\nread for it, if not read yet: {ingest_read(first[0])}" if ingest_read(first[0]) else ""))
     else: print(f"next: all gates pass — `mesh.py ingest {pid} finish`")
 
 

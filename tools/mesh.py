@@ -6027,6 +6027,7 @@ def cmd_ingest(m, args):
         todo = [c for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and c.get("kind") in INGEST_KINDS and not c.get("retired") and not c.get("finished") and not (c.status == "integrated" and ingest_grandfathered(m, c))]
         print(f"ingest: {len(todo)} sources not finished through the pipeline")
         for c in todo:
+            if c.status != "integrated": m.warn += review_due_lines(m, c.id)   # 2.3.16: check counts the decisions of integrated sources only
             rows = ingest_state(m, c.id); first = next((r for r in rows if not r[1]), None)
             print(f"  {c.id} [{c.status}] " + (f"owes {first[0]}: {one(first[2], 120)}" if first else "ready: `ingest " + c.id + " finish`"))
         return
@@ -6061,10 +6062,10 @@ def cmd_ingest(m, args):
     print(f"ingest {pid} finish: integrated. {line[2:]}")
 
 
-def review_due_lines(m):
+def review_due_lines(m, only=None, also=()):
     """The check lines for synthesis cards a source bears on with no decision recorded (shared by check and ingest)."""
     return [f"{p.id}: {src.id} bears on this {PAGES[p.id[0]][1]} ({best.id} shares its concepts, {sc:.2f}) but no decision is recorded. Add '- reviewed:: {TODAY} {src.id} — untouched: <why>', or change its status with a graded:: line naming {src.id}"
-            for p, src, best, sc in review_due(m)]
+            for p, src, best, sc in review_due(m, only, also)]
 
 
 def correction_due(m):
@@ -6097,7 +6098,7 @@ def ingest_check(m, pid):
     name it (parallel results between sources, and the decisions owed on synthesis cards it bears on)."""
     m.err, m.warn = [], []; m.check(pid)
     E_, W_ = [], []; m.dupes(E_, W_)
-    m.err += E_; m.warn += W_ + review_due_lines(m) + correction_due_lines(m)
+    m.err += E_; m.warn += W_ + review_due_lines(m, also=(pid,)) + correction_due_lines(m)
 
 
 def proposal_files(root):
@@ -15098,7 +15099,7 @@ def cmd_place(m, target, top=4, floor=0.15, by_card=False):
     if due or re.fullmatch(r"P\d{3}", target):
         print(f"\nDecisions to record ({len(due)}): open gaps, tensions and hypotheses that {target} bears on. For each, read it against the source and write on its card"
               f" '- reviewed:: {TODAY} {target} — untouched: <why>', or change its status (gap: narrowed text, fillable, closed with closed_by::; tension: a side,"
-              f" explained with explained_by::, resolved with resolved_by::; hypothesis: supported or refuted) with a graded:: line naming {target}. `check` lists those still undecided once the source is integrated.")
+              f" explained with explained_by::, resolved with resolved_by::; hypothesis: supported or refuted) with a graded:: line naming {target}. `ingest {target}` counts them before it finishes the source, and `check` lists those still undecided once it is integrated.")
         for p, _src, best, sc in due: print(f"  {p.id} {one(p.title, 80)} [{p.status}] — via {best.id} ({sc:.2f})")
     if unplaced:
         print(f"\n{len(unplaced)} observations, claims or models bear on no finding, tension, gap or hypothesis:")
@@ -16390,13 +16391,15 @@ def cmd_relevance(m, args):
     print("Run `mesh.py build`, then `mesh.py sync`.")
 
 
-def review_due(m, only=None):
+def review_due(m, only=None, also=()):
     """Open gaps, tensions and hypotheses that an integrated source bears on, by shared concepts, with no recorded
-    decision for that source: no link to its cards, no reviewed:: or graded:: line naming it. [(page, source, card, score)]"""
+    decision for that source: no link to its cards, no reviewed:: or graded:: line naming it. [(page, source, card, score)]
+    A source asked for by name (`only`, or among `also`: those being ingested) is counted whatever its status (2.3.16):
+    its decisions are owed before `ingest finish` makes it integrated, not from then on."""
     pages = [p for p in m.pages("".join(REVIEW_OPEN)) if p.status in REVIEW_OPEN[p.id[0]] and not p.get("retired")]
     if not pages: return []
     w, out = rarity(m), []
-    for src in [c for c in m.cards.values() if c.fam == "source" and c.status == "integrated" and (not only or c.id == only)]:
+    for src in [c for c in m.cards.values() if c.fam == "source" and (c.id == only if only else c.status == "integrated" or c.id in also)]:
         cards = [c for c in m.evidence(src.id) if c.type in ("observation", "claim", "model", "oddity", "limitation")]
         if not cards: continue
         for p in pages:

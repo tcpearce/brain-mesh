@@ -7,6 +7,9 @@ export BRAIN_MESH_NO_VERSION_CHECK=1  # sync asks GitHub whether the tooling is 
 export BRAIN_MESH_NO_RESOLVE=1  # build makes connections by itself (1.34.0); section 58 tests that, the other sections test their own feature without it
 pass() { echo "ok   $1"; }; fail() { echo "FAIL $1"; exit 1; }
 BEFORE_FORMAT2=25e86c5f665b2dc98332d9bfb730fe4ee64a80c5  # release 1.50.1, the last tool with no format-2 code: the tests that show a format-1 vault is unchanged run it beside the present tool
+# The Codes lines the demo vault has gained since 2.2.0, which release 1.50.1 does not know: every comparison with that release takes them off first, by this one list. A new line of the demo vault's cards is added here and nowhere else.
+LINES_SINCE_220='answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|tests_model\|tested_by_result\|tests_looked\|glyphs_read\|measured_in\|space_map\|space_geometry'
+LINES_OF_A_FIT='parameter\|fitted_on\|tested_on'  # taken off as well, but not where a test writes them itself (the format-2 vaults)
 
 # 1. versions agree
 [ "$(python3 "$MESH" version)" = "$(tr -d '[:space:]' < "$ROOT/VERSION")" ] && pass "VERSION file matches tools/mesh.py" || fail "VERSION file and tools/mesh.py disagree"
@@ -5459,7 +5462,7 @@ if re.search(r"(?m)^warn  \d+ concept cards? ha(?:ve|s) equations or figures on 
 t = re.sub(r"(?m)^(?:Calibration owed: |Completeness owed: |Theories and hypotheses that state no mathematics: |PLAN\.md: ).*\n", "", t)  # 2.3.14
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
-find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|tests_model\|measured_in\|space_map\|space_geometry\|parameter\|fitted_on\|tested_on\):: /d' {} +  # the demo's 2.2.0 lines, which the older release does not know
+find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i "/^- \\($LINES_SINCE_220\\|$LINES_OF_A_FIT\\):: /d" {} +  # the demo's 2.2.0 lines, which the older release does not know
 # 2.2.0 changed, on purpose, what gaps, routes and discover put forward (condition variables and housekeeping are left
 # out, each tested in its own section) and added health sections of its own; those are taken out before comparing
 for cmd in "health" "check" "parallels" "spaces"; do  # `contradictions` itself changed on purpose in 2.1.0
@@ -5551,7 +5554,7 @@ if "schema2" in sys.argv[1:]:
     import json; c = json.load(open("MESH.json", encoding="utf-8")); c["schema"] = 2; json.dump(c, open("MESH.json", "w", encoding="utf-8"), indent=1)
 PY
 f2vault() { rm -rf "$T/$1"; cp -r "$ROOT/demo-vault" "$T/$1"; cd "$T/$1"; cp "$MESH" tools/mesh.py; rm -f sources/P003-*/P003-040-*.md; python3 "$T/f2fix.py" $2 > /dev/null
-  find . -name "*.md" -not -path "./tools/*" -not -path "./.brain-mesh/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|measured_in\|space_map\|space_geometry\):: /d; /P003-040/d' {} +; }  # 2.2.0: the demo's own new lines, which the older release compared against does not know
+  find . -name "*.md" -not -path "./tools/*" -not -path "./.brain-mesh/*" -exec sed -i "/^- \\($LINES_SINCE_220\\):: /d; /P003-040/d" {} +; }  # 2.2.0: the demo's own new lines, which the older release compared against does not know
 f2edit() { python3 - "$@" <<'PY'
 import glob, sys
 f = glob.glob(sys.argv[1])[0]; t = open(f, encoding="utf-8").read()
@@ -5891,7 +5894,7 @@ python3 tools/mesh.py routes --readiness > r.txt 2>&1; ! grep -q "migrated to le
 cd "$ROOT"
 git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/null || fail "the reference release 1.50.1 ($BEFORE_FORMAT2) is not in this clone's history: fetch the full history (git fetch --unshallow)"
 rm -rf "$T/migA" "$T/migB"; cp -r "$ROOT/demo-vault" "$T/migA"; cp -r "$ROOT/demo-vault" "$T/migB"; cp "$T/old_mesh.py" "$T/migA/tools/mesh.py"; cp "$MESH" "$T/migB/tools/mesh.py"
-for v in migA migB; do find "$T/$v" -name "*.md" -not -path "*/tools/*" -not -path "*/.brain-mesh/*" -exec sed -i '/^- \(answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|tests_model\|tested_by_result\|measured_in\|space_map\|space_geometry\|parameter\|fitted_on\|tested_on\):: /d' {} +; done  # the demo's lines since 2.2.0, which the older release does not know; with tests_model goes its back-link tested_by_result (2.3.15), which that release takes for a hand-written line and moves up
+for v in migA migB; do find "$T/$v" -name "*.md" -not -path "*/tools/*" -not -path "*/.brain-mesh/*" -exec sed -i "/^- \\($LINES_SINCE_220\\|$LINES_OF_A_FIT\\):: /d" {} +; done  # the demo's lines since 2.2.0, which the older release does not know; with tests_model goes its back-link tested_by_result (2.3.15), which that release takes for a hand-written line and moves up
 for v in migA migB; do (cd "$T/$v" && python3 tools/mesh.py build > "$T/$v.build" 2>&1; python3 tools/mesh.py check > "$T/$v.check" 2>&1; python3 tools/mesh.py migrate status > /dev/null 2>&1 || true); done
 cmp -s "$T/migA.build" "$T/migB.build" && cmp -s "$T/migA.check" "$T/migB.check" && diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB" > /dev/null \
   && pass "a format-1 vault's build and check are unchanged by the migrate code" || { diff "$T/migA.build" "$T/migB.build" || true; diff "$T/migA.check" "$T/migB.check" || true; diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB" || true; fail "a format-1 vault's build and check are unchanged by the migrate code"; }
@@ -7676,6 +7679,17 @@ grep -q "owes 1 model with no test_kind line$" o1.txt && grep -q "^6\. Models th
 sed -i 's/^- id:: P001-002$/&\n- parameter:: rebinding time — fixed = 60 min/' $ME; python3 tools/mesh.py check > c3.txt 2>&1 || true
 sed -i 's/^- id:: P001-002$/&\n- test_kind:: held-out part — a third film kept out of the calibration line/' $ME; python3 tools/mesh.py check > c4.txt 2>&1 || true
 grep -q "^ERROR P001-002: 'parameter::' sits on a method card only where the analysis is described only there" c3.txt && ! grep -q "^ERROR P001-002" c4.txt && pass "a parameter line sits on a method card that says what its analysis was fitted on or how it was tested, and on no other method card" || { grep "P001-002" c3.txt c4.txt; fail "parameter on a method card"; }
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"
+# 2.3.16: the decisions a source bears on are owed while it is being ingested, not from the moment `finish` has made it integrated
+rm -rf "$T/dd"; cp -r "$ROOT/demo-vault" "$T/dd"; cd "$T/dd"; cp "$MESH" tools/mesh.py; export BRAIN_MESH_NO_MARK=1; bad=0
+sed -i '/^- reviewed:: .* P002 — /d' gaps/G002-*.md; sed -i 's/^status: integrated$/status: extracted/' sources/P002-*/P002-garcia-*.md
+python3 tools/mesh.py place P002 > p1.txt; python3 tools/mesh.py ingest P002 > i1.txt 2>&1 || true; python3 tools/mesh.py ingest P002 --lines > l1.txt 2>&1 || true; python3 tools/mesh.py check > c1.txt 2>&1 || true
+grep -q "^Decisions to record (1)" p1.txt && grep -q "^  G002 " p1.txt || bad=1
+grep -q "^  OWED  integrate .*1 gaps, tensions or contradictions it bears on with no decision recorded (e.g. G002)" i1.txt && grep -q "^OWED G002: P002 bears on this gap" l1.txt || bad=2
+! grep -q "P002 bears on" c1.txt || bad=3   # check speaks of integrated sources, as before
+sed -i 's/^- graded:: .*/&\n- reviewed:: 2026-11-21 P002 — untouched: it measured no thickness/' gaps/G002-*.md; python3 tools/mesh.py place P002 > p2.txt; python3 tools/mesh.py ingest P002 > i2.txt 2>&1 || true
+grep -q "^Decisions to record (0)" p2.txt && ! grep -q "with no decision recorded" i2.txt || bad=4
+[ $bad = 0 ] && pass "a source still extracted is owed its decisions by place and by the integrate gate, and a recorded one clears them" || { cat p1.txt i1.txt l1.txt i2.txt; fail "decisions owed while a source is ingested ($bad)"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 # 2.3.15: a count and a number printed in a figure need no reading error; a parameter named in words may be free
 python3 - "$MESH" <<'PY' && pass "a count, one of so many and a number printed in the figure need no reading error; a measurement does" || fail "needs_no_error"

@@ -494,7 +494,7 @@ Then follow the change through the ontology:
 - A resolved tension usually means a finding changes too. Its contested status may go, or a sibling finding may be needed for the conditions now understood.
 - `gapsdoc` rewrites the research-gaps document. The reading queue drops closed gaps and resolved tensions by itself.
 
-Once the source is integrated, `check` warns about every open gap, tension or hypothesis it bears on that still has no decision.
+The integrate gate of `ingest P012` counts the decisions still owed while the source is being ingested (2.3.16), and `check` warns of them once it is integrated.
 
 ### Judge the paper's evidence against the conclusions it bears on (2.3.14)
 

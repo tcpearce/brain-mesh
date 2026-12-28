@@ -52,7 +52,7 @@ What the tests of the method on a working vault (about 120 papers, 2,400 cited w
 2. **Agents write only their own files.** Split any parallel job into blocks that share no file, check by script that no item is in two blocks, and let one session do everything shared. Fetch from the network in one script before the agents start, so they never compete for a service.
 3. **No build or sync while an agent is writing.** Between waves, check the changed files and commit them by path; build, check and sync once, after the last wave.
 4. **Record at reading time the lines two readers agree on:** what a model was fitted on and tested on, the kind of test, which assumptions were tested, the space a number was measured in, a count, the stimulus set. They cost nothing while the page is open and cannot be recovered reliably later from the cards alone.
-5. **A second reader for anything that will be relied on:** a contradiction, a verdict that a work contradicts or answers a card, a high-priority paper's cards.
+5. **A second reader for anything that will be relied on:** a contradiction, a verdict that a work contradicts or answers a card, every paper's cards.
 6. **New concepts, priorities and the placing of concepts are yours.** Decide proposals when `sync` shows them; they are cheap to decide early and costly to untangle late.
 
 **Knowledge discovery**

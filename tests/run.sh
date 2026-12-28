@@ -2005,7 +2005,7 @@ print("hub page ok", len(cards), len(hub))
 PY
 grep -q "^hub page ok" hp.txt && pass "every card that names the concept is on the page, and the hub carries no second copy of the list" || { cat hp.txt; fail "hub page content"; }
 ! grep -q "broken link \[\[binding-capacity--all\]\]" b1.txt && cp $HUB hub1.md && cp $PG pg1.md && (python3 tools/mesh.py build > b2.txt 2>&1 || true) && cmp -s $HUB hub1.md && cmp -s $PG pg1.md && pass "the link to the page is no broken link, and a second build changes neither the hub nor the page" || { grep "broken" b1.txt | head -3; fail "hub page settles"; }
-grep -q "^warn  [0-9]* warnings of [0-9]* kinds, counted here with an example of each. Every line: index/check.txt" b1.txt && grep -q "^warn  *6[0-9] x value … not found in the anchored source · e.g. P001-1[0-9][0-9]: value" b1.txt && [ "$(grep -c '^warn ' b1.txt)" -lt 20 ] && pass "past forty warnings, build counts them by kind with an example of each" || { grep "^warn" b1.txt | head -5 | cut -c1-160; fail "check summary"; }
+grep -q "^warn  [0-9]* warnings of [0-9]* kinds, counted here with an example of each. Every line: index/check.txt" b1.txt && grep -q "^warn  *6[0-9] x value … not found in the anchored source.* · e.g. P001-1[0-9][0-9]: value" b1.txt && [ "$(grep -c '^warn ' b1.txt)" -lt 20 ] && pass "past forty warnings, build counts them by kind with an example of each" || { grep "^warn" b1.txt | head -5 | cut -c1-160; fail "check summary"; }
 [ "$(grep -c 'not found in the anchored source' index/check.txt)" -ge 60 ] && (python3 tools/mesh.py check --all > ca.txt 2>&1 || true) && [ "$(grep -c '^warn  P001-1[0-9][0-9]: value' ca.txt)" -ge 60 ] && (python3 tools/mesh.py check P002 > cp2.txt 2>&1 || true) && ! grep -q "kinds, counted here" cp2.txt && pass "every warning is in index/check.txt and under check --all; a short list is printed as before" || { wc -l index/check.txt ca.txt; fail "check full list"; }
 python3 tools/mesh.py gaps > g1.txt; python3 tools/mesh.py gaps --all > g2.txt
 grep -q "… [0-9]* more (.mesh.py gaps --all.)" g1.txt && ! grep -q "more (.mesh.py gaps --all.)" g2.txt && [ "$(wc -l < g2.txt)" -gt "$(( $(wc -l < g1.txt) + 40 ))" ] && pass "gaps shows the head of each section; --all shows every row" || { wc -l g1.txt g2.txt; fail "gaps cap"; }
@@ -8454,6 +8454,18 @@ python3 tools/mesh.py ingest > i5.txt; grep -q "^  P002 \[extracted\] owes verif
 sed -i "0,/^- pass:: /s//- pass:: $(date +%F) | verification | 8 cards | every card read, nothing to correct\n&/" "$S2"; python3 tools/mesh.py health > h2.txt; ! grep -q "^Second reader owed" h2.txt || bad=1
 python3 tools/mesh.py ingest P002 finish > i4.txt 2>&1 || bad=1; grep -q "^ingest P002 finish: integrated" i4.txt && grep -q "^status: integrated$" "$S2" || bad=1
 [ $bad = 0 ] && pass "a source read only by its writer stays extracted with a second reader owed, shown by ingest and health and no failure, and finishes once that reader has verified it" || { cat b1.txt i1.txt i2.txt i3.txt i4.txt i5.txt; grep "Second" h1.txt h2.txt; fail "ingest: second reader owed"; }
+
+# a value the text layer garbles: cleared for that number only, by a line that names the page and who looked on it
+export BRAIN_MESH_NO_MARK=1; cd "$T/rd"; bad=0; C4=$(ls sources/P001-*/P001-004-*.md); cp "$C4" c4.keep
+sed -i 's/1\.3 ± 0\.2 across/8.4 ± 2.1 across/; s/^- value:: \[\[binding-capacity\]\] = 1\.3 ± 0\.2.*/- value:: [[binding-capacity]] = 8.4 ± 2.1 (± unspecified, n = 3)/' "$C4"
+rp() { sed -i '/^- read_on_page::/d' "$C4"; sed -i "s/^- anchor:: /- read_on_page:: $1\n&/" "$C4"; python3 tools/mesh.py check P001 > "$2" 2>&1 || true; }
+python3 tools/mesh.py check P001 > r1.txt 2>&1 || true; grep -q "^warn  P001-004: value 8.4 not found in the anchored source.*'- read_on_page:: <number> | p<page> | <who looked>" r1.txt || bad=1
+rp "8.4 | p1 | reader-a — the page prints 8.4 ± 2.1, the text layer gives 8.472.1" r2.txt; ! grep -q "P001-004: " r2.txt || bad=1
+rp "8.4 | reader-a — the page prints 8.4 ± 2.1" r3.txt; grep -q "P001-004: value 8.4 not found" r3.txt && grep -q "P001-004: 'read_on_page:: .* reads '<number> | p<page> | <who looked>" r3.txt || bad=1
+rp "8.4 | p40 | reader-a — the page prints 8.4 ± 2.1" r4.txt; grep -q "P001-004: value 8.4 not found" r4.txt && grep -q "names page 40, and the source has [0-9]" r4.txt || bad=1
+rp "9.9 | p1 | reader-a — the page prints 9.9 ± 2.1" r5.txt; grep -q "P001-004: value 8.4 not found" r5.txt && grep -q "P001-004: 'read_on_page:: 9.9' is the number of no value:: line" r5.txt || bad=1
+cp c4.keep "$C4"
+[ $bad = 0 ] && pass "a value the text layer garbles is cleared by a line that names the page and who looked, for that number only" || { grep -H "P001-004" r?.txt; fail "read_on_page"; }
 
 # 2.3.16, part C ends here
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"

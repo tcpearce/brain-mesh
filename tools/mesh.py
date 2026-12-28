@@ -394,6 +394,20 @@ def value_number(rest):
     A digit inside a name or label (pEC50, OR1A1, GCaMP6f, TM5, C6–C25, 6x55) is not a value, and nothing in the note
     is; a unit may follow the number (5 nM, 5nM, 25%). None when the value is given in words."""
     return OWN_NUMBER.search(re.split(r"[(\[]", plain(rest), maxsplit=1)[0])
+def read_on_page(m, c):
+    """The numbers of a card's `value::` lines that somebody read on the page image because the text layer garbles them
+    (`read_on_page::`, 2.3.16), as written there, and what is wrong with a line that does not hold: ({number}, [why])."""
+    seen, bad, tidy = set(), [], lambda x: x.replace("−", "-").lstrip("+")
+    own = {tidy(mo.group(0)) for v in c.all("value") for mo in [value_number(m.pair(v)[1])] if mo}
+    for v in c.all("read_on_page"):
+        head, _d, why = v.partition(" — "); r = [x.strip() for x in head.split("|")]; pg = re.fullmatch(r"(SI-)?p(\d+)", r[1]) if len(r) == 3 else None
+        if not pg or not r[2] or len(why.split()) < 4 or not OWN_NUMBER.fullmatch(r[0]):
+            bad.append(f"'read_on_page:: {one(v, 60)}' reads '<number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>'"); continue
+        last = max([p for a, (p, _t) in m.blocks(c.id[:4]).items() if a[0] == ("s" if pg.group(1) else "b")] or [0])
+        if last and int(pg.group(2)) > last: bad.append(f"'read_on_page:: {r[0]}' names page {pg.group(2)}, and the source has {last}")
+        elif tidy(r[0]) not in own: bad.append(f"'read_on_page:: {r[0]}' is the number of no value:: line of this card; it clears nothing")
+        else: seen.add(tidy(r[0]))
+    return seen, bad
 NUM_TXT = r"[-+−]?\d+(?:\.\d+)?(?:[eE][-+−]?\d+)?"
 UNIT_TOKEN = re.compile(r"(?:[A-Za-zµμÅ°Ω%][A-Za-zµμÅ°Ω/·^]*(?:\^?[-−]?\d+)?)(?:/[A-Za-zµμÅ°Ω]+(?:\^?[-−]?\d+)?)*")
 UNIT_NOT = {"and", "or", "of", "in", "at", "for", "with", "than", "the", "a", "an", "to", "from", "vs", "versus", "by", "on", "is", "was", "were", "not", "no", "p", "higher", "lower", "more", "less", "increase",
@@ -1647,10 +1661,11 @@ class Mesh:
                     near = lambda x: close_in(numlists, x)
                     # a spreadsheet cell holds full precision, so a value the card rounds from it is found too: within half a unit in its last decimal place (issue #37)
                     rounded = lambda x, d: d > 0 and within_in((xs,), x, 0.5 * 10 ** -d + 1e-12)
-                    tabs = None
+                    tabs = None; seen_ = read_on_page(s, c)[0]
                     for _var, rest in vals:
                         num = value_number(rest)
                         v = float(num.group(0).replace("−", "-")) if num else 0
+                        if num and num.group(0).replace("−", "-").lstrip("+") in seen_: continue  # 2.3.16: read on the page image, where the text layer garbles it
                         if v and origin == "authors":
                             ex = math.floor(math.log10(abs(v)))
                             dec = len(num.group(0).split(".")[1]) if "." in num.group(0) and "e" not in num.group(0).lower() else 0
@@ -1663,7 +1678,8 @@ class Mesh:
                                 elif any(x is not None for _sp, (x, _why) in got):
                                     W.append(f"{i}: value {num.group(0)} does not match what '- computed::' recomputes from the anchored data ({', '.join(f'{x:.6g}' for _sp, (x, _why) in got if x is not None)}); check the value, the columns it names, or the rounding")
                                 elif got: W.append(f"{i}: value {num.group(0)} rests on '- computed::' but it could not be recomputed ({got[0][1][1]}), so it is unchecked")
-                                else: W.append(f"{i}: value {num.group(0)} not found in the anchored source" + ("; if the authors computed it from the data, say how with '- computed:: <op> of <column> [where <column> = <value>]'" if dfiles else ""))
+                                else: W.append(f"{i}: value {num.group(0)} not found in the anchored source" + ("; if the authors computed it from the data, say how with '- computed:: <op> of <column> [where <column> = <value>]'" if dfiles else "") + "; if the page image shows it and the text layer garbles it, say so with '- read_on_page:: <number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>'")
+                if c.get("read_on_page"): W += [f"{i}: {x}" for x in read_on_page(s, c)[1]]
                 if via == "figure" and vals: s.figure_values(c, pid, an, vals, W)
                 if c.type == "observation" and not vals and not c.get("stat") and result_numbers(c.prose()):
                     W.append(f"{i}: the prose states result numbers ({', '.join(result_numbers(c.prose())[:4])}) but Codes have no '- value::' or '- stat::' line, so searches and comparisons cannot see them")
@@ -25092,6 +25108,7 @@ MARKERS = {
     "symbol": dict(on=["evidence"], many=True, form="<LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>] | <LaTeX of the symbol> = none — <what it is, and why no concept>", means="What one symbol of the card's equation stands for: the concept it is, or that the brain holds no concept for it and why, with the unit it has here.", reads=["build", "check", "symbols", "owed", "ingest", "health"], writes=_ADD),
     "not_applicable": dict(on=["evidence"], many=True, form="[[<condition concept>]] — <why it does not apply to this card>", means="A condition the vault's owner requires of cards like this one (`requires` in MESH.json) that does not apply to this card, with the reason: it settles the card, and `owed` does not list it.", reads=["check", "owed", "ingest", "health"], writes=_ADD),
     "computed": dict(on=["evidence"], form="<op> of <column> [where <column> = <value>] [in <sheet or file>]", means="How the authors computed the value from a data file the card anchors, so that check can recompute it.", reads=["check"], writes=_ADD),
+    "read_on_page": dict(on=["evidence"], many=True, form="<number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>", means="A number of a value:: line that the text layer garbles, read on the page image: check then does not look for that number, and for no other, in the anchored text.", reads=["check", "ingest"], writes=_ADD),
     "via": dict(on=["evidence"], form="table | figure | si | inferred", values=VIA, means="Where the statement came from when not from the running text.", reads=["check"], writes=_ADD),
     "null": dict(on=["evidence"], form="true [— bound <effect size with unit> | — no bound given | — <how sensitive the test was>]", means="The card reports a null or negative result, and where the source gives it, the smallest effect the test could have seen.", reads=["build", "contradictions", "facts", "table", "routes"], writes=_ADD),
     "flag": dict(on=["evidence"], many=True, form="<a doubt about the extraction>", means="A doubt about how the card was extracted, for a person to settle.", reads=["check", "health", "progress", "report"], writes=_ADD),
@@ -25289,6 +25306,14 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
+    dict(name="a value read on the page image where the text layer garbles it", weekly="none needed: a line that does not hold is among the warnings of `check`", since="2.3.16", lines=["read_on_page"],
+         stored="`- read_on_page:: <number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>` lines in the Codes of an evidence card, one for each number",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check warns of a line with no page, reader or reason, of a page the source does not have and of a number that no value:: line of the card gives; a line that holds clears the 'not found in the anchored source' warning for its own number only",
+         reminded_by="the warning it clears gives the line to write", marks=["def read_on_page", "if the page image shows it and the text layer garbles it"],
+         documented_in=["brain-mesh-add-paper"], keyword="read_on_page::",
+         survives="a merge keeps the line of the card kept, as any Codes line; a changed value leaves the line naming a number the card no longer gives, which check reports; upgrade leaves cards alone",
+         tested_by="a value the text layer garbles is cleared by a line that names the page and who looked, for that number only"),
     dict(name="the characters a PDF's text layer loses", weekly="reports the sources whose lost characters nobody looked at and the cards that took a unit or a number over from one, from `check`", since="2.3.16", lines=["glyphs_read"],
          stored="in a text anchored since 2.3.16, the marks ⟦m|µ?⟧ and ⟦?⟧ where only the drawn shape speaks or nothing could be read; for a text anchored before, nothing: the PDF is read again (kept on each computer in index/.scratch/cache against the PDF's checksum and the reader's version); `- glyphs_read::` lines on a source card",
          written_by="anchor (the marks as the text is written; the glyphs_read line with --glyphs --read)",

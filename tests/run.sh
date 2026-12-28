@@ -8693,6 +8693,26 @@ python3 tools/mesh.py symbols P001-003 > y2.txt; grep -q "^  owed: Mean_{max}, q
 python3 tools/mesh.py symbols --concept temperature > y3.txt; python3 tools/mesh.py symbols --concept binding-capacity > y4.txt
 grep -q '^  \$K^{-1}\$ in P001-003 .*Loss Index' y3.txt && [ "$(grep -c "in P001-003" y3.txt)" = 1 ] && grep -q '^  \$K\$ in P001-003 .*\$\$q = c K\$\$$' y4.txt && [ "$(grep -c 'K.* in P001-003' y4.txt)" = 1 ] || bad=1   # each line stands for the equation that prints it so
 [ $bad = 0 ] && pass "symbols says where a symbol is printed only as its reciprocal and keeps the two apart, reads a label under a bracket as a label and a name of several words as one symbol" || { cat y1.txt y2.txt y3.txt y4.txt; fail "symbols: reciprocals, labels and names"; }
+
+# a condition whose value is a kind of the one asked for meets it; one condition written in two ways is listed for the user
+rm -rf "$T/rb6"; cp -r "$ROOT/demo-vault" "$T/rb6"; cd "$T/rb6"; cp "$MESH" tools/mesh.py; cp "$T/rb/rb.py" .; bad=0
+python3 tools/mesh.py health > h0.txt 2>&1 || true; ! grep -q "One condition that may be written in two ways" h0.txt || bad=1   # nothing to say, nothing printed
+printf -- '---\ntype: concept\nkind: concept\naliases: []\nupdated: 2026-12-01\n---\n# Organic solvent\n\n**Definition.** Any solvent that is not water.\n\n## Codes\n- id:: organic-solvent\n- kind:: concept\n' > concepts/organic-solvent.md
+grep -q "^- broader:: " concepts/acetonitrile.md && sed -i 's/^- broader:: .*/- broader:: [[organic-solvent]] — a kind of it/' concepts/acetonitrile.md || sed -i 's/^## Codes$/## Codes\n- broader:: [[organic-solvent]] — a kind of it/' concepts/acetonitrile.md
+K=$(ls findings/K001-*.md); sed -i '0,/^## Codes$/s//## Codes\n- expects:: [[binding-capacity]] | [[solvent]] = [[organic-solvent]] — for: the capacity holds; against: it falls\n- expects:: [[binding-capacity]] | [[solvent]] = [[acetonitrile]] — for: the capacity holds; against: it falls/' $K
+sed -i 's/^- when:: \[\[solvent\]\] = .*/- when:: [[solvent]] = [[organic-solvent]]/' $(ls sources/P001*/P001-003-*.md)
+python3 - <<'PY' || bad=1
+from rb import mesh
+m = mesh.Mesh("."); B = mesh.Calib(m); wide, narrow = B.match("K001", 1)[0], B.match("K001", 2)[0]
+assert {"P002-002", "P002-003", "P001-003"} <= set(wide) and "P001-004" not in wide, wide   # acetonitrile is an organic solvent; water is none
+assert {"P002-002", "P002-003"} <= set(narrow) and "P001-003" not in narrow, narrow   # "an organic solvent" does not say acetonitrile
+assert m.in_scope([("organic-solvent", True)], ("acetonitrile", True)) is True and m.in_scope([("acetonitrile", True)], ("organic-solvent", True)) is False
+PY
+A=$(ls sources/P001*/P001-004-*.md); B=$(ls sources/P002*/P002-004-*.md); D=$(ls sources/P002*/P002-002-*.md); E=$(ls sources/P003*/P003-001-*.md)
+sed -i 's/^- when:: \[\[solvent\]\] = .*/- when:: [[solvent]] = water/' $A; sed -i 's/^- when:: \[\[solvent\]\] = .*/- when:: [[solvent]] = [[acetonitrile]] (BX7 mix)/' $D; sed -i 's/^- when:: \[\[solvent\]\] = .*/- when:: [[solvent]] = [[water]] (BX-7 mix)/' $E
+python3 tools/mesh.py health > h1.txt 2>&1 || true
+grep -q "^## One condition that may be written in two ways: .* (2)$" h1.txt && grep -q "^  solvent: \[\[water\]\] on [0-9]* cards of P001, P003 · 'water' in words on 1 card of P001 — \[\[water\]\] is a concept$" h1.txt && grep -q "^  solvent: \[\[.*\]\] (BX-\?7 mix) on 1 card of P00[23] · \[\[.*\]\] (BX-\?7 mix) on 1 card of P00[23] — both say BX-\?7 mix$" h1.txt || bad=1
+[ $bad = 0 ] && pass "a value that is a kind of the one a line or a scope names meets it, not the other way round; health lists one condition written in two ways" || { sed -n '/One condition/,/^$/p' h1.txt; fail "conditions: a kind of the value, and two ways of writing one"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"   # end of part B
 
 echo "ALL TESTS PASSED"

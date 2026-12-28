@@ -2333,13 +2333,25 @@ class Mesh:
             if w: out[w].append((v, cat))
         return out
 
+    def is_kind(s, v, of):
+        """Whether a concept is another or a kind of it, through its `broader::` lines: acetonitrile is a solvent. A part is not a kind."""
+        ups = s.__dict__.setdefault("_kinds", {})
+        if v not in ups:
+            seen, front = {v}, [v]
+            while front:
+                c = s.cards.get(front.pop())
+                for t in ([t for b in c.all("broader") for t in s.ids(b)[0]] if c is not None and c.fam == "concept" else []):
+                    if t not in seen: seen.add(t); front.append(t)
+            ups[v] = seen
+        return of in ups[v]
     def in_scope(s, allowed, cond):
-        """Whether one condition of an evidence card lies within a scope: True, False, or None when it cannot be told."""
+        """Whether one condition of an evidence card lies within a scope: True, False, or None when it cannot be told. A
+        value that is a kind of the one the scope names lies within it (2.3.16)."""
         v, cat = cond
         nums = lambda t: [float(x) for x in re.findall(r"[-+]?\d+(?:\.\d+)?", t.replace("−", "-"))]
         verdicts = []
         for sv, scat in allowed:
-            if scat or cat: verdicts.append(sv == v if (scat and cat) else None); continue
+            if scat or cat: verdicts.append(s.is_kind(v, sv) if (scat and cat) else None); continue
             a, b = nums(sv), nums(v)
             if not a or not b: verdicts.append(True if sv.strip().lower() == v.strip().lower() else None); continue
             lo, hi = min(a), max(a)
@@ -10746,6 +10758,30 @@ def figure_coverage(m, only=None):
 COVERAGE_KEYS = ("figs", "figs_crop", "figs_data", "figs_waived", "figs_none", "disp", "disp_carded", "disp_waived", "disp_none", "disp_not", "eq_lines")
 
 
+def conditions_two_ways(m):
+    """One condition written in two ways, for a person to settle (2.3.16): [(the variable, what they share, {form: [card
+    ids]})]. A value in words where the brain holds a concept of that name; or one name in the note, "(BX7 cells)", behind
+    two linked values neither of which is a kind of the other. No tool that compares conditions sees that they are one."""
+    words, notes = defaultdict(lambda: defaultdict(list)), defaultdict(lambda: defaultdict(list))
+    for c in sorted(m.evidence(), key=lambda c: c.id):
+        for v in c.all("when"):
+            w, rest = m.pair(v)
+            if not w or c.get("retired"): continue
+            mo = re.match(r"\s*\[\[([^\]|#]+)[^\]]*\]\]\s*(.*)$", rest)
+            if mo:
+                t = m.resolve(mo.group(1)) or mo.group(1).strip(); words[w, t][f"[[{t}]]"].append(c.id); note = plain(mo.group(2)).strip(" ()—–-")
+                nm = re.search(r"(?<![A-Za-z0-9])([A-Z][A-Za-z]*)-?(\d+)", note)
+                if nm and len(note.split()) <= 3: notes[w, (nm.group(1) + nm.group(2)).lower()][t].append((c.id, note))
+            elif not m.member_var(w) and len(rest) > 2 and not re.search(r"\d", rest):
+                bare = re.sub(r"\s+\(.*$", "", rest).strip(); t = m.alias.get(" ".join(bare.lower().split()))
+                if t and t in m.cards and m.cards[t].fam == "concept": words[w, t]["'" + one(bare, 50) + "' in words"].append(c.id)
+    out = [(w, f"[[{t}]] is a concept", dict(f)) for (w, t), f in words.items() if any(k.endswith("in words") for k in f)]
+    for (w, _k), f in notes.items():
+        if len(f) < 2 or all(m.is_kind(a, b) or m.is_kind(b, a) for a in f for b in f): continue
+        out.append((w, f"both say {one(next(iter(f.values()))[0][1], 40)}", {f"[[{t}]] ({one(xs[0][1], 40)})": [i for i, _n in xs] for t, xs in f.items()}))
+    return sorted(out, key=lambda r: (-sum(len(v) for v in r[2].values()), r[0], r[1]))
+
+
 def health_completeness(m, sec):
     """2.3.15 in `health`: the concept cards a build has not caught up with, the equations with symbols owed, and what the
     sources' figures and displayed equations have come to."""
@@ -10753,6 +10789,9 @@ def health_completeness(m, sec):
     eqc = [c for c in sorted(m.evidence(), key=lambda c: c.id) if c.all("equation")]
     sec(f"Equations with symbols not linked to a concept: {symbols_owing(m, eqc)} of {sum(len(card_symbols(m, c)['eqs']) for c in eqc)} equations, on these cards (`mesh.py symbols`)",
         [f"{c.id}: {', '.join(card_symbols(m, c)['owed'])}" for c in eqc if card_symbols(m, c)["owed"]], 10)
+    two = conditions_two_ways(m)
+    if two: sec("One condition that may be written in two ways: settle on one, or on a `broader::` link between the two, and change the rarer (nothing that compares conditions sees that they are one)",
+                [f"{w}: " + " · ".join(f"{k} on {len(v)} card{'s' * (len(v) != 1)} of {', '.join(sorted({i[:4] for i in v})[:5])}{' …' if len({i[:4] for i in v}) > 5 else ''}" for k, v in sorted(f.items(), key=lambda kv: -len(kv[1]))) + f" — {why}" for w, why, f in two], 15)
     cv, t = figure_coverage(m), Counter()
     for r in cv:
         for k in COVERAGE_KEYS: t[k] += r[k] or 0
@@ -18941,7 +18980,7 @@ def observations_of(m, pp):
         ws = defaultdict(list)
         for w, v, cat in m.whens(c):
             if w: ws[w].append((v, cat))
-        if all(w in ws and any(m.in_scope([pc], oc) is True or m.in_scope([oc], pc) is True for oc in ws[w]) for w, pc in want): out.append(c)
+        if all(w in ws and any(m.in_scope([pc], oc) is True or not (oc[1] and pc[1]) and m.in_scope([oc], pc) is True for oc in ws[w]) for w, pc in want): out.append(c)
     return out
 
 
@@ -23697,7 +23736,7 @@ class Calib:
 
     def condition(s, line, eid):
         """How an evidence card sits against a line's conditions: None where its `when::` lines give only values that
-        exclude a condition of the line; otherwise (the conditions it gives no value for, the conditions whose value on
+        exclude a condition of the line (a value that is a kind of the line's meets it); otherwise (the conditions it gives no value for, the conditions whose value on
         the card could not be read). A numeric condition (a count, a temperature) is read as numbers on both sides:
         a number, a list, a range or a mix, and `n` for any number (`calib_number_fit`). A value that cannot be read
         never drops the card: the pair is kept and marked."""
@@ -23715,7 +23754,7 @@ class Calib:
                 if any(f is True for f in fits): continue
                 if all(f is False for f in fits): return None
                 unread.append(w); continue
-            if all(m.in_scope([pc], oc) is False and m.in_scope([oc], pc) is not True for oc in ws[w]): return None
+            if all(m.in_scope([pc], oc) is False and (oc[1] and pc[1] or m.in_scope([oc], pc) is not True) for oc in ws[w]): return None   # a card in acetonitrile meets a line that asks for a solvent; one that says only "a solvent" does not meet a line that asks for acetonitrile
         return missing, unread
 
     def match(s, cid, n):

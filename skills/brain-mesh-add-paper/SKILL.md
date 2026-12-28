@@ -148,11 +148,11 @@ Writing each card:
 - A value read from a plot is `via:: figure` and approximate; say so in the prose.
 - Doubt about the extraction goes in `flag::`, not in silence.
 
-Write cards in batches of 20 to 40 in one file, each card starting with a line `=== <file name without .md>`, then run `python3 tools/mesh.py split <batch file>`. Number evidence cards upward from `python3 tools/mesh.py id P012`. `split` adds the `id::` code and refuses a card that duplicates one already in the source.
+Write cards in batches of 20 to 40 in one file, each card starting with a line `=== <file name without .md>`, then run `python3 tools/mesh.py split <batch file>`. Number evidence cards upward from `python3 tools/mesh.py id P012`. `split` adds the `id::` code and refuses a card that duplicates one already in the source. It prints the names of the files it made; a link may give the id alone, `[[P012-041]]`, which `build` writes out, so never guess a name. A batch run again after a correction takes `--update`.
 
 **Leave to `split` what the card already settles.** Written by hand, these lines were an eighth of all card text. On an evidence card in a batch file:
 - **Anchor by paragraph id:** `- anchor:: b0042, F3b, p7` (`s0042` in the supplementary text). `split` writes the links. A card anchored to one paragraph can leave `anchor::` out: `split` takes the one paragraph that holds the `loc::` phrase, and refuses the card if the phrase is in several or in none.
-- **No `**Source:**` line.** `split` writes it from the anchors: authors and year, figure or table, the page of the anchored paragraph that holds the `loc::` phrase, and the link to that page. Write the line yourself only to say more (the section, or another page).
+- **No `**Source:**` line.** `split` writes it from the anchors: authors and year, figure or table, the page of the anchored paragraph that holds the `loc::` phrase, and the link to that page. Authors and year come from the source card, which is in the vault or anywhere in the same batch; where there is none, `split` names the cards left without the line. Write the line yourself only to say more (the section, or another page).
 - **Conditions the batch shares, once.** Put the `- when::` lines most cards share above the first `===`. A card takes them with `- when:: default`, and its own `- when::` for a variable replaces the default for that variable. A card that does not say `default` gets none, so a cited statement about another species never inherits this paper's preparation.
 - **No `updated:` line.** `split` dates the card.
 

@@ -8598,6 +8598,22 @@ xs = mesh.glyph_places(m, "P009"); assert [x["para"] for x in xs] == ["b0001", "
 assert not any(mesh.glyph_elsewhere(m, "P009", x, mesh.glyph_misread(x)) for x in xs)
 PY
 [ $bad = 0 ] && pass "a card is said to have a wrong unit or to lack a sign only where every printed occurrence of the number was misread" || { cat ga1.txt ga2.txt ga3.txt; fail "lost characters: a paper that prints both"; }
+# split: a source card anywhere in the batch gives the others their Source line; the files made are named; no line, and it says so
+rm -rf "$T/rb2"; cp -r "$ROOT/demo-vault" "$T/rb2"; cd "$T/rb2"; cp "$MESH" tools/mesh.py; bad=0; mkdir sources/P009
+printf '# P009 anchored text (PyMuPDF)\n\n## Page 1\n\nThe films were loaded with the template in water. ^b0001\n\n## Page 2\n\nThey were dried and weighed. ^b0002\n' > sources/P009/P009_text.md
+{ card9 001-loaded-in-water "The films were loaded in water" b0001 ""; card9 002-dried-and-weighed "The films were dried and weighed" b0002 ""; } > s1.md; { cat s1.md; echo; cat "$T/rb/ga.md"; } > s2.md
+python3 tools/mesh.py split s1.md > s1.txt; rm -f sources/P009*/P009-0*.md; python3 tools/mesh.py split --update s2.md > s2.txt 2>&1 || true
+grep -q "^2 cards written" s1.txt && grep -q "^no Source line on P009-001, P009-002: P009 has no source card yet, .* run this file again with --update$" s1.txt && grep -q "^  P009-001-loaded-in-water$" s1.txt || bad=1
+grep -q "^3 cards written; split filled in: .*Source line on 2" s2.txt && ! grep -q "no Source line" s2.txt && grep -q '^\*\*Source:\*\* Demo 2024, p. 2 · ' $(ls sources/P009*/P009-002-*.md) || bad=1
+[ $bad = 0 ] && pass "split writes the Source line of cards made in one batch with their source card, names the files it made, and says which cards have no such line and why" || { cat s1.txt s2.txt; fail "split: the source card in the same batch"; }
+
+# a damaged index/marks.json: the file is named, what is whole in it is kept, and build makes it again
+if python3 -c "import pymupdf" 2>/dev/null || python3 -c "import fitz" 2>/dev/null; then
+unset BRAIN_MESH_NO_MARK; rm -rf "$T/rb3"; cp -r "$ROOT/demo-vault" "$T/rb3"; cd "$T/rb3"; cp "$MESH" tools/mesh.py; bad=0; python3 tools/mesh.py build > m0.txt 2>&1 || true; cp index/marks.json m0.json
+tail -c 300 m0.json >> index/marks.json; python3 tools/mesh.py build > m1.txt 2>&1 || true; cmp -s index/marks.json m0.json && grep -q "^index/marks.json is damaged .*Its first part is whole and is kept, [0-9]* PDFs; .* made again by .build." m1.txt || bad=1
+head -c 200 m0.json > index/marks.json; python3 tools/mesh.py build > m2.txt 2>&1 || true; cmp -s index/marks.json m0.json && grep -q "^index/marks.json is damaged .*Nothing in it could be read; every record is made again" m2.txt && ! grep -q "Traceback" m1.txt m2.txt || bad=1
+[ $bad = 0 ] && pass "build names a damaged index/marks.json, keeps what is whole in it and makes the rest again" || { cat m1.txt m2.txt; fail "a damaged marks.json"; }
+fi
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"   # end of part B
 
 echo "ALL TESTS PASSED"

@@ -1508,7 +1508,13 @@ class Mesh:
             for x, _r, y in s.edges(): s._adj[x].add(y); s._adj[y].add(x)
         return b.id in s._adj[a.id] or any(s.cards[p].fam == "page" for p in s._adj[a.id] & s._adj[b.id])
     def marks(s):
-        if not hasattr(s, "_marks"): p = J(s.root, "index", "marks.json"); s._marks = json.loads(rd(p)) if os.path.exists(p) else {}
+        if not hasattr(s, "_marks"):
+            p = J(s.root, "index", "marks.json"); raw = rd(p) if os.path.exists(p) else "{}"; s._marks, whole = {}, False
+            try: d, end = json.JSONDecoder().raw_decode(raw.lstrip()); whole = not raw.lstrip()[end:].strip()
+            except ValueError: d = None   # cut off, or no JSON at all (2.3.16)
+            if isinstance(d, dict) and all(isinstance(v, dict) and isinstance(v.get("cards", {}), dict) for v in d.values()): s._marks = d
+            else: whole = False
+            if not whole: s._marks_damaged = True; print(f"index/marks.json is damaged (a generated file: which page of each marked PDF a card is on). " + (f"Its first part is whole and is kept, {len(s._marks)} PDFs; what is missing" if s._marks else "Nothing in it could be read; every record") + " is made again by `build` as it draws the marked PDFs. No card is touched.", file=sys.stderr)
         return s._marks
     def sums(s):
         if not hasattr(s, "_sums"): s._sums = checksums(s.root)
@@ -3935,9 +3941,10 @@ def cmd_split(m, batch, update=False):
     On an evidence card `split` also writes what the card already settles (`fill_card`)."""
     parts, made, skipped, fresh = re.split(r"^=== *(\S+?)(?:\.md)? *$", rd(batch), flags=re.M), 0, [], []
     defaults, did = [l.rstrip() for l in parts[0].split("\n") if re.match(r"- when::\s*\S", l) and not re.fullmatch(r"- when::\s*default\s*", l)], Counter()
+    batch_ = sorted(zip(parts[1::2], parts[2::2]), key=lambda t: not re.fullmatch(r"P\d{3}-(?!\d{3}-|claims$)[a-z0-9-]+", t[0])); names, unsourced = [], defaultdict(list)   # a source card first, wherever it stands in the batch: the Source line of the others is written from it (2.3.16)
     starts = sorted({mo.group(1) for nm in parts[1::2] for mo in [re.fullmatch(r"(P\d{3})-\d{3}-[a-z0-9-]+", nm)] if mo and not m.evidence(mo.group(1))})
     if starts and not update: proposal_gate(m, f"split (the first cards of {', '.join(starts)})"); space_gate(m, f"split (the first cards of {', '.join(starts)})"); calibration_gate(m, f"split (the first cards of {', '.join(starts)})")  # a paper's extraction begins here (1.39.1)
-    for name, content in zip(parts[1::2], parts[2::2]):
+    for name, content in batch_:
         ev, pg, cl = re.fullmatch(r"(P\d{3})(-\d{3})?-[a-z0-9-]+", name), re.fullmatch(r"([" + PG + r"])\d{3}-[a-z0-9-]+", name), re.fullmatch(r"(P\d{3})-claims", name)
         if cl: ev = None
         if ev: folder, cid = relp(SRC(m.root, ev.group(1)), m.root), ev.group(1) + (ev.group(2) or "")
@@ -3953,6 +3960,7 @@ def cmd_split(m, batch, update=False):
         if ev and ev.group(2):
             content, why = fill_card(m, ev.group(1), content, defaults, mine)
             if why: skipped.append(f"{name}: {why}"); continue
+            if not re.search(r"^\*\*Source:\*\*", content.split("\n## Codes")[0], re.M): unsourced[ev.group(1) if ev.group(1) not in m.cards else ""].append(cid)
         if ev and ev.group(2) and not update:  # new evidence card: same source, variable, value and conditions already carded?
             tmp = J(m.root, "index", f".new-{cid}-{os.getpid()}.md")  # one per process and card: agents split in parallel (issue #25)
             try: wr(tmp, content); new = Card(tmp, "evidence", cid)
@@ -3963,8 +3971,12 @@ def cmd_split(m, batch, update=False):
             fresh.append(new)
         if "\n## Codes" not in "\n" + content: content += "\n## Codes\n"
         if not re.search(r"^- id::", content, re.M): content = re.sub(r"^## Codes[ \t]*\n", f"## Codes\n- id:: {cid}\n", content, count=1, flags=re.M)
-        wr(path, content); made += 1; did.update(mine.keys())
-    print(f"{made} cards written" + ("; split filled in: " + ", ".join(f"{k} on {n}" for k, n in did.items()) if did else "") + "".join(f"\nskipped {x}" for x in skipped))
+        wr(path, content); made += 1; did.update(mine.keys()); names.append(name)
+        if ev and not ev.group(2): m.cards[cid] = Card(path, "source", cid)
+    unsourced = {pid: [i for i in ids if any(n.startswith(i + "-") for n in names)] for pid, ids in unsourced.items()}
+    print(f"{made} cards written" + ("; split filled in: " + ", ".join(f"{k} on {n}" for k, n in did.items()) if did else "") + "".join(f"\nskipped {x}" for x in skipped)
+          + "".join(f"\nno Source line on {', '.join(ids)}: " + (f"{pid} has no source card yet, and the line is written from its authors and year; write that card, then run this file again with --update" if pid else "no anchor of theirs gives a page; write the line yourself") for pid, ids in sorted(unsourced.items()) if ids)
+          + ("\nfiles, as a link names them ([[<id>]] alone will do: `build` writes the name out):" + "".join(f"\n  {n}" for n in names) if names else ""))
 
 def merged_refs(m):
     """Reference cards retired by `merge` ('- retired:: merged into [[X]]'), each with the live card that now stands for
@@ -4257,7 +4269,7 @@ def mark(m, only=None, force=False):
         try: import pymupdf as fitz
         except ImportError: import fitz
     except ImportError: return None
-    mp = J(m.root, "index", "marks.json"); marks = m.marks(); before = json.dumps(marks, sort_keys=True)
+    mp = J(m.root, "index", "marks.json"); marks = m.marks(); before = "" if m.__dict__.pop("_marks_damaged", False) else json.dumps(marks, sort_keys=True)   # a damaged file is written again even where nothing needs drawing (2.3.16)
     lp = J(m.root, "index", ".scratch", "marked.json")  # this computer's record of the copies it built: not versioned
     try: local = json.loads(rd(lp)) if os.path.exists(lp) else {}
     except ValueError: local = {}
@@ -25932,7 +25944,7 @@ def main():
     elif c == "id":
         if a and a[0] == "P": proposal_gate(m, "id P"); space_gate(m, "id P"); calibration_gate(m, "id P")  # the first step of a new paper (1.39.1)
         cmd_id(m, a[0])
-    elif c == "split": cmd_split(m, a[0], "--update" in a)
+    elif c == "split": cmd_split(m, next((x for x in a if not x.startswith("--")), None) or sys.exit("split: name the batch file: split <batch.md> [--update]"), "--update" in a)
     elif c == "check": a = [x for x in a if not x.startswith("--")]; notes = m.check(a[0] if a else None); report(m, notes); sys.exit(1 if m.err else 0)
     elif c == "show" and "--plain" in a: cmd_show_plain(m, " ".join(x for x in a if x not in ("--all", "--plain")))
     elif c == "show": cmd_show(m, " ".join(x for x in a if x != "--all"), every="--all" in a)

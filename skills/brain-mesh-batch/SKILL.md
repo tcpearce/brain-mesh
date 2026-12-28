@@ -5,7 +5,7 @@ description: "Add many papers to a brain mesh at once, with one extraction agent
 
 # Brain mesh: batch ingest with agents
 
-Read `brain-mesh`, its FORMATS.md and `brain-mesh-add-paper` first. Each agent follows add-paper steps 2 to 7 for its own paper; this document adds the division of labour that lets several agents work on one vault at once.
+Read by the table at the head of `brain-mesh-add-paper`, its start row first. Each agent follows add-paper steps 2 to 7 for its own paper; this document adds the division of labour that lets several agents work on one vault at once.
 
 With up to about five papers, add them one at a time with `brain-mesh-add-paper`. Beyond that one session runs out of room long before it runs out of papers. A 9-page paper's main text came to about 60 cards in the first test, so 50 papers is several thousand cards.
 
@@ -41,7 +41,7 @@ Give each agent, in its prompt:
 
 - The vault's path, its paper's id and title, and where the clone of `tcpearce/brain-mesh` is (or how to get it).
 - "Work directly: do not start agents or forks of your own." And a scratch folder of its own, outside the vault (`<session scratch>/P012/`), for any script or download: agents that share one scratch folder overwrite each other's files.
-- "Read `skills/brain-mesh/SKILL.md`, then `skills/brain-mesh-add-paper/SKILL.md`. Carry out steps 2 to 7 for P012 only. Step 8 (integration) is done later by the session that launched you."
+- "Read `skills/brain-mesh-add-paper/SKILL.md`, the table at its head and then the sections it gives for each step as you come to it. Carry out steps 2 to 7 for P012 only. Step 8 (integration) is done later by the session that launched you."
 - **May write only** inside its own source folder (`sources/P012-<slug>/`, or `sources/P012/` before its source card exists): its evidence cards, figure files (`P012-F2.webp`, `P012-F2.csv`), `P012_refs.md`, `P012-claims.md`, `P012_concepts.md`, `P012_scan.md`, `P012_calibration.md` and `P012_progress.md`.
 - **Must not write** `concepts/`, `findings/`, `tensions/`, `gaps/`, `hypotheses/`, `experiments/`, `index/`, `MAP.md`, `ledger/`, or another source's folder. Must not run `build`, `mark`, `log`, `anchor`, `seal`, `upgrade`, `sync` or `remove`, which write shared files or the repository.
 - **May run** `check P012`, `unread P012`, `sample P012`, `progress P012`, `figure P012 ...`, `refs P012`, `mentions P012`, `claims P012`, `id P012`, `find`, `show`, `concept`, `propose ... --from P012`, `scan P012`, `calibrate digest P012` and `calibrate data P012` (they read only), `neighbours P012`, and `split` for batches that hold only its own evidence cards. Must not run `cite`, which allocates reference ids shared by every paper.

@@ -11,7 +11,26 @@ description: "Add a paper, PDF, preprint, thesis or own result to a brain mesh a
 > newer one has overtaken it, add `- superseded_by:: [[card]] — <what changed>`. Never log that as a contradiction.
 > Where the paper reports an earlier state of play rather than its own, add `- asof:: <year>`.
 
-Read `brain-mesh` and its FORMATS.md first; this skill assumes their card formats, ids and link types, and `brain-mesh-access` for syncing. Find the vault and run `python3 tools/mesh.py build` so the index is current. If there is no vault, use `brain-mesh-setup`.
+**Read little, and the rest when a step calls for it (2.3.16).** The first row below is what to read before starting; each later row when its step comes, and `ingest P012` prints it beside the step it names next. That is about 20,000 tokens before the first card, where the documents whole are over 100,000. "3. Extract" ends where its first subsection begins; the sections on figures, equations, oddities and data sets are opened when the paper has one, and FORMATS.md, **Format 2**, in a format-2 vault. Of the documents a vault's own `CLAUDE.md` names, read those it asks for.
+
+| Step | When | Read |
+|---|---|---|
+| **start** | before anything else | access: 1. Every session · map: The ideas that hold it together; Ids and names; The card families · add-paper: The pipeline |
+| **gather** | the source and its parts are being anchored | add-paper: 0. Gather the whole source first; 1. Register and anchor |
+| **references** | the reference list is checked | add-paper: 1. Register and anchor |
+| **extract** | the paper is read and its cards are written | add-paper: 2. Read and take inventory; 3. Extract; What a theory will need; Lines recorded at reading time; 4. Concepts; 5. The new-card checker; The claims card · FORMATS: Card anatomy; Source cards; Evidence cards; Claims cards · concept-scan: 2. Work one source; What the scan leaves out by itself |
+| **draw** | the cards are drawn on the PDF | add-paper: 7. Verify against the PDF |
+| **verify** | the cards are read against the page | add-paper: 7. Verify against the PDF |
+| **complete** | the paper has figures, equations, data sets or code | add-paper: Reading values from figures; Equations; Data sets and code |
+| **link** | the cards are linked, and read against the brain | add-paper: 6. Link; Read for contradictions and propose them · map: What counts as a contradiction · FORMATS: Links |
+| **calibrate** | its results are judged against the conclusions | add-paper: Judge the paper's evidence against the conclusions it bears on |
+| **integrate** | the findings, gaps, tensions and hubs are updated | add-paper: 8. Integrate upward; Decisions on gaps, tensions and hypotheses; 9. Update the concept hubs · FORMATS: Concept cards; Synthesis cards |
+| **close** | the cited and citing works are taken in | add-paper: 10. Close · citation-index: 2. Find the abstract; 3. Write what it claims; 4. Codes; 4a. Set its priority |
+| **clean** | a check line is left | FORMATS: Evidence cards |
+
+(access: `brain-mesh-access`; map: `brain-mesh` SKILL.md; FORMATS: `brain-mesh` FORMATS.md; add-paper: this document; concept-scan, citation-index: `brain-mesh-concept-scan`, `brain-mesh-citation-index`.)
+
+Find the vault and run `python3 tools/mesh.py build` so the index is current. If there is no vault, use `brain-mesh-setup`.
 
 Work through the steps in order for one source at a time. With several papers, finish steps 1 to 7 for one and integrate it before starting the next, so that later papers link to earlier ones. With more than about five papers to add, read `brain-mesh-batch`: extraction then runs in parallel agents.
 
@@ -93,7 +112,7 @@ Ask also for the paper's priority (`brain-mesh`): normal unless the user says ot
 
 When it arrives: `python3 tools/mesh.py anchor P012 --si <files...>`. Supplementary PDFs are merged in the order given and anchored as `P012_SI_text.md` (paragraphs `^s0001` ...); data files and code are sealed as `P012_SI-<name>.<ext>`. Then card it like the main text, and re-check every `missing::` line recorded before it arrived. A supplementary file that arrives after the supplement was anchored is added with `anchor P012 --si --add <files...>` (2.3.10): data files are sealed beside the others, and a PDF's pages are appended to `P012_SI.pdf` with paragraph ids after the last, so no anchor a card cites moves.
 
-Ask the user to put new papers and their supplementary files in the vault's `ingest/` folder, which git ignores, and give the files clear names before anchoring (publisher names such as `MOESM3_ESM.xlsx` become the `SI-` anchors). A file over the vault's size limit (`large_file_mb` in `MESH.json`, 10 MB unless set) is linked rather than committed: `anchor` says so, and the file stays usable in this copy of the vault (`brain-mesh-setup`, **Large files are linked**).
+Ask the user to put new papers and their supplementary files in the vault's `ingest/` folder, which git ignores (a paper left in any other folder of the vault, an `inbox/` say, is committed by `sync`: anchor it from there and take it out), and give the files clear names before anchoring (publisher names such as `MOESM3_ESM.xlsx` become the `SI-` anchors). A file over the vault's size limit (`large_file_mb` in `MESH.json`, 10 MB unless set) is linked rather than committed: `anchor` says so, and the file stays usable in this copy of the vault (`brain-mesh-setup`, **Large files are linked**).
 
 ## 1. Register and anchor
 
@@ -381,7 +400,7 @@ The test every new card must pass: it adds a new statement, a new source for a s
 2. **Different source, same statement: never merged.** That is independent evidence. Give it its own card and link it to the existing one (`replicates`, `contradicts`, `extends`) with a reason.
 3. **Concepts: match before create** (step 4). A synonym becomes an alias.
 4. **Findings, tensions and gaps: search first.** New support for an existing finding is added to that finding. A new card is justified only when the scope differs, and its title must say how.
-5. **Background claims repeated across papers.** One `cited` card per reference and claim. When another source cites the same thing, add `- also_cited_by:: [[P013]]` to the existing card. If the cited paper is itself in the brain, link its own card instead of carding the hearsay.
+5. **Background claims repeated across papers.** One `cited` card per reference and claim. When another source cites the same thing, add `- also_cited_by:: [[P013]]` to the existing card (the one line written on another source's card; an extraction agent in a batch names it in its progress note for the session to write). If the cited paper is itself in the brain, link its own card instead of carding the hearsay.
 6. **Definitions.** Card a definition only when the source defines or operationalises the term differently from the concept card, or when the brain holds two or more values of a variable and no definition card for it yet (step 3, **What a theory will need**).
 7. **Later discoveries.** Merge with `brain-mesh-housekeeping`: the older id survives and the other is retired with a pointer.
 
@@ -454,7 +473,7 @@ As the brain grows, two failures threaten it. Lumping: one finding becomes a cat
 
 | Card | The same card when… | A new source usually means |
 |---|---|---|
-| Evidence | same source and same statement | new cards, linked to the earlier ones; never edit another source's cards |
+| Evidence | same source and same statement | new cards, linked to the earlier ones; another source's cards are not edited, but for the one line `also_cited_by::` on a `cited` card (step 5) |
 | Concept | the same thing is meant (a synonym is an alias) | update the hub; a narrower concept only when a result depends on the distinction |
 | Finding | same proposition, same scope (variable, conditions, population) | add `support` or `against` and re-grade; a sibling finding when the conditions differ |
 | Tension | the same question would settle it | add to its sides or explanations; a new tension only for a different disagreement |

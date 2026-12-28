@@ -5904,6 +5904,30 @@ INGEST_WAITS = ("is a proposed concept",)  # warnings that wait on the user's de
 INGEST_FACTS = ("tested on the data it was fitted on", "not tested: the paper reports no test")  # what the paper did, said wherever its result is used: no line on the source clears it
 INGEST_KINDS = ("paper", "preprint", "thesis", "report")  # the kinds read from a PDF; own results and data sets come in by their own routes
 INGEST_STEPS = ["gather", "references", "extract", "draw", "verify", "complete", "link", "calibrate", "integrate", "close", "clean"]
+# Which sections serve which step (2.3.16): a reader starts on the first row and opens the rest when a step calls for it.
+# `ingest` prints a step's row beside it; the table in brain-mesh-add-paper is this one, and the tests hold the two equal
+# and every section named to one that exists.
+INGEST_READ = {
+    "start": [("access", "1. Every session"), ("map", "The ideas that hold it together; Ids and names; The card families"), ("add-paper", "The pipeline")],
+    "gather": [("add-paper", "0. Gather the whole source first; 1. Register and anchor")],
+    "references": [("add-paper", "1. Register and anchor")],
+    "extract": [("add-paper", "2. Read and take inventory; 3. Extract; What a theory will need; Lines recorded at reading time; 4. Concepts; 5. The new-card checker; The claims card"),
+                ("FORMATS", "Card anatomy; Source cards; Evidence cards; Claims cards"), ("concept-scan", "2. Work one source; What the scan leaves out by itself")],
+    "draw": [("add-paper", "7. Verify against the PDF")],
+    "verify": [("add-paper", "7. Verify against the PDF")],
+    "complete": [("add-paper", "Reading values from figures; Equations; Data sets and code")],
+    "link": [("add-paper", "6. Link; Read for contradictions and propose them"), ("map", "What counts as a contradiction"), ("FORMATS", "Links")],
+    "calibrate": [("add-paper", "Judge the paper's evidence against the conclusions it bears on")],
+    "integrate": [("add-paper", "8. Integrate upward; Decisions on gaps, tensions and hypotheses; 9. Update the concept hubs"), ("FORMATS", "Concept cards; Synthesis cards")],
+    "close": [("add-paper", "10. Close"), ("citation-index", "2. Find the abstract; 3. Write what it claims; 4. Codes; 4a. Set its priority")],
+    "clean": [("FORMATS", "Evidence cards")],
+}
+INGEST_DOCS = {"access": "brain-mesh-access/SKILL.md", "map": "brain-mesh/SKILL.md", "FORMATS": "brain-mesh/FORMATS.md", "add-paper": "brain-mesh-add-paper/SKILL.md", "concept-scan": "brain-mesh-concept-scan/SKILL.md", "citation-index": "brain-mesh-citation-index/SKILL.md"}
+
+
+def ingest_read(step): return " · ".join(f"{d}: {s}" for d, s in INGEST_READ.get(step, []))
+
+
 CALIBRATE_FROM = "2026-12-24"  # 2.3.14: a source first passed on or after this date has its results judged against the conclusions they are paired with before it is finished
 
 
@@ -6103,7 +6127,7 @@ def ingest_print(m, pid, rows):
     src = m.cards[pid]; first = ingest_first(m, pid, rows)
     print(f"{pid} [{src.status}{', finished' if src.get('finished') else ''}] {one(src.title, 80)}")
     for st, ok, owed, _how in rows: print(f"  {'done' if ok else 'OWED'}  {st:<10} {owed}")
-    if first: print(f"next: {first[0]} — {first[3]}")
+    if first: print(f"next: {first[0]} — {first[3]}\nread for it, if not read yet: {ingest_read(first[0])}")
     else: print(f"next: all gates pass — `mesh.py ingest {pid} finish`")
 
 
@@ -6129,6 +6153,8 @@ def cmd_ingest(m, args):
             print(f"  {c.id} [{c.status}] " + (f"owes {first[0]}: {one(first[2], 120)}" if first else "ready: `ingest " + c.id + " finish`"))
         return
     pid = pids[0]
+    if pid not in m.cards and m.blocks(pid) and verb in ("status", "next"):  # 2.3.16: anchored, and its source card not written yet
+        print(f"{pid}: anchored ({len(m.blocks(pid))} paragraphs), with no source card yet\nnext: extract — read the paper, then write its cards in batch files with the source card first, and `mesh.py split <batch file>`; `ingest {pid}` prints the gates once the source card exists\nread for it, if not read yet: {ingest_read('extract')}"); return
     if pid not in m.cards or m.cards[pid].fam != "source": sys.exit(f"ingest: no source {pid}")
     if m.cards[pid].get("kind") not in INGEST_KINDS: sys.exit(f"ingest: {pid} is a {m.cards[pid].get('kind')}; the pipeline takes {', '.join(INGEST_KINDS)} (an own result comes in through `experiment`)")
     if verb == "self-read":

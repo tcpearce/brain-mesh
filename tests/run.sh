@@ -8529,6 +8529,25 @@ os.remove(p); print("table held")
 PY
 [ $bad = 0 ] && grep -q "^table held$" ct.txt && pass "the table of what each card type must carry says exactly what check and owed demand" || { cat ct.txt; fail "the table of card types"; }
 
+# which sections serve which step: the table of the skill is the one ingest prints from, and every section it names exists
+cd "$T/rd2"; bad=0; python3 - "$ROOT/skills" > rs.txt 2>&1 <<'PY' || bad=1
+import re, sys
+sys.path.insert(0, "tools"); import mesh as M
+rd = lambda f: open(f"{sys.argv[1]}/{f}", encoding="utf-8").read()
+table = {k: v for k, v in re.findall(r"(?m)^\| \*\*([a-z]+)\*\* \| [^|]+ \| ([^|]+) \|$", rd(M.INGEST_DOCS["add-paper"]))}
+assert table == {k: M.ingest_read(k) for k in M.INGEST_READ}, [k for k in M.INGEST_READ if table.get(k) != M.ingest_read(k)]
+assert set(M.INGEST_READ) == {"start", *M.INGEST_STEPS}
+for k, v in M.INGEST_READ.items():
+    for d, s in v:
+        heads = re.findall(r"(?m)^#{2,3} (.+)$", rd(M.INGEST_DOCS[d]))
+        for x in s.split("; "): assert any(h.startswith(x) for h in heads), (k, d, x)
+print("sections held")
+PY
+grep -q "^sections held$" rs.txt || bad=1; echo "A new paper's text, long enough to anchor as one paragraph of a source." > new.txt; python3 tools/mesh.py anchor P004 new.txt > /dev/null
+python3 tools/mesh.py ingest P004 > n1.txt 2>&1 || bad=2; grep -q "^P004: anchored (1 paragraphs), with no source card yet$" n1.txt && grep -q "^read for it, if not read yet: add-paper: 2\. Read and take inventory; " n1.txt || bad=3
+python3 tools/mesh.py ingest P004 finish > n2.txt 2>&1 && bad=4; python3 tools/mesh.py ingest P077 > n3.txt 2>&1 && bad=5; grep -q "^ingest: no source P077$" n3.txt || bad=6; python3 tools/mesh.py ingest P001 | grep "^read for it, if not read yet: " > /dev/null || bad=7
+[ $bad = 0 ] && pass "ingest names the sections to read for the next step, from the skill's own table, for a paper anchored and not yet carded too" || { cat rs.txt n1.txt n3.txt; fail "ingest: what to read ($bad)"; }
+
 # 2.3.16, part C ends here
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 

@@ -36,7 +36,8 @@ user's word, or where a vault rule below tells it to. Proposals must not pile up
 the numbers they give, before any other work. The list applies four rules and the commands enforce them: a proposal
 that numbers or conditions hang on stays a variable; one that three or more papers name is adopted; any other gets no
 card, and its cards are filed under a parent concept (`under`); and every adoption carries a parent link (`--broader`
-or `--part-of`). Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
+or `--part-of`). A number whose quantity no concept holds is not proposed for its own sake: it goes on a `stat::` line
+marked `no concept` (`brain-mesh` FORMATS.md), and `health` says when three cards of two sources make it a variable. Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
 tooling starts no new paper; only the user changes that number. The same holds for `calibration_ceiling`, which is
 unset until the user sets it: the pairs of a conclusion and an evidence card that wait for a reader's judgement
 (`python3 tools/mesh.py calibrate`). After a new concept, `python3 tools/mesh.py scan <concept>`

@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.15"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.16"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -394,6 +394,36 @@ def value_number(rest):
     A digit inside a name or label (pEC50, OR1A1, GCaMP6f, TM5, C6–C25, 6x55) is not a value, and nothing in the note
     is; a unit may follow the number (5 nM, 5nM, 25%). None when the value is given in words."""
     return OWN_NUMBER.search(re.split(r"[(\[]", plain(rest), maxsplit=1)[0])
+def works_named(m, c):
+    """The works a card's `cites::` lines name, as one key: reference cards and sources by id, an entry not yet linked by
+    its number in the source's list ('' where they name none)."""
+    ws = {t for v in c.all("cites") for t in m.ids(v)[0]} | {f"{c.id[:4]} {mo.group(0)}" for v in c.all("cites") for mo in [re.match(r"ref\s+S?\d+\b", v)] if mo}
+    return ", ".join(sorted(ws))
+def read_on_page(m, c):
+    """The numbers of a card's `value::` lines that somebody read on the page image because the text layer garbles them
+    (`read_on_page::`, 2.3.16), as written there, and what is wrong with a line that does not hold: ({number}, [why])."""
+    seen, bad, tidy = set(), [], lambda x: x.replace("−", "-").lstrip("+")
+    own = {tidy(mo.group(0)) for v in c.all("value") for mo in [value_number(m.pair(v)[1])] if mo}
+    for v in c.all("read_on_page"):
+        head, _d, why = v.partition(" — "); r = [x.strip() for x in head.split("|")]; pg = re.fullmatch(r"(SI-)?p(\d+)", r[1]) if len(r) == 3 else None
+        if not pg or not r[2] or len(why.split()) < 4 or not OWN_NUMBER.fullmatch(r[0]):
+            bad.append(f"'read_on_page:: {one(v, 60)}' reads '<number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>'"); continue
+        last = max([p for a, (p, _t) in m.blocks(c.id[:4]).items() if a[0] == ("s" if pg.group(1) else "b")] or [0])
+        if last and int(pg.group(2)) > last: bad.append(f"'read_on_page:: {r[0]}' names page {pg.group(2)}, and the source has {last}")
+        elif tidy(r[0]) not in own: bad.append(f"'read_on_page:: {r[0]}' is the number of no value:: line of this card; it clears nothing")
+        else: seen.add(tidy(r[0]))
+    return seen, bad
+def value_limit(rest):
+    """'<' or '>' where a `value::` line gives an upper or a lower limit and no number of its own (`= < 5 mg g-1`,
+    `= ≥ 1000`), '' otherwise (2.3.16)."""
+    mo = re.match(r"\s*(<|>|≤|≥)=?\s*[-+−]?\d", plain(rest))
+    return "" if not mo else "<" if mo.group(1) in "<≤" else ">"
+def values_apart(xa, la, xb, lb):
+    """How far two values stand apart: a number is a point, a limit everything on its side, so a limit and a number it
+    allows stand 0 or less apart and are no disagreement (2.3.16)."""
+    ends = lambda x, l: (-math.inf if l == "<" else x, math.inf if l == ">" else x)
+    (a0, a1), (b0, b1) = ends(xa, la), ends(xb, lb)
+    return max(a0, b0) - min(a1, b1)
 NUM_TXT = r"[-+−]?\d+(?:\.\d+)?(?:[eE][-+−]?\d+)?"
 UNIT_TOKEN = re.compile(r"(?:[A-Za-zµμÅ°Ω%][A-Za-zµμÅ°Ω/·^]*(?:\^?[-−]?\d+)?)(?:/[A-Za-zµμÅ°Ω]+(?:\^?[-−]?\d+)?)*")
 UNIT_NOT = {"and", "or", "of", "in", "at", "for", "with", "than", "the", "a", "an", "to", "from", "vs", "versus", "by", "on", "is", "was", "were", "not", "no", "p", "higher", "lower", "more", "less", "increase",
@@ -409,6 +439,7 @@ def value_parts(rest):
     if len(ns) == 1: out["n"] = ns.pop()  # two different counts: which is the value's own cannot be told
     mo = value_number(rest)
     if not mo: return out
+    if value_limit(rest): out["limit"] = value_limit(rest)
     f = lambda x: float(x.replace("−", "-"))
     out["number"] = f(mo.group(0)); i = mo.end(); before = head[:mo.start()]
     pct = re.match(r"\s?%", head[i:])
@@ -904,8 +935,8 @@ def soft(t):
     return re.sub(r"[­​‌‍﻿]", "", t)
 
 
-REF_HEAD = r"\s*(?:REFERENCES AND NOTES|References and Notes|REFERENCES|References|LITERATURE CITED|Literature cited|BIBLIOGRAPHY|Bibliography)"
-REF_STOP = r"\s*(ACKNOWLEDG|Acknowledg|AUTHOR CONTRIBUTIONS|Author contributions|COMPETING|Competing interests|SUPPLEMENTARY MATERIALS|Supplementary Materials|Correspondence|METHODS\s*$|ONLINE METHODS|Online Methods\s*$|(?:Article\s+)?Methods\s*$)"  # 'Article Methods': Nature's running head glued to the heading (issue #52)
+REF_HEAD = r"\s*(?:(?:[IVX]{1,5}|\d{1,2})\.?\s+)?(?:REFERENCES AND NOTES|References and Notes|REFERENCES|References|LITERATURE CITED|Literature cited|BIBLIOGRAPHY|Bibliography)"
+REF_STOP = r"\s*(ACKNOWLEDG|Acknowledg|AUTHOR CONTRIBUTIONS|Author contributions|COMPETING|Competing interests|SUPPLEMENTARY MATERIALS|Supplementary Materials|Correspondence|METHODS\s*$|ONLINE METHODS|Online Methods\s*$|Conflicts? of [Ii]nterest|CONFLICTS? OF INTEREST|Declaration of [Ii]nterest|Publisher[’']s [Nn]ote|Additional (?:files|information)\b|How to cite this|Cite this article|(?:Article\s+)?Methods\s*$)"  # 'Article Methods': Nature's running head glued to the heading (issue #52)
 
 def ref_region(blocks):
     """The paragraphs holding a source's reference list: after a REFERENCES heading, or from the last paragraph that
@@ -917,7 +948,7 @@ def ref_region(blocks):
     for k, b in enumerate(ids):
         t = soft(blocks[b][1])
         if re.match(REF_HEAD + r"\s*$", t): starts.append(k + 1)                        # a heading on its own
-        elif re.match(REF_HEAD + r"\s+(?:\d{1,3}\.\s+[A-ZÀ-ɏ\"“(]|" + AY_HEAD + ")", t): starts.append(k)  # the list runs on after the heading, numbered or author-year
+        elif re.match(REF_HEAD + r"\s+(?:\d{1,3}\.\s+[A-ZÀ-ɏ\"“(]|" + AY_HEAD + ")", t) or ay_run_on(t): starts.append(k)  # the list runs on after the heading, numbered or author-year
     if not starts:
         firsts = [k for k, b in enumerate(ids) if re.match(r"\s*1\.\s+[A-ZÀ-ɏ]", blocks[b][1]) and k > len(ids) * 0.4]
         starts = [firsts[0]] if firsts else []
@@ -933,7 +964,7 @@ def ref_region(blocks):
                 t = soft(blocks[b][1])
                 if re.match(REF_STOP, t): break
                 if re.match(r"\s*(NATURE |©|ARTICLES\s*$|RESEARCH\s*\||Published online|\d{1,4}\s*$)", t): continue  # page furniture
-                region.append((b, re.sub(REF_HEAD + r"\s+(?=\d{1,3}\.\s|" + AY_HEAD + ")", "", t, count=1)))
+                region.append((b, ay_run_on(t) or re.sub(REF_HEAD + r"\s+(?=\d{1,3}\.\s|" + AY_HEAD + ")", "", t, count=1)))
             # A 'list' that runs over half the text up to a later reference heading is the paper's body, after the reference
             # list of the preceding article bound into the same PDF (a scanned journal issue): it is not a reference list (issue #122)
             if len(heads) > 1 and len(region) > len(ids) / 2: continue
@@ -980,6 +1011,149 @@ def split_refs_author_year(text):
     return out
 
 
+# ---- an author-year list read author by author (2.3.16) ----
+UP_ = r"[^\W\d_a-zà-öø-ÿ]"   # a capital letter, Ł and Š with it
+AY_PART = r"(?:(?:[Dd]e|[Vv][ao]n|[Dd][aiou]|[Dd]e[lnr]|[Ll][ae]|[Tt]e[nr]|[Dd][ao]s|[Zz]u[rm]?|[Ee]l|[Aa]l|[Ss]t\.?|[Dd]es|’t|'t)[\s\-]){0,3}"
+AY_SUR = AY_PART + r"(?:[Dd]['’])?" + UP_ + r"[^\W\d_'’\-]*(?:['’\-]\s?[^\W\d_]+)*(?:\s(?:da|de|del|der|di|dos|du|van|von)\s" + UP_ + r"[^\W\d_'’\-]+)?"
+AY_INIT = r"(?:" + UP_ + r"\.(?:\s?-?\s?" + UP_ + r"\.){0,4}(?:\s?" + UP_ + r"(?![\w'’.]))?|" + UP_ + r"(?:-?" + UP_ + r"){0,3}(?![\w'’]))"
+AY_JR = r"(?:,?\s(?:Jr|Sr|II|III|2nd|3rd)\b\.?)?"
+AY_AUTHOR = [re.compile(p) for p in (
+    r"(?P<s>" + AY_SUR + r"(?:\s" + UP_ + r"[^\W\d_]+)?),\s*(?P<i>" + AY_INIT + r")" + AY_JR,                          # Snitz, K.  /  ABAFFY, T.
+    r"(?P<s>" + AY_SUR + r"(?:\s" + UP_ + r"[^\W\d_]*[a-zà-öø-ÿ][^\W\d_]*)?)(?:\s(?:Jr|Sr|II|III)\b\.?)?\s(?P<i>(?:" + UP_ + r"\.){1,4}(?:\s(?:de|van|von|di|da)(?=,))?|" + UP_ + r"(?:-?" + UP_ + r"){0,3}(?![\w'’]))" + AY_JR,   # Snitz K  /  De Valois RL
+    r"(?P<s>" + AY_SUR + r"),\s(?P<i>" + UP_ + r"[a-zà-öø-ÿ][^\W\d_]*(?:[\s\-]" + UP_ + r"(?:\.|[^\W\d_]+))*)",           # Snitz, Kobi M.
+    r"(?P<i>(?:" + UP_ + r"\.\s?-?\s?){1,4})\s?(?P<s>" + AY_SUR + r")",                                                 # K. Snitz, after the first author
+    r"(?P<i>" + UP_ + r"[a-zà-öø-ÿ]+(?:[\s\-]" + UP_ + r"(?:\.|[^\W\d_]*))*|" + UP_ + r"{1,3})\s(?P<s>" + AY_SUR + r")(?=\s*(?:[.,;(]|and\s|&))")]   # Kobi Snitz  /  K Snitz, likewise
+AY_SEP = re.compile(r"\s*(?:[,;]\s*(?:and(?=\s|" + UP_ + r")|&;?|…|\.\.\.)?|\s(?:and(?=\s|" + UP_ + r")|&;?))\s*")
+AY_ETAL = re.compile(r"\s*,?\s*(?:…\s*)?\bet\.?\s+al\b\.?|\s*,?\s*and\s(?:others|colleagues)\b")
+AY_THEN = re.compile(r"\s*[.,:;]?\s*(?:\(?\s*\b[Ee]ds?\b\.?\s*\)?[.,]?\s*)?(?:\((?P<a>(?:1[5-9]|20)\d{2})[a-z]?(?:[,\s][^()]{0,30}|[-–/]\d{2,4})?\)|(?P<b>(?:1[5-9]|20)\d{2})[a-z]?(?=[.,:;)\s]))\s*[.,:;]?")
+
+def mend_accents(t):
+    """'Bartho ́ P', 'Mu ¨ ller': an accent that the PDF set beside its letter goes back on it."""
+    sign = {"´": "\u0301", "¨": "\u0308", "`": "\u0300", "ˆ": "\u0302", "˜": "\u0303"}
+    def put(mo):   # on the letter before it, or, where that letter carries no such accent (Mu ˜noz), on the one after
+        a, x, sp, b = mo.group(1), sign.get(mo.group(2), mo.group(2)), mo.group(3), mo.group(4); own = "nNaAoO" if x == "\u0303" else "aeiouyAEIOUYıcnszrgCNSZRG"
+        return a + x + (sp if b[:1].isupper() else "") + b if a in own or b[:1] not in own or not b else a + b + x
+    t = re.sub(r"([^\W\d_])\s?([´¨`ˆ˜]|[\u0300-\u036f](?=\s?[a-zà-öø-ÿı]))(\s?)([^\W\d_])", put, t).replace("ı\u0301", "i\u0301")
+    t = re.sub(r"(?<=[^\W\d_])€([aouAOU])", lambda mo: mo.group(1) + "\u0308", t)   # H€ausser, in one publisher's font
+    return unicodedata.normalize("NFC", re.sub(r"([^\W\d_])\s?([\u0300-\u036f])\s?(?=[a-zà-öø-ÿ])|([^\W\d_])\s?([\u0300-\u036f])", lambda mo: (mo.group(1) or mo.group(3)) + (mo.group(2) or mo.group(4)), t))
+
+def ay_people(t, pos=0):
+    """The author list that begins at a place of a text: (['Snitz, K.', …], whether it says et al., where it ends), or
+    None. Author by author, so that a list of forty names or a name with a particle ends where it ends."""
+    out, others = [], False
+    while True:
+        hits = [mo for rx in (AY_AUTHOR if out else AY_AUTHOR[:3]) for mo in [rx.match(t, pos)] if mo]
+        if not hits: break
+        mo = max(hits, key=lambda h: h.end()); ini = mo.group("i").strip()
+        given = re.search(r"[a-zà-öø-ÿ.]", ini)   # a name, or initials with their stops: as printed
+        out.append(" ".join(mo.group("s").split()) + ", " + (" ".join(ini.split()) if given else " ".join(c + "." for c in re.findall(UP_, ini)))); end = mo.end()
+        et = AY_ETAL.match(t, end)
+        if et: others = True; end = et.end(); break
+        sep = AY_SEP.match(t, end)
+        if not sep: break
+        pos = sep.end()
+    if not out: return None
+    return out, others, end
+
+REF_LINKS = re.compile(r"\s*(?:\b(?:PMID|PMCID):?\s*(?:PMC)?\d+|(?:\bdoi:?\s*)?(?:https?://(?:dx\.)?doi\.org/|\bdoi:\s*|(?<![\w/])(?=10\.\d{4,9}/))10\.\d{4,9}/\S+|https?://\S+|\bwww\.\S+|\[?\b(?:CrossRef|Medline|PubMed|Google Scholar|Web of Science|Abstract/FREE(?: Full Text)?|Free Full Text|Full Text)\b\]?|\bEpub\s[\w ]{4,16})[.,;]?", re.I)
+
+def ref_links(raw):
+    """(an entry without its DOI, links, PubMed ids and link words, the DOI, the first other address): what a publisher
+    prints after the pages, and what the title swallowed with journal and volume when nobody took it off (2.3.16)."""
+    t = re.sub(r"\b10\.\s+(?=\d{4,9}/)", "10.", re.sub(r"(https?://\S*?[./])\s+(?=[a-z])|(\b10\.\d{4,9}/)\s+", lambda mo: mo.group(1) or mo.group(2), raw))
+    t = re.sub(r"(\b10\.\d{4,9}/\S*[./_\-])\s+(?=[a-z]*\d[\w.\-()]*(?:[,.;]?\s*(?:PMID|$)|,))", r"\1", t)   # a DOI broken at the end of a line
+    d = re.search(r"\b(10\.\d{4,9}/[^\s,;]+[^\s,;.])", t); u = next((x for x in re.findall(r"https?://\S+", t) if "doi.org" not in x), "")
+    doi = d.group(1) if d else ""
+    if doi.endswith(")") and doi.count(")") > doi.count("("): doi = doi[:-1]
+    return " ".join(REF_LINKS.sub(" ", t).split()).strip(" ,;"), doi, re.sub(r"[.;,)]+$", "", u)
+
+def ay_fields(raw):
+    """The fields of an entry that begins with its authors, whatever the punctuation between them, or None: the year
+    right after them, or after the journal ('Chem Senses. 1977:2(3):267–281'). Volume and pages are read with a comma or
+    a colon between them, and the journal is what stands before the volume."""
+    t, doi, url = ref_links(mend_accents(raw)); got = ay_people(t)
+    if not got: return None
+    people, others, end = got; yr = AY_THEN.match(t, end)
+    if yr: year, tail = yr.group("a") or yr.group("b"), t[yr.end():]
+    else:
+        tail = re.sub(r"^[\s.:,]+", "", t[end:]); ys = list(re.finditer(r"[\s(]((?:1[5-9]|20)\d{2})[a-z]?(?=\s*[:;.,)]|\s*$)(?:\s[A-Z][a-z]{2}(?:\s\d{1,2})?)?\)?", tail))
+        if not ys: return None
+        mo = next((y for y in ys if re.match(r"\s*[:;]\s*\d", tail[y.end():])), ys[-1]); year = mo.group(1)
+        tail = tail[:mo.start()].rstrip(" .,") + " " + re.sub(r"^\s*[:;,.]\s*", "", tail[mo.end():])
+    core = " ".join(tail.split()).strip(" .,;")
+    core = re.sub(r"\s*\b(\d{1,4})\s*(?:\(\s*(?:Suppl\.?\s*)?[\w–\-/ ]+\s*\))?\s*[:,]\s*(?:pp?\.\s*)?(?=[A-Za-z]{0,3}\d[\w.]*(?:\s?[–\-]\s?[A-Za-z]?\d+)?(?:\.e\d+)?$)", r" \1, ", core)   # 7:20, 30(5), 342–361 and 'Journal, 17, 55' are all 'Journal 17, 55'
+    core = re.sub(r"(?<=\d)\s?([–\-])\s?(?=[A-Za-z]?\d+$)", r"\1", core)
+    core = re.sub(r"[,.;]\s+(?=\d{1,4}, [A-Za-z]{0,3}\d[\w.–\-]*$)", lambda mo: ("." if mo.group(0)[0] == "." else "") + " ", core)
+    f = parse_ref(f"Anon, {core} ({year}). " + (f"https://doi.org/{doi}" if doi else url))
+    f.update(authors="; ".join(people) + ("; others" if others else ""), year=year, raw=raw, doi=doi, url=f"https://doi.org/{doi}" if doi and "doi.org" in raw else url)
+    if f.get("title"): f["title"] = re.sub(r"\s*\((?:1[5-9]|20)\d{2}[a-z]?\)$", "", f["title"])
+    if f.get("kind") != "article": return ay_other(f, core, raw)
+    return f
+
+def ay_other(f, body, raw):
+    """An author-year entry with no journal and volume: a preprint, software, a chapter or a book, told apart by what the entry names (issue #49)."""
+    srv = re.search(r"(?:^|[.,]\s*)(bioRxiv|medRxiv|ChemRxiv|arXiv|Research Square|Preprints|PsyArXiv|SSRN)\b[^()]*$", body)
+    ch = re.search(r"[.,?]\s+[Ii]n:?\s+(?=[A-Z])", body)
+    if srv: f.update(kind="preprint", title=body[:srv.start()].strip(" .,"))
+    elif re.search(r"\b(?:R package|Python package|MATLAB toolbox|software)\b|\b[Vv]ersion\s+\d", body):  # named as software; a bare number such as 18.1.0 is too often a DOI's or an address's digits
+        pm = re.search(r"\s*\(([^()]*)\)$", body); t_ = body[:pm.start()] if pm else body
+        f.update(kind="software", title=re.split(r",\s*(?=(?:R|Python) package\b|[Vv]ersion\s+\d)", t_)[0].strip(" .,"))
+        if pm: f["publisher"] = pm.group(1).split(":")[-1].strip()
+    elif f.get("kind") == "incollection": pass
+    elif ch: f.update(kind="incollection", title=body[:ch.start()].strip(" .,"), booktitle=re.split(r"\s*\(?\b[Ee]ds?\b", body[ch.end():])[0].strip(" .,(") or f.get("booktitle", ""))
+    else:
+        pm = re.search(r"\s*\(([^()]*)\)$", body)
+        if pm and not re.fullmatch(r"(?:19|20)\d{2}[a-z]?", pm.group(1).strip()): f.update(kind="book", publisher=pm.group(1).split(":")[-1].strip(), title=body[:pm.start()].strip(" .,"))
+    return f
+
+def ay_entries(region):
+    """An author-year list split author by author, or, where that finds next to nothing, at each surname with a year near it."""
+    new, old = ay_list(region), split_refs_author_year(" ".join(t for _b, t in region))
+    return new if len(new) * 2 >= len(old) else old
+
+def ref_merged(raw):
+    """Whether an entry looks like two works run together: two DOIs, or two volumes each with a range of pages."""
+    t = " ".join(raw.split()); dois = {d.rstrip(".,;)").lower() for d in re.findall(r"\b10\.\d{4,9}/[^\s,;]+", t)}
+    return len(dois) > 1 or len(re.findall(r"\b\d{1,4}\s*(?:\(\s*[\w–\-/ ]+\)\s*)?[:,]\s*[A-Za-z]?\d+\s?[–\-]\s?[A-Za-z]?\d+", REF_LINKS.sub(" ", t))) > 1
+
+def ay_run_on(t):
+    """The list that runs on after its heading in one paragraph, 'References Amoore JE (1963) Title …', without the heading; "" otherwise."""
+    mo = re.match(REF_HEAD + r"\s+", t); got = ay_people(t, mo.end()) if mo else None
+    return t[mo.end():] if got and AY_THEN.match(t, got[2]) else ""
+
+def ay_list(region):
+    """The entries of an author-year list, [(n, text)], from its paragraphs [(id, text)] (2.3.16). An entry begins where
+    an author list begins, at the start of a paragraph or after the end of a sentence, a number or a link, and is followed
+    by its year, or, in a list that prints the year after the journal ('Amoore JE. Title. J. 1977:2(3):267'), by its title.
+    What stands before the first entry is left out."""
+    paras = [mend_accents(soft(t)) for _b, t in region]; text, opens = "", set()
+    for t in paras:
+        t = " ".join(t.split())
+        if text: text += " "
+        opens.add(len(text)); text += t
+    dated, titled = [], []
+    pos = 0
+    for mo in re.finditer(r"(?:^|(?<=[\s*•\]]))(?=[^\W\d_]|’t)(?!(?:Medline|CrossRef|PubMed|Google Scholar|Scholar|DOI|PMID)\b)", text):
+        s = mo.start()
+        if s < pos: continue
+        before = text[max(0, s - 80):s].rstrip(" *•")
+        if s not in opens and before and not re.search(r"(?:[.)\]\d>/]|\b(?:Medline|CrossRef|PubMed|Scholar|Abstract|Text|PDF)|[^\s,;]*\d[^\s,;]*)$", before): continue   # the last: a DOI or a page that ends in a letter
+        got = ay_people(text, s)
+        if not got: continue
+        people, others, end = got; yr = AY_THEN.match(text, end)
+        if yr: dated.append((s, people[0])); pos = yr.end()
+        elif re.match(r"\s*[.:]\s+[^\W\d_a-z]", text[end - 1:]) or re.match(r"\s*[.:]\s+[^\W\d_a-z]", text[end:]): titled.append((s, people[0])); pos = end
+    if len(titled) > 3 * len(dated):   # the year stands after the journal: an entry holds one, and does not begin inside another's
+        starts = sorted(s for s, _p in titled + dated)
+        starts = [s for k, s in enumerate(starts) if re.search(r"\b(?:1[89]|20)\d{2}\b", text[s:(starts[k + 1] if k + 1 < len(starts) else len(text))])]
+    else: starts = [s for s, _p in dated]
+    keep = []
+    for s in starts:
+        if keep and s - keep[-1] < 40: continue
+        keep.append(s)
+    return [(k + 1, text[s:(keep[k + 1] if k + 1 < len(keep) else len(text))].strip()) for k, s in enumerate(keep)]
+
+
 def ref_order(n):
     """Sort key for a reference number as written: the main list's '12' before the supplement's own 'S3' (issue #28)."""
     s = str(n).strip()
@@ -1020,6 +1194,8 @@ def parse_ref_plos(raw):
 def parse_ref_author_year(raw):
     """The fields of an author-year entry, 'Snitz, K., Yablonka, A. (2013). Title. Journal 9, e1003184.' The year is
     moved to the end so that the same field parser reads it as it reads a numbered entry (issue #5)."""
+    named = ay_fields(raw)
+    if named: return named
     mo = AY_YEAR.search(raw)
     if not mo: return parse_ref(raw)
     who = re.sub(r",?\s*(?:and|&)\s*$", "", re.sub(r"[,;]\s*$", "", raw[:mo.start()].strip())).strip()
@@ -1075,18 +1251,25 @@ def parse_entry(raw, style="numbered"):
 def author_year_cites(main, refs):
     """{entry number: paragraphs citing it} for an author-year list: '(Snitz et al. 2013)', '(Snitz and Sobel, 2013)',
     'Snitz et al. (2013)', with the letter of '2013a' kept (issue #5)."""
-    want = {}
+    want, who, short = {}, {}, defaultdict(list)
+    def named(ns, words):   # Cleland and Linster 2002 is not Cleland et al. 2002: where several entries fit, the names decide (2.3.16)
+        if len(ns) < 2: return ns
+        if re.search(r"\bet\.?\s+al\b", words): return [n for n in ns if len(who[n]) > 2] or ns
+        two = re.search(r"(?:\band|&)\s+(" + SURNAME + r")", words)
+        return ([n for n in ns if len(who[n]) == 2 and who[n][1] == squeeze(two.group(1))] if two else [n for n in ns if len(who[n]) == 1]) or ns
     for n, raw in refs:
         f = parse_entry(raw, "author-year")
         sur = squeeze(first_surname(f.get("authors")) or raw.split(",")[0])
         yr = (f.get("year") or "").strip()
-        if sur and yr: want.setdefault((sur, yr), []).append(n)
+        if sur and yr: want.setdefault((sur, yr), []).append(n); who[n] = [squeeze(first_surname(a)) for a in (f.get("authors") or "").split(";") if a.strip()]
+        ws = first_surname(f.get("authors")).split()
+        for w in {squeeze(" ".join(ws[k:])) for k in range(1, len(ws))} | {squeeze(ws[0])} if yr and len(ws) > 1 else (): short[w, yr].append(n)   # the text's reading of 'Delgado Ruiz' or 'van der Berg' may take one word of it
     at = defaultdict(set)
     for b, (_pg, raw_) in main.items():
         t = soft(raw_)
         for mo in re.finditer(r"(" + SURNAME + r")(?:[^()]{0,60}?)??[\s,]*(?:et al\.?|and\s+" + SURNAME + r"|&\s*" + SURNAME + r")?[\s,]*\(?((?:19|20)\d{2})([a-z])?\)?", t):
             key = (squeeze(mo.group(1)), mo.group(2) + (mo.group(3) or ""))
-            for n in want.get(key, []) or want.get((key[0], mo.group(2)), []): at[n].add(b)
+            for n in named(want.get(key, []) or want.get((key[0], mo.group(2)), []) or short.get(key, []), mo.group(0)): at[n].add(b)
     return at
 
 
@@ -1126,6 +1309,9 @@ FURNITURE = [r"\s*Downloaded from \S+ by \S+ on [A-Z][a-z]+ \d{1,2}, \d{4}(?: fr
              r"\s+pnas\.org(?=\s|$)",
              r"\s*\bll(?:\s+OPEN\s+ACCESS)?(?:\s+Article)?(?=\s|$)",  # Cell Press's page head, and its footer: 'Current Biology 30, 2574–2587, July 6, 2020 2585 Article' (issue #49)
              r"\s*(?:\bArticle\s+)?(?:\b\d{1,4}\s+)?\b[A-Z][A-Za-z&]*(?:\s+(?:[A-Z][A-Za-z&]*|of|and|in))*\s+\d{1,4},\s+[\w–\-.]+,\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}(?:\s+\d{1,4}(?=\s|$))?(?:\s+Article\b)?",
+             r"\s*\b[A-Z][\w\-]+(?:\s+et al\.?|\s+and\s+[A-Z][\w\-]+\.?)\s+eLife\s+\d{4};\d+:e\w+\.(?:\s+DOI:\s+(?:https?://\S+|10\.\S+))?(?:\s+\d{1,3} of \d{1,3})?(?:\s+(?:Research article|Research advance|Short report|Tools and resources))?(?:\s+(?:Neuroscience|Computational and Systems Biology|Physics of Living Systems|Cell Biology|Structural Biology and Molecular Biophysics|Biochemistry(?: and Chemical Biology)?))*(?=\s|$)",  # eLife's foot and head (2.3.16)
+             r"\s*(?:\b\d{3,5}\s•\s)?(?:\b[A-Z][\w\-]+\s(?:et al\.|and\s[A-Z][\w\-]+)\s•\s(?:[\w\-,:]+\s){1,8}?)?\bJ\. Neurosci\., [A-Z][a-z]+ \d{1,2}, \d{4}\s•\s[\d():–\-]+(?:\s•\s\d{3,5})?(?=\s|$)",
+             r"\s*\bFrontiers in [A-Z][\w ]+ \| [\w ]+ [A-Z][a-z]+ \d{4} \| Volume \d+ \| Article \w+ \| \d+(?=\s|$)", r"\s*\bwww\.frontiersin\.org(?=\s|$)",
              r"\s*\bSTAR\s*[+★]?\s*METHODS\b.*$",  # the STAR Methods that follow the last entry are not part of it
              r"\s\d{1,3} of \d{1,3}(?=\s+https?://|\s*$)"]  # a page counter, "6 of 6", once what followed it is gone
 
@@ -1411,7 +1597,7 @@ class Mesh:
         For a large file both are also kept between runs."""
         if key not in s._parts:
             text = lambda: s.blocks(key[1])[key[2]][1] if key[0] == "b" else sheet_text(key[1]) if key[0] == "x" else rd(key[1])
-            sq = lambda t: [bool(t.strip()), squeeze(t)]
+            sq = lambda t: [bool(t.strip()), squeeze(t if "⟦" not in t else glyph_unmark(t)) + (" " + squeeze(glyph_unmark(t, True)) if "⟦" in t else "")]   # a marked character reads either way (2.3.16)
             prose = text_numbers  # digits and number words (2.3.12)
             # a delimited file is read cell by cell, or its field separator is taken for a thousands separator and two
             # fields join into one number: "pCI,3637.33,898.23" would hold 3637.33898 and not 3637.33 (issue #78)
@@ -1493,6 +1679,7 @@ class Mesh:
             out.append(ms[k].group(0)); k += 1
         return out
     def same_value(s, a, b):  # the same number; or, with no number on either side, the same words (issue #34)
+        if value_limit(s.pair(a.get("value"))[1]) != value_limit(s.pair(b.get("value"))[1]): return False  # '< 5' is not 5 (2.3.16)
         ia, ib = s.value_items(a), s.value_items(b)
         if any(isinstance(x, tuple) for x in ia + ib): return set(ia) == set(ib)  # a range is never a single value, and ranges match only end for end (issue #50)
         na, nb = s.num(a), s.num(b)
@@ -1508,7 +1695,13 @@ class Mesh:
             for x, _r, y in s.edges(): s._adj[x].add(y); s._adj[y].add(x)
         return b.id in s._adj[a.id] or any(s.cards[p].fam == "page" for p in s._adj[a.id] & s._adj[b.id])
     def marks(s):
-        if not hasattr(s, "_marks"): p = J(s.root, "index", "marks.json"); s._marks = json.loads(rd(p)) if os.path.exists(p) else {}
+        if not hasattr(s, "_marks"):
+            p = J(s.root, "index", "marks.json"); raw = rd(p) if os.path.exists(p) else "{}"; s._marks, whole = {}, False
+            try: d, end = json.JSONDecoder().raw_decode(raw.lstrip()); whole = not raw.lstrip()[end:].strip()
+            except ValueError: d = None   # cut off, or no JSON at all (2.3.16)
+            if isinstance(d, dict) and all(isinstance(v, dict) and isinstance(v.get("cards", {}), dict) for v in d.values()): s._marks = d
+            else: whole = False
+            if not whole: s._marks_damaged = True; print(f"index/marks.json is damaged (a generated file: which page of each marked PDF a card is on). " + (f"Its first part is whole and is kept, {len(s._marks)} PDFs; what is missing" if s._marks else "Nothing in it could be read; every record") + " is made again by `build` as it draws the marked PDFs. No card is touched.", file=sys.stderr)
         return s._marks
     def sums(s):
         if not hasattr(s, "_sums"): s._sums = checksums(s.root)
@@ -1624,12 +1817,12 @@ class Mesh:
                                 parts.append(("f", f))
                                 if f.lower().endswith((".csv", ".tsv")): dfiles.append(f)  # a deposited data file holds full precision, like a workbook (issue #30)
                             elif f.lower().endswith((".xlsx", ".xlsm")): parts.append(("x", f)); dfiles.append(f)  # a source-data workbook (issue #37)
-                    elif not re.fullmatch(r"(F\d+[a-z]*|p\d+|eq[0-9a-z]+|SI\S*|CR-p\d+)", a): E.append(f"{i}: bad anchor '{a}'")
+                    elif not re.fullmatch(r"(F\d+(?:[a-z]*|-s\d+[a-z]*)|p\d+|eq[0-9a-z]+|SI\S*|CR-p\d+)", a): E.append(f"{i}: bad anchor '{a}'")
                 vals = [s.pair(v) for v in c.all("value")]
                 firstlink = lambda v: (WIKI.search(v).group(1).strip() if WIKI.search(v) else "")
                 for (var, _r), v_ in zip(vals, c.all("value")):
                     if not var and firstlink(v_) in s.proposed(): continue
-                    if not var or s.cards[var].fam != "concept": E.append(f"{i}: 'value::' must start with a [[variable]] concept link then ' = '")
+                    if not var or s.cards[var].fam != "concept": E.append(f"{i}: 'value::' must start with a [[variable]] concept link then ' = '" + ("; a limit keeps the equals sign: '= < 5 mg g-1', '= > 1000'" if re.search(r"\]\]\s*[<>≤≥]", v_) else ""))
                 for wv, val, is_term in s.whens(c):
                     if not wv and any(firstlink(v_) in s.proposed() for v_ in c.all("when")): continue
                     if not wv or s.cards[wv].fam != "concept": E.append(f"{i}: 'when::' must start with a [[variable]] concept link then ' = '")
@@ -1647,10 +1840,11 @@ class Mesh:
                     near = lambda x: close_in(numlists, x)
                     # a spreadsheet cell holds full precision, so a value the card rounds from it is found too: within half a unit in its last decimal place (issue #37)
                     rounded = lambda x, d: d > 0 and within_in((xs,), x, 0.5 * 10 ** -d + 1e-12)
-                    tabs = None
+                    tabs = None; seen_ = read_on_page(s, c)[0]
                     for _var, rest in vals:
                         num = value_number(rest)
                         v = float(num.group(0).replace("−", "-")) if num else 0
+                        if num and num.group(0).replace("−", "-").lstrip("+") in seen_: continue  # 2.3.16: read on the page image, where the text layer garbles it
                         if v and origin == "authors":
                             ex = math.floor(math.log10(abs(v)))
                             dec = len(num.group(0).split(".")[1]) if "." in num.group(0) and "e" not in num.group(0).lower() else 0
@@ -1663,10 +1857,11 @@ class Mesh:
                                 elif any(x is not None for _sp, (x, _why) in got):
                                     W.append(f"{i}: value {num.group(0)} does not match what '- computed::' recomputes from the anchored data ({', '.join(f'{x:.6g}' for _sp, (x, _why) in got if x is not None)}); check the value, the columns it names, or the rounding")
                                 elif got: W.append(f"{i}: value {num.group(0)} rests on '- computed::' but it could not be recomputed ({got[0][1][1]}), so it is unchecked")
-                                else: W.append(f"{i}: value {num.group(0)} not found in the anchored source" + ("; if the authors computed it from the data, say how with '- computed:: <op> of <column> [where <column> = <value>]'" if dfiles else ""))
+                                else: W.append(f"{i}: value {num.group(0)} not found in the anchored source" + ("; if the authors computed it from the data, say how with '- computed:: <op> of <column> [where <column> = <value>]'" if dfiles else "") + "; if the page image shows it and the text layer garbles it, say so with '- read_on_page:: <number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>'")
+                if c.get("read_on_page"): W += [f"{i}: {x}" for x in read_on_page(s, c)[1]]
                 if via == "figure" and vals: s.figure_values(c, pid, an, vals, W)
                 if c.type == "observation" and not vals and not c.get("stat") and result_numbers(c.prose()):
-                    W.append(f"{i}: the prose states result numbers ({', '.join(result_numbers(c.prose())[:4])}) but Codes have no '- value::' or '- stat::' line, so searches and comparisons cannot see them")
+                    W.append(f"{i}: the prose states result numbers ({', '.join(result_numbers(c.prose())[:4])}) but Codes have no '- value::' or '- stat::' line, so searches and comparisons cannot see them; a number whose quantity no concept holds goes on '- stat:: <the quantity in words> = <number> <unit> (<what it is>; no concept)'")
                 for k, v in c.codes:
                     if k in EVIDENCE_RELS and any(t[:4] != pid and s.cards[t].fam == "evidence" for t in s.ids(v)[0]) and len(reason(v).split()) < 3: E.append(f"{i}: '{k}::' links another source, so it needs ' — ' and a reason of a few words")
                 digits = re.sub(r"\s|(?<=\d),(?=\d{3}\b)", "", plain(c.prose()))
@@ -1680,7 +1875,7 @@ class Mesh:
                         what = "its anchored paragraph" if any(k["how"] == "paragraph" for k in ks) else "a figure or table label" if any(k["how"] == "label" for k in ks) else "a page-level marker"
                         W.append(f"{i}: its loc phrase could not be found in the source's PDFs, so it is marked by {what} only; correct the loc or the anchor")
                 rels = {k for k, _v in c.codes}
-                if c.type == "cited" and not c.get("ref"): W.append(f"{i}: cited card has no '- ref::'")
+                if c.type == "cited" and not c.get("ref") and not works_named(s, c): W.append(f"{i}: cited card has no '- ref::' and no '- cites::' line that names the work: add '- cites:: [[R…]] — what it supports', or, where no reference card exists, '- ref::' with the authors and year as the paper gives them")
                 eqs = c.all("equation")
                 if c.human.count("$$") % 2 or (re.sub(r"\$\$.*?\$\$", "", c.human, flags=re.S).count("$") % 2): W.append(f"{i}: unbalanced $ signs in the prose, so Obsidian will not render its mathematics")
                 for v in eqs:
@@ -2045,6 +2240,7 @@ class Mesh:
                 if not k_: W.append(f"{c.id}: an oddity card says which kind it is: '- oddity_kind:: unexplained' (a result nobody accounts for) or '- oddity_kind:: reporting' (an inconsistency in how the paper reports)")
                 elif k_ not in ODDITY_KINDS: W.append(f"{c.id}: oddity_kind is unexplained or reporting, not '{k_}'")
         check_completeness(s, E, W, notes, only)  # 2.3.15: symbols linked, figures shown, concept cards up to date
+        check_glyphs(s, W, only)  # 2.3.16: what the text layer lost, and the cards that took it over
         return notes
 
     def check_f2(s, E, W, only=None):
@@ -2131,8 +2327,8 @@ class Mesh:
         i = c.id
         if any("±" not in r and not needs_no_error(r) for _v, r in vals): W.append(f"{i}: a value read from a figure needs its reading error, e.g. '= 0.52 ± 0.01 (Fig. 2, vector read)'; a count ('= 12 films', '= 24 of 25', or a value that ends ' (count)') and a number printed in the figure ('(printed in Fig. 2)') need none")
         if any(re.search(r"±\s*0(?:\.0+)?(?![\d.]*\d)", r) for _v, r in vals): W.append(f"{i}: '± 0' says nothing: give the reading error, or, for a count or a number printed in the figure, leave the ± out and say so ('(count)', '(printed in Fig. 2)')")
-        figs = [a for a in an if re.fullmatch(r"(SI-)?F\d+[a-z]*", a)]
-        files = [f for a in figs for f in glob.glob(J(SRC(s.root, pid), f"{pid}-{'S' if a.startswith('SI') else ''}{a.split('-')[-1]}*.csv"))]
+        figs = [a for a in an if re.fullmatch(r"(SI-)?F\d+(?:[a-z]*|-s\d+[a-z]*)", a)]
+        files = [f for a in figs for f in glob.glob(J(SRC(s.root, pid), f"{pid}-{crop_key(a)}*.csv"))]
         if figs and not files: W.append(f"{i}: values read from {', '.join(figs)} but there is no figure data file; read the panel with `mesh.py figure {pid} <page>`"); return
         rows = []
         # a cell is read only when it is a number: '[\d.]+' admitted '3..3' and '[\d.eE+-]+' admitted '+-', and float() then raised (issue #137)
@@ -2171,13 +2367,25 @@ class Mesh:
             if w: out[w].append((v, cat))
         return out
 
+    def is_kind(s, v, of):
+        """Whether a concept is another or a kind of it, through its `broader::` lines: acetonitrile is a solvent. A part is not a kind."""
+        ups = s.__dict__.setdefault("_kinds", {})
+        if v not in ups:
+            seen, front = {v}, [v]
+            while front:
+                c = s.cards.get(front.pop())
+                for t in ([t for b in c.all("broader") for t in s.ids(b)[0]] if c is not None and c.fam == "concept" else []):
+                    if t not in seen: seen.add(t); front.append(t)
+            ups[v] = seen
+        return of in ups[v]
     def in_scope(s, allowed, cond):
-        """Whether one condition of an evidence card lies within a scope: True, False, or None when it cannot be told."""
+        """Whether one condition of an evidence card lies within a scope: True, False, or None when it cannot be told. A
+        value that is a kind of the one the scope names lies within it (2.3.16)."""
         v, cat = cond
         nums = lambda t: [float(x) for x in re.findall(r"[-+]?\d+(?:\.\d+)?", t.replace("−", "-"))]
         verdicts = []
         for sv, scat in allowed:
-            if scat or cat: verdicts.append(sv == v if (scat and cat) else None); continue
+            if scat or cat: verdicts.append(s.is_kind(v, sv) if (scat and cat) else None); continue
             a, b = nums(sv), nums(v)
             if not a or not b: verdicts.append(True if sv.strip().lower() == v.strip().lower() else None); continue
             lo, hi = min(a), max(a)
@@ -2209,18 +2417,19 @@ class Mesh:
                 for y in range(x + 1, len(cs)):
                     a_, b_ = cs[x], cs[y]
                     if a_.id[:4] == b_.id[:4] or s.told_apart(a_, b_): continue
+                    la, lb = value_limit(s.pair(a_.get("value"))[1]), value_limit(s.pair(b_.get("value"))[1])
                     if f2:  # format 2: only values in units that come down to one base, compared in that base, weighed against their stated errors
                         pa, pb = value_parts(s.pair(a_.get("value"))[1]), value_parts(s.pair(b_.get("value"))[1])
                         if pa["number"] is None or pb["number"] is None: continue
                         if not comparable(s, pa, pb): s._not_comparable += 1; continue
                         (xa, ua), (xb, ub) = in_base(s, pa), in_base(s, pb)
                         tol = 2 * math.sqrt((ua or 0) ** 2 + (ub or 0) ** 2) if (ua or ub) else 0.1 * max(abs(xa), abs(xb))
-                        if abs(xa - xb) > tol: out.append((a_, b_, pa["number"], pb["number"]))
+                        if values_apart(xa, la, xb, lb) > tol: out.append((a_, b_, pa["number"], pb["number"]))
                         continue
                     (va, ua), (vb, ub) = s.numval(s.pair(a_.get("value"))[1]), s.numval(s.pair(b_.get("value"))[1])
                     if va is None or vb is None: continue
                     tol = 2 * math.sqrt((ua or 0) ** 2 + (ub or 0) ** 2) if (ua or ub) else 0.1 * max(abs(va), abs(vb))
-                    if abs(va - vb) > tol: out.append((a_, b_, va, vb))
+                    if values_apart(va, la, vb, lb) > tol: out.append((a_, b_, va, vb))
         return out
 
     def dependants(s, seeds):
@@ -2310,9 +2519,14 @@ class Mesh:
         cited = defaultdict(list)
         for c in ev:
             if c.type == "cited" and c.get("ref"): cited[" ".join(c.get("ref").lower().split())].append(c)
+        for c in ev:  # a card that names its work on cites:: alone is set beside every card of the same works (2.3.16)
+            if c.type == "cited" and works_named(s, c): cited[works_named(s, c)].append(c)
+        done_ = set()
         for ref, g in cited.items():
             for x in range(len(g)):
                 for y in range(x + 1, len(g)):
+                    if (g[x].id, g[y].id) in done_: continue
+                    done_.add((g[x].id, g[y].id))
                     if jac(s.terms(g[x]), s.terms(g[y])) >= 0.99 and not s.linked(g[x], g[y]): W.append(f"{g[y].id}: repeats the background claim already carded as {g[x].id} ({ref}); add '- also_cited_by::' to {g[x].id} and retire this card")
         con, idx = [c for c in s.cards.values() if c.fam == "concept"], defaultdict(set)
         names = {c.id: {" ".join(str(a).lower().split()) for a in [c.id.replace("-", " "), c.title] + aliases(c)} for c in con}
@@ -2532,7 +2746,269 @@ def still_in_codes(doc, base, m):
         if nc + nx >= 200: break
     return nc > nx
 
-def page_blocks(page, gmaps=None):
+# ---- 2.3.16: the characters a PDF's text layer loses. A symbol font may give a sign no Unicode value, so the text comes
+# out with a control character where the page prints a minus, or name the glyph of a micro sign "m", so that 25 µM reads
+# 25 mM and nothing looks wrong. The glyph on the page is the truth. What the font's own encoding or the name of the
+# glyph settles is written as it is printed; what only the drawn shape suggests is marked, ⟦m|µ?⟧, and never guessed. ----
+GLYPH_READER = 1   # raised only when the rule that reads glyphs changes: a PDF is read again for them when this or its checksum changes
+GLYPH_MARK = re.compile(r"⟦([^⟦⟧|]?)\|?([^⟦⟧]?)\?⟧")   # ⟦m|µ?⟧: the text layer gives m, the drawn glyph looks like µ; ⟦m|?⟧: it does not look like m; ⟦?⟧: the text layer gives nothing
+GLYPHS_READ_HEAD = "glyphs read"   # in the title of an anchored text whose PDF was read for its glyphs: what is left to look at is marked in the text itself
+SYMBOL_CODES = dict(zip(range(0x21, 0x7f), "!∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_‾αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼"))   # the Symbol font's own encoding
+SYMBOL_CODES.update(zip(range(0xa1, 0xff), "ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊⟨®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪\0⟩∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭"))
+PUA_SIGNS = dict(zip([0xf8e8, 0xf8e9, 0xf8ea] + list(range(0xf8eb, 0xf8ff)), "®©™⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪⎮⎞⎟⎠⎤⎥⎦⎫⎬⎭"))   # Adobe's private-use values for the signs and bracket pieces of Symbol
+TEX_SYMBOLS = {0: "−", 1: "·", 2: "×", 3: "*", 4: "÷", 6: "±", 7: "∓", 14: "°", 15: "•", 17: "≡", 20: "≤", 21: "≥", 24: "∼", 25: "≈", 28: "≪", 29: "≫", 32: "←", 33: "→", 36: "↔", 47: "∝", 48: "′", 49: "∞", 50: "∈", 138: "]"}
+TEX_ITALIC = dict(zip(range(32), "ΓΔΘΛΞΠΣΥΦΨΩαβγδϵζηθικλμνξπρστυϕχ"))
+TEX_ACCENTS = {18: "`", 19: "´", 20: "ˇ", 21: "˘", 22: "¯", 23: "˚", 24: "¸"}
+TEX_BIG = {0: "(", 1: ")", 2: "[", 3: "]", 8: "{", 9: "}", 12: "|", 14: "/", 16: "(", 17: ")", 18: "(", 19: ")", 20: "[", 21: "]", 26: "{", 27: "}"}
+GLYPH_FONTS = [   # publishers' fonts laid out as TeX's or as Symbol: (the font's name, its glyphs named C<code>, its glyphs that carry a letter's name and draw another sign)
+    (re.compile(r"AdvP4C4E74|AdvMacMthSy|CM_Maths_Symbols"), TEX_SYMBOLS, dict(zip("¼½¾ðÞþ01fghijp!/6", "=[]()+′∞{}⟨⟩|√→∝/"))),
+    (re.compile(r"AdvP4C4E51|CM_Maths_Italic"), TEX_ITALIC, {"=": "/", ":": ".", ";": ",", "!": "ω"}),
+    (re.compile(r"AdvP4C4E59|CM_Roman"), TEX_ACCENTS, {}),
+    (re.compile(r"AdvP4C4E46|CM_Maths_Extension"), TEX_BIG, dict(zip("!\"#(),0123@ABC4567PXQYRZpqrs", ")[]{}/⎛⎞⎡⎤⎝⎠⎜⎟⎣⎦⎢⎥∑∑∏∏∫∫√√√√"))),
+    (re.compile(r"^(AdvPSSym$|Symbol(MT|Std|PS)?\b)"), SYMBOL_CODES, {chr(k): v for k, v in SYMBOL_CODES.items() if k < 0x7f and chr(k) != v}),
+]
+GLYPH_NAMES = {   # glyph names that say which sign they are: those of the Mathematical Pi and Universal Greek fonts (H and a number), and a few spelled out
+    "H11001": "+", "H11002": "−", "H11003": "×", "H11005": "=", "H11006": "±", "H11009": "∞", "H11011": "∼", "H11013": "≡", "H11015": "≈", "H11021": "<", "H11022": ">", "H11032": "′", "H11033": "″",
+    "H11034": "°", "H11349": "≤", "H11350": "≥", "H11502": "−", "H11506": "±", "H11545": "+", "H11554": "·", "H11569": "*", "H11601": "∼", "H14061": "/", "H20841": "|", "H20849": "(", "H20850": ")", "H20844": "√", "H20862": "/", "H20873": "(", "H20874": ")", "H20881": "√", "H9004": "Δ", "H9018": "Σ", "H9021": "Φ",
+    "H9024": "Ω", "H9251": "α", "H9252": "β", "H9253": "γ", "H9254": "δ", "H9257": "η", "H9258": "θ", "H9260": "κ", "H9261": "λ", "H9262": "μ", "H9266": "π", "H9267": "ρ", "H9268": "σ", "H9270": "τ", "H9271": "υ",
+    "H9273": "χ", "H9274": "ψ", "H9275": "ω", "H9280": "ε", "betatwo": "β", "khi": "χ", "checkbld": "✓", "xmarkbld": "✗", "parenleft": "(", "parenright": ")", "bracketleft": "[", "bracketright": "]", "braceleft": "{", "braceright": "}"}
+GLYPH_GREEK = "αβγδεζηθκλμνξπρστυφχψωΔΓΘΛΞΠΣΦΨΩ"   # no iota: a bare stroke is a bar far more often
+GLYPH_SIGNS = "+−=<>±×÷≤≥≠≈∼°′″∞→←↔∝√∑∫·•*†‡§®©{}[]()|/■▲▼●○□△◆★✓≡"
+GLYPH_SAME = {"μ": "µ", "∼": "~", "∗": "*"}   # one sign under two code points: the second is what a base font may hold
+is_lost = lambda ch: ch == "\ufffd" or (unicodedata.category(ch) in ("Cc", "Co", "Cn") and ch not in "\n\r\t\f")
+
+
+def cff_encoding(data):
+    """{code: glyph name} of a bare CFF font program (a PDF's FontFile3), for the glyphs whose names the font defines
+    itself; the standard names are resolved by the PDF library already. {} for a font it cannot follow."""
+    try:
+        u = lambda o, n: int.from_bytes(data[o:o + n], "big")
+        def index(o):
+            n = u(o, 2)
+            if not n: return [], o + 2
+            sz = data[o + 2]; off = [u(o + 3 + k * sz, sz) for k in range(n + 1)]; base = o + 2 + (n + 1) * sz
+            return [data[base + a:base + b] for a, b in zip(off, off[1:])], base + off[-1]
+        _names, p = index(data[2]); tops, p = index(p); strings, _p = index(p)
+        ops, stack, k, d = {}, [], 0, tops[0]
+        while k < len(d):   # the Top DICT: numbers, then the operator they belong to
+            b = d[k]
+            if b <= 21:
+                op = b if b != 12 else 1200 + d[k + 1]; k += 1 + (b == 12); ops[op] = stack; stack = []
+            elif b == 28: stack.append(int.from_bytes(d[k + 1:k + 3], "big", signed=True)); k += 3
+            elif b == 29: stack.append(int.from_bytes(d[k + 1:k + 5], "big", signed=True)); k += 5
+            elif b == 30:
+                k += 1
+                while (d[k] & 15) != 15 and (d[k] >> 4) != 15: k += 1
+                k += 1; stack.append(0)
+            elif b <= 246: stack.append(b - 139); k += 1
+            elif b <= 250: stack.append((b - 247) * 256 + d[k + 1] + 108); k += 2
+            else: stack.append(-(b - 251) * 256 - d[k + 1] - 108); k += 2
+        if 1230 in ops: return {}   # a CID font has no names
+        nglyphs = u(ops[17][0], 2); at = ops.get(15, [0])[0]; enc = ops.get(16, [0])[0]
+        if at <= 2 or enc <= 1: return {}   # a predefined charset or encoding holds standard names only
+        sids, fmt, o = [0], data[at], at + 1
+        while len(sids) < nglyphs:
+            if fmt == 0: sids.append(u(o, 2)); o += 2
+            else: n = u(o + 2, fmt); sids += range(u(o, 2), u(o, 2) + n + 1); o += 2 + fmt
+        name = lambda gid: strings[sids[gid] - 391].decode("latin-1") if 0 <= gid < len(sids) and 0 <= sids[gid] - 391 < len(strings) else ""
+        fmt, n, out, gid = data[enc] & 127, data[enc + 1], {}, 1
+        for j in range(n):
+            if fmt == 0: codes = [data[enc + 2 + j]]
+            else: first, left = data[enc + 2 + 2 * j], data[enc + 3 + 2 * j]; codes = range(first, first + left + 1)
+            for c in codes: out[c] = name(gid); gid += 1
+        return {c: x for c, x in out.items() if x}
+    except (IndexError, KeyError, ValueError, TypeError): return {}
+
+
+def glyph_names_of(doc, xref):
+    """{code: glyph name} as a font of a PDF names its glyphs: the /Differences of its encoding, over the encoding of the
+    font program itself."""
+    out = {}
+    try:
+        obj = doc.xref_object(xref, compressed=True); fd = re.search(r"/FontDescriptor\s+(\d+)\s+0\s+R", obj)
+        ff = re.search(r"/FontFile(3?)\s+(\d+)\s+0\s+R", doc.xref_object(int(fd.group(1)), compressed=True)) if fd else None
+        if ff:
+            data = doc.xref_stream(int(ff.group(2))) or b""
+            out = cff_encoding(data) if ff.group(1) else {int(a): b.decode("latin-1") for a, b in re.findall(rb"dup\s+(\d+)\s*/(\S+)\s+put", data)}
+        ind = re.search(r"/Encoding\s+(\d+)\s+0\s+R", obj); enc = doc.xref_object(int(ind.group(1)), compressed=True) if ind else obj
+        diff, code = re.search(r"/Differences\s*\[(.*?)\]", enc, re.S), 0
+        for tok in re.findall(r"\d+|/[^\s/\[\]<>()]+", diff.group(1)) if diff else []:
+            if tok[0] == "/": out[code] = tok[1:]; code += 1
+            else: code = int(tok)
+    except Exception: pass   # a font that cannot be followed settles nothing
+    return out
+
+
+def glyph_named(base, name):
+    """The sign a glyph's name says it is, or "": from the name itself, or from the code in a name C<code> where the
+    font is one laid out as TeX's symbol fonts or as Symbol."""
+    name = re.sub(r"\.(s|size)\d+$", "", name or "")
+    if name in GLYPH_NAMES: return GLYPH_NAMES[name]
+    mo = re.fullmatch(r"C(\d{1,3})", name)
+    return next((codes.get(int(mo.group(1)), "") for rx, codes, _l in GLYPH_FONTS if rx.search(base)), "") if mo else ""
+
+
+GLYPH_GRID, GLYPH_SIZE = 12, 48.0
+_GLYPH_REF = {}
+
+
+def glyph_ink(px, ox, oy):
+    """A drawn glyph as (left, top, right, bottom) in em from its origin and the share of ink in each cell of a grid laid
+    over its own box; None where nothing is drawn."""
+    W, H, s, st, G = px.width, px.height, px.samples, px.stride, GLYPH_GRID
+    rows = [y for y in range(H) if min(s[y * st:y * st + W]) < 140] if W else []
+    if not rows: return None
+    y0, y1 = rows[0], rows[-1] + 1; cols = [x for x in range(W) if any(s[y * st + x] < 140 for y in range(y0, y1))]; x0, x1 = cols[0], cols[-1] + 1
+    cells = lambda lo, hi, k, n: range(int(lo + (hi - lo) * k / G), min(n, max(int(lo + (hi - lo) * k / G) + 1, math.ceil(lo + (hi - lo) * (k + 1) / G))))
+    grid = []
+    for a in range(G):
+        ys = cells(y0, y1, a, H)
+        for b in range(G):
+            xs = cells(x0, x1, b, W); grid.append(sum(255 - s[y * st + x] for y in ys for x in xs) / (255 * max(1, len(ys) * len(xs))))
+    return (x0 - ox) / GLYPH_SIZE, (y0 - oy) / GLYPH_SIZE, (x1 - ox) / GLYPH_SIZE, (y1 - oy) / GLYPH_SIZE, grid
+
+
+GLYPH_PLAIN = {"○": 0, "●": 1, "□": 0, "■": 1, "△": 0, "▲": 1}   # the plain marks of a figure's key, drawn here since no base font has them: 1 filled
+
+
+def glyph_drawn(fitz, font, ch):
+    """The glyph a font draws for a character, by itself on an empty page; with no font, one of the plain marks."""
+    try:
+        d = fitz.open(); pg = d.new_page(width=140, height=110)
+        if font is None:
+            sh = pg.new_shape(); x0, y0, x1, y1 = 43, 36, 71, 64
+            if ch in "○●": sh.draw_circle(((x0 + x1) / 2, (y0 + y1) / 2), 14)
+            elif ch in "□■": sh.draw_rect(fitz.Rect(x0, y0, x1, y1))
+            else: sh.draw_polyline([(x0, y1), ((x0 + x1) / 2, y0), (x1, y1), (x0, y1)])
+            sh.finish(color=(0, 0, 0), fill=(0, 0, 0) if GLYPH_PLAIN[ch] else None, width=1.5, closePath=True); sh.commit()
+        else: tw = fitz.TextWriter(pg.rect); tw.append((40, 68), ch, font=font, fontsize=GLYPH_SIZE); tw.write_text(pg)
+        return glyph_ink(pg.get_pixmap(colorspace=fitz.csGRAY, alpha=False), 40, 68)
+    except Exception: return None
+
+
+def glyph_distance(a, fitz, ch, faces):
+    """How far a drawn glyph is from a character as the base fonts draw it: the ink of the two grids, and the difference
+    of their heights and widths. 0 is the same drawing; two faces of one letter are some 0.05 to 0.3 apart."""
+    best = 9.0
+    for face in faces:
+        if (face, ch) not in _GLYPH_REF:
+            if face not in _GLYPH_REF: _GLYPH_REF[face] = fitz.Font(face)
+            f = _GLYPH_REF[face]; c = next((x for x in (ch, GLYPH_SAME.get(ch, ch)) if f.has_glyph(ord(x))), None)
+            _GLYPH_REF[face, ch] = glyph_drawn(fitz, f, c) if c else glyph_drawn(fitz, None, ch) if ch in GLYPH_PLAIN else None
+        b = _GLYPH_REF[face, ch]
+        if b: best = min(best, sum(abs(p - q) for p, q in zip(a[4], b[4])) / len(a[4]) + abs(a[1] - b[1]) + abs(a[3] - b[3]) + 0.5 * abs(a[2] - a[0] - b[2] + b[0]))
+    return best
+
+
+GLYPH_LATIN, GLYPH_OTHER = ("helv", "tiro", "heit", "tiit"), ("symb", "tiro", "helv", "tiit", "heit")
+
+
+def glyphs_of_font(fitz, base, drawn):
+    """What a font's drawn glyphs say of the characters its text layer gives: {character: (the sign it is, how)}, `how`
+    being "name" where the font's known layout and the drawing agree, and "shape" where only the drawing says so (the sign
+    is then a reading to be looked at, "" where the glyph is not the character and looks like nothing known). `drawn` is
+    {character: its drawing}. A font is taken for a symbol font where half of its characters are drawn as other signs, so
+    an italic v that resembles a Greek letter is left alone."""
+    letters = next((l for rx, _c, l in GLYPH_FONTS if rx.search(base)), {}); big = letters.get("P") == "∑"
+    out, look = {}, {}
+    for ch, a in drawn.items():
+        if ch in "±×÷°·®": continue   # a sign the font names as a sign
+        own = min(glyph_distance(a, fitz, x, GLYPH_LATIN) for x in {ch, ch.upper(), ch.lower()} if len(x) == 1)
+        if ch in letters and own > 0.3:
+            t = glyph_distance(a, fitz, letters[ch], GLYPH_OTHER)
+            if big or own > 0.5 or t == 9.0 or t < own - 0.1: out[ch] = (letters[ch], "name"); continue
+        d, sign = min((glyph_distance(a, fitz, x, GLYPH_OTHER) + 0.1 * (x in "©®"), x) for x in GLYPH_GREEK + GLYPH_SIGNS if x != ch)   # a plain circle is no copyright sign
+        look[ch] = (own, d, sign)
+    strong = {ch for ch, (own, d, _s) in look.items() if own >= 0.3 and d <= 0.34 and own - d >= 0.12}
+    symbol = len(strong) + len(out) >= 0.5 * max(1, len(look) + len(out))
+    for ch, (own, d, sign) in look.items():
+        if symbol and ch in strong: out[ch] = (sign, "shape")
+        elif own >= (0.5 if symbol else 0.9) and not big: out[ch] = ("", "shape")
+    return out
+
+
+def read_glyphs(fitz, doc):
+    """A PDF's pages read for the characters its text layer loses: (pages, finds). `pages` is {page number: its text blocks
+    with each such character put right or marked}, only for the pages that have one; `finds` lists them: (page, what the
+    text layer gives, the sign the page prints or "" where it could not be told, how: "name", "shape" or "none", the text
+    before, the text after, the font). A character the library cannot resolve is found by reading the page twice, once with
+    the font's codes for such characters and once without; a letter that is drawn as another sign, by its drawing."""
+    codes = getattr(fitz, "TEXT_CID_FOR_UNKNOWN_UNICODE", 0); flags = fitz.TEXT_PRESERVE_LIGATURES | fitz.TEXT_PRESERVE_WHITESPACE | fitz.TEXT_MEDIABOX_CLIP
+    at = lambda c: (round(c["origin"][0], 1), round(c["origin"][1], 1)); subset = getattr(fitz.TOOLS, "set_subset_fontnames", None)
+    if subset: subset(True)   # two subsets of one font on a page may code their glyphs differently
+    try:
+        raws, unread, fonts, names, seen, where = [], [], [], {}, {}, {}
+        for pno in range(doc.page_count):
+            pg = doc[pno]; raw = [b for b in pg.get_text("rawdict", flags=flags | codes)["blocks"] if b.get("type") == 0]; raws.append(raw)
+            unread.append({at(c) for b in pg.get_text("rawdict", flags=flags)["blocks"] if b.get("type") == 0 for ln in b["lines"] for sp in ln["spans"] for c in sp["chars"] if c["c"] == "\ufffd"} if codes else set())
+            by = defaultdict(list)
+            for f in pg.get_fonts(full=True): by[f[3][:31]].append(f[0])
+            fonts.append(by)
+            for ln in (ln for b in raw for ln in b["lines"]):
+                for sp in ln["spans"]:
+                    st = seen.setdefault(sp["font"], [Counter(), 0, 0]); word = 0   # its characters, its letters, its letters in words
+                    for c in sp["chars"] + [None]:
+                        ch = c["c"] if c else " "
+                        if ch.isalpha(): word += 1
+                        else: st[2] += word if word >= 3 else 0; word = 0
+                        if ch.isspace() or is_lost(ch) or at(c) in unread[-1]: continue
+                        st[0][ch] += 1; st[1] += ch.isalpha()
+                        if ln.get("dir", (1, 0))[0] > 0.99: where.setdefault((sp["font"], ch), (pno, c["origin"], c["bbox"], sp["size"]))
+        drawn_as = {}
+        for font, (chars, letters, inword) in seen.items():
+            base = font.split("+")[-1]
+            if inword > 0.1 * letters or len(chars) > 45: continue   # a font words are set in
+            prog = None
+            for x in dict.fromkeys(x for by in fonts for x in by.get(font[:31], [])):
+                try: prog = fitz.Font(fontbuffer=doc.extract_font(x)[3]); break
+                except Exception: continue
+            known, drawn = any(rx.search(base) for rx, _c, _l in GLYPH_FONTS), {}
+            for ch in (c for c in chars if "!" <= c <= "ÿ"):
+                a = glyph_drawn(fitz, prog, ch) if prog is not None and prog.has_glyph(ord(ch)) else None
+                if a is None and known and (font, ch) in where:   # a font program without names, as in a TrueType Symbol: the glyph as the page draws it
+                    pno, o, bb, sz = where[font, ch]; z = GLYPH_SIZE / sz
+                    try: px = doc[pno].get_pixmap(matrix=fitz.Matrix(z, z), clip=fitz.Rect(bb[0], o[1] - 1.1 * sz, bb[2], o[1] + 0.4 * sz), colorspace=fitz.csGRAY, alpha=False); a = glyph_ink(px, o[0] * z - px.x, o[1] * z - px.y)
+                    except Exception: a = None
+                if a: drawn[ch] = a
+            if drawn: drawn_as[font] = glyphs_of_font(fitz, base, drawn)
+        pages, finds = {}, []
+        for pno, raw in enumerate(raws):
+            here = 0
+            for b in raw:
+              line, spots = "", []   # the whole block's text, so that a place at the end of a line has its context
+              for ln in b["lines"]:
+                line += " " if line else ""
+                for sp in ln["spans"]:
+                    base, text = sp["font"].split("+")[-1], ""
+                    for c in sp["chars"]:
+                        ch, new, how, sign = c["c"], c["c"], "", ""; dark = at(c) in unread[pno]   # dark: the library has no character for it
+                        if dark or is_lost(ch):
+                            if dark:
+                                ns = set()
+                                for x in fonts[pno].get(sp["font"][:31], []):
+                                    if x not in names: names[x] = glyph_names_of(doc, x)
+                                    if names[x].get(ord(ch)): ns.add(glyph_named(base, names[x][ord(ch)]))
+                                if len(ns) == 1: sign = ns.pop()
+                            elif ord(ch) in PUA_SIGNS: sign = PUA_SIGNS[ord(ch)]
+                            elif 0xf020 < ord(ch) < 0xf0ff and base.startswith("Symbol"): sign = SYMBOL_CODES.get(ord(ch) - 0xf000, "").strip("\0")
+                            if not sign and not dark and unicodedata.category(ch) == "Cc":   # a control character the font itself gives: often a glyph that draws nothing
+                                try: px = doc[pno].get_pixmap(clip=fitz.Rect(c["bbox"]), colorspace=fitz.csGRAY, alpha=False); blank = not px.samples or max(px.samples) - min(px.samples) < 16
+                                except Exception: blank = False
+                                if blank: text += " "; line += " "; here += 1; continue
+                            new, how = (sign, "name") if sign else ("⟦?⟧", "none")
+                        elif ch in drawn_as.get(sp["font"], {}):
+                            sign, how = drawn_as[sp["font"]][ch]; new = sign if how == "name" else f"⟦{ch}|{sign}?⟧"
+                        if how: spots.append((len(line), ch, sign, how, base)); here += 1
+                        text += "" if new == "⟦?⟧" and text.endswith("⟦?⟧") else new; line += ch
+                    sp["text"] = text
+              finds += [(pno + 1, ch, sign, how, line[max(0, k - 24):k], line[k + 1:k + 13], base) for k, ch, sign, how, base in spots]
+            if here: pages[pno] = raw
+        return pages, finds
+    finally:
+        if subset: subset(False)
+
+
+def page_blocks(page, gmaps=None, glyphs=None):
     """A page's text blocks in reading order (issue #47). PyMuPDF gives blocks in the order the page draws them; on a
     two-column page that draws its lines across the whole width, as Cell, Nature and Science did before about 2000,
     one block then holds lines of both columns in turn, and the anchored text splices them ('recent eviIsolation of
@@ -2541,13 +3017,14 @@ def page_blocks(page, gmaps=None):
     blocks hold a third of the page's lines, every line is taken left column then right column, band by band
     between the lines that cross the gutter (a title, a caption across the page), which stay whole. Paragraphs are
     cut where the gap between lines widens or a short line is followed by an indented one. Any other page is read
-    exactly as before, so a page whose blocks already follow its columns is not touched."""
-    blks = [bk for bk in page.get_text("dict")["blocks"] if bk.get("type") == 0]
+    exactly as before, so a page whose blocks already follow its columns is not touched. `glyphs`, given only for a page
+    whose text layer loses characters, is its blocks with those put right or marked (`read_glyphs`, 2.3.16)."""
+    blks = glyphs if glyphs is not None else [bk for bk in page.get_text("dict")["blocks"] if bk.get("type") == 0]
     gm = lambda sp: (gmaps or {}).get((sp.get("font") or "").split("+")[-1])
     dec = lambda sp: sp["text"].translate(gm(sp)) if gm(sp) else sp["text"]
     lt = lambda ln: "".join(dec(sp) for sp in ln["spans"])
     # a page set in a /G<hex> subset font is rebuilt from its spans, the only form that carries the font (issue #75)
-    if gmaps and any(gm(sp) for bk in blks for ln in bk.get("lines", []) for sp in ln["spans"]):
+    if glyphs is not None or gmaps and any(gm(sp) for bk in blks for ln in bk.get("lines", []) for sp in ln["spans"]):
         plain = ["\n".join(lt(ln) for ln in bk.get("lines", [])) + "\n" for bk in blks]
     else: plain = [b[4] for b in page.get_text("blocks") if b[6] == 0]
     lines = [(k, *ln["bbox"], lt(ln)) for k, bk in enumerate(blks) for ln in bk.get("lines", []) if lt(ln).strip()]  # (block, x0, y0, x1, y1, text)
@@ -2613,7 +3090,9 @@ def weak_text_layer(pages):
     tight = sum(len([c for c in b if not c.isspace()]) for pg in pages for b in pg)
     return tight > 500 and letter_share(pages) < 0.55
 
-def pdf_pages(pdf):
+def pdf_pages(pdf, finds=None):
+    """The text of a PDF, a list of paragraphs a page, and the extractor that read it. The characters the text layer loses
+    are put right or marked where PyMuPDF reads the file (2.3.16); `finds`, a list, is filled with them (`read_glyphs`)."""
     ciphered, weak = False, None
     try:
         try: import pymupdf as fitz
@@ -2621,7 +3100,11 @@ def pdf_pages(pdf):
         doc = fitz.open(pdf); gmaps = glyph_cipher_maps(doc)
         pages = [page_blocks(pg, gmaps) for pg in doc]
         if not unreadable_text_layer(pages):
-            if not weak_text_layer(pages): return pages, "PyMuPDF"
+            if not weak_text_layer(pages):
+                if gmaps: return pages, "PyMuPDF"
+                fixed, found = read_glyphs(fitz, doc)
+                if finds is not None: finds += found
+                return [page_blocks(doc[n], gmaps, fixed[n]) if n in fixed else pg for n, pg in enumerate(pages)], f"PyMuPDF, {GLYPHS_READ_HEAD}"
             weak = pages  # a cipher onto printable characters (issue #106): kept, in case nothing reads better
         else: ciphered = True  # try another extractor: poppler reads such fonts where PyMuPDF cannot
     except ImportError: pass
@@ -2699,7 +3182,7 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False, add=False)
     if os.path.exists(out) and not force: sys.exit(f"{os.path.basename(out)} exists and anchors are permanent. --force only if no card cites it yet."
                                                   + (f" A supplementary file that arrived later is added with `anchor {pid} --si --add <files...>`: data files are"
                                                      " sealed beside the supplement, and a PDF's pages are appended with paragraph ids after the last." if si else ""))
-    note = ""
+    note, finds = "", []
     if si:
         pdfs = [f for f in srcs if f.lower().endswith(".pdf")]
         for f in [f for f in srcs if not f.lower().endswith(".pdf")]:  # data files, spreadsheets, code: stored and sealed, cited as SI-<name>
@@ -2716,11 +3199,11 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False, add=False)
             for f in pdfs:
                 n0 = len(doc); doc.insert_pdf(fitz.open(f)); spans.append(f"pages {n0 + 1}-{len(doc)}: {os.path.basename(f)}")
             doc.save(dst); note = "Merged from " + "; ".join(spans) + "."
-        pages, how = pdf_pages(dst)
+        pages, how = pdf_pages(dst, finds)
     elif srcs[0].lower().endswith(".pdf"):
         dst = J(d, pid + ".pdf")
         if os.path.abspath(srcs[0]) != os.path.abspath(dst): shutil.copy(srcs[0], dst)
-        pages, how = pdf_pages(dst)
+        pages, how = pdf_pages(dst, finds)
     else:
         dst = J(d, f"{pid}_original{os.path.splitext(srcs[0])[1]}")
         if os.path.abspath(srcs[0]) != os.path.abspath(dst): shutil.copy(srcs[0], dst)
@@ -2731,7 +3214,7 @@ def cmd_anchor(m, pid, srcs, force=False, si=False, correction=False, add=False)
     body, n, chars = anchor_paragraphs(pages, letter)
     wr(out, "\n".join(head + body))
     print(f"{pid}{part}: {len(pages)} pages, {n} paragraph blocks, {chars} chars via {how} -> {relp(out, m.root)}")
-    anchor_text_warnings(body, chars, len(pages))
+    anchor_text_warnings(body, chars, len(pages)); glyphs_said(pid, finds, body)
 
 
 def anchor_paragraphs(pages, letter, first_page=1, n=0):
@@ -2792,10 +3275,10 @@ def anchor_si_add(m, pid, srcs):
     doc = fitz.open(dst); n0 = len(doc)
     last_page = max([int(x) for x in re.findall(r"(?m)^## Page (\d+)", text)] or [n0])
     if last_page != n0: doc.close(); sys.exit(f"anchor: {pid}_SI_text.md runs to page {last_page} but {pid}_SI.pdf has {n0} pages: they disagree, so pages cannot be added safely")
-    spans, pages, hows = [], [], []
+    spans, pages, hows, finds = [], [], [], []
     for f in pdfs:
         k0 = len(doc); doc.insert_pdf(fitz.open(f)); spans.append(f"pages {k0 + 1}-{len(doc)}: {os.path.basename(f)}")
-        pg, how = pdf_pages(f); pages += pg; hows.append(how)
+        found = []; pg, how = pdf_pages(f, found); finds += [[x[0] + n0 + len(pages)] + list(x[1:]) for x in found]; pages += pg; hows.append(how)
     tmp = dst + ".adding"; doc.save(tmp); doc.close(); os.replace(tmp, dst)
     seal(m.root, dst); maybe_link(m.root, dst, source_origin(m, pid, si=True))
     body, n, chars = anchor_paragraphs(pages, "s", n0 + 1, last_id)
@@ -2807,7 +3290,228 @@ def anchor_si_add(m, pid, srcs):
     wr(out, "\n".join(lines + [""] + body))
     print(f"{pid}_SI: {len(pages)} pages added after page {n0} ({'; '.join(spans)}), paragraphs s{last_id + 1:04d} to s{n:04d}, "
           f"{chars} chars via {', '.join(dict.fromkeys(hows))} -> {relp(out, m.root)}")
-    anchor_text_warnings(body, chars, len(pages))
+    anchor_text_warnings(body, chars, len(pages)); glyphs_said(pid, finds, body)
+
+
+def glyph_unmark(t, second=False):
+    """An anchored text with each mark ⟦m|µ?⟧ read one way: what the text layer gives, or the sign the page seems to print."""
+    return GLYPH_MARK.sub(lambda mo: (mo.group(2) or mo.group(1)) if second else mo.group(1), t)
+
+
+def glyph_finds(m, pid, part=""):
+    """What `read_glyphs` finds in a source's PDF, kept on this computer against the PDF's checksum and GLYPH_READER as the
+    displayed equations are; None where the PDF or PyMuPDF is not here or the file cannot be read."""
+    def make():
+        name = f"{pid}{part}.pdf"; pdf = J(SRC(m.root, pid), name)
+        if not os.path.exists(pdf): return None
+        key = (m.sums().get(name) or sha(pdf)) + f"-g{GLYPH_READER}"; f = J(m.root, "index", ".scratch", "cache", f"glyphs-{pid}{part}.json")
+        try:
+            d = json.loads(rd(f)) if os.path.exists(f) else {}
+            if d.get("key") == key: return d["finds"]
+        except (ValueError, KeyError, OSError): pass
+        try:
+            try: import pymupdf as fitz
+            except ImportError: import fitz
+        except ImportError: return None
+        n_ = m.__dict__["_glyphs_read"] = m.__dict__.get("_glyphs_read", 0) + 1
+        if n_ == 25: print("reading the sources' PDFs for the characters their text layers lose, once on this computer (kept in index/.scratch/cache; a later run or a new version of the tool does not read them again) …", file=sys.stderr)
+        finds = []
+        try: pdf_pages(pdf, finds)
+        except (Exception, SystemExit): return None
+        try:
+            os.makedirs(os.path.dirname(f), exist_ok=True)
+            with open(f + ".tmp", "w", encoding="utf-8") as h: json.dump({"key": key, "finds": finds}, h)
+            os.replace(f + ".tmp", f)
+        except OSError: pass
+        return finds
+    return once(m, ("glyphs", pid, part), make)
+
+
+def glyph_places(m, pid):
+    """The places of a source's anchored text that are not what the page prints, or that nobody could read:
+    [dict(para, page, got, sign, how, before, after)]. In a text anchored since 2.3.16 they are marked, ⟦m|µ?⟧, and read from
+    the text; in one anchored before, a control or private-use character is in the text, and a letter that is another sign
+    is found by reading the PDF again. Anchored text is ground truth and is never rewritten: it is only reported on."""
+    def make():
+        out, bl = [], m.blocks(pid)
+        for part, letter in PARTS.items():
+            p = J(SRC(m.root, pid), pid + part + "_text.md")
+            if not os.path.exists(p): continue
+            mine, pages = [(a, pg, t) for a, (pg, t) in bl.items() if a[0] == letter], defaultdict(list)
+            known = Counter()   # the lost characters of a paragraph that a find of the PDF accounts for
+            if not re.match(r"# .*" + GLYPHS_READ_HEAD, rd(p)[:300]):
+                for a, pg, t in mine: pages[pg].append((a, t, squeeze(t)))
+                for pg, got, sign, how, before, after, _font in glyph_finds(m, pid, part) or []:
+                    key, lost = squeeze(before[-14:] + got + after[:8]), is_lost(got)
+                    if len(key) < 4 and not lost: continue   # a piece of a displayed equation, which is read from its image
+                    a = next((a for a, t, sq in pages[pg] if sq.count(key) > known[a, key] and (not lost or t.count(got) > known[a, got])), None)   # one phrase may stand in two legends of a page
+                    if a is None and len(key) > 8:   # the words after it, or before it, are another paragraph's
+                        ends, starts = [squeeze(before[-14:] + got + after[:k]) for k in range(8)], [squeeze(before[len(before) - k:] + got + after[:12]) for k in range(1, 14)]
+                        a = next((a for a, t, sq in pages[pg] if any(len(e) > 5 and sq.endswith(e) for e in ends) or any(len(e) > 8 and sq.startswith(e) for e in starts)), None)
+                    if a: known[a, got] += 1; known[a, key] += got != key; out.append(dict(para=a, page=pg, got=got, sign=sign, how=how, before=before, after=after))
+            for a, pg, t in mine:
+                for mo in GLYPH_MARK.finditer(t): out.append(dict(para=a, page=pg, got=mo.group(1), sign=mo.group(2), how="shape" if mo.group(1) else "none", before=glyph_unmark(t[max(0, mo.start() - 40):mo.start()])[-24:], after=glyph_unmark(t[mo.end():mo.end() + 30])[:12]))
+                for k, ch in enumerate(t):
+                    if is_lost(ch):
+                        if known[a, ch] > 0: known[a, ch] -= 1; continue
+                        out.append(dict(para=a, page=pg, got=ch, sign="", how="none", before=t[max(0, k - 24):k], after=t[k + 1:k + 13]))
+        return out
+    return once(m, ("glyph-places", pid), make)
+
+
+GLYPH_BEFORE_NUMBER = {"−": r"[-−–]|minus|negative|below|decreas|reduc|less|lower|loss|fall|drop", "∼": r"[~∼≈]|\b(?:about|approx\w*|around|roughly|nearly|almost|circa|ca\.|some|estimated)\b"}
+GLYPH_BEFORE_NUMBER.update({"≈": GLYPH_BEFORE_NUMBER["∼"], "<": r"[<≤]|less|below|under|fewer|smaller|lower|within|up to|at most", ">": r"[>≥]|more|above|over|greater|larger|exceed|at least|higher|beyond"})
+GLYPH_BEFORE_NUMBER.update({"≤": GLYPH_BEFORE_NUMBER["<"], "≥": GLYPH_BEFORE_NUMBER[">"]})
+
+
+def glyph_misread(x):
+    """What a place does to a number: ("unit", the number, the unit as the anchored text gives it, the unit the page prints),
+    ("sign", the number, "", the sign lost before it), or None where no number hangs on it."""
+    if x["sign"] and x["sign"] in "μµ°Ω":
+        pre, post = re.search(r"[A-Za-z]*$", x["before"]).group(0) if x["got"].strip() else "", re.match(r"[A-Za-z]*", x["after"]).group(0)
+        num = re.search(r"(\d+(?:[.,]\d+)*)[\s-]*$", x["before"][:len(x["before"]) - len(pre)])
+        got = x["got"] if not is_lost(x["got"]) and x["got"] else ""
+        return ("unit", num.group(1), pre + got + post, pre + x["sign"] + post) if num and got else None
+    if x["sign"] in GLYPH_BEFORE_NUMBER and not re.search(r"[\d.)]\s*$|\w$", x["before"]):   # not a range, nor the exponent of κ−1 or ml−1
+        num = re.match(r"\s?(\d+(?:[.,]\d+)*)", x["after"])
+        return ("sign", num.group(1), "", x["sign"]) if num and not x["got"].isdigit() else None
+    return None
+
+
+def glyph_shown(ch): return ch if ch and not is_lost(ch) else f"\\x{ord(ch):02x}" if ch else "nothing"
+
+
+def glyphs_looked(m, pid):
+    """The `glyphs_read` lines of a source card: (how many places the last look covered, the text of every line)."""
+    vs = m.cards[pid].all("glyphs_read") if pid in m.cards else []
+    ns = [int(mo.group(1)) for v in vs for mo in [re.search(r"\|\s*(\d+) places?\s*\|", v)] if mo]
+    return (max(ns) if ns else 10 ** 9 if vs else 0), " ".join(vs)
+
+
+def glyph_elsewhere(m, pid, x, w):
+    """The first paragraph of a source that prints the number of a misread place the way the text layer gives it: 300 mM, the
+    stock, in a paper whose 300 μM, the final concentration, also reads 300 mM; or a plain 70 % beside a ∼70 %. A card
+    that says so may be right, and only the page tells. "" where every occurrence is one that was misread."""
+    kind, num, wrong, right = w; n = r"(?<![\w.,])" + re.escape(num); span = r"(?:\s*-?\s*(?:[-–−]|to\b|and\b|or\b)\s*-?\d[\d.,]*)?"
+    if kind == "unit":
+        rx = re.compile(n + r"\s*-?" + re.escape(wrong) + r"(?![A-Za-z])"); same = Counter(y["para"] for y in glyph_places(m, pid) if (glyph_misread(y) or ())[:3] == (kind, num, wrong))
+        return next((a for a, (_pg, t) in m.blocks(pid).items() if len(rx.findall(glyph_unmark(t))) > same[a]), "")
+    unit = re.match(r"\s?" + re.escape(num) + span + r"\s*-?([%‰]|[^\W\d_]+)", x["after"]); lost = {"−": "-−–", "∼": "~∼≈", "≈": "~∼≈"}.get(right, "<>≤≥")
+    if not unit: return ""   # a bare number: the same digits elsewhere may be anything
+    rx = re.compile(n + span + r"\s*-?" + re.escape(unit.group(1)))
+    for a, (_pg, t) in m.blocks(pid).items():
+        t = GLYPH_MARK.sub(lambda mo: mo.group(2) or mo.group(1) or "\x01", t)
+        for mo in rx.finditer(t):
+            b = t[:mo.start()].rstrip(" ")[-1:]
+            if not (b and (b in lost or b == x["got"] or is_lost(b))): return a
+    return ""
+
+
+def glyph_cards(m, pid):
+    """[(card, place, what it does)] for each live card of a source whose own words carry a number with the unit or without
+    the sign that the text layer lost at its anchored passage: {"unit": 36 mM where the page prints 36 μM}. Only where
+    every place that prints the number was misread: a paper may print both (`glyph_elsewhere`)."""
+    def make():
+        by, out, looked = defaultdict(list), [], glyphs_looked(m, pid)[1]
+        for x in glyph_places(m, pid):
+            w = glyph_misread(x)
+            if w and not glyph_elsewhere(m, pid, x, w): by[x["para"]].append((x, w))
+        for c in (source_evidence(m, pid) if by else []):
+            if re.search(r"(?<!\d)" + c.id + r"(?!\d)", looked): continue   # the reader who looked says the card stands
+            said = unicodedata.normalize("NFKC", " ".join([c.title, plain(c.prose())] + [plain(v) for k in ("value", "when", "stat") for v in c.all(k)]))
+            for a in m.anchors(c):
+                for x, (kind, num, wrong, right) in by.get(a, []):
+                    n = r"(?<![\w.,])" + re.escape(num)   # nor the 18 of a name such as S18
+                    if kind == "unit":
+                        rx = n + r"\s*-?" + re.escape(wrong) + r"(?![A-Za-z])"
+                        if not re.search(rx, said) or right in said and not re.search(rx, re.sub(r"[\"“][^\"“”]{1,60}[\"”]", "", said)): continue   # quoted as what the text file gives, beside what the page prints
+                        out.append((c, x, f"says '{num} {wrong}' where the page prints '{num} {right}'"))
+                    elif any(mo and mo.group(0).lstrip("+-−") == num for v in c.all("value") for mo in [value_number(m.pair(v)[1])]) and not re.search(GLYPH_BEFORE_NUMBER[right], said, re.I):
+                        out.append((c, x, f"gives {num} where the page prints '{right}{num}'"))
+        seen = set(); return [(c, x, w) for c, x, w in out if (c.id, w) not in seen and not seen.add((c.id, w))]
+    return once(m, ("glyph-cards", pid), make)
+
+
+def glyph_sources(m, only=None):
+    """The sources whose anchored text is there to be read for lost characters."""
+    return [c.id for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and not c.get("retired") and (not only or c.id == only) and m.blocks(c.id)]
+
+
+def check_glyphs(m, W, only=None):
+    """2.3.16 in `check`: a source whose anchored text holds characters that are not what the page prints, until its card
+    says somebody looked at them; and a card that took over a unit or a number from such a place."""
+    for pid in glyph_sources(m, only):
+        xs = glyph_places(m, pid)
+        for c, x, w in glyph_cards(m, pid):
+            W.append(f"{c.id}: {w} (^{x['para']}, page {x['page']}; the PDF's text layer gives '{glyph_shown(x['got'])}'): read the page and correct the card, or name the card in the source's glyphs_read line as standing")
+        if len(xs) > glyphs_looked(m, pid)[0]:
+            top = ranked(Counter((x["got"], x["sign"]) for x in xs))[:4]
+            W.append(f"{pid}: {len(xs)} characters of its anchored text are not what the page prints, or could not be read (" + ", ".join(f"{glyph_shown(g)} → {s or '?'} {n}" for (g, s), n in top) + (" …" if len({(x['got'], x['sign']) for x in xs}) > 4 else "")
+                     + f"): `mesh.py anchor {pid} --glyphs` lists them and the cards they touch; look at those on the page, then record it with `--read \"<what was looked at and corrected>\"`")
+
+
+def cmd_anchor_glyphs(m, pid, args):
+    """`anchor P012 --glyphs [--all]`: the characters of a source's anchored text that are not what the page prints, by kind,
+    then each place where a number or a unit hangs on one, with the cards anchored there. The text is ground truth and is
+    not rewritten. `--read "<what was looked at and corrected>" [--by <who>]` writes the `glyphs_read` line on the source card."""
+    if pid not in m.cards or m.cards[pid].fam != "source": sys.exit(f"anchor --glyphs: no source card {pid}")
+    xs = glyph_places(m, pid); o, _rest = opts(args, ("--read", "--by"), ("--glyphs", "--all"))
+    if o.get("read"):
+        if len(o["read"].split()) < 3: sys.exit("anchor --glyphs --read: say in a few words what was looked at and what was corrected; name a card that stands as it is")
+        line = f"- glyphs_read:: {TODAY} | {len(xs)} place{'s' * (len(xs) != 1)} | {o.get('by') or 'a reader'} — {' '.join(o['read'].split())}"
+        wr(m.cards[pid].path, add_code_line(m.cards[pid].raw, "glyphs_read", line)); print(f"{pid}: {line[2:]}"); return
+    if not xs: print(f"{pid}: no character of its anchored text is known to differ from the page" + ("" if glyph_finds(m, pid) is not None else " (the PDF is not here, so only the text itself was looked at)")); return
+    print(f"{pid}: {len(xs)} characters of its anchored text are not what the page prints, or could not be read, in {len({x['para'] for x in xs})} paragraphs. The anchored text is ground truth and is not rewritten: this list says what the page prints.")
+    groups = defaultdict(list)
+    for x in xs: groups[x["got"], x["sign"], x["how"]].append(x)
+    how = {"name": "by the font's own encoding or the glyph's name", "shape": "by its drawn shape: look at the page", "none": "not known: read the page"}
+    say = lambda x: f"^{x['para']} (page {x['page']}): “{''.join(ch if not is_lost(ch) else '·' for ch in x['before'])}[{glyph_shown(x['got'])}]{''.join(ch if not is_lost(ch) else '·' for ch in x['after'])}”"
+    for (got, sign, h), ys in sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+        print(f"  {glyph_shown(got):<7} → {sign or '?'}  {len(ys):>4}  {how[h]}; e.g. {say(ys[0])}")
+    num = [(x, w) for x in xs for w in [glyph_misread(x)] if w]; at = defaultdict(list)
+    for c in source_evidence(m, pid):
+        for a in m.anchors(c): at[a].append(c.id)
+    hit = defaultdict(list)
+    for c, x, w in glyph_cards(m, pid): hit[id(x)].append(f"{c.id} {w}")
+    if num:
+        num.sort(key=lambda t: (not hit.get(id(t[0])), not at.get(t[0]["para"]), t[0]["para"])); show = num if "--all" in args else num[:40]
+        print(f"\nWhere a number hangs on one ({len(num)}), those a card took over first:")
+        for x, (kind, n, wrong, right) in show:
+            also = "" if hit.get(id(x)) else glyph_elsewhere(m, pid, x, (kind, n, wrong, right))
+            print(f"  {say(x)}: the page prints " + (f"{n} {right}, not {n} {wrong}" if kind == "unit" else f"{right}{n}") + (" · CARD TO CORRECT: " + "; ".join(hit[id(x)]) if hit.get(id(x)) else f" · cards anchored there: {', '.join(at[x['para']][:6])}" if at.get(x["para"]) else "") + (f" · ^{also} prints {n} {wrong}".rstrip() + " as well, so no card is named" if also else ""))
+        if len(show) < len(num): print(f"  … {len(num) - len(show)} more (`--all`)")
+    done = glyphs_looked(m, pid)[1]
+    print("\n" + (f"On the source card: {done}" if done else f"When the places that matter have been read on the page and the cards corrected: python3 tools/mesh.py anchor {pid} --glyphs --read \"<what was looked at and corrected>\" --by \"<who>\""))
+
+
+def glyphs_said(pid, finds, body):
+    """What `anchor` prints of the characters the text layer lost: those written as the page prints them, those marked in the
+    text for a reader, and those nothing could read, each with a count, a sample and its page."""
+    text = "\n".join(body); cnt = Counter((x[1], x[2], x[3]) for x in finds); first = {}
+    for x in finds: first.setdefault((x[1], x[2], x[3]), x)
+    say = lambda x: "“" + "".join(ch if not is_lost(ch) else "·" for ch in x[4][-18:]) + f"[{glyph_shown(x[1])}]" + "".join(ch if not is_lost(ch) else "·" for ch in x[5][:10]) + f"” page {x[0]}"
+    named = Counter()
+    for (_g, sign, how), n in cnt.items(): named[sign] += n if how == "name" else 0
+    if +named: print(f"glyphs: {sum(named.values())} characters that the PDF's text layer loses are written as the page prints them, from the font's own encoding or the name of the glyph: " + ", ".join(f"{s} {n}" for s, n in ranked(+named)))
+    marked = [(k, n) for k, n in ranked(cnt) if k[2] == "shape"]
+    if marked:
+        print(f"warn: {sum(n for _k, n in marked)} letters or signs are drawn on the page as something else than the text layer says; each is marked in the text, ⟦m|µ?⟧: the text layer's, then what the drawing looks like. Read the page where one touches a number or a unit:")
+        for (g, s, h), n in marked[:12]: print(f"      {glyph_shown(g)} → {s or '?'}  {n}  {say(first[g, s, h])}")
+        if len(marked) > 12: print(f"      … {len(marked) - 12} more kinds")
+    unread, left = [(k, n) for k, n in ranked(cnt) if k[2] == "none"], Counter(ch for ch in text if is_lost(ch))
+    if unread:
+        print(f"warn: {sum(n for _k, n in unread)} characters could not be read; each run of them is marked ⟦?⟧ in the text:")
+        for (g, s, h), n in unread[:8]: print(f"      {glyph_shown(g)}  {n}  {say(first[g, s, h])} (font {first[g, s, h][6]})")
+        if len(unread) > 8: print(f"      … {len(unread) - 8} more kinds")
+    if left:
+        print(f"warn: {sum(left.values())} control or private-use characters are left in the anchored text:")
+        for ch, n in ranked(left)[:8]:
+            page, l = 0, ""
+            for l in body:
+                mo = re.match(r"## Page (\d+)", l); page = int(mo.group(1)) if mo else page
+                if ch in l: break
+            k = l.find(ch); print(f"      {glyph_shown(ch)}  {n}  “{''.join(c if not is_lost(c) else '·' for c in l[max(0, k - 18):k])}[{glyph_shown(ch)}]{''.join(c if not is_lost(c) else '·' for c in l[k + 1:k + 11])}” page {page}")
+    if marked or unread or left: print(f"      `mesh.py anchor {pid} --glyphs` lists the places once the source card exists; `check` asks until the card says they were looked at (`--glyphs --read`).")
 
 
 NUMLABEL = re.compile(r"[-−–]?\d+(?:\.\d+)?%?")
@@ -3042,6 +3746,48 @@ def cmd_crops(m, args):
     cmd_log(m, f"crops: {len(done)} PNG crops converted to WebP ({mb(was)} -> {mb(now)}, {how}); {edits} embeds and mentions rewritten")
 
 
+def figure_name(t):
+    """A panel's name as its files and anchors have it: F7E is F7e, and 'Figure 4—figure supplement 1' or F4s1 is F4-s1 (2.3.16)."""
+    s = " ".join(str(t).split())
+    mo = re.fullmatch(r"(?:Fig(?:ure)?\.?\s*)?(?:S?F)?(\d+)\s?[—–-]?\s?(?:(?:fig(?:ure)?\.?\s*)?suppl(?:ement)?\.?\s*|s)(\d+)([A-Za-z]*)", s, re.I)
+    if mo: return f"F{mo.group(1)}-s{mo.group(2)}{mo.group(3).lower()}"
+    mo = re.fullmatch(r"(S?[TF]\d+)([A-Za-z]*)(-[A-Za-z0-9]+)?", s)
+    return mo.group(1) + mo.group(2).lower() + (mo.group(3) or "").lower() if mo else s
+
+
+def crop_key(a):
+    """The part of a crop's or a data file's name that an anchor gives: SF3 for SI-F3, F2c and F4-s1b as they stand."""
+    return "S" + a[3:] if a.startswith("SI-") else a
+
+
+def outline_points(dr):
+    """The corners of a filled path in order, one list a loop, its curves sampled at thirds."""
+    loops = []
+    def go(ps):
+        if loops and abs(loops[-1][-1][0] - ps[0][0]) < 0.05 and abs(loops[-1][-1][1] - ps[0][1]) < 0.05: loops[-1] += ps[1:]
+        else: loops.append(list(ps))
+    for it in dr["items"]:
+        if it[0] == "l": go([(it[1].x, it[1].y), (it[2].x, it[2].y)])
+        elif it[0] == "c":
+            p = it[1:5]; go([(sum(k * q.x for k, q in zip(ws, p)), sum(k * q.y for k, q in zip(ws, p))) for t in (0, 1 / 3, 2 / 3, 1) for ws in [((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)]])
+    return loops
+
+
+def outline_centre(dr, n=80):
+    """A curve that the PDF draws as the filled outline of its stroke, as points along its centre: [(x, y)]; [] where the
+    path is no long thin shape. Its two sides are met at each of `n` places along x, and the centre is halfway."""
+    loops = outline_points(dr); r = dr["rect"]
+    if not loops or r.width < 20: return []
+    area = sum(abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(l, l[1:] + l[:1]))) / 2 for l in loops); around = sum(math.dist(a, b) for l in loops for a, b in zip(l, l[1:] + l[:1]))
+    if not around or 2 * area / around > 3 or around < 1.6 * r.width: return []
+    out = []
+    for k in range(n):
+        x = r.x0 + (k + 0.5) / n * r.width
+        ys = sorted(a[1] + (x - a[0]) / (b[0] - a[0]) * (b[1] - a[1]) for l in loops for a, b in zip(l, l[1:] + l[:1]) if (a[0] <= x) != (b[0] <= x))
+        out += [(x, (lo + hi) / 2) for lo, hi in zip(ys[::2], ys[1::2])] if len(ys) % 2 == 0 else []
+    return out
+
+
 def cmd_figure(m, args):
     """figure P012 <page> [--si]: the page with a coordinate grid and an inventory, to choose a panel's box.
     figure P012 <page> <x0,y0,x1,y1> <name> [--si] [--logx] [--logy] [--ycal v@pos,v@pos] [--xcal ...] [--force]:
@@ -3054,7 +3800,7 @@ def cmd_figure(m, args):
     except ImportError: sys.exit("figure needs PyMuPDF (pip install pymupdf)")
     opt = {x.split("=")[0]: (x.split("=", 1)[1] if "=" in x else True) for x in args if x.startswith("--")}
     a = [x for x in args if not x.startswith("--")]
-    for k in ("--ycal", "--xcal", "--yticks"):  # "--ycal 0@512,0.8@340" given as two words
+    for k in ("--ycal", "--xcal", "--yticks", "--xticks"):  # "--ycal 0@512,0.8@340" given as two words
         if k in opt and opt[k] is True and k in args and args.index(k) + 1 < len(args): opt[k] = args[args.index(k) + 1]; a.remove(opt[k])
     if len(a) < 2: sys.exit("figure <P###> <page> [x0,y0,x1,y1 <name>] [--si]")
     pid, pno, part = a[0], int(a[1]), "_SI" if "--si" in opt else ""
@@ -3062,7 +3808,8 @@ def cmd_figure(m, args):
     if not os.path.exists(pdf): sys.exit(f"figure: no {relp(pdf, m.root)}")
     doc = fitz.open(pdf); page = doc[pno - 1]
     if len(a) < 4: return figure_grid(m, fitz, page, pid + part, pno)
-    clip, name = fitz.Rect(*[float(x) for x in a[2].split(",")]), a[3]
+    clip, name = fitz.Rect(*[float(x) for x in a[2].split(",")]), figure_name(" ".join(a[3:]))
+    if name != a[3]: print(f"note: '{' '.join(a[3:])}' is named {name}, which is also how a card anchors it (panel letters small; a figure supplement as F4-s1, its panel b as F4-s1b)")
     if re.fullmatch(r"eq[0-9a-z]+", name):  # an equation (eq4 for a numbered one, eqf5b for one inside Fig. 5B): the image only, for transcribing into LaTeX
         pad = fitz.Rect(clip.x0 - 2, clip.y0 - 2, clip.x1 + 2, clip.y1 + 2)
         out = save_crop(m, page.get_pixmap(dpi=300, clip=pad), J(SRC(m.root, pid), f"{pid}-{name}"))
@@ -3070,7 +3817,7 @@ def cmd_figure(m, args):
               f"embed the image under it with ![[{os.path.basename(out)}]], add '- equation:: <the same LaTeX> ({name.replace('eq', 'eq. ')})' and an anchor '{name}, p{pno}',\n"
               f"then check the transcription with: python3 tools/mesh.py latex <card id>")
         return
-    if not re.fullmatch(r"S?[TF]\d+[a-z]*(-[a-z0-9]+)?", name): sys.exit("figure: name the panel F2, F5c, SF3 (supplementary figure 3) or F2-left, or an equation eq4")
+    if not re.fullmatch(r"S?[TF]\d+[a-z]*(-[a-z0-9]+)?", name): sys.exit("figure: name the panel F2, F5c, SF3 (supplementary figure 3), F4-s1b (panel b of Figure 4—figure supplement 1) or F2-left, or an equation eq4")
     d = SRC(m.root, pid); csv = J(d, f"{pid}-{name}.csv")
     if os.path.exists(csv) and "--force" not in opt:  # never overwrite a data file that may have been checked by hand
         sc = J(m.root, "index", ".scratch"); os.makedirs(sc, exist_ok=True); csv = J(sc, os.path.basename(csv))
@@ -3141,8 +3888,37 @@ def cmd_figure(m, args):
             if f and (not best or len(pairs) > best["ticks"]):
                 best = {"fit": f, "ticks": len(pairs), "how": "tick marks" if marks_ == len(pairs) else "label centres", "err_pos": 0.25 if marks_ == len(pairs) else 1.0, "range": (min(vals_), max(vals_)), "span": max(p_ for p_, _v in pairs) - min(p_ for p_, _v in pairs)}
         return best
+    thin = [sg for sg in segs if sg[4].get("color")] + [(r_.x0, (r_.y0 + r_.y1) / 2, r_.x1, (r_.y0 + r_.y1) / 2, dr) if r_.width > r_.height else ((r_.x0 + r_.x1) / 2, r_.y0, (r_.x0 + r_.x1) / 2, r_.y1, dr) for dr in drs for it in dr["items"] if it[0] == "re" for r_ in [fitz.Rect(it[1])] if min(r_.width, r_.height) < 1.2]
+    def ticks_drawn(kind):
+        """Where the tick marks of an axis stand when its labels are no text: short marks that end on one long line, bottom
+        to top or left to right; of long and short ones, the long."""
+        a0, a1, b0, b1 = (0, 2, 1, 3) if kind == "y" else (1, 3, 0, 2)   # along the mark, and along the axis
+        size = clip.height if kind == "y" else clip.width; best = []
+        axes = [sg for sg in thin if sg[a1] - sg[a0] < 0.6 and sg[b1] - sg[b0] > 0.3 * size]
+        for ax in axes:
+            hit = [sg for sg in thin if sg[b1] - sg[b0] < 0.6 and 0.8 < sg[a1] - sg[a0] < 12 and min(abs(sg[a0] - ax[a0]), abs(sg[a1] - ax[a0])) < 1.2 and ax[b0] - 1 <= (sg[b0] + sg[b1]) / 2 <= ax[b1] + 1]
+            top = max((sg[a1] - sg[a0] for sg in hit), default=0); at = []
+            for p_ in sorted((sg[b0] + sg[b1]) / 2 for sg in hit if sg[a1] - sg[a0] > 0.8 * top):
+                if not at or p_ - at[-1] > 0.8: at.append(p_)
+            if len(at) > len(best): best = at
+        if len(best) < 3:   # no line joins them: at least three equal marks in one row, evenly spaced
+            rows_ = defaultdict(set)
+            for sg in thin:
+                if sg[b1] - sg[b0] < 0.6 and 0.8 < sg[a1] - sg[a0] < 12: rows_[round(sg[a0], 1), round(sg[a1], 1)].add(round((sg[b0] + sg[b1]) / 2, 2))
+            for at in map(sorted, rows_.values()):
+                gaps = [y - x for x, y in zip(at, at[1:])]
+                if len(at) > max(2, len(best)) and min(gaps) > 0.03 * size and max(gaps) < 1.03 * min(gaps): best = at
+        return (best[::-1] if kind == "y" else best) if len(best) > 1 else []
+    drawn_ticks = {}
+    def from_ticks(kind, log):   # the labels are outlines: the marks are in the drawing, and only their values are asked for (2.3.16)
+        at = drawn_ticks[kind] = ticks_drawn(kind); given = opt.get(f"--{kind}ticks")
+        if given in (None, True) or not at: return None
+        vs = [float(t) for t in str(given).split(",")]
+        if len(vs) != len(at): sys.exit(f"figure: --{kind}ticks gives {len(vs)} values and the drawing has {len(at)} tick marks on the {kind} axis, at {', '.join(f'{p_:.1f}' for p_ in at)} ({'bottom to top' if kind == 'y' else 'left to right'}, in points): give one value for each, or --{kind}cal value@position,... for some of them")
+        return {"fit": axis_fit(list(zip(at, vs)), log), "ticks": len(at), "how": "the tick marks of the drawing, their values given by hand", "err_pos": 0.25, "range": (min(vs), max(vs)), "span": max(at) - min(at)}
     manual_y = opt.get("--ycal") if opt.get("--ycal") is not True else None
     ycal, xcal = calib("y", manual_y, "--logy" in opt), calib("x", opt.get("--xcal") if opt.get("--xcal") is not True else None, "--logx" in opt)
+    ycal, xcal = ycal or from_ticks("y", "--logy" in opt), xcal or from_ticks("x", "--logx" in opt)
     # A panel with a second y axis on the right: every series would be converted through one of them, silently wrong for the other (issue #15)
     mid = (clip.x0 + clip.x1) / 2
     side = lambda keep: [r for r in nums if keep((r[0][0] + r[0][2]) / 2 < mid)]
@@ -3171,7 +3947,9 @@ def cmd_figure(m, args):
     for w in words:  # words grouped into text lines, for legends and category labels
         lines_.setdefault((w[5], w[6]), []).append(w)
     tlines = [(fitz.Rect(min(w[0] for w in ws), min(w[1] for w in ws), max(w[2] for w in ws), max(w[3] for w in ws)), " ".join(w[4] for w in sorted(ws, key=lambda w: w[0]))) for ws in lines_.values()]
-    legend, boxes, marks_, verts = {}, [], [], []
+    legend, boxes, marks_, verts, letters_, outlined, outlines = {}, [], [], [], [], [], 0
+    def letter(dr, r, kinds):   # a letter or a digit drawn as its outline: straight and curved pieces mixed, or too many of them for a marker
+        n_ = len(dr["items"]); return "c" in kinds and ("l" in kinds and n_ > 5 or n_ > 8 or not 0.6 < r.width / max(r.height, 0.1) < 1.67)
     for dr in drs:
         r, fill, kinds = fitz.Rect(dr["rect"]), dr.get("fill"), {it[0] for it in dr["items"]}
         if r.width > 0.9 * clip.width and r.height > 0.9 * clip.height: continue  # frame or background
@@ -3179,7 +3957,10 @@ def cmd_figure(m, args):
             right = [t for t in tlines if 0 <= t[0].x0 - r.x1 <= 15 and abs((t[0].y0 + t[0].y1) / 2 - (r.y0 + r.y1) / 2) < 4]
             if r.width < 12 and r.height < 12 and right: legend[hexc(fill)] = right[0][1]; continue
             if r.width >= 1.0 and r.height >= 0.3 and kinds <= {"re", "l", "qu"} and len(dr["items"]) <= 6 and not (r.width < 7 and r.height < 7 and "re" not in kinds): boxes.append((r, hexc(fill)))
-            elif r.width < 8 and r.height < 8: marks_.append((r, hexc(fill)))
+            elif r.width < 8 and r.height < 8: (letters_ if letter(dr, r, kinds) else marks_).append((r, hexc(fill)))
+            elif not white(fill) and len(dr["items"]) > 6:
+                mid_ = outline_centre(dr); outlines += bool(mid_)
+                outlined += [(p_, hexc(fill)) for p_ in mid_]
         elif dr.get("color") and "l" in kinds:  # a data line is a connected path with at least one sloping segment; caps and whiskers are not
             chains = []
             for it in [it for it in dr["items"] if it[0] == "l"]:
@@ -3188,6 +3969,10 @@ def cmd_figure(m, args):
                 else: chains.append([p_, q_])
             for ch in chains:
                 if len(ch) >= 3 and any(abs(a_.x - b_.x) > 0.5 and abs(a_.y - b_.y) > 0.5 for a_, b_ in zip(ch, ch[1:])): verts += [(pt, hexc(dr["color"])) for pt in ch]
+    tall = {round(r.height, 1) for r, _c in letters_}; ink = {c_ for _r, c_ in letters_}
+    if len(letters_) > 3:   # beside outlined letters, a straight-sided shape of their height and colour is one of them: E, L, 1
+        same = [mk for mk in marks_ if mk[1] in ink and any(abs(mk[0].height - h_) < 0.25 for h_ in tall) and not 0.85 < mk[0].width / max(mk[0].height, 0.1) < 1.18]
+        marks_ = [mk for mk in marks_ if mk not in same]; letters_ += same
     if ycal: ycal["grid"] = lattice([b[0].y0 for b in boxes] + [mk[0].y0 for mk in marks_] + [p_.y for p_, _c in verts])
     if xcal: xcal["grid"] = lattice([b[0].x0 for b in boxes] + [mk[0].x0 for mk in marks_] + [p_.x for p_, _c in verts])
     vsegs = [sg for sg in segs if sg[2] - sg[0] < 0.4 and sg[3] - sg[1] > 0.8 and sg[3] - sg[1] < 0.8 * ((ycal or {}).get("span") or clip.height)]  # not the axis line
@@ -3232,6 +4017,7 @@ def cmd_figure(m, args):
         add("bar", col, (r.x0 + r.x1) / 2, ypos, r.x0, r.x1)
     for r, col in sorted(marks_, key=lambda b: b[0].x0): add("marker", col, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, r.x0, r.x1)
     for p_, col in verts: add("line", col, p_.x, p_.y, p_.x, p_.x)
+    for (x_, y_), col in outlined: add("line", col, x_, y_, 1e9, -1e9)   # samples of a curve: no error bar or category is looked for
     def fmt(v, e):
         if v is None: return ""
         dec = max(0, min(6, -math.floor(math.log10(e)) + 1)) if e else 4
@@ -3241,7 +4027,10 @@ def cmd_figure(m, args):
         if cal:
             a_, b_, rms = cal["fit"]
             head.append(f"# {k} axis: {'log' if log else 'linear'}, {cal['ticks']} ticks from {cal['range'][0]:g} to {cal['range'][1]:g}, placed by {cal['how']}; fit residual {rms:.2g}; position error {cal['err_pos']} pt" + (f"; the drawing sits on a {cal['grid']:.2f} pt grid, which limits precision" if cal.get("grid") else ""))
-        else: head.append(f"# {k} axis: not calibrated (no numeric tick labels found; give --{k}cal value@position,value@position)")
+        elif drawn_ticks.get(k): head.append(f"# {k} axis: not calibrated: its tick labels are no text (a journal may draw them as outlines). {len(drawn_ticks[k])} tick marks found at {', '.join(f'{p_:.1f}' for p_ in drawn_ticks[k])} ({'bottom to top' if k == 'y' else 'left to right'}, in points): read their values off the image and run this again with --{k}ticks v1,v2,... in that order" + (f" (and --log{k} for a log axis)" if not log else ""))
+        else: head.append(f"# {k} axis: not calibrated (no numeric tick labels and no tick marks on an axis line found; give --{k}cal value@position,value@position, positions in points as the grid image of `figure {pid} {pno}` shows them)")
+    if letters_: head.append(f"# {len(letters_)} small shapes that look like letters or digits drawn as outlines are left out")
+    if outlines: head.append(f"# {outlines} curve{'s' * (outlines != 1)} drawn as the filled outline of a line, read along the centre of the outline (kind 'line'): the points are samples, not the paper's data points")
     if ycal2:
         head.append(f"# SECOND Y AXIS: numeric tick labels on both sides, {ycal2[0]['range'][0]:g} to {ycal2[0]['range'][1]:g} on the left and {ycal2[1]['range'][0]:g} to {ycal2[1]['range'][1]:g} on the right."
                     " Every y value below was converted through one axis, so the series belonging to the other is wrong. Read the panel once per axis (a box each, or --ycal value@position,... per series) and keep only the series that axis carries.")
@@ -3411,6 +4200,7 @@ def fill_card(m, pid, content, defaults, did):
             who = re.sub(r"\s*\((\d{4}[a-z]?|n\.d\.)\)", r" \1", short_cite(m.cards[pid]))
             shown = []
             for t in toks:
+                if re.fullmatch(r"F\d+-s\d+[a-z]*", t): shown.append("Fig. " + t[1:].replace("-s", "—figure supplement ")); continue
                 mo = re.fullmatch(r"(SI-)?(?:(F)(\d+[a-z]*)|(T)(\d+)|(eq)([0-9a-z]+))", t)  # the forms `check` accepts; SI-<name> is a data file, not a table
                 if mo: kind, num = next((mo.group(i), mo.group(i + 1)) for i in (2, 4, 6) if mo.group(i)); shown.append(("Supplementary " if mo.group(1) else "") + {"F": "Fig. ", "T": "Table ", "eq": "Eq. "}[kind] + num)
             where = [who, {"_SI": "Supplementary material", "_correction": "Correction"}.get(part)] + shown + [f"p. {page}"]
@@ -3444,9 +4234,10 @@ def cmd_split(m, batch, update=False):
     On an evidence card `split` also writes what the card already settles (`fill_card`)."""
     parts, made, skipped, fresh = re.split(r"^=== *(\S+?)(?:\.md)? *$", rd(batch), flags=re.M), 0, [], []
     defaults, did = [l.rstrip() for l in parts[0].split("\n") if re.match(r"- when::\s*\S", l) and not re.fullmatch(r"- when::\s*default\s*", l)], Counter()
+    batch_ = sorted(zip(parts[1::2], parts[2::2]), key=lambda t: not re.fullmatch(r"P\d{3}-(?!\d{3}-|claims$)[a-z0-9-]+", t[0])); names, unsourced = [], defaultdict(list)   # a source card first, wherever it stands in the batch: the Source line of the others is written from it (2.3.16)
     starts = sorted({mo.group(1) for nm in parts[1::2] for mo in [re.fullmatch(r"(P\d{3})-\d{3}-[a-z0-9-]+", nm)] if mo and not m.evidence(mo.group(1))})
     if starts and not update: proposal_gate(m, f"split (the first cards of {', '.join(starts)})"); space_gate(m, f"split (the first cards of {', '.join(starts)})"); calibration_gate(m, f"split (the first cards of {', '.join(starts)})")  # a paper's extraction begins here (1.39.1)
-    for name, content in zip(parts[1::2], parts[2::2]):
+    for name, content in batch_:
         ev, pg, cl = re.fullmatch(r"(P\d{3})(-\d{3})?-[a-z0-9-]+", name), re.fullmatch(r"([" + PG + r"])\d{3}-[a-z0-9-]+", name), re.fullmatch(r"(P\d{3})-claims", name)
         if cl: ev = None
         if ev: folder, cid = relp(SRC(m.root, ev.group(1)), m.root), ev.group(1) + (ev.group(2) or "")
@@ -3462,6 +4253,7 @@ def cmd_split(m, batch, update=False):
         if ev and ev.group(2):
             content, why = fill_card(m, ev.group(1), content, defaults, mine)
             if why: skipped.append(f"{name}: {why}"); continue
+            if not re.search(r"^\*\*Source:\*\*", content.split("\n## Codes")[0], re.M): unsourced[ev.group(1) if ev.group(1) not in m.cards else ""].append(cid)
         if ev and ev.group(2) and not update:  # new evidence card: same source, variable, value and conditions already carded?
             tmp = J(m.root, "index", f".new-{cid}-{os.getpid()}.md")  # one per process and card: agents split in parallel (issue #25)
             try: wr(tmp, content); new = Card(tmp, "evidence", cid)
@@ -3472,8 +4264,12 @@ def cmd_split(m, batch, update=False):
             fresh.append(new)
         if "\n## Codes" not in "\n" + content: content += "\n## Codes\n"
         if not re.search(r"^- id::", content, re.M): content = re.sub(r"^## Codes[ \t]*\n", f"## Codes\n- id:: {cid}\n", content, count=1, flags=re.M)
-        wr(path, content); made += 1; did.update(mine.keys())
-    print(f"{made} cards written" + ("; split filled in: " + ", ".join(f"{k} on {n}" for k, n in did.items()) if did else "") + "".join(f"\nskipped {x}" for x in skipped))
+        wr(path, content); made += 1; did.update(mine.keys()); names.append(name)
+        if ev and not ev.group(2): m.cards[cid] = Card(path, "source", cid)
+    unsourced = {pid: [i for i in ids if any(n.startswith(i + "-") for n in names)] for pid, ids in unsourced.items()}
+    print(f"{made} cards written" + ("; split filled in: " + ", ".join(f"{k} on {n}" for k, n in did.items()) if did else "") + "".join(f"\nskipped {x}" for x in skipped)
+          + "".join(f"\nno Source line on {', '.join(ids)}: " + (f"{pid} has no source card yet, and the line is written from its authors and year; write that card, then run this file again with --update" if pid else "no anchor of theirs gives a page; write the line yourself") for pid, ids in sorted(unsourced.items()) if ids)
+          + ("\nfiles, as a link names them ([[<id>]] alone will do: `build` writes the name out):" + "".join(f"\n  {n}" for n in names) if names else ""))
 
 def merged_refs(m):
     """Reference cards retired by `merge` ('- retired:: merged into [[X]]'), each with the live card that now stands for
@@ -3766,7 +4562,7 @@ def mark(m, only=None, force=False):
         try: import pymupdf as fitz
         except ImportError: import fitz
     except ImportError: return None
-    mp = J(m.root, "index", "marks.json"); marks = m.marks(); before = json.dumps(marks, sort_keys=True)
+    mp = J(m.root, "index", "marks.json"); marks = m.marks(); before = "" if m.__dict__.pop("_marks_damaged", False) else json.dumps(marks, sort_keys=True)   # a damaged file is written again even where nothing needs drawing (2.3.16)
     lp = J(m.root, "index", ".scratch", "marked.json")  # this computer's record of the copies it built: not versioned
     try: local = json.loads(rd(lp)) if os.path.exists(lp) else {}
     except ValueError: local = {}
@@ -3811,7 +4607,7 @@ def mark(m, only=None, force=False):
                 an = [strip(a) for a in m.anchors(c) if part_of(a) == part]
                 stated = [int(a[1:]) for a in an if re.fullmatch(r"p\d+", a)]
                 for a in an:  # each spot is (rank, page, quads): 0 the loc phrase, 1 the anchored paragraph, 2 a label, 3 the page
-                    lab = re.fullmatch(r"([TF])(\d+)[a-z]*", a)
+                    lab = re.fullmatch(r"([TF])(\d+)(?:[a-z]*|-s(\d+)[a-z]*)", a)
                     if a in bl:
                         hit = find([loc, " ".join(words[:6]), " ".join(words[-6:])], [bl[a][0]] + every)
                         if not hit:  # a phrase broken by a hyphenated line end still gets a highlight on its page (issue #16)
@@ -3824,7 +4620,7 @@ def mark(m, only=None, force=False):
                     elif lab:
                         n, T = lab.group(2), lab.group(1) == "T"
                         n_ = ("S" if part == "_SI" else "") + n
-                        names = [f"Table {n_}"] if T else [f"Figure {n_}", f"Fig. {n_}", f"Fig {n_}"]
+                        names = [f"Figure {n_}—figure supplement {lab.group(3)}", f"Figure {n_}–figure supplement {lab.group(3)}", f"Figure {n_}-figure supplement {lab.group(3)}"] if lab.group(3) else [f"Table {n_}"] if T else [f"Figure {n_}", f"Fig. {n_}", f"Fig {n_}"]
                         if part == "_SI": names += [f"Supplementary Table {n}"] if T else [f"Supplementary Figure {n}", f"Supplementary Fig. {n}", f"Supplementary Fig {n}"]  # as many supplements print it (issue #18)
                         hit = label_spot(fitz, doc, names, stated + every, flags)
                         spots.append((2, hit[0], hit[1][:1]) if hit else (3, (stated or [1])[0], None))
@@ -5076,6 +5872,8 @@ def cmd_health(m):
     days = lambda d: (datetime.date.today() - datetime.date.fromisoformat(str(d)[:10])).days if re.match(r"\d{4}-\d\d-\d\d", str(d)) else 0
     row = lambda c: f"{c.id} {one(c.title, 100)}"
     if completeness_line(m): print(completeness_line(m))  # 2.3.15: what the sources owe of their equations, symbols and figures
+    for x in (self_read_line(m), unnamed_quantities_line(m)):  # 2.3.16
+        if x: print(x)
     use, cited = defaultdict(list), {t for c in m.pages("KXGHETA") for k in PAGES[c.id[0]][3] for v in c.all(k) for t in m.ids(v)[0]}
     for c in m.cards.values():
         if c.fam in ("evidence", "page") and not c.get("retired"):
@@ -5395,7 +6193,32 @@ INGEST_FROM = "2026-12-24"  # a source first passed on or after this date is fin
 INGEST_WAITS = ("is a proposed concept",)  # warnings that wait on the user's decision, not on the session
 INGEST_FACTS = ("tested on the data it was fitted on", "not tested: the paper reports no test")  # what the paper did, said wherever its result is used: no line on the source clears it
 INGEST_KINDS = ("paper", "preprint", "thesis", "report")  # the kinds read from a PDF; own results and data sets come in by their own routes
-INGEST_STEPS = ["gather", "references", "extract", "draw", "verify", "complete", "link", "calibrate", "integrate", "close", "clean"]
+INGEST_STEPS = ["gather", "references", "extract", "draw", "verify", "complete", "link", "tests", "calibrate", "integrate", "close", "clean"]
+# Which sections serve which step (2.3.16): a reader starts on the first row and opens the rest when a step calls for it.
+# `ingest` prints a step's row beside it; the table in brain-mesh-add-paper is this one, and the tests hold the two equal
+# and every section named to one that exists.
+INGEST_READ = {
+    "start": [("access", "1. Every session"), ("map", "The ideas that hold it together; Ids and names; The card families"), ("add-paper", "The pipeline")],
+    "gather": [("add-paper", "0. Gather the whole source first; 1. Register and anchor")],
+    "references": [("add-paper", "1. Register and anchor")],
+    "extract": [("add-paper", "2. Read and take inventory; 3. Extract; What a theory will need; Lines recorded at reading time; 4. Concepts; 5. The new-card checker; The claims card"),
+                ("FORMATS", "Card anatomy; Source cards; Evidence cards; Claims cards"), ("concept-scan", "2. Work one source; What the scan leaves out by itself")],
+    "draw": [("add-paper", "7. Verify against the PDF")],
+    "verify": [("add-paper", "7. Verify against the PDF")],
+    "complete": [("add-paper", "Reading values from figures; Equations; Data sets and code")],
+    "link": [("add-paper", "6. Link; Read for contradictions and propose them"), ("map", "What counts as a contradiction"), ("FORMATS", "Links")],
+    "tests": [("add-paper", "Lines recorded at reading time; Go through the results for those that test a model")],
+    "calibrate": [("add-paper", "Judge the paper's evidence against the conclusions it bears on")],
+    "integrate": [("add-paper", "8. Integrate upward; Decisions on gaps, tensions and hypotheses; 9. Update the concept hubs"), ("FORMATS", "Concept cards; Synthesis cards")],
+    "close": [("add-paper", "10. Close"), ("citation-index", "2. Find the abstract; 3. Write what it claims; 4. Codes; 4a. Set its priority")],
+    "clean": [("FORMATS", "Evidence cards")],
+}
+INGEST_DOCS = {"access": "brain-mesh-access/SKILL.md", "map": "brain-mesh/SKILL.md", "FORMATS": "brain-mesh/FORMATS.md", "add-paper": "brain-mesh-add-paper/SKILL.md", "concept-scan": "brain-mesh-concept-scan/SKILL.md", "citation-index": "brain-mesh-citation-index/SKILL.md"}
+
+
+def ingest_read(step): return " · ".join(f"{d}: {s}" for d, s in INGEST_READ.get(step, []))
+
+
 CALIBRATE_FROM = "2026-12-24"  # 2.3.14: a source first passed on or after this date has its results judged against the conclusions they are paired with before it is finished
 
 
@@ -5463,6 +6286,41 @@ def ingest_own(pid, lines):
     return own, waits
 
 
+SELF_READ = "read by its writer, second reader owed"   # 2.3.16: the words of a pass line of kind `self-check`
+
+
+def self_read(src):
+    """The date the writer of a source's cards last recorded reading them against the page, while no other reader has
+    verified them ('' otherwise). It is a state, not a failure and not a verification: a session that cannot start a
+    second reader does everything else, the source stays extracted, and `ingest` and `health` say what it waits for."""
+    rows = [[x.strip() for x in v.split("|")] for v in src.all("pass")]
+    if any(len(r) > 1 and r[1].lower().startswith("verif") for r in rows): return ""
+    return max((r[0] for r in rows if len(r) > 1 and r[1].lower().startswith("self-check")), default="")
+
+
+def unnamed_quantities(m):
+    """The quantities on `stat::` lines marked `no concept` that three or more cards of two or more sources now give
+    under the same words: {words: [cards]}. Each is owed a proposal as a variable (2.3.16)."""
+    by = defaultdict(set)
+    for c in m.evidence():
+        for v in c.all("stat"):
+            head, eq, rest = plain(v).partition("=")
+            if eq and re.search(r"\bno concept\b", rest, re.I): by[" ".join(head.lower().split())].add(c.id)
+    return {q: sorted(cs) for q, cs in sorted(by.items()) if len(cs) >= 3 and len({x[:4] for x in cs}) >= 2}
+
+
+def unnamed_quantities_line(m):
+    """Said in `health` while a quantity with no concept has reached the number of cards at which it is proposed."""
+    q = unnamed_quantities(m)
+    return "Quantities to propose as variables: " + "; ".join(f"{w} ({len(cs)} cards of {len({x[:4] for x in cs})} sources: {', '.join(cs[:6])}{' …' if len(cs) > 6 else ''})" for w, cs in q.items()) + ". Each stands on stat:: lines marked 'no concept' (`mesh.py propose <slug> \"<definition>\" --kind variable`; once adopted, move the numbers to value:: lines)" if q else ""
+
+
+def self_read_line(m):
+    """Said in `health` while any source waits for its second reader."""
+    ws = [c.id for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and not c.get("retired") and c.status == "extracted" and self_read(c)]
+    return f"Second reader owed: {len(ws)} source{'s' * (len(ws) != 1)} read only by the writer of the cards ({', '.join(ws[:12])}{' …' if len(ws) > 12 else ''}). A reader who did not write them does brain-mesh-add-paper step 7 on each (`mesh.py ingest <P###>`)" if ws else ""
+
+
 def ingest_state(m, pid):
     """[(step, ok, what is owed, how to do it)] for one source, in pipeline order. Run m.check() first: the gates read
     m.err and m.warn."""
@@ -5485,7 +6343,7 @@ def ingest_state(m, pid):
     # 3. extract: cards, coverage, claims card, concept scan
     owed = []
     if not ev: owed.append("no evidence cards")
-    if src.status not in ("extracted", "integrated"): owed.append(f"source status is {src.status}")
+    if src.status not in ("extracted", "integrated"): owed.append(f"source status is {src.status} (set it to extracted by hand once its cards are written)")
     if not src.all("coverage"): owed.append("no coverage lines")
     if paper and pid + "-claims" not in m.cards: owed.append("no claims card")
     if m.blocks(pid) and scan_todo(m, pid): owed.append(f"{len(scan_todo(m, pid))} concepts named in passages with no decision (`scan {pid}`)")
@@ -5498,8 +6356,8 @@ def ingest_state(m, pid):
     rows.append(("draw", not owed, "; ".join(owed), f"`ingest {pid} next` draws them (`mark {pid}`; BRAIN_MESH_NO_MARK never applies to it); then correct each listed loc:: or anchor:: and look at {pid}_marked.pdf page by page for unmarked results (add-paper step 7.3)"))
     # 5. verify: a reader who did not write the cards
     ver = [v for v in src.all("pass") if len(v.split("|")) > 1 and v.split("|")[1].strip().lower().startswith("verif")]
-    rows.append(("verify", bool(ver), "" if ver else "no '- pass:: <date> | verification | …' line",
-                 f"a fresh agent that did not write the cards does add-paper step 7 on {pid}: every observation and model card and a random sample of the rest against the page images and the marked PDF; it corrects what is wrong and records '- pass:: {TODAY} | verification | <n> cards | <what was read, what was corrected>'"))
+    rows.append(("verify", bool(ver), "" if ver else (f"{SELF_READ} (its writer read it on {self_read(src)})" if self_read(src) else "no '- pass:: <date> | verification | …' line"),
+                 f"a fresh agent that did not write the cards does add-paper step 7 on {pid}: every observation and model card and a random sample of the rest against the page images and the marked PDF; it corrects what is wrong and records '- pass:: {TODAY} | verification | <n> cards | <what was read, what was corrected>'. A session that cannot start a second reader reads its own cards that way, records it with `mesh.py ingest {pid} self-read \"<what was read, what was corrected>\"` and goes on with the other steps: the source then stays extracted, {SELF_READ}"))
     # complete (2.3.15): every displayed equation carded, every symbol linked, every captioned figure cropped and every result read off one showing it
     cnt_ = owed_counts(m, pid); done_ = bool(src.get("finished")) or (src.status == "integrated" and ingest_grandfathered(m, src))
     rows.append(("complete", done_ or not sum(cnt_.values()), ("owes " + owed_words(cnt_) if sum(cnt_.values()) else "") + (" (finished before this step: counted as debt in the Completeness owed line, worked at a calibration run)" if done_ and sum(cnt_.values()) else ""),
@@ -5509,6 +6367,10 @@ def ingest_state(m, pid):
     ps = [p for p in read_passes(m.root) if pid in (p.get("sources") if isinstance(p.get("sources"), (list, tuple, set)) else re.findall(r"P\d{3}", str(p.get("sources") or "")))]
     owed = ([f"{len(par)} parallel results with another source not linked or set apart"] if par else []) + ([] if any(p.get("closed") for p in ps) else ["no closed contradictions pass reads it"])
     rows.append(("link", not owed, "; ".join(owed), f"`mesh.py neighbours {pid}`: link each candidate with a reason or decide they are unrelated; every 'parallel results' line `check {pid}` prints gets a link or is set apart; then `contradictions pass start --by <who> --how <how> {pid}`, propose what is found, `contradictions pass close`"))
+    # tests (2.3.16): the results gone through beside each model for those that test one
+    look = tests_look_owed(m, pid)
+    rows.append(("tests", done_ or not look, look + (" (finished before this step: counted in health, under Lines recorded at reading time)" if done_ and look else ""),
+                 f"`mesh.py tests {pid} --look` lays the results with no tests_model:: line beside each model, those that share a variable or a condition first: go through all of them, write the lines (brain-mesh-add-paper, **Which model a result tests**), card what it says is missing, then record it with `mesh.py tests {pid} --looked \"<n> results, <who>\"`"))
     # 6a. calibrate (2.3.14): the source's results judged against every conclusion's line they are paired with: what
     # `calibrate digest P###` lists. The pairing is worked out once a run and shared (calib_source_owed).
     owes = calib_source_owed(m).get(pid, []); held = calibrate_held(m, src)
@@ -5537,21 +6399,42 @@ def ingest_state(m, pid):
     return rows
 
 
+def calibrate_last(m, pid, cap=12):
+    """The calibrate gate as `ingest finish` reads it, after every other step (2.3.16): the pairs owed now, named, and
+    whether they became owed after the paper's pairs had been judged. Step 8 writes the paper's cards into conclusions,
+    and a conclusion that links a card is owed a judgement of it, so a step that was done is owed again."""
+    owes = calib_source_owed(m).get(pid, []) if calibrate_held(m, m.cards[pid]) else []
+    if not owes: return []
+    worked = any(r["eid"][:4] == pid and r["by"] != "card" and r["verdict"] in CALIB_VERDICTS for r in calib_rows(m))
+    L = [f"calibrate, read last: {len(owes)} pair{'s' * (len(owes) != 1)} " + ("became owed after this source's pairs were judged (a conclusion written in step 8 now names the card, or the card or the line has changed since):" if worked else "of its results with a conclusion are not judged:")]
+    for _rk, cid, n, eid, note in owes[:cap]: L.append(f"  {eid} against {cid}{f' line {n}' if n else ', the card as a whole'}" + (f": {one(plain(note), 150)}" if note else ""))
+    if len(owes) > cap: L.append(f"  … {len(owes) - cap} more")
+    return L + [f"  `mesh.py calibrate digest {pid}` prints them in full, and only what is not judged yet"]
+
+
+def ingest_first(m, pid, rows):
+    """The step to work next: the first one owed, a second reader last where the writer has read the cards (2.3.16)."""
+    owed = [r for r in rows if not r[1]]
+    return next((r for r in owed if not (r[0] == "verify" and self_read(m.cards[pid]))), owed[0] if owed else None)
+
+
 def ingest_print(m, pid, rows):
-    src = m.cards[pid]; first = next((r for r in rows if not r[1]), None)
+    src = m.cards[pid]; first = ingest_first(m, pid, rows)
     print(f"{pid} [{src.status}{', finished' if src.get('finished') else ''}] {one(src.title, 80)}")
     for st, ok, owed, _how in rows: print(f"  {'done' if ok else 'OWED'}  {st:<10} {owed}")
-    if first: print(f"next: {first[0]} — {first[3]}")
+    if first: print(f"next: {first[0]} — {first[3]}" + (f"\nread for it, if not read yet: {ingest_read(first[0])}" if ingest_read(first[0]) else ""))
     else: print(f"next: all gates pass — `mesh.py ingest {pid} finish`")
 
 
 def cmd_ingest(m, args):
-    """`ingest [P###] [next | finish]`: the pipeline that takes a source from its PDF to integrated, the one way a
+    """`ingest [P###] [next | finish | self-read "<what was read>"]`: the pipeline that takes a source from its PDF to integrated, the one way a
     source is integrated. With no source: every source not yet finished and the first step it owes. `ingest P###`
     prints each step's gate. `ingest P### next` runs the mechanical steps the source owes (cite --update, mark,
     handover --apply), checks again and names the next step that needs reading, with its brief. `ingest P### finish`
-    sets the source integrated and records '- finished::' once every gate passes, and refuses otherwise."""
-    pids = [a for a in args if re.fullmatch(r"P\d{3}", a)]; verb = next((a for a in args if a in ("next", "finish", "status")), "status")
+    sets the source integrated and records '- finished::' once every gate passes, and refuses otherwise. `ingest P###
+    self-read "<what was read, what was corrected>"` records that the writer of the cards read them against the page and
+    that a second reader is owed; `finish` then leaves the source extracted and says so, without a failure (2.3.16)."""
+    pids = [a for a in args if re.fullmatch(r"P\d{3}", a)]; verb = next((a for a in args if a in ("next", "finish", "status", "self-read")), "status")
     if not pids:  # the overview reads the last build's check lines (index/check.txt): a full check takes minutes
         cp = J(m.root, "index", "check.txt")
         if os.path.exists(cp):
@@ -5561,12 +6444,22 @@ def cmd_ingest(m, args):
         todo = [c for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and c.get("kind") in INGEST_KINDS and not c.get("retired") and not c.get("finished") and not (c.status == "integrated" and ingest_grandfathered(m, c))]
         print(f"ingest: {len(todo)} sources not finished through the pipeline")
         for c in todo:
-            rows = ingest_state(m, c.id); first = next((r for r in rows if not r[1]), None)
+            if c.status != "integrated": m.warn += review_due_lines(m, c.id)   # 2.3.16: check counts the decisions of integrated sources only
+            rows = ingest_state(m, c.id); first = ingest_first(m, c.id, rows)
             print(f"  {c.id} [{c.status}] " + (f"owes {first[0]}: {one(first[2], 120)}" if first else "ready: `ingest " + c.id + " finish`"))
         return
     pid = pids[0]
+    if pid not in m.cards and m.blocks(pid) and verb in ("status", "next"):  # 2.3.16: anchored, and its source card not written yet
+        print(f"{pid}: anchored ({len(m.blocks(pid))} paragraphs), with no source card yet\nnext: extract — read the paper, then write its cards in batch files with the source card first, and `mesh.py split <batch file>`; `ingest {pid}` prints the gates once the source card exists\nread for it, if not read yet: {ingest_read('extract')}"); return
     if pid not in m.cards or m.cards[pid].fam != "source": sys.exit(f"ingest: no source {pid}")
     if m.cards[pid].get("kind") not in INGEST_KINDS: sys.exit(f"ingest: {pid} is a {m.cards[pid].get('kind')}; the pipeline takes {', '.join(INGEST_KINDS)} (an own result comes in through `experiment`)")
+    if verb == "self-read":
+        said = " ".join(" ".join(a for a in args[args.index("self-read") + 1:] if a != pid).replace("|", "/").split()); src, n = m.cards[pid], len(m.evidence(pid))
+        if any(len(v.split("|")) > 1 and v.split("|")[1].strip().lower().startswith("verif") for v in src.all("pass")): sys.exit(f"ingest {pid} self-read: a second reader has already verified this source; nothing to record")
+        if not n: sys.exit(f"ingest {pid} self-read: no evidence cards to have read")
+        if len(said.split()) < 4: sys.exit(f"ingest {pid} self-read: say what was read against the page and what was corrected, in quotes")
+        line = f"- pass:: {TODAY} | self-check | {n} cards | {SELF_READ}: {said}"
+        wr(src.path, add_code_line(src.raw, "pass", line)); print(f"{pid}: {line[2:]}\nGo on with the other steps (`mesh.py ingest {pid} next`). Tell the user that a second reader is owed: until one has read it the source stays extracted."); return
     if verb == "next":
         sd, did = SRC(m.root, pid), []
         if os.path.exists(J(sd, pid + "_refs.md")) and any(re.search(r"(?m)^- cites:: ref \d", c.raw) for c in m.evidence(pid)):
@@ -5585,8 +6478,12 @@ def cmd_ingest(m, args):
         for w in waits: print("note " + w)
         print(f"{pid}: {len(own)} check lines owed, {len(waits)} that wait on the user or state what the paper did"); return
     if verb != "finish": ingest_print(m, pid, rows); return
+    if [r[0] for r in rows if not r[1]] == ["verify"] and self_read(m.cards[pid]):  # 2.3.16: a state, not a failure
+        ingest_print(m, pid, rows); print(f"ingest {pid} finish: every other gate passes; the source stays {m.cards[pid].status}, {SELF_READ}. `finish` integrates it once that reader's '- pass:: <date> | verification | …' line is on the source card"); return
     if any(not r[1] for r in rows):
-        ingest_print(m, pid, rows); sys.exit(f"ingest {pid} finish: refused, {sum(1 for r in rows if not r[1])} step(s) owed; the source stays {m.cards[pid].status}")
+        ingest_print(m, pid, rows)
+        for x in calibrate_last(m, pid): print(x)  # 2.3.16
+        sys.exit(f"ingest {pid} finish: refused, {sum(1 for r in rows if not r[1])} step(s) owed; the source stays {m.cards[pid].status}")
     src = m.cards[pid]; ev = m.evidence(pid); mk = m.marks()
     how = Counter(k.get("how") for c in ev for pt in PARTS for k in [mk.get(pid + pt, {}).get("cards", {}).get(c.id)] if k)
     line = f"- finished:: {TODAY} | {len(ev)} cards, drawn ({', '.join(f'{v} {k}' for k, v in ranked(how))}) | every gate passed, 0 check lines"
@@ -5595,10 +6492,10 @@ def cmd_ingest(m, args):
     print(f"ingest {pid} finish: integrated. {line[2:]}")
 
 
-def review_due_lines(m):
+def review_due_lines(m, only=None, also=()):
     """The check lines for synthesis cards a source bears on with no decision recorded (shared by check and ingest)."""
     return [f"{p.id}: {src.id} bears on this {PAGES[p.id[0]][1]} ({best.id} shares its concepts, {sc:.2f}) but no decision is recorded. Add '- reviewed:: {TODAY} {src.id} — untouched: <why>', or change its status with a graded:: line naming {src.id}"
-            for p, src, best, sc in review_due(m)]
+            for p, src, best, sc in review_due(m, only, also)]
 
 
 def correction_due(m):
@@ -5631,7 +6528,7 @@ def ingest_check(m, pid):
     name it (parallel results between sources, and the decisions owed on synthesis cards it bears on)."""
     m.err, m.warn = [], []; m.check(pid)
     E_, W_ = [], []; m.dupes(E_, W_)
-    m.err += E_; m.warn += W_ + review_due_lines(m) + correction_due_lines(m)
+    m.err += E_; m.warn += W_ + review_due_lines(m, also=(pid,)) + correction_due_lines(m)
 
 
 def proposal_files(root):
@@ -8362,6 +9259,7 @@ def same_in_base(m, a, b):
     """Format 2's 'the same value' for two read values (1.52.0): equal once both are in their base unit. A range is the
     same only as a range with the same two ends, and values with no number only when their words are the same."""
     if a["number"] is None or b["number"] is None: return a["number"] is None and b["number"] is None and a["note"].lower() == b["note"].lower()
+    if a.get("limit") != b.get("limit"): return False
     ra, rb = a["uncertainty_kind"] == "range", b["uncertainty_kind"] == "range"
     if ra != rb or not comparable(m, a, b): return False
     fa = unit_base(m, a["unit"])[1] if a["unit"] else 1.0; fb = unit_base(m, b["unit"])[1] if b["unit"] else 1.0
@@ -8861,7 +9759,26 @@ def sym_alone(tex):
     return out
 
 
-def eq_symbols(tex, names=(), whole=None):
+SYM_TITLE = re.compile(r"(?:^|.*(?:[,;&]|\\\\|\\q?quad(?![A-Za-z])))\s*\\(?:" + "|".join(SYM_NAMED) + r")\s*\{\s*([A-Za-z][A-Za-z0-9\-]*(?:(?:\s|~|\\[ ,;:])+[A-Za-z][A-Za-z0-9\-]*){1,5})\s*\}\s*", re.S)
+
+def sym_titles(tex):
+    """The names of several words that stand alone before an equals sign, {'Modulation Value'} of \\text{Modulation Value}
+    = …, or that are the whole of what a symbol line names: what the equation gives, and so one symbol (2.3.16)."""
+    parts = str(tex).replace("$", " ").split("="); out = set()
+    for side in parts[:-1] or parts:
+        mo = SYM_TITLE.fullmatch(side); ws = re.sub(r"~|\\[ ,;:]", " ", mo.group(1)).split() if mo else []
+        if ws and ws[0].lower() not in SYM_WORDS: out.add(" ".join(ws))
+    return out
+
+
+def sym_as_printed(tok, powers):
+    """A symbol owed with the exponents it stands with in its equation, which the symbol leaves out: a reciprocal is another
+    quantity, with a concept of its own (2.3.16)."""
+    ps = list(dict.fromkeys(powers.get(tok, []))); ups = [p for p in ps if p]
+    return tok + (f" (printed {'only ' if '' not in ps else 'also '}as " + ", ".join(tok + "^" + (p if len(p) == 1 else "{" + p + "}") for p in ups[:3]) + ")" if ups else "")
+
+
+def eq_symbols(tex, names=(), whole=None, powers=None):
     """The letter-like symbols of an equation, each once in the order met, and its indices: (['Q', 'Q_0', 'k', 'T',
     'T_0'], {'i'}). A symbol is a Latin or a Greek letter with any subscript, a prime or a star, and a label above it
     that is a word (k^{on}; one letter above a symbol is an exponent); an accent or another alphabet makes another symbol (\\hat{y}, \\mathcal{L}), roman or bold type does not. Operators, numerals,
@@ -8874,8 +9791,10 @@ def eq_symbols(tex, names=(), whole=None):
     (the names and aliases of the vault's concepts); it is a word of three small letters or more that is called as a
     function (score(x)); it is a word in roman type (\\mathrm{SNR}, \\text{SNR},
     \\operatorname{SNR}) that is no function, no joining word and no unit after a number. Any other run is read letter
-    by letter, as a product. A T above a letter or a bracket is the transpose and no symbol, unless `names` holds T."""
-    out, idx, alone = [], set(), sym_alone(tex)
+    by letter, as a product. A T above a letter or a bracket is the transpose and no symbol, unless `names` holds T.
+    A name of several words alone before the equals sign is one symbol (`sym_titles`), and a word written under a bracket
+    (⟨x⟩_{act}) is a label. `powers`, a dictionary, is given the exponents each symbol stands with ('' for none)."""
+    out, idx, alone, titles = [], set(), sym_alone(tex), sym_titles(tex)
     names = sorted({n for n in names if n}, key=len, reverse=True)
     def run_at(s, i):
         """The name of several letters that begins at s[i], or ''."""
@@ -8887,8 +9806,9 @@ def eq_symbols(tex, names=(), whole=None):
         if mo.group(2): return mo.group(0)
         sub = re.match(r"\s*_\s*(?:\{\s*(\d+)\s*\}|(\d))", s[i + mo.end():])   # XY_{50}, where XY50 is the name of a concept
         return mo.group(1) if mo.group(1) in alone or (whole and (whole(mo.group(1)) or (sub and whole(mo.group(1) + (sub.group(1) or sub.group(2)))))) else ""
-    def add(tok):
+    def add(tok, exps=()):
         if tok and tok not in out: out.append(tok)
+        if tok and powers is not None: powers.setdefault(tok, []).append("".join(_sub_text(a) for a in exps))
     def tail(s, i, base):
         """Read the subscript, the marks and the exponents that follow a base: (the symbol, the next index, the exponents)."""
         sub, mark, exps = None, "", []
@@ -8901,7 +9821,7 @@ def eq_symbols(tex, names=(), whole=None):
                 a, i = _tex_atom(s, j + 1)
                 if base and base not in SYMBOL_EXEMPT and "T" not in names and SYM_TRANSPOSE.fullmatch(a): continue   # the transpose of a matrix or a vector
                 if a.strip() in SYM_MARKS: mark += "^" + a.strip()
-                elif base and base not in SYMBOL_EXEMPT and re.fullmatch(r"[A-Za-z]{2,}", _sub_text(a)): mark += "^{" + _sub_text(a) + "}"   # k^{on}: a word above a symbol is a label, part of its name
+                elif base and base not in SYMBOL_EXEMPT and re.fullmatch(r"[A-Za-z]{2,}|[A-Za-z]{3,}(?:[/,\-][A-Za-z]{3,})+", _sub_text(a)): mark += "^{" + _sub_text(a) + "}"   # k^{on}: a word above a symbol is a label, part of its name
                 else: exps.append(a)
                 continue
             break
@@ -8934,12 +9854,17 @@ def eq_symbols(tex, names=(), whole=None):
                     if one_ and (not one_.group(1) or one_.group(1) in SYM_GREEK):
                         plain_ = name in SYM_FONTS
                         tok, i, exps = tail(s, k2, inner if plain_ else "\\" + name + "{" + inner + "}")
-                        if not (plain_ and tok in SYMBOL_EXEMPT): add(tok)   # an upright d or e is the differential or the constant
+                        if not (plain_ and tok in SYMBOL_EXEMPT): add(tok, exps)   # an upright d or e is the differential or the constant
                         for a in exps: scan(a)
                         continue
                     if name in SYM_ACCENTS: scan(g)   # \overline{x + y}: the letters under the mark
+                    elif " ".join(inner.split()) in titles or (inner.lower() in ("mean", "median", "average") and re.match(r"\s*_\s*\{\s*(?:\\[a-z]+\s*\{\s*)?[A-Za-z]{2,}", s[k2:])
+                                                                and not re.match(r"\s*_\s*\{[^{}]*(?:\{[^{}]*\})?[^{}]*\}\s*(?:[(\[]|\\\{)", s[k2:])):
+                        tok, i, exps = tail(s, k2, " ".join(inner.split())); add(tok, exps)   # the name of what the equation gives; a mean with a word under it, which is applied to nothing
+                        for a in exps: scan(a)
+                        continue
                     elif re.fullmatch(r"[A-Za-z][A-Za-z0-9]+", inner) and (inner in names or name in SYM_NAMED and inner.lower() not in SYM_WORDS and not (inner in SYM_UNITS and re.search(r"\d\s*$", s[:i]))):
-                        tok, i, exps = tail(s, k2, inner); add(tok)   # a name in roman type is one symbol
+                        tok, i, exps = tail(s, k2, inner); add(tok, exps)   # a name in roman type is one symbol
                         for a in exps: scan(a)
                         continue
                     _t, i, exps = tail(s, k2, "")     # a word in roman type is not a letter; its subscript goes with it
@@ -8961,7 +9886,7 @@ def eq_symbols(tex, names=(), whole=None):
                     i = i2; continue
                 if name in SYM_GREEK:
                     tok, i, exps = tail(s, j, "\\" + name)
-                    if tok not in SYMBOL_EXEMPT: add(tok)
+                    if tok not in SYMBOL_EXEMPT: add(tok, exps)
                     for a in exps: scan(a)
                     continue
                 i = j; continue   # any other command is an operator or a function: its arguments are read as the scan goes on
@@ -8973,15 +9898,18 @@ def eq_symbols(tex, names=(), whole=None):
                 if call and call.group(1) in SYM_WORDS: i += call.end(1); continue
                 run = run_at(s, i) or (call.group(1) if call else "")
                 if run:
-                    tok, i, exps = tail(s, i + len(run), run); add(tok)
+                    tok, i, exps = tail(s, i + len(run), run); add(tok, exps)
                     for a in exps: scan(a)
                     continue
                 word = re.match(r"[A-Za-z]{2,}", s[i:])
                 if word and (len(word.group(0)) > 2 or word.group(0) in ("ln", "lg")) and "\\" + word.group(0) in SYMBOL_EXEMPT: i += word.end(); continue   # log, exp, max written without the backslash
                 tok, i, exps = tail(s, i + 1, ch)
-                if not (tok in SYMBOL_EXEMPT and tok != "d"): add(tok)
+                if not (tok in SYMBOL_EXEMPT and tok != "d"): add(tok, exps)
                 for a in exps: scan(a)
                 continue
+            if ch == "_":   # under a bracket, not under a letter: ⟨x⟩_{act}, [X]_{air}
+                a, j = _tex_atom(s, i + 1)
+                if re.fullmatch(r"[A-Za-z]{2,}(?:[/,\-][A-Za-z]{2,})*", _sub_text(a)): i = j; continue
             i += 1
     scan(sym_clean(tex))
     return [t for t in out if t not in idx], idx
@@ -9043,7 +9971,7 @@ def card_symbols(m, c):
         names = {n for v in c.all("symbol") for mo in [SYMBOL_LINE.match(v)] if mo for n in [sym_name(mo.group(1))] if n}
         names |= {"T"} if any(mo and mo.group(1).strip().strip("$").strip() == "T" for v in c.all("symbol") for mo in [SYMBOL_LINE.match(v)]) else set()   # the card says what T is, so a T above a letter is that
         alone, known = {n for tex, _no in card_equations(c) for n in sym_alone(tex)}, concept_run(m); whole = lambda run: run in alone or known(run)
-        read = lambda tex: eq_symbols(tex, names, whole)
+        read = lambda tex, powers=None: eq_symbols(tex, names, whole, powers)
         for tex, no in card_equations(c):
             syms, ix = read(tex); eqs.append((tex, no, syms)); idx |= ix
         lines = symbol_lines(m, c, names, whole)
@@ -9069,8 +9997,14 @@ def candidates_text(m, c):
 
 def symbol_here(m, c, con, tex):
     """The symbols that stand for a concept in one equation of a card, as its symbol lines give them."""
-    st = card_symbols(m, c); toks, flat = set(st["read"](tex)[0]), sym_flat(tex)
-    return [l["sym"] for l in st["lines"] if l["concept"] == con and not l["bad"]
+    pw = {}; st = card_symbols(m, c); toks, flat = set(st["read"](tex, pw)[0]), sym_flat(tex)
+    def own(l):   # a line for \\kappa^{-1} beside one for \\kappa: each stands for the equations that print it so (2.3.16)
+        ps = lambda x: {p for _t, v in x.items() for p in v}; mine = {}; st["read"](l["sym"], mine)
+        if len(mine) != 1: return True
+        t0, p0 = next((t, v[0]) for t, v in mine.items()); here = ps({t: v for t, v in pw.items() if sym_covers(t0, t, st["idx"])})
+        rival = any(l2 is not l and l2["tokens"] == l["tokens"] and sym_flat(l2["sym"]) != sym_flat(l["sym"]) for l2 in st["lines"])
+        return p0 in here or not (p0 or rival)
+    return [l["sym"] for l in st["lines"] if l["concept"] == con and not l["bad"] and own(l)
             and (any(sym_covers(n, t, st["idx"]) for n in l["tokens"] for t in toks) or (sym_flat(l["sym"]) and sym_flat(l["sym"]) in flat))]
 
 
@@ -9143,18 +10077,19 @@ def cmd_symbols(m, args):
             c0 = need(m, rest[0])
             if c0.fam != "evidence": sys.exit(f"symbols: {c0.id} is not an evidence card (give a source, an evidence card, or --concept <concept>)")
             cards = [c0]
-    eqc, shown = [c for c in cards if c.all("equation")], 0
+    eqc, shown, inverse = [c for c in cards if c.all("equation")], 0, 0
     for c in eqc:
         st = card_symbols(m, c)
         if not st["owed"]: continue
         shown += 1
         print(f"{c.id} [{c.type}] {one(plain(c.title), 100)}")
         for tex, no, syms in st["eqs"]:
-            ow = [t for t in syms if t in st["owed"]]
-            print(f"  $${tex}$$" + (f" (eq. {no})" if no else "") + ("\n  owed: " + ", ".join(ow) if ow else "\n  every symbol linked"))
+            ow, pw = [t for t in syms if t in st["owed"]], {}; st["read"](tex, pw); inverse += any(set(pw.get(t, [""])) == {"-1"} for t in ow)
+            print(f"  $${tex}$$" + (f" (eq. {no})" if no else "") + ("\n  owed: " + ", ".join(sym_as_printed(t, pw) for t in ow) if ow else "\n  every symbol linked"))
         print("  " + candidates_text(m, c))
     n_eq, n_ow = sum(len(card_symbols(m, c)["eqs"]) for c in eqc), symbols_owing(m, eqc)
     if shown: print("\nFor each symbol owed a reader writes one line on the card, choosing the concept from the page and the card; the tool never writes one:\n  - symbol:: <LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>]\n  - symbol:: <LaTeX of the symbol> = none — <what it is, and why no concept>")
+    if inverse: print("Link the quantity as the page prints it: a symbol printed only as its reciprocal, \\kappa^{-1}, goes to the concept of the reciprocal, on a line written so (`- symbol:: \\kappa^{-1} = [[<concept>]] — …`), and never to the concept of \\kappa.")
     print(f"{n_ow} of {n_eq} equation{'s' * (n_eq != 1)} on {len(eqc)} card{'s' * (len(eqc) != 1)} {'has' if n_ow == 1 else 'have'} symbols not linked to a concept" + (f" ({rest[0]})" if rest else "") + ".")
 
 
@@ -9175,7 +10110,7 @@ def crops_of(m, pid):
 
 def figure_keys(m, c):
     """The figures and tables of the main text an evidence card's anchors name, as F2 and T1 (the panel dropped)."""
-    return [mo.group(1) + str(int(mo.group(2))) for a in m.anchors(c) for mo in [re.fullmatch(r"([TF])(\d+)[a-z]*", a)] if mo]
+    return [mo.group(1) + str(int(mo.group(2))) + (mo.group(3) or "") for a in m.anchors(c) for mo in [re.fullmatch(r"([TF])(\d+)(?:[a-z]*|(-s\d+)[a-z]*)", a)] if mo]
 
 
 def card_crops(m, c):
@@ -9190,12 +10125,12 @@ def card_crops(m, c):
             if not re.match(r"P\d{3}-eq", st) and st in crops_of(m, st[:4]) and (st[:4], st) not in out: out.append((st[:4], st))
         have = [st for st in crops_of(m, pid) if not st.startswith(pid + "-eq")]
         for a in m.anchors(c) if have else []:
-            mo = re.fullmatch(r"(SI-)?([TF])(\d+)([a-z]*)", a)
+            mo = re.fullmatch(r"(SI-)?([TF])(\d+(?:-s\d+)?)([a-z]*)", a)
             if not mo: continue
             whole = f"{pid}-{'S' if mo.group(1) else ''}{mo.group(2)}{mo.group(3)}"; exact = whole + mo.group(4)
-            hits = [st for st in have if st == exact or st.startswith(exact + "-")]
+            hits = [st for st in have if st == exact or st.startswith(exact + "-") and not re.match(r"-s\d", st[len(exact):])]   # a figure supplement is a figure of its own
             if not hits and not mo.group(4): hits = [st for st in have if re.fullmatch(re.escape(whole) + r"[a-z]+(?:-[a-z0-9]+)?", st)]
-            if not hits and mo.group(4): hits = [st for st in have if st == whole or st.startswith(whole + "-")]
+            if not hits and mo.group(4): hits = [st for st in have if st == whole or st.startswith(whole + "-") and not re.match(r"-s\d", st[len(whole):])]
             out += [(pid, st) for st in hits if (pid, st) not in out]
         return out
     return once(m, ("cardcrops", c.id), make)
@@ -9696,14 +10631,31 @@ def displayed_state(m, pid):
 
 def captioned(m, pid):
     """The figures and tables of the main text that a source's anchored text captions, by a caption at the start of a
-    paragraph: {'F2': page, 'T1': page}. Supplementary items are left out."""
+    paragraph: {'F2': page, 'T1': page}. Supplementary items are left out, but for eLife's figure supplements, which belong
+    to a figure of the main text (2.3.16): 'F4-s1', whether the main text or the supplement captions it, or the text only
+    lists it under its figure (`supplement_where`)."""
     def make():
-        out = {}
+        out, last, where = {}, "", m.__dict__.setdefault("_sup_where", {}).setdefault(pid, {})
         for b, (page, text) in sorted(m.blocks(pid).items()):
             mo = CAPTION.match(text) if b.startswith("b") else None
-            if mo and not mo.group(1) and not mo.group(3): out.setdefault(("T" if mo.group(2).lower().startswith("t") else "F") + str(int(mo.group(4))), page)
+            sup = re.match(r"\s*[—–-]\s*figure\s+supplement\s+(\d+)", text[mo.end():], re.I) if mo else None   # eLife's 'Figure 4—figure supplement 1' (2.3.16)
+            if mo and not mo.group(1) and mo.group(2).lower().startswith("f"): last = str(int(mo.group(4)))
+            if not b.startswith("b"):   # the supplement's own captions count for these alone
+                sm = CAPTION.match(text); su = re.match(r"\s*[—–-]\s*figure\s+supplement\s+(\d+)", text[sm.end():], re.I) if sm and b.startswith("s") else None
+                if su: k_ = f"F{int(sm.group(4))}-s{int(su.group(1))}"; where[k_] = "si"; out[k_] = page
+                continue
+            for lm in re.finditer(r"\bfigure supplements?(?:\(s\))?[^.:]{0,40}?\bfor figure (\d+)\s*[:.]|(?:(?<=\. )|(?<=: )|^)Figure supplement (\d+)\s*[.:]", text, re.I):
+                if lm.group(1): last = str(int(lm.group(1)))
+                elif last and f"F{last}-s{int(lm.group(2))}" not in out: where[f"F{last}-s{int(lm.group(2))}"] = "listed"; out[f"F{last}-s{int(lm.group(2))}"] = page
+            if sup and mo: where.pop(f"F{int(mo.group(4))}-s{int(sup.group(1))}", None)
+            if mo and not mo.group(1) and not mo.group(3): out.setdefault(("T" if mo.group(2).lower().startswith("t") else "F") + str(int(mo.group(4))) + (f"-s{int(sup.group(1))}" if sup else ""), page)
         return out
     return once(m, ("captions", pid), make)
+
+
+def supplement_where(m, pid, key):
+    """Where a figure supplement stands: 'si' in the supplement's PDF, 'listed' where the text only names it, '' in the main PDF."""
+    captioned(m, pid); return m.__dict__.get("_sup_where", {}).get(pid, {}).get(key, "")
 
 
 def table_data(m, pid):
@@ -9738,7 +10690,15 @@ def card_tables(m, c):
 
 def has_crop(m, pid, key):
     """Whether a figure or table of the main text (F2, T1) has at least one crop: of the whole, a panel or a part."""
-    return any(re.fullmatch(re.escape(f"{pid}-{key}") + r"[a-z]*(?:-[a-z0-9]+)?", st) for st in crops_of(m, pid))
+    return any(re.fullmatch(re.escape(f"{pid}-{key}") + r"[a-z]*(?:-(?!s\d)[a-z0-9]+)?", st) for st in crops_of(m, pid))
+
+
+def figure_order(k):
+    """Sorts F2, F4, F4-s1, F4-s2, F10, then the tables."""
+    return (k[0] != "F",) + tuple(int(x) for x in re.findall(r"\d+", k))
+
+
+def figure_label(k): return ("Figure " if k[0] == "F" else "Table ") + k[1:].replace("-s", "—figure supplement ")
 
 
 def not_needed(m, pid):
@@ -9750,6 +10710,9 @@ def not_needed(m, pid):
         figs, eqs, src = set(), set(), m.cards.get(pid)
         for v in (src.all("figures_not_needed") if src else []):
             which, kind = v.split(" — ", 1)[0], "F"
+            sup_ = r"(?:\bFig(?:ure)?\.?\s*|\bF)?(\d+)\s*(?:[—–-]\s*(?:figure\s+)?supplement\s*|-s)(\d+)"   # Figure 4—figure supplement 1, F4-s1
+            figs.update(f"F{int(x)}-s{int(y)}" for x, y in re.findall(sup_, which, re.I)); which = re.sub(sup_, " ", which, flags=re.I)
+            if re.search(r"\ball\s+(?:the\s+)?(?:figure\s+)?supplements?\b", which, re.I): figs.add("allS"); which = re.sub(r"\ball\s+(?:the\s+)?(?:figure\s+)?supplements?\b", " ", which, flags=re.I)
             al = re.search(r"\ball\b(?:\s+(?:the\s+)?(figures?|tables?))?", which, re.I)
             if al: figs.update(["allT"] if (al.group(1) or "").lower().startswith("t") else ["allF"] if al.group(1) else ["allF", "allT"])
             for mo in re.finditer(r"(Fig(?:ure)?s?\.?|Tables?|\b[FT](?=\d))|(\d+)\s*(?:[-–]|to)\s*(\d+)|(\d+)", which, re.I):
@@ -9770,7 +10733,7 @@ def not_needed(m, pid):
     return once(m, ("notneeded", pid), make)
 
 
-def figure_waived(figs, key): return key in figs or "all" + key[0] in figs
+def figure_waived(figs, key): return key in figs or "all" + key[0] in figs or "-s" in key and "allS" in figs
 
 
 def unshown(m, c, via="figure"):
@@ -9883,16 +10846,18 @@ def source_owed(m, pid):
             L += [candidates_text(m, c), "for each write '- symbol:: <LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>]', or '- symbol:: <LaTeX of the symbol> = none — <what it is, and why no concept>'"]
             out["symbols"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}", L, len(st["owed"])))
         caps = captioned(m, pid)   # 3. a captioned figure or table with no crop
-        for key in sorted(caps, key=lambda k: (k[0] != "F", int(k[1:]))):
+        for key in sorted(caps, key=figure_order):
             if has_crop(m, pid, key) or key in table_data(m, pid) or figure_waived(figs_nn, key): continue
-            tab = key[0] == "T"
-            out["figures"].append((("Table " if tab else "Figure ") + f"{key[1:]}, captioned on page {caps[key]}, has " + ("neither a transcription nor a crop" if tab else "no crop"),
+            tab, sup_at = key[0] == "T", supplement_where(m, pid, key); si_ = " --si" if sup_at == "si" else ""
+            if sup_at == "listed":
+                out["figures"].append((figure_label(key) + f", listed on page {caps[key]}, has no crop", [f"this PDF names it and may not hold it: take it from the article's page as supplementary material (`{tool} anchor {pid} --si <file>`) and crop it as {key}, or say on the source card why it is not read: '- figures_not_needed:: {figure_label(key)} — <why>' ('all figure supplements' for every one)"], 1)); continue
+            out["figures"].append((figure_label(key) + f", captioned on page {caps[key]}, has " + ("neither a transcription nor a crop" if tab else "no crop"),
                                    ([f"transcribe it exactly as printed to {pid}-{key}.csv in the source's folder, and a card that reads a result off it anchors '{key}, p{caps[key]}'; or crop it:"] if tab else [])
-                                   + [f"`{tool} figure {pid} {caps[key]}` draws the page with a grid; choose the box, then `{tool} figure {pid} {caps[key]} <x0,y0,x1,y1> {key}`" + ("" if tab else f" (for one panel: {key}a)"),
+                                   + [f"`{tool} figure {pid} {caps[key]}` draws the page with a grid; choose the box, then `{tool} figure {pid} {caps[key]} <x0,y0,x1,y1> {key}{si_}`" + ("" if tab else f" (for one panel: {key}a)"),
                                       (f"or say on the source card why it needs neither: '- figures_not_needed:: {key} — <why>'" if tab else f"a card that reads a result off it anchors '{key}, p{caps[key]}' and embeds the crop; or say on the source card why it needs none: '- figures_not_needed:: {key} — <why>'")], 1))
         for c in ev:   # 4. a result read off a figure that does not show it; 5. one read off a table that shows neither its transcription nor a crop
             if unshown(m, c):
-                fa = [a for a in m.anchors(c) if re.fullmatch(r"(SI-)?[TF]\d+[a-z]*", a)]
+                fa = [a for a in m.anchors(c) if re.fullmatch(r"(SI-)?[TF]\d+(?:[a-z]*|-s\d+[a-z]*)", a)]
                 out["shown"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: read off a figure" + (f" ({', '.join(fa)})" if fa else ", and anchors none") + " and shows no crop of it",
                                      [f"crop the panel (`{tool} figure {pid} <page> <x0,y0,x1,y1> " + (fa[0].replace("SI-", "S") if fa else "<F2c>") + "`) and embed it in the card's prose; a crop named as the anchor is found without the embed"], 1))
             elif unshown(m, c, "table"):
@@ -10051,6 +11016,30 @@ def figure_coverage(m, only=None):
 COVERAGE_KEYS = ("figs", "figs_crop", "figs_data", "figs_waived", "figs_none", "disp", "disp_carded", "disp_waived", "disp_none", "disp_not", "eq_lines")
 
 
+def conditions_two_ways(m):
+    """One condition written in two ways, for a person to settle (2.3.16): [(the variable, what they share, {form: [card
+    ids]})]. A value in words where the brain holds a concept of that name; or one name in the note, "(BX7 cells)", behind
+    two linked values neither of which is a kind of the other. No tool that compares conditions sees that they are one."""
+    words, notes = defaultdict(lambda: defaultdict(list)), defaultdict(lambda: defaultdict(list))
+    for c in sorted(m.evidence(), key=lambda c: c.id):
+        for v in c.all("when"):
+            w, rest = m.pair(v)
+            if not w or c.get("retired"): continue
+            mo = re.match(r"\s*\[\[([^\]|#]+)[^\]]*\]\]\s*(.*)$", rest)
+            if mo:
+                t = m.resolve(mo.group(1)) or mo.group(1).strip(); words[w, t][f"[[{t}]]"].append(c.id); note = plain(mo.group(2)).strip(" ()—–-")
+                nm = re.search(r"(?<![A-Za-z0-9])([A-Z][A-Za-z]*)-?(\d+)", note)
+                if nm and len(note.split()) <= 3: notes[w, (nm.group(1) + nm.group(2)).lower()][t].append((c.id, note))
+            elif not m.member_var(w) and len(rest) > 2 and not re.search(r"\d", rest):
+                bare = re.sub(r"\s+\(.*$", "", rest).strip(); t = m.alias.get(" ".join(bare.lower().split()))
+                if t and t in m.cards and m.cards[t].fam == "concept": words[w, t]["'" + one(bare, 50) + "' in words"].append(c.id)
+    out = [(w, f"[[{t}]] is a concept", dict(f)) for (w, t), f in words.items() if any(k.endswith("in words") for k in f)]
+    for (w, _k), f in notes.items():
+        if len(f) < 2 or all(m.is_kind(a, b) or m.is_kind(b, a) for a in f for b in f): continue
+        out.append((w, f"both say {one(next(iter(f.values()))[0][1], 40)}", {f"[[{t}]] ({one(xs[0][1], 40)})": [i for i, _n in xs] for t, xs in f.items()}))
+    return sorted(out, key=lambda r: (-sum(len(v) for v in r[2].values()), r[0], r[1]))
+
+
 def health_completeness(m, sec):
     """2.3.15 in `health`: the concept cards a build has not caught up with, the equations with symbols owed, and what the
     sources' figures and displayed equations have come to."""
@@ -10058,6 +11047,9 @@ def health_completeness(m, sec):
     eqc = [c for c in sorted(m.evidence(), key=lambda c: c.id) if c.all("equation")]
     sec(f"Equations with symbols not linked to a concept: {symbols_owing(m, eqc)} of {sum(len(card_symbols(m, c)['eqs']) for c in eqc)} equations, on these cards (`mesh.py symbols`)",
         [f"{c.id}: {', '.join(card_symbols(m, c)['owed'])}" for c in eqc if card_symbols(m, c)["owed"]], 10)
+    two = conditions_two_ways(m)
+    if two: sec("One condition that may be written in two ways: settle on one, or on a `broader::` link between the two, and change the rarer (nothing that compares conditions sees that they are one)",
+                [f"{w}: " + " · ".join(f"{k} on {len(v)} card{'s' * (len(v) != 1)} of {', '.join(sorted({i[:4] for i in v})[:5])}{' …' if len({i[:4] for i in v}) > 5 else ''}" for k, v in sorted(f.items(), key=lambda kv: -len(kv[1]))) + f" — {why}" for w, why, f in two], 15)
     cv, t = figure_coverage(m), Counter()
     for r in cv:
         for k in COVERAGE_KEYS: t[k] += r[k] or 0
@@ -10078,8 +11070,7 @@ def cmd_figures(m, args):
     for x in rest:
         if x not in m.cards: sys.exit(f"figures: no source {x}")
     rows, t = figure_coverage(m, set(rest)), Counter()
-    lab = lambda k: ("Figure " if k[0] == "F" else "Table ") + k[1:]
-    order = lambda ks: sorted(ks, key=lambda k: (k[0] != "F", int(k[1:])))
+    lab, order = figure_label, lambda ks: sorted(ks, key=figure_order)
     for r in rows:
         src = m.cards.get(r["pid"])
         print(f"{r['pid']} {short_cite(src) if src else ''}".rstrip())
@@ -10189,7 +11180,7 @@ def scan_eqfig(m, pid):
         if c.get("retired"): continue
         items = []
         for a in m.anchors(c):
-            e, f = re.fullmatch(r"eq[0-9a-z]+", a), re.fullmatch(r"(SI-)?(F\d+[a-z]*)", a)
+            e, f = re.fullmatch(r"eq[0-9a-z]+", a), re.fullmatch(r"(SI-)?(F\d+(?:[a-z]*|-s\d+[a-z]*))", a)
             if e and crop_file(d, f"{pid}-{a}"): items.append(named(f"{pid}-{a}"))
             elif f: items.append(named(f"{pid}-{'S' if f.group(1) else ''}{f.group(2)}"))
         if c.all("equation") and not any(i.startswith(f"{pid}-eq") for i in items): items.append(c.id)
@@ -10236,6 +11227,16 @@ def sentences(t):
     return out + [(st, len(t))]
 
 
+def cites_by_name(m, pid):
+    """Whether a source cites by author and year: '(Smith et al., 2021)', 'Garcia and Lee (2019)', more often outside its
+    reference list than that list has numbers. In such a paper a small number is a charge ("Ca2+"), a power or the paper's own list."""
+    def make():
+        region = ref_region({b: v for b, v in m.blocks(pid).items() if b[0] == "b"}); skip = {b for b, _t in region}
+        rx = re.compile(r"(?:\bet\s+al\.?|(?:\band|&)\s+" + SURNAME + r"),?\s+\(?(?:19|20)\d{2}[a-z]?\b")
+        return sum(len(rx.findall(soft(t))) for b, (_pg, t) in m.blocks(pid).items() if b not in skip) >= max(5, 1 + len(split_refs(" ".join(t for _b, t in region))))
+    return once(m, ("by-name", pid), make)
+
+
 def cite_marks(m, pid):
     """{paragraph: [(position, {reference numbers})]}: where in each paragraph the source cites its references, and
     {reference number: [reference cards]}."""
@@ -10244,7 +11245,7 @@ def cite_marks(m, pid):
         if r.fam == "reference" and not r.get("retired"):
             for p_, n, _bs in ref_cites(r):
                 if p_ == pid and str(n).isdigit(): num[int(n)].append(r)  # the main text's numbers only: 'S3' is the supplement's own (issue #28)
-    if not num: return {}, num
+    if not num or cites_by_name(m, pid): return {}, num   # by author and year: the names in the sentence say which work (2.3.16)
     pos = defaultdict(list)
     cite_places(m, pid, m.blocks(pid), max(num), pos)
     return pos, num
@@ -14632,7 +15633,7 @@ def cmd_place(m, target, top=4, floor=0.15, by_card=False):
     if due or re.fullmatch(r"P\d{3}", target):
         print(f"\nDecisions to record ({len(due)}): open gaps, tensions and hypotheses that {target} bears on. For each, read it against the source and write on its card"
               f" '- reviewed:: {TODAY} {target} — untouched: <why>', or change its status (gap: narrowed text, fillable, closed with closed_by::; tension: a side,"
-              f" explained with explained_by::, resolved with resolved_by::; hypothesis: supported or refuted) with a graded:: line naming {target}. `check` lists those still undecided once the source is integrated.")
+              f" explained with explained_by::, resolved with resolved_by::; hypothesis: supported or refuted) with a graded:: line naming {target}. `ingest {target}` counts them before it finishes the source, and `check` lists those still undecided once it is integrated.")
         for p, _src, best, sc in due: print(f"  {p.id} {one(p.title, 80)} [{p.status}] — via {best.id} ({sc:.2f})")
     if unplaced:
         print(f"\n{len(unplaced)} observations, claims or models bear on no finding, tension, gap or hypothesis:")
@@ -14650,9 +15651,9 @@ def cmd_refs(m, pid, force=False):
     bl = {k: v for k, v in m.blocks(pid).items() if k[0] == "b"}
     region = ref_region(bl)
     refs, style = split_refs(" ".join(t for _b, t in region)), "numbered"
-    if len(refs) < 2:  # an author-year list, common in chemical senses, psychophysics and food science (issue #5)
-        ay = split_refs_author_year(" ".join(t for _b, t in region))
-        if len(ay) > len(refs): refs, style = ay, "author-year"
+    if len(refs) < 2 or cites_by_name(m, pid):  # an author-year list, common in chemical senses, psychophysics and food science (issue #5); a volume and a page can look like the numbers of a few entries (2.3.16)
+        ay = ay_entries(region)
+        if len(ay) > 2 * len(refs): refs, style = ay, "author-year"
     if not refs: sys.exit(f"{pid}: no reference list found in {pid}_text.md. Check that the list is in the anchored text, or write {pid}_refs.md by hand in the same format")
     inref = {b for b, _t in region}  # every paragraph of the list, so the Methods between a split list's two parts still count as text (issue #23)
     main = {b: v for b, v in bl.items() if b not in inref}
@@ -14667,7 +15668,7 @@ def cmd_refs(m, pid, force=False):
     sregion = ref_region(sbl) if sbl else []
     srefs, sstyle, left_out = split_refs(" ".join(t for _b, t in sregion)), "numbered", 0
     if len(srefs) < 2 and sregion:
-        say = split_refs_author_year(" ".join(t for _b, t in sregion))
+        say = ay_entries(sregion)
         if len(say) > len(srefs): srefs, sstyle = say, "author-year"
     if srefs and sum(1 for _n, raw in srefs if re.search(r"\b(?:1[89]|20)\d{2}[a-z]?\b", raw)) * 2 < len(srefs):
         left_out, srefs = len(srefs), []  # a numbered protocol or algorithm: few of its entries carry a year
@@ -14689,6 +15690,14 @@ def cmd_refs(m, pid, force=False):
     if left_out: print(f"  a numbered list of {left_out} entries in the supplement was not taken for references: fewer than half carry a year (a protocol or an algorithm?). If it is a reference list, add its entries to the file by hand as S1 onwards")
     thin = [n for n, raw in refs if not pr(raw, n).get("year") or not pr(raw, n).get("authors")]
     if thin: print(f"  check by hand: references {', '.join(map(str, thin[:20]))} parsed without a year or authors")
+    two = [(n, raw) for n, raw in refs if ref_merged(raw)]
+    if two: print(f"  check by hand: {len(two)} entr{'ies' if len(two) > 1 else 'y'} look{'s' * (len(two) == 1)} like two works run together (a second DOI, or a second volume with pages): " + "; ".join(f"{n} “…{one(raw[-60:], 60)}”" for n, raw in two[:12]) + (" …" if len(two) > 12 else "")
+                  + ". Split them in the file, so that every work has its own entry; the count of entries agreeing with the paper's does not show this")
+    if style == "author-year":
+        names = [(n, squeeze(ascii_fold(first_surname(pr(raw, n).get("authors"))))) for n, raw in refs if str(n)[:1] != "S"]
+        odd = [b for a, b, c in zip(names, names[1:], names[2:]) if a[1] and b[1] and c[1] and a[1][:3] <= c[1][:3] and not a[1][:3] <= b[1][:3] <= c[1][:3]]
+        if odd and len(odd) * 6 < len(names): print(f"  check by hand: {len(odd)} entries stand out of the alphabet, so an entry may begin in the wrong place or hide its first author: " + ", ".join(f"{n} ({s})" for n, s in odd[:12]) + (" …" if len(odd) > 12 else ""))
+        print("  a work by an organisation has no author list to be found by, and stays at the end of the entry before it: compare the entries with the printed list, not only their count")
 
 
 def cite_places(m, pid, main, top, pos=None, part=""):
@@ -14715,6 +15724,7 @@ def cite_places(m, pid, main, top, pos=None, part=""):
                     for sp in ln["spans"]:
                         t, italic = sp["text"], bool(sp["flags"] & 2) or bool(re.search(r"[.\-,](I|It|Italic|Oblique|BoldItalic)\b|Italic", sp["font"]))
                         sup = bool(sp["flags"] & 1) and not re.search(r"(\d|[−\-^×\[]|\d\s?[a-zA-Zµμ]{1,3})\s*$", before)  # not 10^-4, mm^2 or an isotope label [14C] (issue #14)
+                        sup = sup and not re.search(r"(?<![A-Za-z])(?:Ca|Mg|Zn|Fe|Cu|Mn|Ni|Co|Cd|Ba|Sr|Al|Pb|Hg|Cr|Eu|Tb|La|Gd|R|r|χ)$", before)  # nor the charge of Ca2+ with its plus in another span, nor R2 (2.3.16)
                         ita = italic and re.search(r"[(,–\-]\s*$", before) is not None
                         if re.fullmatch(NUM, t) and (sup or ita) and len(norm(before)) >= 6:
                             ctx = norm(before)[-24:]
@@ -15924,13 +16934,15 @@ def cmd_relevance(m, args):
     print("Run `mesh.py build`, then `mesh.py sync`.")
 
 
-def review_due(m, only=None):
+def review_due(m, only=None, also=()):
     """Open gaps, tensions and hypotheses that an integrated source bears on, by shared concepts, with no recorded
-    decision for that source: no link to its cards, no reviewed:: or graded:: line naming it. [(page, source, card, score)]"""
+    decision for that source: no link to its cards, no reviewed:: or graded:: line naming it. [(page, source, card, score)]
+    A source asked for by name (`only`, or among `also`: those being ingested) is counted whatever its status (2.3.16):
+    its decisions are owed before `ingest finish` makes it integrated, not from then on."""
     pages = [p for p in m.pages("".join(REVIEW_OPEN)) if p.status in REVIEW_OPEN[p.id[0]] and not p.get("retired")]
     if not pages: return []
     w, out = rarity(m), []
-    for src in [c for c in m.cards.values() if c.fam == "source" and c.status == "integrated" and (not only or c.id == only)]:
+    for src in [c for c in m.cards.values() if c.fam == "source" and (c.id == only if only else c.status == "integrated" or c.id in also)]:
         cards = [c for c in m.evidence(src.id) if c.type in ("observation", "claim", "model", "oddity", "limitation")]
         if not cards: continue
         for p in pages:
@@ -16267,7 +17279,8 @@ user's word, or where a vault rule below tells it to. Proposals must not pile up
 the numbers they give, before any other work. The list applies four rules and the commands enforce them: a proposal
 that numbers or conditions hang on stays a variable; one that three or more papers name is adopted; any other gets no
 card, and its cards are filed under a parent concept (`under`); and every adoption carries a parent link (`--broader`
-or `--part-of`). Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
+or `--part-of`). A number whose quantity no concept holds is not proposed for its own sake: it goes on a `stat::` line
+marked `no concept` (`brain-mesh` FORMATS.md), and `health` says when three cards of two sources make it a variable. Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
 tooling starts no new paper; only the user changes that number. The same holds for `calibration_ceiling`, which is
 unset until the user sets it: the pairs of a conclusion and an evidence card that wait for a reader's judgement
 (`python3 tools/mesh.py calibrate`). After a new concept, `python3 tools/mesh.py scan <concept>`
@@ -18227,7 +19240,7 @@ def observations_of(m, pp):
         ws = defaultdict(list)
         for w, v, cat in m.whens(c):
             if w: ws[w].append((v, cat))
-        if all(w in ws and any(m.in_scope([pc], oc) is True or m.in_scope([oc], pc) is True for oc in ws[w]) for w, pc in want): out.append(c)
+        if all(w in ws and any(m.in_scope([pc], oc) is True or not (oc[1] and pc[1]) and m.in_scope([oc], pc) is True for oc in ws[w]) for w, pc in want): out.append(c)
     return out
 
 
@@ -20812,7 +21825,7 @@ def migration_review_text(m, pid, drafts, spec, kept, start=1):
          "Complete each candidate by editing its indented line: replace every question in angle brackets `<…?>` with the answer the source gives, "
          "and delete a candidate's line where the source does not bear it out. "
          "Write nothing the paper does not state; what the paper lacks goes on the card as a `missing::` line, by hand, and your own inference carries `origin:: claude`.", "",
-         "Forms: `fitted_on:: [[D###]] — which part` · `tested_on:: [[D###]] — which part` (how it was tested is a `test_kind::` line, written by hand) · `parameter:: <name> — fitted | fixed = <value> | assumed = <value>` (optional, under trial) · "
+         "Forms: `fitted_on:: [[D###]] — which part` · `tested_on:: [[D###]] — which part` (how it was tested is a `test_kind::` line, written by hand) · `parameter:: <name> — fitted | fixed = <value> | assumed = <value> | free` · "
          "`assumption:: <kind>; <standing> — note`, kinds " + ", ".join(ASSUMPTION_KINDS) + "; standings " + ", ".join(ASSUMPTION_STANDINGS) + " · "
          "`null:: true — bound <effect size>` or `null:: true — no bound given`.", ""]
     L += [f"## Candidates ({len(drafts)})", ""]
@@ -21992,7 +23005,7 @@ def values_checked_needed(m, c):
 # ---- 2.3.0, Parts N and N2: lines recorded at reading time. What was counted (n::), the panel (panel::), what a model
 # was fitted and tested on and how (fitted_on::, tested_on::, test_kind::), whether an assumption is tested (tested::) and
 # the space a measured quantity lives in (measured_in::). Two readers agreed on these seven, so every new paper gets
-# them. How a parameter was set (parameter::), a measured relation between two spaces (space_map::, in a typed form since
+# them; and, since 2.3.16, how each parameter of a model was set (parameter::). A measured relation between two spaces (space_map::, in a typed form since
 # 2.3.2) and a measured property of one (space_geometry::, typed since 2.3.7) are optional (OPTIONAL_LINES): held to their forms, owed by no
 # card. `check`, `health` and the five commands below read them; no signal miner (routes, discover, gaps) does.
 TEST_KINDS = ["same data", "not tested", "cross-validated", "held-out part", "independent data"]
@@ -22020,8 +23033,7 @@ READING_LINES = {  # the evidence types each line sits on (None: any), in words
     "space_map": (("observation", "model", "oddity"), "a result or model card that reports the relation, with its statistic, as its result"),
     "space_geometry": (("observation", "model", "oddity"), "a result or model card that reports the property, with its number or the outcome of its test, as its result"),
 }
-OPTIONAL_WHY = "two independent readers of one paper did not yet agree on it reliably, so nothing asks for it"
-OPTIONAL_LINES = {"parameter": OPTIONAL_WHY, # checked for form, never owed; this one is under trial
+OPTIONAL_LINES = {  # checked for form, never owed
                   "space_map": "most results relate no two spaces, so a card without one lacks nothing",
                   "space_geometry": "most results measure no property of a space itself, so a card without one lacks nothing"}
 SPACE_LINES = ("measured_in", "space_map", "space_geometry")   # checked only where the vault declares spaces
@@ -22260,6 +23272,15 @@ def model_test(m, v):
     return dict(ids=ids, outcome=outcome, clause=clause.strip(), problem=p)
 
 
+FREE_OF_THE_FIT = re.compile(r"\bnot (?:been |yet )?(?:fitted|fit|used|part of)\b|\b(?:left|kept|held) (?:out|free)\b|\bfree to vary\b|\bfixed in advance\b"
+                             r"|\b(?:no|without(?: any| an)?) (?:adjusted|adjustable|fitted|free) parameter", re.I)
+def own_data_only(m, c, outcome, clause):
+    """Whether a `holds` rests on the data its model was fitted to (2.3.16): the model's only test_kind:: is `same data`,
+    and the clause names neither data the model was not fitted to nor a quantity the model fixes in advance and the
+    analysis left free. A fit cannot show that its model holds; a failure on its own data does count."""
+    return outcome == "holds" and {k for k, _w in test_kinds(c)} == {"same data"} and not FREE_OF_THE_FIT.search(plain(clause))
+
+
 def model_results(m):
     """{model or method card: [(the result that tests it, outcome, clause)]}, from the tests_model:: lines of live
     observation and oddity cards. A line that cannot be read is left out (check names it)."""
@@ -22316,6 +23337,13 @@ def check_reading_lines(m, E, W, notes, only=None):
                 if "same data" in ks and (c.all("test_kind") or format2(m)): W.append(f"{i}: tested on the data it was fitted on{' (' + ', '.join(on) + ')' if on else ''}: not an independent test of the model. Say so where the result is used, and look for held-out data")
                 elif "not tested" in ks: W.append(f"{i}: not tested: the paper reports no test of the fit. Say so where the result is used")
             elif not ks and not c.all("test_kind") and (c.all("fitted_on") or c.all("tested_on")): unsaid += 1
+        by = model_results(m).get(i, []) if c.type in ("model", "method") else []   # 2.3.16: what the results that test it say, against what the card says of itself
+        if by:
+            who = ", ".join(dict.fromkeys(f"{r.id} ({o_})" for r, o_, _cl in by))
+            if {k_ for k_, _w in test_kinds(c)} == {"not tested"}:
+                W.append(f"{i}: its 'test_kind::' says 'not tested', and by their 'tests_model::' lines these results test it: {who}. One of the two is wrong: write how it was tested (for a result of another paper too, naming its data in the clause), or, where the result is a check inside the paper's own simulation, take the 'tests_model::' line off it and link the model by 'obtained_by::' or 'based_on::'")
+            elif c.type == "method" and not c.all("test_kind") and not test_kinds(c):
+                W.append(f"{i}: a method card that a result tests as a model ({who}) and that does not say how the model was tested: add '- test_kind:: <kind> — <one clause>', and '- fitted_on::' where it was fitted")
         for v, p in zip(c.all("parameter"), parameters_of(c)):
             place = parameter_place(c)
             if c.type == "method" and not place: E.append(f"{i}: 'parameter::' sits on a method card only where the analysis is described only there, and then the card says what it was fitted on or how it was tested (fitted_on::, test_kind::): add the line, or move the parameter to the model card"); continue
@@ -22326,6 +23354,8 @@ def check_reading_lines(m, E, W, notes, only=None):
             x = model_test(m, v)
             if x["problem"]: bad("tests_model", v, x["problem"])
             elif not x["clause"]: W.append(f"{i}: 'tests_model:: {one(v, 60)}' does not say what was compared with what: add '; <one clause>' after the outcome")
+            elif own_data_only(m, m.cards[x["ids"][0]], x["outcome"], x["clause"]):
+                W.append(f"{i}: says that {x['ids'][0]} holds, and that model was tested only on the data it was fitted to (test_kind:: same data), which cannot show it. Say in the clause which data it was 'not fitted to', or which quantity the model fixes in advance and the analysis 'left free'; otherwise take the line off")
         for v in ok("tested"):
             k_, _ids, why, p = tested_parts(m, c, v)
             if p: bad("tested", v, p)
@@ -22351,7 +23381,7 @@ def check_reading_lines(m, E, W, notes, only=None):
 
 def reading_counts(m):
     """What `health` says of the lines recorded at reading time, as two lists of rows: the lines a card owes until
-    somebody has looked (fitted_on, tested_on, test_kind, tested, measured_in), and n:: and panel:: for information.
+    somebody has looked (fitted_on, tested_on, test_kind, parameter, tested, measured_in), and n:: and panel:: for information.
     The optional lines (OPTIONAL_LINES) are in neither: no card lacks one."""
     ev = m.evidence(); has = lambda k: (lambda c: bool(c.all(k)))
     def row(words, f, k):
@@ -22361,6 +23391,9 @@ def reading_counts(m):
     owed = row("models and analyses that say what they were fitted on (fitted_on::; none where every parameter was fixed in advance)", model, has("fitted_on"))
     owed += row("models and analyses that say what they were tested on (tested_on::; those marked not tested left out)", lambda c: model(c) and not untested(c), has("tested_on"))
     owed += row("models and analyses that say how they were tested (test_kind::)", model, lambda c: bool(test_kinds(c)))
+    owed += row("model cards with an equation that say how each parameter was set (parameter::; none where the relation has no parameter)", lambda c: c.type == "model" and bool(c.all("equation")), has("parameter"))  # 2.3.16
+    sr = [c.id for c in m.cards.values() if c.fam == "source" and not c.get("retired") and c.status in ("extracted", "integrated") and models_of(m, c.id) and results_of(m, c.id)]; un = [p for p in sorted(sr) if tests_look_owed(m, p)]  # 2.3.16
+    if sr: owed.append(f"sources with a model whose results were gone through for those that test it (tests_looked::): {len(sr) - len(un)} of {len(sr)}" + (f"; {len(un)} without (`mesh.py tests {un[0]} --look`)" if un else ""))
     owed += row("assumption cards that say whether it is tested (tested::)", lambda c: c.type == "assumption", has("tested"))
     if spaces_declared(m): owed += row("observation and model cards that say which space the quantity lives in (measured_in::)", lambda c: c.type in ("observation", "model"), has("measured_in"))
     vals = [c for c in ev if c.all("value")]; meth = [c for c in ev if c.type == "method"]; info = []
@@ -22375,10 +23408,105 @@ def source_label(m, c): return f"{short_cite(m.cards[c.id[:4]])} {c.id[:4]}" if 
 def cell(t): return " ".join(plain(str(t)).split()).replace("|", "\\|")
 
 
+# 2.3.16: which of a source's results test a model. Single readers miss about one of these links in four, so the pipeline has a
+# step that lays the results out beside each model, and a line on the source card that says somebody went through them.
+MODEL_WORD = re.compile(r"\b(?:models?|theor(?:y|ies)|hypothes[ie]s)\b", re.I)
+
+
+def results_of(m, pid): return [c for c in source_evidence(m, pid) if c.type in READING_LINES["tests_model"][0] and not c.get("retired")]
+
+
+def models_of(m, pid):
+    """A source's model cards, and its method cards that alone describe one: with a line that says what it was fitted or
+    tested on, or named as a target by a result."""
+    return [c for c in source_evidence(m, pid) if c.type in ("model", "method") and not c.get("retired") and tested_card(m, c)]
+
+
+def tests_looked(m, pid):
+    """(how many results the last look of a source went through, its line), or (None, "")."""
+    vs = m.cards[pid].all("tests_looked") if pid in m.cards else []; mo = re.search(r"\|\s*(\d+) results?\b", vs[-1]) if vs else None
+    return (int(mo.group(1)), vs[-1]) if mo else (None, "")
+
+
+def tests_look_owed(m, pid):
+    """What a source owes of the look at its results, in words, or "": it has a model and results, and no line says that they
+    were gone through, or results came after that."""
+    ms, rs = models_of(m, pid), results_of(m, pid); n, _l = tests_looked(m, pid)
+    if not ms or not rs or n is not None and n >= len(rs): return ""
+    if n is not None: return f"{len(rs) - n} of its {len(rs)} result cards came after the last look at which results test a model"
+    return f"{len(ms)} model{'s' * (len(ms) != 1)} and {len(rs)} result card{'s' * (len(rs) != 1)}, and no line says that somebody went through the results for those that test a model"
+
+
+def tests_open(m, pid):
+    """What the look lays out beside the models: (models said to be tested that no result names, cards that state a model
+    and are none, assumptions marked not tested in the paper, model cards with an equation and no parameter:: line)."""
+    ev, ms = source_evidence(m, pid), models_of(m, pid); mids = {c.id for c in ms}
+    said = [c for c in ms if (set(k for k, _w in test_kinds(c)) - {"not tested"} or (c.all("tested_on") and not c.all("test_kind"))) and not model_results(m).get(c.id)]
+    rival = [c for c in ev if c.type in ("claim", "cited", "definition") and not c.get("retired") and MODEL_WORD.search(plain(c.title))
+             and not any(t in mids or t in m.cards and m.cards[t].type == "model" for k in EVIDENCE_RELS for v in c.all(k) for t in m.ids(v)[0])]
+    bare = [c for c in ev if c.type == "assumption" and not c.get("retired") and any(tested_parts(m, c, v)[0] == "not in this paper" for v in c.all("tested"))]
+    return said, rival, bare, [c for c in ms if c.type == "model" and c.all("equation") and not c.all("parameter")]
+
+
+def cmd_tests_look(m, pid, args):
+    """`tests P012 --look`: a source's result cards with no tests_model:: line, and beside each of its models the ones to hold
+    against it, those that link it or share a variable or a condition with it first; then what is missing round them.
+    `--looked "<n> results, <who>"` writes the dated line on the source card that says the list was gone through."""
+    if pid not in m.cards or m.cards[pid].fam != "source": sys.exit(f"tests --look: name one source (P###)")
+    ms, rs, res = models_of(m, pid), results_of(m, pid), model_results(m); tool = "python3 tools/mesh.py"
+    lines = [(r, mid) for r in rs for mid, xs in res.items() if any(x.id == r.id for x, _o, _c in xs)]; has = {r.id for r, _mid in lines}
+    said, rival, untested, bare = tests_open(m, pid)
+    cnt = Counter(t for r in rs for t in {m.pair(v)[0] for v in r.all("when")} if t); common = {t for t, k in cnt.items() if len(rs) >= 8 and k > len(rs) / 2}   # a condition most results state tells none of them apart
+    if "--looked" in args:
+        k = args.index("--looked") + 1; mo = re.fullmatch(r"\s*(\d+) results?\s*,\s*([^<>|]*[^\W\d_][^<>|]*)", args[k]) if k < len(args) else None
+        if not mo: sys.exit(f"tests --looked: write \"{len(rs)} results, <who went through them>\"")
+        if int(mo.group(1)) != len(rs): sys.exit(f"tests --looked: refused: {pid} has {len(rs)} result cards (observation and oddity), not {mo.group(1)}. `tests {pid} --look` lists them; go through all of them")
+        line = f"- tests_looked:: {TODAY} | {len(rs)} result{'s' * (len(rs) != 1)} | {' '.join(mo.group(2).split())} | {len(lines)} tests_model line{'s' * (len(lines) != 1)}, {len(ms)} model{'s' * (len(ms) != 1)}"
+        wr(m.cards[pid].path, add_code_line(m.cards[pid].raw, "tests_looked", line)); print(f"{pid}: {line[2:]}")
+        if said: print(f"Still open: {len(said)} said to be tested that no result names ({', '.join(c.id for c in said)})")
+        return
+    print(f"# Which results of {source_label(m, m.cards[pid])} test a model: {len(ms)} model{'s' * (len(ms) != 1)}, {len(rs)} result card{'s' * (len(rs) != 1)}, {len(rs) - len(has)} with no tests_model:: line\n")
+    if not ms or not rs: print("Nothing to go through: " + ("no model card, and no method card that says what a model was fitted or tested on." if not ms else "no observation or oddity card."))
+    else:
+        print("Go through every result for every model: does the paper set the one against the other, in a number, a figure or words? Then write on the result card '- tests_model:: [[<model card>]] — "
+              + " | ".join(MODEL_OUTCOMES) + "; <what was compared with what>', by the eight rules of brain-mesh-add-paper (**Which model a result tests**). A result that has a line for one model may test its rival too.\n")
+        todo = [r for r in rs if r.id not in has]
+        print(f"## Results with no line ({len(todo)})"); [print(f"- {r.id} [{r.type}] {one(plain(r.title), 140)}") for r in todo]
+        print("\n## The models, each with the results to hold against it" + (f" (most results state their {', '.join(sorted(common))}, which therefore singles none out)" if common else ""))
+        for c in ms:
+            own = m.terms(c) | {t for k in ("input", "output", "parameter") for v in c.all(k) for t in m.ids(v)[0] if m.cards[t].fam == "concept"}
+            print(f"- {c.id} [{c.type}] {one(plain(c.title), 140)}")
+            print("    how it was tested: " + ("; ".join(k_ + (f" — {one(w, 120)}" if w else "") for k_, w in test_kinds(c)) or "not stated: add its test_kind:: line"))
+            for r, o_, cl in res.get(c.id, []): print(f"    has: {o_} · {r.id}" + (f" · {one(plain(cl), 80)}" if cl else ""))
+            rows = []
+            for r in todo:
+                link = any(c.id in m.ids(v)[0] for k in EVIDENCE_RELS for v in r.all(k)) or any(r.id in m.ids(v)[0] for k in EVIDENCE_RELS for v in c.all(k))
+                va, wh = (sorted({m.pair(v)[0] for v in r.all(k)} & own - (common if k == "when" else set())) for k in ("value", "when"))
+                rows.append((not link, -len(va), -len(wh), r.id, "linked" if link else ", ".join(va + wh)))
+            near = [x for x in sorted(rows) if x[4]]; far = len(rows) - len(near)
+            if near: print("    first: " + "; ".join(f"{x[3]} ({x[4]})" for x in near))
+            if far: print(f"    then: {'the other ' + str(far) + ' above' if near else 'all ' + str(far) + ' above'}")
+    if said:
+        print(f"\n## Said to be tested, and no result names it ({len(said)}): the outcome of a fit or a test gets an observation card of its own, and that card the line")
+        for c in said: print(f"- {c.id} [{c.type}] {one(plain(c.title), 120)}" + (" · on the data it was fitted to only: a line for a failure there, for a rival that does better, or for a quantity left free, and otherwise none" if {k_ for k_, _w in test_kinds(c)} == {"same data"} else ""))
+    if rival:
+        print(f"\n## A model, theory or hypothesis that stands only on a claim, cited or definition card ({len(rival)}): where the paper sets one against a result, it is owed a model card, and the result its line")
+        for c in rival: print(f"- {c.id} [{c.type}] {one(plain(c.title), 140)}")
+    if untested and rs:
+        print(f"\n## Assumptions marked 'not in this paper' ({len(untested)}): does a result here contradict one, though nobody set it up as a test?")
+        for c in untested:
+            near = [r.id for r in rs if {m.pair(v)[0] for k in ("value", "when") for v in r.all(k)} & m.terms(c) - common]
+            print(f"- {c.id} {one(plain(c.title), 120)}" + (f" · share a variable or a condition: {', '.join(near[:12])}" + (f" and {len(near) - 12} more" if len(near) > 12 else "") if near else ""))
+    if bare: print(f"\n## With an equation, and nothing on how its parameters were set ({len(bare)}): a parameter:: line for each, or none where the relation has no parameter\n" + ", ".join(c.id for c in bare))
+    n, l = tests_looked(m, pid)
+    if ms and rs: print(f"\n{'Last gone through: ' + l if l else 'Not yet gone through'}. When every result has been held against every model: `{tool} tests {pid} --looked \"{len(rs)} results, <who>\"`")
+
+
 def cmd_tests(m, args):
     """`tests [P###|concept]`: every model and analysis with what it was fitted on, tested on and how, and the results that
     say they test it with their outcome (tests_model::), those tested only on their fitting data or not at all first,
-    and the parameters that were assumed."""
+    and the parameters that were assumed. `tests P### --look` and `--looked`: cmd_tests_look."""
+    if "--look" in args or "--looked" in args: return cmd_tests_look(m, next((x for x in args if re.fullmatch(r"P\d{3}", x)), ""), args)
     a = " ".join(args).strip(); ev = sorted(m.evidence(), key=lambda c: c.id); scope = ""
     if re.fullmatch(r"P\d{3}", a):
         if a not in m.cards: sys.exit(f"tests: no source {a}")
@@ -22983,7 +24111,7 @@ class Calib:
 
     def condition(s, line, eid):
         """How an evidence card sits against a line's conditions: None where its `when::` lines give only values that
-        exclude a condition of the line; otherwise (the conditions it gives no value for, the conditions whose value on
+        exclude a condition of the line (a value that is a kind of the line's meets it); otherwise (the conditions it gives no value for, the conditions whose value on
         the card could not be read). A numeric condition (a count, a temperature) is read as numbers on both sides:
         a number, a list, a range or a mix, and `n` for any number (`calib_number_fit`). A value that cannot be read
         never drops the card: the pair is kept and marked."""
@@ -23001,7 +24129,7 @@ class Calib:
                 if any(f is True for f in fits): continue
                 if all(f is False for f in fits): return None
                 unread.append(w); continue
-            if all(m.in_scope([pc], oc) is False and m.in_scope([oc], pc) is not True for oc in ws[w]): return None
+            if all(m.in_scope([pc], oc) is False and (oc[1] and pc[1] or m.in_scope([oc], pc) is not True) for oc in ws[w]): return None   # a card in acetonitrile meets a line that asks for a solvent; one that says only "a solvent" does not meet a line that asks for acetonitrile
         return missing, unread
 
     def match(s, cid, n):
@@ -24303,7 +25431,7 @@ WRITES_WHEN = {  # command: the subcommands or options that write; any other use
     "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
     "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
     "queue": ("add", "mark"), "literature": ("judge", "record"), "capture": ("--apply",), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
-    "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish"),
+    "tests": ("--looked",), "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish", "self-read"),
 }
 DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
            "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry", "literature": "literature judge|record", "capture": "capture"}
@@ -24311,6 +25439,7 @@ DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose",
 
 def writes(c, a):
     """Whether this use of a command writes to the vault."""
+    if c == "anchor" and "--glyphs" in a: return "--read" in a
     if c in WRITES_ALWAYS: return True
     w = WRITES_WHEN.get(c)
     if w is None: return False
@@ -24351,6 +25480,7 @@ def help_marks():
 
 HELP = """version [--latest] | upgrade <vault>     tooling version (`--latest` says whether the repository has a newer one); run `upgrade` from the repository copy to update a vault
 init <dir> <name> <topic>     create a vault                  anchor <P###> <file> [--force]  paragraph-anchored text
+anchor <P###> --glyphs [--all] what the PDF's text layer lost: the characters of the anchored text that are not what the page prints, and the cards they touch; --read "<what was looked at>" [--by <who>] records the look
 anchor <P###> --correction <pdf> register a published correction: appended to P###_correction.pdf, paragraphs c####
 anchor <P###> --si <files...> register supplementary material: PDFs anchored as P###_SI_text.md (s####), data files sealed as P###_SI-<name>.*
 figure <P###> <page> [--si]   page image with a coordinate grid, to choose a panel's box
@@ -24393,6 +25523,7 @@ quote <card id> "<text>"      whether the text is on the card word for word (whi
 stated "<one sentence>"       is it already stated? evidence cards sharing its key terms, the findings, gaps, hypotheses and experiments aimed at it, the abstracts on file, then `No card states this` or `Cards state this or part of it`
 dataset holds [D###] | fits <H###|E###|S###>   what a data-set card says its data hold (units, conditions, repeats, matched, value, selection, access) and what it does not state yet; a test's needs of the data set beside them: met, not met or not stated
 tests [P###|<concept>]         every model and analysis with what it was fitted on, tested on and how, and the results that test it with their outcome, those tested only on their fitting data or not at all first, and the parameters that were assumed
+tests P### --look | --looked "<n> results, <who>"   the source's results that name no model, beside each of its models, those that share a variable or a condition first; and the dated line that says somebody went through them, which `ingest finish` asks for
 pool <variable>               every value of a variable across sources as one table: value, unit, what was counted (n), stimulus panel, conditions, source and year
 challenge packet <S###|H###|G###|E### ...> | packet --from <file.jsonl> | record <id> new|partly|known-in-vault|known-in-literature|ill-posed "<what decides it>" --by <who> [--found <DOI or card>] [--test sound|unsound "<why>"] [--dry-run]
                               what a second reader gets (each proposal's statement and proposed test only), and the verdict (brain-mesh-discover, The challenge)
@@ -24426,8 +25557,9 @@ draft <file> [--out file]     worklist for auditing a draft against the brain: p
 sample <P###> [n]             random cards beside their source text, for spot checks
 unread <P###> [min chars]     paragraphs of a source that no card is anchored to, for finding missed cards
 progress <P###>               where the extraction of a source stands, for resuming it
-ingest [P###] [next | finish] [--lines]  the pipeline from PDF to integrated: each step's gate (--lines: every check line owed); `next` runs the mechanical steps (cite --update, mark, handover --apply)
-                              and names the next step that needs reading; `finish` alone sets a source integrated, once every gate passes
+ingest [P###] [next | finish | self-read "<what was read>"] [--lines]  the pipeline from PDF to integrated: each step's gate (--lines: every check line owed); `next` runs the mechanical steps (cite --update, mark, handover --apply)
+                              and names the next step that needs reading; `finish` alone sets a source integrated, once every gate passes;
+                              `self-read` records that the writer of the cards read them and a second reader is owed: the source stays extracted, with no failure
                               (2.3.14: the calibrate step, after link, is owed while the paper's results have pairs with a conclusion's line not judged: `calibrate digest P###`)
 claims <P###>                 list a source's claim cards and start its claims card (main claim, up to five sub-claims)
 mentions <P###>               paragraphs naming data sets and code, with links, accessions and matching cards
@@ -24576,20 +25708,22 @@ MARKERS = {
     "retraction_checked": dict(on=["evidence", "claims"] + [p[1] for p in PAGES.values()], many=True, form="<P### or card> — <what changed>", means="The card was reviewed after a retraction of something it rests on.", reads=["check", "health"], writes=["brain-mesh-housekeeping"]),
     "retracted": dict(on=["source", "evidence"], form="<date and reason>", means="The source, or the single card, was retracted.", reads=["build", "check", "health", "mark", "ask", "draft"], writes=["brain-mesh-housekeeping"]),
     # evidence cards
-    "value": dict(on=["evidence"], many=True, form="[[<variable>]] = <number> ± <uncertainty> <unit> (<kind of uncertainty>, n = <N>)", means="One quantity the card states, in a form the checks can read and compare across sources.", reads=["check", "parallels", "contradictions", "table", "ask", "facts", "report"], writes=["split"] + _ADD),
-    "stat": dict(on=["evidence"], many=True, form="<statistic> = <value>, d.f. = <n>, P < <p> (<what was compared>)", means="A test statistic the source reports, which is not a quantity of any variable.", reads=["check"], writes=_ADD),
+    "value": dict(on=["evidence"], many=True, form="[[<variable>]] = <number> ± <uncertainty> <unit> (<kind of uncertainty>, n = <N>) | [[<variable>]] = < <number> <unit> (a limit: < or >)", means="One quantity the card states, in a form the checks can read and compare across sources.", reads=["check", "parallels", "contradictions", "table", "ask", "facts", "report"], writes=["split"] + _ADD),
+    "stat": dict(on=["evidence"], many=True, form="<statistic> = <value>, d.f. = <n>, P < <p> (<what was compared>) | <a quantity in words> = <number> <unit> (<what it is>; no concept)", means="A number that is on no value:: line: a test statistic, or a quantity no concept of the vault holds.", reads=["check", "health"], writes=_ADD),
     "when": dict(on=["evidence", "finding"], many=True, form="[[<variable>]] = <value or [[concept]]> (on an entity class: = <the member's name>)", means="One condition the result holds under, or on a finding one part of its scope; on an entity class, which member the card is about.", reads=["check", "parallels", "matrix", "contradictions", "table", "place"], writes=["split", "brain-mesh"] + _ADD),
-    "anchor": dict(on=["evidence"], form="[[P###_text#^b####]] | T<n> | F<n><panel> | p<n> | eq<n> | SI-… (several, separated by commas)", means="Where in the source the statement comes from: a paragraph, table, figure, page or equation.", reads=["build", "check", "mark", "unread", "progress", "show", "scan"], writes=["split", "experiment"] + _ADD),
+    "glyphs_read": dict(on=["source"], many=True, form="<date> | <n> places | <who> — <what was looked at on the page and what was corrected; a card named here stands as it is>", means="Somebody looked at the characters of the anchored text that are not what the page prints.", reads=["check"], writes=["anchor", "brain-mesh-add-paper"]),
+    "anchor": dict(on=["evidence"], form="[[P###_text#^b####]] | T<n> | F<n><panel> | F<n>-s<m><panel> | p<n> | eq<n> | SI-… (several, separated by commas)", means="Where in the source the statement comes from: a paragraph, table, figure, page or equation.", reads=["build", "check", "mark", "unread", "progress", "show", "scan"], writes=["split", "experiment"] + _ADD),
     "loc": dict(on=["evidence"], form="\"<six to twelve consecutive words of the anchored paragraph>\"", means="A short phrase that confirms the anchor and places the card's highlight on the PDF.", reads=["check", "mark", "split", "scan"], writes=_ADD),
     "missing": dict(on=["evidence"], many=True, form="<kind> — <what the source does not give>", values=MISSING, means="Something the card needs that the source itself does not give: a hole in the evidence.", reads=["check", "gaps"], writes=_ADD),
     "equation": dict(on=["evidence"], many=True, form="<LaTeX> (eq. <n>)", means="An equation the source prints or defines in words, in LaTeX.", reads=["check", "latex", "scan"], writes=_ADD),
     "symbol": dict(on=["evidence"], many=True, form="<LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>] | <LaTeX of the symbol> = none — <what it is, and why no concept>", means="What one symbol of the card's equation stands for: the concept it is, or that the brain holds no concept for it and why, with the unit it has here.", reads=["build", "check", "symbols", "owed", "ingest", "health"], writes=_ADD),
     "not_applicable": dict(on=["evidence"], many=True, form="[[<condition concept>]] — <why it does not apply to this card>", means="A condition the vault's owner requires of cards like this one (`requires` in MESH.json) that does not apply to this card, with the reason: it settles the card, and `owed` does not list it.", reads=["check", "owed", "ingest", "health"], writes=_ADD),
     "computed": dict(on=["evidence"], form="<op> of <column> [where <column> = <value>] [in <sheet or file>]", means="How the authors computed the value from a data file the card anchors, so that check can recompute it.", reads=["check"], writes=_ADD),
+    "read_on_page": dict(on=["evidence"], many=True, form="<number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>", means="A number of a value:: line that the text layer garbles, read on the page image: check then does not look for that number, and for no other, in the anchored text.", reads=["check", "ingest"], writes=_ADD),
     "via": dict(on=["evidence"], form="table | figure | si | inferred", values=VIA, means="Where the statement came from when not from the running text.", reads=["check"], writes=_ADD),
     "null": dict(on=["evidence"], form="true [— bound <effect size with unit> | — no bound given | — <how sensitive the test was>]", means="The card reports a null or negative result, and where the source gives it, the smallest effect the test could have seen.", reads=["build", "contradictions", "facts", "table", "routes"], writes=_ADD),
     "flag": dict(on=["evidence"], many=True, form="<a doubt about the extraction>", means="A doubt about how the card was extracted, for a person to settle.", reads=["check", "health", "progress", "report"], writes=_ADD),
-    "ref": dict(on=["evidence"], types=["cited"], form="<the reference as the source gives it>", means="On a cited card, the work the background statement is taken from.", reads=["check", "genealogy"], writes=_ADD),
+    "ref": dict(on=["evidence"], types=["cited"], form="<authors and year, as the source gives them>", means="On a cited card whose work has no reference card to name on cites::, the work the background statement is taken from.", reads=["check", "genealogy"], writes=_ADD),
     "also_cited_by": dict(on=["evidence"], types=["cited"], many=True, form="[[P###]] — <why>", means="Another source that cites the same background claim, so it is carded once.", reads=_LINK, writes=["brain-mesh-add-paper"]),
     "lens": dict(on=["evidence"], form="L<###>", means="The lens pass that added the card.", reads=[], writes=["brain-mesh-add-paper"]),
     "asof": dict(on=["evidence"], form="<year>", means="The year a claim is true as of, where it is older than the paper reporting it.", reads=["build", "chronology", "tidy", "handover"], writes=["brain-mesh-add-paper"]),
@@ -24615,7 +25749,7 @@ MARKERS = {
     "not_equation": dict(on=["source"], many=True, form="p<page> <x0>,<y0>,<x1>,<y1> — <why>", means="A candidate of the list `equations` prints that someone looked at and found is not an equation, by its page and box: `owed` never asks for it again.", reads=["owed", "equations", "figures", "ingest", "health", "check"], writes=["equations"]),
     "figures_not_needed": dict(on=["source"], many=True, form="<which: Fig. 3, Table 1, Figures 2 to 4, or all> — <why>", means="Captioned figures or tables of the source that need no crop, with the reason: they are accounted for, and `owed` does not list them.", reads=["owed", "figures", "ingest", "health", "check"], writes=_ADD),
     "finished": dict(on=["source"], form="<date> | <cards, and how each was drawn> | every gate passed, 0 check lines", means="The source went through every gate of the ingestion pipeline; only `ingest <P###> finish` writes it, and a source integrated since 2.3.12 without it is an error.", reads=["ingest", "check"], writes=["ingest"]),
-    "pass": dict(on=["source"], many=True, form="<date> | <kind> | <cards> | <verification>", means="One extraction pass over the source.", reads=["progress", "chronology", "report"], writes=_ADD),
+    "pass": dict(on=["source"], many=True, form="<date> | <kind> | <cards> | <verification> (kind `verification`: a reader who did not write the cards; kind `self-check`: read by its writer, second reader owed)", means="One pass over the source: its extraction, or a reading of its cards against the page.", reads=["ingest", "health", "progress", "chronology", "report"], writes=["ingest"] + _ADD),
     "question": dict(on=["source"], form="<the question the study asks, in one sentence>", means="The study profile: the question the study asks.", reads=["check", "table", "report", "zoom"], writes=_ADD),
     "design": dict(on=["source"], many=True, form="<design> — <what was done>", values=list(DESIGNS), means="The study profile: one study in the paper and its design, which sets what its results can establish.", reads=["check", "table", "report", "routes", "zoom"], writes=["experiment"] + _ADD),
     "sample": dict(on=["source"], form="<what was studied and how many>", means="The study profile: what was studied, and how many.", reads=["check", "table", "report", "routes"], writes=_ADD),
@@ -24739,12 +25873,13 @@ MARKERS = {
     # format 2 (2.0.0): what theories need, checked only in a vault at format 2 and owed only on migrated sources
     "input": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable that goes into the model. Valid and optional: owed by no source since 2.3.0.", reads=["check"], writes=["split"]),
     "output": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable the model gives. Valid and optional: owed by no source since 2.3.0.", reads=["check"], writes=["split"]),
-    "parameter": dict(on=["evidence"], types=["model", "method"], many=True, form="<name as the paper gives it> — fitted | fixed = <value with unit> | assumed = <value with unit> | free [; <note>]; or [[<variable concept>]] — the same states [; <note>]", values=PARAMETER_STATES, means="Optional, under trial. A parameter of the model, and whether it was fitted to data, fixed at a stated value, assumed (taken from other work or chosen without fitting) or left free.", reads=["check", "tests"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
+    "parameter": dict(on=["evidence"], types=["model", "method"], many=True, form="<name as the paper gives it> — fitted | fixed = <value with unit> | assumed = <value with unit> | free [; <note>]; or [[<variable concept>]] — the same states [; <note>]", values=PARAMETER_STATES, means="A parameter of the model, one line for each, and whether it was fitted to data, fixed at a stated value, assumed (taken from other work or chosen without fitting) or left free (the paper gives no value).", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     "fitted_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>", means="The data set, or the part of it, that the model or analysis was fitted on; written once, on its own card.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     "tested_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>; the form of 2.0.0, — held out | cross-validated | the fitting data [; <note>], is still read", values=TEST_DATA_KINDS, means="The data the model or analysis was tested on; how it was tested is the test_kind:: line's to say.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     # 2.3.0: lines recorded at reading time, and the optional ones (a `trial` field says why), read by check, health and their own commands, and by no signal miner
     "test_kind": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="independent data | held-out part | cross-validated | same data | not tested — <one clause in the paper's terms>", values=TEST_KINDS, means="How the model or analysis was tested, on its own card; two lines where it was tested in two ways, the stronger first. No line: the paper does not say.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     "tests_model": dict(on=["evidence"], types=["observation", "oddity"], many=True, form="[[<model card, or the method card where the analysis is described only there>]] — holds | fails | in part; <what was compared with what>", values=MODEL_OUTCOMES, means="The model this result tests, of any source, and what the result says of it.", reads=_LINK + ["tests", "calibrate"], writes=_ADD),
+    "tests_looked": dict(on=["source"], many=True, form="<date> | <n> results | <who> | <k> tests_model lines, <j> models", means="Somebody went through all of the source's result cards for those that test one of its models.", reads=["ingest", "health", "tests"], writes=["tests", "brain-mesh-add-paper"]),
     "n": dict(on=["evidence"], many=True, form="<number> <unit of analysis>[; <number> trials]; the older form, with [(for <the value's variable>)] or [(reader's count)] at the end, is still read", means="The independent things the card's statistic is taken over, one count, plus trials where the paper gives them. No line: the paper gives no one clear count.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
     "panel": dict(on=["evidence"], types=["method", "observation", "model", "oddity"], many=True, form="<number> <what the set is made of> — <its name or how it was chosen>[; list in [[D###]]]", means="One distinct stimulus or sample set of the paper, on the first method card that describes it; never written on a result card.", reads=["check", "pool", "health"], writes=["split"] + _ADD),
     "tested": dict(on=["evidence"], types=["assumption"], many=True, form="in this paper by [[<card>]] | not in this paper | by [[<card of another source>]] | contested by [[<card>]] [— <what the test shows, one clause>]", means="Whether an assumption is tested, and by what.", reads=["check", "health"], writes=["split"] + _ADD),
@@ -24783,6 +25918,30 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
+    dict(name="a number whose quantity no concept holds", weekly="reports the quantities that three cards of two sources now give, from `health`", since="2.3.16", lines=["stat"],
+         stored="`- stat:: <the quantity in words> = <number> <unit> (<what it is>; no concept)` lines in the Codes of an evidence card, beside the stat lines of test statistics, which do not carry the words `no concept`",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check asks an observation whose prose states numbers for a value or a stat line and accepts either",
+         reminded_by="health names each quantity that three or more cards of two or more sources give under the same words, to be proposed as a variable", marks=["Quantities to propose as variables: "],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-concept-scan"], keyword="stat::",
+         survives="a merge keeps the lines of the card kept, as any Codes line; a retired card is not counted; once the variable is adopted the numbers are moved to value lines by hand and health falls silent; upgrade leaves cards alone",
+         tested_by="a number no concept holds goes on a stat:: line that check accepts, and health says when it is owed a variable"),
+    dict(name="a value read on the page image where the text layer garbles it", weekly="none needed: a line that does not hold is among the warnings of `check`", since="2.3.16", lines=["read_on_page"],
+         stored="`- read_on_page:: <number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>` lines in the Codes of an evidence card, one for each number",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check warns of a line with no page, reader or reason, of a page the source does not have and of a number that no value:: line of the card gives; a line that holds clears the 'not found in the anchored source' warning for its own number only",
+         reminded_by="the warning it clears gives the line to write", marks=["def read_on_page", "if the page image shows it and the text layer garbles it"],
+         documented_in=["brain-mesh-add-paper"], keyword="read_on_page::",
+         survives="a merge keeps the line of the card kept, as any Codes line; a changed value leaves the line naming a number the card no longer gives, which check reports; upgrade leaves cards alone",
+         tested_by="a value the text layer garbles is cleared by a line that names the page and who looked, for that number only"),
+    dict(name="the characters a PDF's text layer loses", weekly="reports the sources whose lost characters nobody looked at and the cards that took a unit or a number over from one, from `check`", since="2.3.16", lines=["glyphs_read"],
+         stored="in a text anchored since 2.3.16, the marks ⟦m|µ?⟧ and ⟦?⟧ where only the drawn shape speaks or nothing could be read; for a text anchored before, nothing: the PDF is read again (kept on each computer in index/.scratch/cache against the PDF's checksum and the reader's version); `- glyphs_read::` lines on a source card",
+         written_by="anchor (the marks as the text is written; the glyphs_read line with --glyphs --read)",
+         checked_by="check warns of a source whose anchored text holds more such characters than its card says were looked at, and of a card that gives a number with the unit, or without the sign, that the text layer lost",
+         reminded_by="anchor prints the counts with a sample and the page when a source is anchored; check repeats its warning until the source card has the line, so `ingest <P###> finish` refuses a new source without it", marks=["def check_glyphs", "characters of its anchored text are not what the page prints"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="--glyphs",
+         survives="anchored text is never rewritten, so a source anchored before 2.3.16 is only reported on; a PDF is read again only when it or the rule that reads glyphs changes, not at an upgrade; the line stays with the source card",
+         tested_by="anchor writes a sign from the name of its glyph and marks a micro sign that the text layer gives as m"),
     dict(name="equations and figures on a concept card, and the symbols of an equation", weekly="reports the concept cards a build has not caught up with and the equations with symbols not linked, from `health`", since="2.3.15", lines=["symbol"], settings=["concept_equations_shown", "concept_figures_shown"],
          stored="`- symbol::` lines in the Codes of an evidence card that has an `- equation::` line, one a symbol; the Equations and Figures sections of a concept card's generated block and of its page of every card (index/hubs/), rewritten at every build; the two caps in MESH.json",
          written_by="build (the sections of a concept card); the symbol lines by hand as brain-mesh-add-paper says",
@@ -24799,27 +25958,27 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-housekeeping"], keyword="mesh.py owed",
          survives="a source finished or integrated before 2.3.15 is not reopened or demoted: what it owes is debt, counted and worked at calibration runs; a merge keeps the lines of the card kept, as any Codes line; a PDF is read again for its displayed equations only when it or the rule that finds them changes, not at an upgrade",
          tested_by="owed lists each kind, a carded equation leaves the list by its own number, and --kind keeps one kind"),
-    dict(name="a model's interface", weekly="none needed: input and output are optional and owed by no source, and so is parameter, under trial: two independent readers did not yet agree on it reliably", since="2.0.0", lines=["input", "output", "parameter"],
+    dict(name="a model's interface", weekly="reports how many model cards with an equation say how their parameters were set, from `health`; input and output are optional and owed by no source", since="2.0.0", lines=["input", "output", "parameter"],
          stored="`- input::`, `- output::` and `- parameter::` lines in the Codes of an evidence card of type model, the first two linking a variable concept, a parameter named by a link or by the paper's own name for it",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
-         checked_by="check: in a format-2 vault each line sits on a model card and a link names a concept card, warned where the concept is not a variable; in any vault a parameter under a plain name says fitted, fixed = <value> or assumed = <value>",
-         reminded_by="none needed: two independent readers agreed on input and output less than half the time, so nothing asks for them, nor for parameter while it is under trial (2.3.0); `tests` lists the parameters assumed",
-         documented_in=["brain-mesh-housekeeping"], keyword="parameter::",
+         checked_by="check: in a format-2 vault each line sits on a model card and a link names a concept card, warned where the concept is not a variable; in any vault a parameter under a plain name says fitted, fixed = <value>, assumed = <value> or free",
+         reminded_by="health counts the model cards with an equation and no parameter:: line (2.3.16), and `tests` lists the parameters assumed; two independent readers agreed on input and output less than half the time, so nothing asks for those", marks=["say how each parameter was set"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="parameter::",
          survives="a concept merge points the links at the concept kept, as it does every link; a retired card is not checked; upgrade leaves cards alone, and a format-1 vault ignores the linked forms",
          tested_by="a model's input, output and parameter lines are read and must link concepts"),
     dict(name="what a model was fitted and tested on, and how", weekly="reports the results tested on their fitting data or not tested, from `check`, and how many models say how they were tested, from `health`", since="2.0.0", lines=["fitted_on", "tested_on", "test_kind"],
          stored="`- fitted_on::`, `- tested_on::` and `- test_kind::` (2.3.0) lines in the Codes of the model card, or of the method card where an analysis is described only there; once per model or analysis",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
-         checked_by="check: in a format-2 vault a link names a data-set card (words where no card exists); in any vault test_kind is one of the five kinds, sits on a model, method or observation card, and is not repeated on a result card of the same model",
+         checked_by="check: in a format-2 vault a link names a data-set card (words where no card exists); in any vault test_kind is one of the five kinds, sits on a model, method or observation card, and is not repeated on a result card of the same model; a warning for a model marked not tested that a result says it tests, and for a method card that a result tests and that does not say how it was tested (2.3.16)",
          reminded_by="check warns of a model tested on the data it was fitted on, or not tested, and counts those that do not say; `tests` lists them first", marks=["not an independent test of the model", "how it was tested is not stated"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="test_kind::",
          survives="a data-set merge points the links at the card kept, as it does every link; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads test_kind",
          tested_by="a result tested on its fitting data is marked as not an independent test"),
-    dict(name="which model a result tests", weekly="none needed: a result owes no line, since the tool cannot know that one is missing; `tests` shows the lines there are", since="2.3.15", lines=["tests_model"],
-         stored="`- tests_model::` lines in the Codes of an observation or oddity card, mirrored on the model's card as tested_by_result",
-         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
-         checked_by="check: an error for a target the vault does not hold, a target that is no model or method card or is retired, an outcome outside the list, and a line on a card of another type; a warning where it does not say what was compared",
-         reminded_by="the `owed` worklist names the line beside each model card that does not say how it was tested; `calibrate` owes a judgement of the result to every theory and hypothesis that links the model in its own text", marks=["def model_results", "tests a model this card rests on"],
+    dict(name="which model a result tests", weekly="reports how many sources with a model had their results gone through for those that test it, from `health`", since="2.3.15", lines=["tests_model", "tests_looked"],
+         stored="`- tests_model::` lines in the Codes of an observation or oddity card, mirrored on the model's card as tested_by_result; one `- tests_looked::` line on the source card for each time its results were gone through for them (2.3.16)",
+         written_by="tests (the tests_looked:: line), split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check: an error for a target the vault does not hold, a target that is no model or method card or is retired, an outcome outside the list, and a line on a card of another type; a warning where it does not say what was compared, and where it says holds of a model tested only on the data it was fitted to and names neither other data nor a quantity left free (2.3.16)",
+         reminded_by="the pipeline's step tests holds back `ingest finish` until the results of a source with a model were gone through, all of them (2.3.16); health counts the sources where nobody did; the `owed` worklist names the line beside each model card that does not say how it was tested; `calibrate` owes a judgement of the result to every theory and hypothesis that links the model in its own text", marks=["def model_results", "tests a model this card rests on"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch"], keyword="tests_model::",
          survives="a merge follows the link to the card kept, as any link; the line is no part of what reopens a judged pair, so adding it to an old result reopens nothing",
          tested_by="a result says which model it tests: tests shows it under the model with its outcome, and the model's card links back"),
@@ -25160,10 +26319,10 @@ STRUCTURES = [
          survives="a merge keeps the line of the card kept, as any Codes line; upgrade leaves cards alone",
          tested_by="an oddity enters the ranked list only when it says it is unexplained"),
     dict(name="the ingestion pipeline's record on a source", weekly="runs `ingest` and reports the sources not finished through the pipeline, with the first step each owes", since="2.3.12", lines=["finished", "pass"], settings=["ingest_from"],
-         stored="`- pass:: <date> | <kind> | <cards> | <verification>` lines, one for each pass over the source, and one `- finished:: <date> | <cards, and how each was drawn> | every gate passed, 0 check lines` line, in the Codes of a source card",
-         written_by="ingest (the finished line and no other command writes it; a pass line is written by hand by the reader of the pass as brain-mesh-add-paper says)",
+         stored="`- pass:: <date> | <kind> | <cards> | <verification>` lines, one for each pass over the source (kind `verification` for a second reader, `self-check` for the writer's own reading, which leaves the source extracted and a second reader owed), and one `- finished:: <date> | <cards, and how each was drawn> | every gate passed, 0 check lines` line, in the Codes of a source card",
+         written_by="ingest (the finished line and no other command writes it; the self-check pass line with self-read; any other pass line is written by hand by the reader of the pass as brain-mesh-add-paper says)",
          checked_by="check gives an error for a paper set integrated with no finished line, unless it was first passed before 2.3.12 (or before the earlier date a vault sets as `ingest_from`, to hold a batch read just before the release); ingest reads the pass lines for a verification by a reader who did not write the cards",
-         reminded_by="ingest lists the sources not finished and the first step each owes; build and sync stop on a paper integrated by hand", marks=["sources not finished through the pipeline", "integrated by hand"],
+         reminded_by="ingest lists the sources not finished and the first step each owes; health names the sources that wait for a second reader; build and sync stop on a paper integrated by hand", marks=["sources not finished through the pipeline", "integrated by hand", "Second reader owed: "],
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch"], keyword="ingest",
          survives="a merge keeps the lines of the card kept, as any Codes line; a retired source is not listed; upgrade leaves cards alone, and a source first passed before 2.3.12 is never asked for the finished line",
          tested_by="check refuses a paper set integrated by hand, and leaves one first passed before 2.3.12"),
@@ -25332,7 +26491,7 @@ ARGS_NEEDED = {  # commands that cannot start without their arguments: (how many
     "init": (3, "give the folder, the vault's name and its topic", "init <dir> <name> <topic>"),
     "upgrade": (1, "name the vault to update, running this from the repository copy", "upgrade <vault>"),
     "repoinfo": (1, "give the repository's address", "repoinfo <github-url>"),
-    "anchor": (1, "name the source and its file", "anchor <P###> <file> [--force] | anchor <P###> --si <files...> | anchor <P###> --si --add <files...> | anchor <P###> --correction <pdf>"),
+    "anchor": (1, "name the source and its file", "anchor <P###> <file> [--force] | anchor <P###> --si <files...> | anchor <P###> --si --add <files...> | anchor <P###> --correction <pdf> | anchor <P###> --glyphs [--read \"<what was looked at>\"]"),
     "progress": (1, "name the source", "progress <P###>"), "place": (1, "name the source or the card", "place <P###|id> [--by-card]"),
     "refs": (1, "name the source", "refs <P###> [--force]"), "claims": (1, "name the source", "claims <P###>"),
     "mentions": (1, "name the source", "mentions <P###>"), "remove": (1, "name the card", "remove <id> [--force] [--why \"<reason>\"]"),
@@ -25374,7 +26533,8 @@ def main():
     if c == "build": return cmd_build(root)
     if c == "sync": return cmd_sync(root, " ".join(x for x in a if not x.startswith("--")) or None, "--no-push" not in a)
     m = Mesh(root)
-    if c == "anchor": cmd_anchor(m, a[0], [x for x in a[1:] if not x.startswith("--")], "--force" in a, "--si" in a, "--correction" in a, "--add" in a)
+    if c == "anchor" and "--glyphs" in a: cmd_anchor_glyphs(m, a[0], a[1:])
+    elif c == "anchor": cmd_anchor(m, a[0], [x for x in a[1:] if not x.startswith("--")], "--force" in a, "--si" in a, "--correction" in a, "--add" in a)
     elif c == "figure": cmd_figure(m, a)
     elif c == "crops": cmd_crops(m, a)
     elif c == "progress": cmd_progress(m, a[0])
@@ -25429,7 +26589,7 @@ def main():
     elif c == "id":
         if a and a[0] == "P": proposal_gate(m, "id P"); space_gate(m, "id P"); calibration_gate(m, "id P")  # the first step of a new paper (1.39.1)
         cmd_id(m, a[0])
-    elif c == "split": cmd_split(m, a[0], "--update" in a)
+    elif c == "split": cmd_split(m, next((x for x in a if not x.startswith("--")), None) or sys.exit("split: name the batch file: split <batch.md> [--update]"), "--update" in a)
     elif c == "check": a = [x for x in a if not x.startswith("--")]; notes = m.check(a[0] if a else None); report(m, notes); sys.exit(1 if m.err else 0)
     elif c == "show" and "--plain" in a: cmd_show_plain(m, " ".join(x for x in a if x not in ("--all", "--plain")))
     elif c == "show": cmd_show(m, " ".join(x for x in a if x != "--all"), every="--all" in a)

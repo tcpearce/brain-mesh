@@ -52,7 +52,7 @@ What the tests of the method on a working vault (about 120 papers, 2,400 cited w
 2. **Agents write only their own files.** Split any parallel job into blocks that share no file, check by script that no item is in two blocks, and let one session do everything shared. Fetch from the network in one script before the agents start, so they never compete for a service.
 3. **No build or sync while an agent is writing.** Between waves, check the changed files and commit them by path; build, check and sync once, after the last wave.
 4. **Record at reading time the lines two readers agree on:** what a model was fitted on and tested on, the kind of test, which assumptions were tested, the space a number was measured in, a count, the stimulus set. They cost nothing while the page is open and cannot be recovered reliably later from the cards alone.
-5. **A second reader for anything that will be relied on:** a contradiction, a verdict that a work contradicts or answers a card, a high-priority paper's cards.
+5. **A second reader for anything that will be relied on:** a contradiction, a verdict that a work contradicts or answers a card, every paper's cards.
 6. **New concepts, priorities and the placing of concepts are yours.** Decide proposals when `sync` shows them; they are cheap to decide early and costly to untangle late.
 
 **Knowledge discovery**
@@ -371,10 +371,10 @@ Both keep a session's context small however large the brain grows. The commands 
 
 ## How far a result can be trusted, and what relates two spaces
 
-Seven lines, written while a paper is open because they cannot be recovered later without reading it again (2.3.0), say
+Eight lines, written while a paper is open because they cannot be recovered later without reading it again (2.3.0), say
 what a value was counted over (`n::`), the paper's stimulus or sample sets (`panel::`), what a model was fitted and tested
-on and how (`fitted_on::`, `tested_on::`, `test_kind::`), whether an assumption is tested (`tested::`), and, where the
-vault names spaces, which space a quantity lives in (`measured_in::`). Three more are optional, and no card owes them: how a parameter was set (`parameter::`), and what a card measured between two spaces or of one
+on and how (`fitted_on::`, `tested_on::`, `test_kind::`), how its parameters were set (`parameter::`), whether an assumption is tested (`tested::`), and, where the
+vault names spaces, which space a quantity lives in (`measured_in::`). Two more are optional, and no card owes them: what a card measured between two spaces or of one
 (`space_map::`, in a typed form since 2.3.2, and `space_geometry::`, typed since 2.3.7, where `check` also warns of a dimension larger than its data can hold). Five commands read them: `tests`, `pool <variable>`, `spaces map`,
 `spaces geometry` and `spaces measured` (2.3.1: what has been measured in each space, beside what only mentions it). A missing line means "not stated". The discovery miners do not read them.
 

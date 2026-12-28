@@ -9,7 +9,7 @@ description: "Map of a brain mesh: a Zettelkasten vault of interlinked markdown 
 
 A brain mesh is a second brain for one research topic. Claude builds it from papers and the user's own results; the user reads and steers it in Obsidian. Its job is to support new science: proposing experiments, designing them and judging their outcomes. Nobody knows in advance which detail of which paper will matter, so the vault is built to lose nothing and to keep every statement traceable to the place on the page it came from.
 
-This document is the map. **Before writing or changing any card, read `FORMATS.md`** beside it (`skills/brain-mesh/FORMATS.md`; in a vault `.brain-mesh/skills/brain-mesh/FORMATS.md`): the parts of a card, each family's sections and Codes, the evidence types, the link keys, citations, priority and the PDF rules. A session that only reads the brain does not need it.
+This document is the map. **Before writing or changing a card, read its section of `FORMATS.md`** beside it (`skills/brain-mesh/FORMATS.md`; in a vault `.brain-mesh/skills/brain-mesh/FORMATS.md`): the parts of a card, each family's sections and Codes, the evidence types, the link keys, citations, priority and the PDF rules. A session that only reads the brain does not need it.
 
 ## The ideas that hold it together
 
@@ -196,7 +196,7 @@ record what came back with `outside add`, and put the paper on the reading queue
 
 ## Rules that keep it sound
 
-- Read FORMATS.md before writing or changing any card.
+- Read the section of FORMATS.md for a kind of card before writing or changing one.
 - Never edit a source PDF, its anchored text or an id. If `build` reports that a source file has changed, restore the original before doing anything else.
 - After any change run `python3 tools/mesh.py build`. It expands links, mirrors them, refreshes the hub lists and `MAP.md`, re-marks the PDFs whose cards changed, rebuilds `index/` and runs every check. Fix all errors before finishing; treat each warning as work to do or to explain.
 - Record each completed operation with `python3 tools/mesh.py log "<what changed>"`.

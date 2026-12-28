@@ -5,7 +5,7 @@ description: "Rules for every session that opens a brain mesh vault, by Claude o
 
 # Brain mesh: accessing a vault
 
-Read `brain-mesh` for the map of the brain, and its FORMATS.md before writing or changing a card. This document says how to behave in a vault, whoever you are and whatever the task. Follow it every time a vault is opened. A vault's `CLAUDE.md` points here, so an agent that starts inside a clone (Claude Code, say) lands on these rules first.
+Read `brain-mesh` for the map of the brain, and in its FORMATS.md the section of each kind of card you write or change, before you do; to add a paper, start from the reading table at the head of `brain-mesh-add-paper`. This document says how to behave in a vault, whoever you are and whatever the task. Follow it every time a vault is opened. A vault's `CLAUDE.md` points here, so an agent that starts inside a clone (Claude Code, say) lands on these rules first.
 
 ## 1. Every session
 

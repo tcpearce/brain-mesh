@@ -11,7 +11,27 @@ description: "Add a paper, PDF, preprint, thesis or own result to a brain mesh a
 > newer one has overtaken it, add `- superseded_by:: [[card]] — <what changed>`. Never log that as a contradiction.
 > Where the paper reports an earlier state of play rather than its own, add `- asof:: <year>`.
 
-Read `brain-mesh` and its FORMATS.md first; this skill assumes their card formats, ids and link types, and `brain-mesh-access` for syncing. Find the vault and run `python3 tools/mesh.py build` so the index is current. If there is no vault, use `brain-mesh-setup`.
+**Read little, and the rest when a step calls for it (2.3.16).** The first row below is what to read before starting; each later row when its step comes, and `ingest P012` prints it beside the step it names next. That is about 20,000 tokens before the first card, where the documents whole are over 100,000. "3. Extract" ends where its first subsection begins; the sections on figures, equations, oddities and data sets are opened when the paper has one, and FORMATS.md, **Format 2**, in a format-2 vault. Of the documents a vault's own `CLAUDE.md` names, read those it asks for.
+
+| Step | When | Read |
+|---|---|---|
+| **start** | before anything else | access: 1. Every session · map: The ideas that hold it together; Ids and names; The card families · add-paper: The pipeline |
+| **gather** | the source and its parts are being anchored | add-paper: 0. Gather the whole source first; 1. Register and anchor |
+| **references** | the reference list is checked | add-paper: 1. Register and anchor |
+| **extract** | the paper is read and its cards are written | add-paper: 2. Read and take inventory; 3. Extract; What a theory will need; Lines recorded at reading time; 4. Concepts; 5. The new-card checker; The claims card · FORMATS: Card anatomy; Source cards; Evidence cards; Claims cards · concept-scan: 2. Work one source; What the scan leaves out by itself |
+| **draw** | the cards are drawn on the PDF | add-paper: 7. Verify against the PDF |
+| **verify** | the cards are read against the page | add-paper: 7. Verify against the PDF |
+| **complete** | the paper has figures, equations, data sets or code | add-paper: Reading values from figures; Equations; Data sets and code |
+| **link** | the cards are linked, and read against the brain | add-paper: 6. Link; Read for contradictions and propose them · map: What counts as a contradiction · FORMATS: Links |
+| **tests** | every result has been held against the models | add-paper: Lines recorded at reading time; Go through the results for those that test a model |
+| **calibrate** | its results are judged against the conclusions | add-paper: Judge the paper's evidence against the conclusions it bears on |
+| **integrate** | the findings, gaps, tensions and hubs are updated | add-paper: 8. Integrate upward; Decisions on gaps, tensions and hypotheses; 9. Update the concept hubs · FORMATS: Concept cards; Synthesis cards |
+| **close** | the cited and citing works are taken in | add-paper: 10. Close · citation-index: 2. Find the abstract; 3. Write what it claims; 4. Codes; 4a. Set its priority |
+| **clean** | a check line is left | FORMATS: Evidence cards |
+
+(access: `brain-mesh-access`; map: `brain-mesh` SKILL.md; FORMATS: `brain-mesh` FORMATS.md; add-paper: this document; concept-scan, citation-index: `brain-mesh-concept-scan`, `brain-mesh-citation-index`.)
+
+Find the vault and run `python3 tools/mesh.py build` so the index is current. A build can take minutes on a large vault, and few steps need another: `check`, `scan`, `neighbours`, `place`, `calibrate` and `ingest P012` read the cards as they stand; build before step 6's `contradictions cited`, before looking at `P012_marked.pdf`, and at the close. If there is no vault, use `brain-mesh-setup`.
 
 Work through the steps in order for one source at a time. With several papers, finish steps 1 to 7 for one and integrate it before starting the next, so that later papers link to earlier ones. With more than about five papers to add, read `brain-mesh-batch`: extraction then runs in parallel agents.
 
@@ -23,7 +43,8 @@ file, its anchored text, its supplement anchored or recorded as absent), **refer
 every work a passage cites on its card), **extract** (cards, coverage, claims card, concept scan decided), **draw**
 (every card drawn on the marked PDF, none by a page-level marker), **verify** (a `pass:: <date> | verification |`
 line from a reader who did not write the cards), **link** (every parallel result with another source linked or
-told apart, a closed contradictions pass), **integrate** (handover applied, a decision on every gap, tension,
+told apart, a closed contradictions pass), **tests** (every result gone through for those that test a model, 2.3.16),
+**integrate** (handover applied, a decision on every gap, tension,
 finding and contradiction it bears on), **close** (cited works indexed, forward search run) and **clean** (no check
 line left on the source but a proposed concept that waits on the user, or a note of what the paper did).
 
@@ -52,13 +73,23 @@ line left on the source but a proposed concept that waits on the user, or a note
 - A paper first read before 2.3.12 is not asked for `finish`. A vault that read a batch under an older release
   sets `"ingest_from"` in `MESH.json` to that batch's first day, so the batch is held to the gates as well; the
   setting can only move the date earlier, never later.
-- Never set `BRAIN_MESH_NO_MARK` in a session that adds or changes papers: the drawn PDF is how step 7 is checked,
+- Never set `BRAIN_MESH_NO_MARK` in a session that adds or changes papers (it stops only `build` from drawing; `mark P012`
+  and `ingest P012 next` draw all the same): the drawn PDF is how step 7 is checked,
   and the draw gate reads it.
 - Every paper gets the independent reader of step 7, not only a high-priority one: a reader who did not write the
-  cards finds what the writer cannot.
+  cards finds what the writer cannot. **A session that cannot start one** (2.3.16) reads its own cards as step 7 says,
+  records it with `ingest P012 self-read "<what was read, what was corrected>"`, does every other step and tells the
+  user. The paper then stops at `extracted`, "read by its writer, second reader owed": that is where such a session
+  ends, not a failure, and it never writes the verification line itself. `ingest` and `health` name the paper until a
+  second reader has read it; `finish` then integrates it.
+- **tests** (2.3.16) is owed by a paper with a model and results until `tests P012 --looked "<n> results, <who>"` has
+  recorded that all of its results were gone through, and owed again when result cards are added (step 6, **Go through the
+  results for those that test a model**).
 - **calibrate** (2.3.14) stands between link and integrate: it is owed while the paper has results whose pairs with
   a conclusion's line are not judged, the list `mesh.py calibrate digest P012` prints (step 8, **Judge the paper's
-  evidence**). A possible pair, where the card leaves a condition of the line unnamed, never holds it. It holds `finish` back for a paper first read on or after 2.3.14's date. For an earlier paper the step
+  evidence**). Work it twice (2.3.16): step 8 writes the paper's cards into conclusions, and a conclusion that links a
+  card is owed a judgement of it. `finish` reads this gate last and names each pair that became owed; the digest then
+  prints only those. A possible pair, where the card leaves a condition of the line unnamed, never holds it. It holds `finish` back for a paper first read on or after 2.3.14's date. For an earlier paper the step
   shows as passed and its pairs stay in what calibration owes (`mesh.py calibrate`); a vault may set
   `"calibrate_from"` in `MESH.json` to an earlier date to hold such papers too, never to a later one.
 
@@ -77,7 +108,6 @@ Ask also for the paper's priority (`brain-mesh`): normal unless the user says ot
 |---|---|---|---|
 | Extraction (step 3) | every unit at full depth, every figure panel read, supplementary material carded | as below | skim allowed for background and discussion, recorded in `coverage::` |
 | References (step 1) | every entry checked, title and DOI found for each | entries the queue will show | as extracted |
-| Verification (step 7) | an independent agent checks a sample against the pages | spot checks | spot checks |
 | Decisions on gaps and tensions (step 8) | owed from relevance 0.25 | 0.35 | 0.5 |
 | Claims card (step 8) | a full **How far the evidence carries it** | as below | short |
 | Data sets and code | every property, each README read in depth | as below | name, location, use |
@@ -88,17 +118,32 @@ Ask also for the paper's priority (`brain-mesh`): normal unless the user says ot
 
 When it arrives: `python3 tools/mesh.py anchor P012 --si <files...>`. Supplementary PDFs are merged in the order given and anchored as `P012_SI_text.md` (paragraphs `^s0001` ...); data files and code are sealed as `P012_SI-<name>.<ext>`. Then card it like the main text, and re-check every `missing::` line recorded before it arrived. A supplementary file that arrives after the supplement was anchored is added with `anchor P012 --si --add <files...>` (2.3.10): data files are sealed beside the others, and a PDF's pages are appended to `P012_SI.pdf` with paragraph ids after the last, so no anchor a card cites moves.
 
-Ask the user to put new papers and their supplementary files in the vault's `ingest/` folder, which git ignores, and give the files clear names before anchoring (publisher names such as `MOESM3_ESM.xlsx` become the `SI-` anchors). A file over the vault's size limit (`large_file_mb` in `MESH.json`, 10 MB unless set) is linked rather than committed: `anchor` says so, and the file stays usable in this copy of the vault (`brain-mesh-setup`, **Large files are linked**).
+Ask the user to put new papers and their supplementary files in the vault's `ingest/` folder, which git ignores (a paper left in any other folder of the vault, an `inbox/` say, is committed by `sync`: anchor it from there and take it out), and give the files clear names before anchoring (publisher names such as `MOESM3_ESM.xlsx` become the `SI-` anchors). A file over the vault's size limit (`large_file_mb` in `MESH.json`, 10 MB unless set) is linked rather than committed: `anchor` says so, and the file stays usable in this copy of the vault (`brain-mesh-setup`, **Large files are linked**).
 
 ## 1. Register and anchor
 
-1. **Is it already here?** `python3 tools/mesh.py find <DOI>` and `find <distinctive title words>`. A preprint and its published version are one source: keep the published one and note the other in its Citation line.
+1. **Is it already here?** `python3 tools/mesh.py find <DOI>` and `find <distinctive title words>`. A reference card alone means that the work is cited and not read, also where it is marked `held` and no source is behind it: go on. A preprint and its published version are one source: keep the published one and note the other in its Citation line.
 2. `python3 tools/mesh.py id P` gives the id, say `P012`. If it stops with "proposed concepts … are waiting for the user, over the ceiling", do not start the paper: run `python3 tools/mesh.py staged`, show the user the numbered review list and act on their answers (`brain-mesh-access`, **At the end**). The same stop meets `anchor` of a new source, the first `split` of a paper's cards and `progress` on a paper with none, so for a paper registered earlier run `python3 tools/mesh.py progress P012` before reading it. Where the vault names spaces there is a second stop of the same kind (1.49.0): "concepts are in no space, over the ceiling". Show the user `python3 tools/mesh.py spaces` and place them on their word (`spaces set`); do not place them yourself to get past it.
 3. `python3 tools/mesh.py anchor P012 <file.pdf>` copies the PDF in as `P012.pdf`, records its checksum so that any later change to the file is caught, and writes `P012_text.md`, the text split into numbered paragraphs (`^b0001` ...). Check the page count and skim the file. Garbled or missing text means a scan: OCR it and rerun with `--force`. A two-column page drawn line by line across both columns (Cell, Nature and Science before about 2000) is read column by column; if a page still reads as two texts spliced line by line ("recent eviIsolation of OR cDNAs dence from"), say so before carding it, and write `P012_refs.md` by hand if `refs` cannot read the list. Anchors are permanent once any card cites them, so never re-anchor after that. The new source lives in a plain `sources/P012/` folder until its source card exists; the next `build` then renames the folder after the card (`sources/P012-smith-2021-film-temperature/`). Links are unaffected.
+   **What the text layer loses (2.3.16).** A symbol font can turn a minus, a ∼ or a ° into nothing readable, and the
+   µ of a unit into a plain m, so that 25 µM reads 25 mM and nothing looks wrong. `anchor` writes what the font's own
+   encoding or the glyph's name settles, and says how many; what only the drawing suggests it marks in the text, never
+   guesses: `⟦m|µ?⟧` is "the text layer says m, the page seems to print µ", `⟦?⟧` a sign nothing could read. **Read the
+   page image wherever a mark touches a number or a unit you card.** `python3 tools/mesh.py anchor P012 --glyphs` lists
+   the places, those with a number first, with the cards anchored there; it works too for a source anchored by an older
+   release, whose text is not rewritten. When they have been looked at, record it once: `anchor P012 --glyphs --read
+   "<what was looked at and corrected>" --by "<who>"` writes the `glyphs_read::` line on the source card. `check` asks
+   until then, and warns of every card that gives a number with the unit, or without the sign, that the text layer lost,
+   where every place that prints the number lost it. A paper may print both, 300 mM for the stock and 300 µM in the
+   bath: there the list says where the other one stands, no card is named, and the page tells which the card means.
+   **A value the text layer garbles**, "8.472.1%" for the printed 8.4 ± 2.1 %, is carded as the page prints it, with one
+   line that says who read it there: `- read_on_page:: 8.4 | p5 | <who> — the page prints 8.4 ± 2.1 %, the text layer
+   gives 8.472.1%`. `check` then stops looking for that number, and for no other, in the anchored text. The page image
+   must have been looked at; a value that is merely hard to find gets no such line. The second reader reads each one again.
 4. Notes and other plain-text sources anchor the same way.
 5. Supplementary material: `python3 tools/mesh.py anchor P012 --si <files...>` (step 0).
-6. **References.** `python3 tools/mesh.py refs P012` finds the reference list and writes `P012_refs.md`: one entry per reference with its authors, year, title, journal, volume, pages, DOI and kind, and `cited_at::`, the paragraphs that cite it. Citations are traced from the PDF's fonts (superscript numbers in Nature and Cell style, italic bracketed numbers in Science style), so a count in brackets is not taken for a citation. Then check the file against the paper's list: the count, and every entry it names under "check by hand". Fill in what the paper leaves out, chiefly titles and DOIs (Science prints no titles): look them up in PubMed for biomedical work, or with a web search, and copy only what a record confirms; never type one from memory. Then `python3 tools/mesh.py cite P012` turns each entry into a reference card, or adds this source to the card that already exists for the same work (matched by DOI, PubMed id, arXiv id, or first author with year, volume and page). A list in author-year style is not parsed yet: write `P012_refs.md` by hand in the same format. An entry that is not a cited work, such as the authors' own note or a funding note numbered in with the references, gets `- kind:: note`: `cite` makes no card for it, and any work the note names stays on its own entry. `refs` will not overwrite a checked file without `--force`.
-   `refs` reads a numbered list, including one run together in a single paragraph or broken in two by the Methods, and an author-year list ('Snitz, K., Yablonka, A. (2013). Title. Journal 9, e1003184.'), whose citing paragraphs it finds by surname and year. A supplement with its own numbered list is written as entries `S1` onwards, and its paragraphs' numbers are read against that list, not the main text's; fold an entry that repeats a main-text work into that entry's `cited_at` and delete it. Check every entry against the paper before `cite`.
+6. **References.** `python3 tools/mesh.py refs P012` finds the reference list and writes `P012_refs.md`: one entry per reference with its authors, year, title, journal, volume, pages, DOI and kind, and `cited_at::`, the paragraphs that cite it. Citations are traced from the PDF's fonts (superscript numbers in Nature and Cell style, italic bracketed numbers in Science style), so a count in brackets is not taken for a citation. Then check the file against the paper's list: the count, and every entry it names under "check by hand". Fill in what the paper leaves out, chiefly titles and DOIs (Science prints no titles): look them up in PubMed for biomedical work, or with a web search, and copy only what a record confirms; never type one from memory. Then `python3 tools/mesh.py cite P012` turns each entry into a reference card, or adds this source to the card that already exists for the same work (matched by DOI, PubMed id, arXiv id, or first author with year, volume and page). An entry that is not a cited work, such as the authors' own note or a funding note numbered in with the references, gets `- kind:: note`: `cite` makes no card for it, and any work the note names stays on its own entry. `refs` will not overwrite a checked file without `--force`.
+   `refs` reads a numbered list, including one run together in a single paragraph or broken in two by the Methods, and an author-year list ('Snitz, K., Yablonka, A. (2013). Title. Journal 9, e1003184.', 'Snitz K, Yablonka A. 2013. Title. Journal 9:e1003184', or the year after the journal), author by author, whose citing paragraphs it finds by surname, co-author and year. **The count of an author-year list proves nothing:** two works run together and one split in two leave it right. Look at the entries `refs` names under "check by hand": those that hold a second DOI or a second volume with pages, and those out of the alphabet; and compare the first author and year of each entry with the printed list. A work by an organisation, which has no author list to be found by, is left at the end of the entry before it. A supplement with its own numbered list is written as entries `S1` onwards, and its paragraphs' numbers are read against that list, not the main text's; fold an entry that repeats a main-text work into that entry's `cited_at` and delete it. Check every entry against the paper before `cite`.
 
 From this point `P012.pdf` is the sealed ground truth. Nothing writes to it again.
 
@@ -121,10 +166,10 @@ Make four passes. Each pass is exhaustive for its types, with no judgement about
 3. **Claims**: what the authors conclude in the abstract, discussion and conclusion, each tied to the observations it rests on.
 4. **Residue**: assumptions, limitations, the authors' open questions, their own definitions, background they rely on, and oddities, meaning anything unexpected, unexplained or said in passing.
 
-Writing each card:
+**What each card type must carry is one table: FORMATS.md, Evidence cards.** `check` asks for exactly that, so write from the table and not from what `check` says afterwards. Beyond it, in writing each card:
 
-- Every number that states a result is coded: one `value::` line per quantity (a card may have several), and `stat::` for test statistics such as `t = 5.4, d.f. = 987, P < 0.0001`. Write the unit, the uncertainty with its kind, and n, as `= 3.2 ± 0.4 µM (mean ± SD, n = 6)`: a format-2 vault reads these parts and compares values only in units it can convert (`mesh.py units`).
-- Link each observation to the method card that produced it (`obtained_by`) and each claim to the evidence it rests on (`based_on`). When the source does not say, record that instead: `- missing:: method — the paper does not say how the 500,000 molecules were chosen`, or `missing:: basis`, `data`, `statistics`, `sample-size`, `definition`. Check the supplementary material first. These lines are evidence about the evidence, and `brain-mesh-gaps` uses them.
+- Every number that states a result is coded: one `value::` line per quantity (a card may have several), and `stat::` for a test statistic and for a number whose quantity no concept holds (`rinsing time = 12 min (mean, n = 4; no concept)`; FORMATS.md, **A number no concept holds**). A limit keeps the equals sign: `= < 0.2 mg g-1`. Write the unit, the uncertainty with its kind, and n, as `= 3.2 ± 0.4 µM (mean ± SD, n = 6)`: a format-2 vault reads these parts and compares values only in units it can convert (`mesh.py units`).
+- Where the source does not give what a card needs, record that instead: `- missing:: method — the paper does not say how the 500,000 molecules were chosen` (kinds in FORMATS.md). Check the supplementary material first.
 - One statement per card, readable alone. Name the system, the conditions and the direction of the effect. Put conditions on every card even when the paper gives them once.
 - One card per finding-bearing statement or comparison, not one per table cell. Expect roughly 40 to 150 cards for a paper.
 - Keep the authors' strength of claim in `status`. A hedge is `speculated`; an interpretation is `inferred`; only what was measured is `measured`.
@@ -134,14 +179,13 @@ Writing each card:
 - Give every card a way back to the page. End the **Source:** line with `[[P012.pdf#page=5|open page]]`; `build` re-points it at the card's highlight in the marked PDF. Take the `loc::` phrase from the sentence that carries the statement, because that phrase is what gets highlighted.
 - Choose locator phrases made of plain words. Avoid stretches containing symbols or operators (=, <, ±, ~), citation numbers, and words the PDF breaks across lines with a hyphen: PDFs often encode these oddly, and the phrase then fails to match the page even though it reads correctly.
 - For a table or figure give the page as well, `- anchor:: T2, p7`, so the mark lands on the right caption. Extended Data figures and tables belong to the main PDF (`F6a, p32`); an `SI-` anchor points into the supplementary PDF.
-- A value read from a plot is `via:: figure` and approximate; say so in the prose.
 - Doubt about the extraction goes in `flag::`, not in silence.
 
-Write cards in batches of 20 to 40 in one file, each card starting with a line `=== <file name without .md>`, then run `python3 tools/mesh.py split <batch file>`. Number evidence cards upward from `python3 tools/mesh.py id P012`. `split` adds the `id::` code and refuses a card that duplicates one already in the source.
+Write cards in batches of 20 to 40 in one file, each card starting with a line `=== <file name without .md>`, then run `python3 tools/mesh.py split <batch file>`. Number evidence cards upward from `python3 tools/mesh.py id P012`. `split` adds the `id::` code and refuses a card that duplicates one already in the source. It prints the names of the files it made; a link may give the id alone, `[[P012-041]]`, which `build` writes out, so never guess a name. A batch run again after a correction takes `--update`.
 
 **Leave to `split` what the card already settles.** Written by hand, these lines were an eighth of all card text. On an evidence card in a batch file:
 - **Anchor by paragraph id:** `- anchor:: b0042, F3b, p7` (`s0042` in the supplementary text). `split` writes the links. A card anchored to one paragraph can leave `anchor::` out: `split` takes the one paragraph that holds the `loc::` phrase, and refuses the card if the phrase is in several or in none.
-- **No `**Source:**` line.** `split` writes it from the anchors: authors and year, figure or table, the page of the anchored paragraph that holds the `loc::` phrase, and the link to that page. Write the line yourself only to say more (the section, or another page).
+- **No `**Source:**` line.** `split` writes it from the anchors: authors and year, figure or table, the page of the anchored paragraph that holds the `loc::` phrase, and the link to that page. Authors and year come from the source card, which is in the vault or anywhere in the same batch; where there is none, `split` names the cards left without the line. Write the line yourself only to say more (the section, or another page).
 - **Conditions the batch shares, once.** Put the `- when::` lines most cards share above the first `===`. A card takes them with `- when:: default`, and its own `- when::` for a variable replaces the default for that variable. A card that does not say `default` gets none, so a cited statement about another species never inherits this paper's preparation.
 - **No `updated:` line.** `split` dates the card.
 
@@ -155,7 +199,8 @@ Values that appear only in a figure are evidence like any other, but each carrie
 
 1. **Released data**: the paper's source data or repository. Store the file with `anchor P012 --si <file>` and cite it as `SI-<name>`. `check` reads such a file and confirms each value against it, allowing the rounding the card prints. A value the authors computed from the rows, a mean or an s.e.m., is in no cell: say how it was computed and `check` recomputes it, for example `- computed:: mean of LH (ng/ml) where Group = CNO` (`FORMATS.md`, evidence Codes).
 2. **Numbers in the text or a table.**
-3. **The PDF's vector drawing.** `python3 tools/mesh.py figure P012 <page>` writes a page image with a coordinate grid (to `index/.scratch/`) and lists the captions, panel letters and pictures on the page. View it and choose one panel's box in points, taking in its tick labels and legend. Then `python3 tools/mesh.py figure P012 <page> x0,y0,x1,y1 F2c` writes `P012-F2c.webp` (the panel as an image) and `P012-F2c.csv`: every bar, marker, error bar and line vertex, converted through the axis tick labels, each with its reading error. It flags values outside the axis range, one-sided or asymmetric error bars, and series missing from the legend. Use `--logy` for a log axis, and `--ycal value@position,...` when the tick labels are not text.
+3. **The PDF's vector drawing.** `python3 tools/mesh.py figure P012 <page>` writes a page image with a coordinate grid (to `index/.scratch/`) and lists the captions, panel letters and pictures on the page. View it and choose one panel's box in points, taking in its tick labels and legend. Then `python3 tools/mesh.py figure P012 <page> x0,y0,x1,y1 F2c` writes `P012-F2c.webp` (the panel as an image) and `P012-F2c.csv`: every bar, marker, error bar and line vertex, converted through the axis tick labels, each with its reading error. It flags values outside the axis range, one-sided or asymmetric error bars, and series missing from the legend. Use `--logy` for a log axis. **Where the tick labels are drawn as outlines, not text,** `figure` says so, finds the tick marks and prints where they stand: read their values off the image and run it again with `--yticks 0,1,2,3` (bottom to top) and `--xticks ...` (left to right), one value for each mark; `--ycal value@position,...` is for an axis with no marks. A curve that the PDF draws as the filled outline of a line is read along its centre, as samples; letters drawn as outlines are left out of the rows. A reading by eye of a panel that is a drawing is provisional: in one test 6 of 10 were off by more than the error they stated.
+   **Names.** A panel is `F2c`, small whatever the paper prints; a figure supplement such as "Figure 4—figure supplement 1", panel B, is `F4-s1b`, in the file, the anchor and `figures_not_needed::` alike (the command takes the paper's own wording too; `--si` where it stands in the supplement's PDF).
    A panel with a **second y axis on the right** cannot be read in one pass: every value would be converted through one of the two axes. `figure` detects numeric tick labels on both sides, says so, and flags every row until you resolve it; read the panel once per axis, with a box that takes in only that axis's labels, or give `--ycal value@position,value@position` for the axis the series you want belongs to. Keep only the series that axis carries from each pass.
 4. **A panel that is a picture.** The command says so. For a bar chart, read the tick values off the image and rerun with `--yticks 0,0.1,0.2,...` (bottom to top); the bars and error bars are then measured from the pixels. Anything else is read by eye from the image, with a reading error of at least half the finest tick interval, and the rows are written into the .csv by hand.
 
@@ -175,7 +220,7 @@ Extract every equation the source states, printed or defined in words, as LaTeX.
    **The symbol lines are part of transcribing an equation (2.3.15).** Under the equation line write one line for each symbol, a Latin or Greek letter with its subscript: `- symbol:: q_{max} = [[binding-capacity]] — the capacity the film levels off at; unit 1`, or, where the vault holds no concept for it, `- symbol:: K = none — the affinity constant, which no concept holds`. Choose the concept from the page and from the variables the card already names (`python3 tools/mesh.py symbols P012` lists the symbols owed and those candidates; it never writes a line). A name of several letters is one symbol: `- symbol:: BC50_i = …` answers for `BC50_1` and `BC50_2` and owes none of its letters, so write the line for the name where `symbols` lists its letters one by one. No line is owed for an operator, a numeral, `e`, `\pi`, a function such as `\log`, the d of a derivative or an integral, or the index of a sum. `check` warns of an equation with a symbol no line names, and refuses a line that links a card that is no concept or names a symbol the equation does not hold. An extraction agent in a batch writes these lines on its own paper's cards. It is these lines that let a concept card say which symbol stands for it in each source (`symbols --concept <concept>`), and a theory card take its mathematics by link.
 4. An equation defined only in words ("the square root of the sum of squared differences") is written out too, anchored to its paragraph, and the prose says that the paper prints none. Add nothing the source does not state: where it leaves a choice open (a sign convention, a normalisation), say so instead of filling it in.
 5. Check each transcription: `python3 tools/mesh.py latex P012-007` draws the LaTeX beside the cropped original. Compare symbol by symbol: subscripts, signs, limits of sums, and what is in a numerator.
-6. **At the end of extraction every captioned figure and every displayed equation is carded or accounted for (2.3.15).** `python3 tools/mesh.py figures P012 --coverage` sets the figures and tables that the anchored text captions against the crops, and the displayed equations that `equations` lists against the equation lines carded; `mesh.py owed P012` lists what is left. One that needs no card is named on the source card with the reason: `- figures_not_needed:: Table 1 — its rows are in the anchored text`, `- equations_not_needed:: eq. 3 — a step of a derivation whose result is carded as eq. 4`. A table transcribed to `P012-T1.csv` needs no crop. Neither list is complete: equations inside figures, equations set in a line of prose, equations given in words and inline symbols are not listed, so look at the pages too.
+6. **At the end of extraction every captioned figure and every displayed equation is carded or accounted for (2.3.15).** `python3 tools/mesh.py figures P012 --coverage` sets the figures and tables that the anchored text captions against the crops, and the displayed equations that `equations` lists against the equation lines carded; `mesh.py owed P012` lists what is left. One that needs no card is named on the source card with the reason: `- figures_not_needed:: Table 1 — its rows are in the anchored text`, `- equations_not_needed:: eq. 3 — a step of a derivation whose result is carded as eq. 4`. A table transcribed to `P012-T1.csv` needs no crop. Figure supplements count as figures; one that the text only lists, its image being on the article's page alone, is fetched as supplementary material or accounted for by name (`- figures_not_needed:: all figure supplements — <why>`). Neither list is complete: equations inside figures, equations set in a line of prose, equations given in words and inline symbols are not listed, so look at the pages too.
 
 ### Oddities: say which kind (2.2.0)
 
@@ -220,7 +265,7 @@ A brain can hold thousands of evidence cards and still give a theory nothing to 
 5. **The data set behind a result**: `uses_data::` on the observation. `- uses_data:: [[D003]] — the rebinding capacities this value is the mean of`
 6. **Null results with their sensitivity**: `null::`, with the detection limit or the power after ` — ` where the paper gives it. `- null:: true — a change above 0.3 mg/g would have been detected (power 0.8, n = 4)`. In a format-2 vault write the smallest effect the test could have seen as `- null:: true — bound 0.3 mg g-1 (power 0.8, n = 4)`, or `— no bound given` where the paper gives none.
 7. **Predictions the authors state**: a `claim` card worded as a prediction, with the status that fits: `speculated` for a hedge, `derived` for one computed from a model. `# Films thinner than 200 nm are predicted to keep their binding capacity at 45 °C in water`, with `status: speculated` and `- based_on:: [[P012-015-capacity-falls-linearly-with-temperature]]`.
-8. **Where a model or a claim holds**: `when::` lines on the card, and a `limitation` card for each stated limit, which `qualifies::` the statements it limits. `- when:: [[temperature]] = 25 to 45 degC`; on the limitation, `- qualifies:: [[P012-015-capacity-falls-linearly-with-temperature]]`.
+8. **Where a model, a claim or a result holds**: `when::` lines on the card (**every quantity a figure varies or holds fixed is one**, for a curve or a bar as for a sentence: in the brackets of a value line no tool reads it as a condition; 2.3.16), and a `limitation` card for each stated limit, which `qualifies::` the statements it limits. `- when:: [[temperature]] = 25 to 45 degC`; on the limitation, `- qualifies:: [[P012-015-capacity-falls-linearly-with-temperature]]`.
 9. **What each measured variable means**: a `definition` card where the source defines or operationalises a variable differently from the concept card, and for any variable the brain holds two or more values of with no definition card yet (`routes --readiness` counts those), saying how this source measures it. `# Binding capacity is the analyte bound per gram of dry film after 60 minutes of rebinding`, with `- concepts:: [[binding-capacity]]`.
 
 **In a format-2 vault these lines are checked wherever they appear, and owed on a source once `migrate` has brought it to level 1 or more** (its line in `ledger/migration.md`): `check` then warns of an assumption card with no `assumption::`. A new paper in such a vault is written with them from the start. The forms are in `skills/brain-mesh/FORMATS.md`, Format 2.
@@ -229,8 +274,8 @@ Read each source to the end, supplementary material included, and record coverag
 
 ### Lines recorded at reading time (2.3.0)
 
-Seven lines, in a card's `## Codes`, for every new paper: `n::`, `panel::`, `fitted_on::`, `tested_on::`, `test_kind::`,
-`tested::` and `measured_in::`. **Write them while the paper is open: they come from the paper, and cannot be recovered
+Eight lines, in a card's `## Codes`, for every new paper: `n::`, `panel::`, `fitted_on::`, `tested_on::`, `test_kind::`,
+`parameter::` (2.3.16), `tested::` and `measured_in::`. **Write them while the paper is open: they come from the paper, and cannot be recovered
 later without reading it again.** `check` holds them to the forms below; `tests` and `pool` read them. **Write only what
 the paper states.** Where it does not say, write no line: a missing line means "not stated", never "none". Never guess a
 number. The examples are the demo vault's.
@@ -260,18 +305,64 @@ number. The examples are the demo vault's.
   - A model tested in two ways takes two `test_kind::` lines, the stronger first.
   - A model derived from theory and never fitted is `not tested` only where it is compared with no data, and
     `independent data` where its predictions are compared with data.
-  - A fit to one statistic of a data set scored on another statistic of the same data is `same data`.
+  - **A check inside the paper's own simulation is `not tested`, and the clause says so** (2.3.16): `- test_kind:: not tested
+    — checked only against films the authors simulated from the same equations`. No measurement could have gone against
+    the model. A simulated result names its model by the links there are, `obtained_by::` or `based_on::` with the model
+    card as target, and carries no `tests_model::` line.
+  - A fit to one statistic of a data set scored on another statistic of the same data is `same data`. So is a part kept out
+    of the fit that was also used to choose settings (how many parameters, a threshold, which variant to keep; 2.3.16).
   - Parameters fitted on one kind of sample and tested on separately measured samples of another kind is `independent data`.
   - A card that already has `fitted_on::` or `tested_on::` keeps them and gains the `test_kind::` line.
-- **Which model a result tests, `tests_model::` (2.3.15).** Whenever a result compares a model with data, on the
+- **How each parameter of a model was set, `parameter::`** (asked for since 2.3.16), on the model card, or on the method card
+  where the analysis is described only there, one line for each parameter: `- parameter:: [[binding-capacity]] — fitted; Q_0,
+  the capacity at the reference temperature`, or under the paper's own name for it where no concept means it, `- parameter::
+  reference temperature — fixed = 25 °C`. The state is one of `fitted` (adjusted to the data of `fitted_on::`), `fixed = <value
+  with unit>` (set in advance at a value the paper gives), `assumed = <value with unit>` (taken from other work, or chosen
+  without fitting) and `free` (left as a symbol, no value given). A value left in the prose of a method card is found by no
+  tool. A relation with no parameter has no line.
+- **Which model a result tests, `tests_model::` (2.3.15).** Whenever the paper sets a result against a model, on the
   observation or oddity card of that result, one line for each model:
   `- tests_model:: [[P003-040]] — holds; our own capacity at 45 °C against the line through Smith and Jones's two points`.
   The outcome is `holds`, `fails` or `in part`, as the paper's own comparison shows it, then what was compared with
   what in one clause. The target is the model card, or the method card where the analysis is described only there, and it
-  may be of another source: a result that tests an earlier paper's model names that paper's card. Nothing asks for a
-  missing line, because the tool cannot know of one, so look for it on every result: a result with no such line can sit
-  under a general statistic, and no theory that rests on the model is set against it.
-- **Whether an assumption is tested, `tested::`**, on every assumption card: `- tested:: not in this paper`, or
+  may be of another source: a result that tests an earlier paper's model names that paper's card. A result with no such line
+  can sit under a general statistic, and no theory that rests on the model is set against it. Two readers who had not seen
+  each other's lines agreed on 250 of 280 results whether the result tests a model; 29 of the 30 differences were a link the
+  first had missed, and one the other way. So look for it on every result, and settle these eight points as they stand
+  here, not afresh (2.3.16):
+  1. **Data the model came from.** Data a model was fitted to, chosen by or drawn up from cannot show that it holds: a
+     straight line that passes through the six films it was drawn through gets no `holds` line, and no `in part` line for
+     the films it fits. Two things do count on such data. A model that fails there, or loses there to a rival the paper sets
+     beside it: `fails`, or `in part` where it fails for some of the cases, and the clause begins `on the data it was fitted
+     to`. And a quantity the model fixes in advance and the analysis left free, which may hold: `holds; the Hill slope was
+     left free and came out at 1.0 ± 0.1, where one kind of cavity requires 1; the isotherms the model was fitted to`. A
+     maximum the model requires to be common, an extra parameter shown not to be needed and a prediction with no adjusted
+     parameter are of this kind.
+  2. **Whose arithmetic.** What counts is that the paper compares these data with the model, in a number, a figure or words,
+     not who worked the number out. A comparison the paper never makes gets no line.
+  3. **Repeats.** Where two cards report one measurement both keep the line, and the second says `the same measurement as
+     [[P001-003]]`, so that it is not counted twice.
+  4. **In part** needs two cases or more on the card, at least one each way: the capacity follows the line in water and not
+     in acetonitrile. One case holds or fails. Judge this card's result, not another's. An effect whose size nothing explains
+     is no failure unless the paper says that this model cannot account for it.
+  5. **After the fact.** An explanation found after the result counts only where it rests on something known independently of
+     that result, and another value of it would have gone against the model: a swelling measured on separate films, not one
+     inferred from the capacity it is to explain.
+  6. **The right target** is the model whose own statement the paper sets against the result. Where that statement stands only
+     on a `claim`, `cited` or `definition` card, a rival the paper states or cites and then tests, the paper owes it a
+     `model` card: make the card, then link it.
+  7. **Inconclusive.** Where the paper itself calls the comparison inconclusive, no line.
+  8. **Held out.** Films left out of a fit and then compared with it are a `held-out part`, whatever the reason they were
+     dropped.
+
+  **The outcome of a fit or a test is a result, with an observation card of its own**, also where the paper gives it only in
+  words ("the line describes the later films well; no error is printed"). Left as a sentence on the model card, it is
+  nothing the line can sit on. The model's `test_kind::` must agree with the results that name it: `check` warns of a `holds`
+  on a model tested only on the data it was fitted to whose clause names neither data it was `not fitted to` nor a quantity
+  `left free`; of a model marked `not tested` that a result says it tests; and of a method card that a result tests and that
+  has no `test_kind::`.
+- **Whether an assumption is tested, `tested::`**, on every assumption card: `- tested:: not in this paper` (first look
+  through this paper's own results for one that contradicts it, though nobody set it up as a test; 2.3.16), or
   `- tested:: in this paper by [[card]] — <what the test shows>`, `by [[card of another source]] — …`,
   `contested by [[card]] — …`. `python3 tools/mesh.py stated "<the assumption as a statement>"` looks for a test elsewhere.
 - **The space the measured quantity lives in, `measured_in::`**, on every observation and model card, once, where the
@@ -340,10 +431,11 @@ For every material, variable, technique and mechanism a card mentions, run `pyth
 
 - An existing concept covers it: link that card. If the paper uses a new name for it, add the name to the concept's `aliases`.
 - Already proposed: link that exact name.
-- Nothing covers it: first ask whether it needs a concept at all. A term that only this paper uses, and that no `value::` or `when::` line needs as its variable, gets no proposal: link the nearest existing concept and leave the word in the prose. Propose it when a number or a condition hangs on it, or when it is a thing the field names and other papers will name too; never create the card yourself. `python3 tools/mesh.py propose <slug> "<one-sentence definition>" --from P012 --kind <entity|variable|count|technique|concept> [--unit 1] [--alias "other name"] --broader <concept>` (or `--part-of <concept>`), then link the proposed name from the cards. Give the parent: the concept it is a kind of (`--broader`) or a part of (`--part-of`); where the paper brings both a new thing and its new parent, propose the parent first and name it. Every adoption carries a parent link (`brain-mesh-access`, **Proposed concepts: the four rules**), and you have just read the passage that says where the thing belongs. The title is made from the slug with the capitals your aliases spell (`--alias "GnRH neuron"` gives "GnRH neuron"), so give the properly cased name as an alias, or `--title`. New concepts are the user's call (`brain-mesh`, **Concept cards**): at the end you list the proposals for them to adopt. Exception: the user has told you to make it, or a vault rule in `CLAUDE.md` does; then `propose` it and `adopt <slug> --broader <concept>` (or `--part-of`). Where the rule makes a term that belongs under nothing in the brain (a generic statistics variable, say), `adopt <slug> --top "<why it has no parent>"`, with `--low "<why>"` where the rule sets it low.
-- A variable whose values are things (solvent, strain, polymer) is `categorical`, and each value is its own concept card.
+- Nothing covers it: first ask whether it needs a concept at all. A term that only this paper uses, and that no `when::` line needs as its variable, gets no proposal: link the nearest existing concept and leave the word in the prose, and its number, if it has one, on a `stat::` line (step 3). Propose it when a condition hangs on it, or when it is a quantity or a thing the field names and other papers will name too; never create the card yourself. `python3 tools/mesh.py propose <slug> "<one-sentence definition>" --from P012 --kind <entity|variable|count|technique|concept> [--unit 1] [--alias "other name"] --broader <concept>` (or `--part-of <concept>`), then link the proposed name from the cards. Give the parent: the concept it is a kind of (`--broader`) or a part of (`--part-of`); where the paper brings both a new thing and its new parent, propose the parent first and name it. Every adoption carries a parent link (`brain-mesh-access`, **Proposed concepts: the four rules**), and you have just read the passage that says where the thing belongs. The title is made from the slug with the capitals your aliases spell (`--alias "GnRH neuron"` gives "GnRH neuron"), so give the properly cased name as an alias, or `--title`. New concepts are the user's call (`brain-mesh`, **Concept cards**): at the end you list the proposals for them to adopt. Exception: the user has told you to make it, or a vault rule in `CLAUDE.md` does; then `propose` it and `adopt <slug> --broader <concept>` (or `--part-of`). Where the rule makes a term that belongs under nothing in the brain (a generic statistics variable, say), `adopt <slug> --top "<why it has no parent>"`, with `--low "<why>"` where the rule sets it low.
+- A variable whose values are things (solvent, strain, polymer) is `categorical`, and each value is its own concept card: one the vault lacks (a new species, say) is proposed first, or `check` refuses the `when::` line.
 - Record the system as conditions, not only in the prose: organism or species, preparation (in vivo, slice, culture, in silico), level of organisation (molecule, receptor, cell, circuit, behaviour) and stimulus class, as categorical `when::` lines wherever the paper states them. The discovery miners can only look across what is coded (`brain-mesh-discover`). The conditions use the concepts `species` and `preparation` (both categorical); propose them if the vault lacks them.
 - **Say where a proposed concept would sit** (1.47.0), where the vault names spaces (`python3 tools/mesh.py spaces`). In the proposal's definition or its note say the space and level, or the mapping it is about, and the property it would take; a concept proposed as a kind or a part of a placed concept needs nothing, it inherits. After the user adopts it, `adopt` says if it is in no space: place it on their word with `spaces set`, and mark a property with `spaces role` where they give one. Never place a concept to quiet the reminder.
+- **Write a condition the way the brain already writes it.** `python3 tools/mesh.py matrix <variable>` shows the values other sources give it. One system under two values, `[[solvent]] = [[water]]` here and `= in water` there, or one named batch under two concepts, is two conditions to every tool that compares results: `health` lists what looks like one condition written in two ways, for the user to settle.
 - **Say which one** (1.39.9; `python3 tools/mesh.py parallels` lists the cards still paired for want of it). When a card's value belongs to one named member of a class the brain holds as an entity concept (one odorant, one receptor, one cell line, one data set), add a condition that names it: `- when:: [[odorant]] = acetophenone`, `- when:: [[olfactory-receptor]] = OR51E2 (human)`. The class is the entity concept; the name is plain text, with any note in brackets after it, and needs no concept of its own. Two lines for a value that belongs to a pair (a receptor and its ligand), one line each for the components of a mixture. Without the line, a threshold for one odorant and a threshold for another are the same variable under the same conditions, and the brain takes them for parallel results or for a contradiction; with it, cards that name different members are kept apart. Write the name the way the field writes it and the same way every time.
 
 Use the concept's canonical unit in `value::` and `when::` lines where the conversion is exact; otherwise keep the paper's unit and say so on the concept card.
@@ -364,7 +456,7 @@ The test every new card must pass: it adds a new statement, a new source for a s
 2. **Different source, same statement: never merged.** That is independent evidence. Give it its own card and link it to the existing one (`replicates`, `contradicts`, `extends`) with a reason.
 3. **Concepts: match before create** (step 4). A synonym becomes an alias.
 4. **Findings, tensions and gaps: search first.** New support for an existing finding is added to that finding. A new card is justified only when the scope differs, and its title must say how.
-5. **Background claims repeated across papers.** One `cited` card per reference and claim. When another source cites the same thing, add `- also_cited_by:: [[P013]]` to the existing card. If the cited paper is itself in the brain, link its own card instead of carding the hearsay.
+5. **Background claims repeated across papers.** One `cited` card per reference and claim. When another source cites the same thing, add `- also_cited_by:: [[P013]]` to the existing card (the one line written on another source's card; an extraction agent in a batch names it in its progress note for the session to write). If the cited paper is itself in the brain, link its own card instead of carding the hearsay.
 6. **Definitions.** Card a definition only when the source defines or operationalises the term differently from the concept card, or when the brain holds two or more values of a variable and no definition card for it yet (step 3, **What a theory will need**).
 7. **Later discoveries.** Merge with `brain-mesh-housekeeping`: the older id survives and the other is retired with a pointer.
 
@@ -381,6 +473,41 @@ The web grows from the bottom up, card to card.
 
 A link should tell a reader something they would want to follow. Do not link cards merely because they share a concept; the concept hub already does that.
 
+### Go through the results for those that test a model (2.3.16)
+
+A reader who only cards what the paper says misses about one in four of the links between a result and the model it tests, so
+this is a step of its own. `python3 tools/mesh.py tests P012 --look` lists the paper's results that name no model, and beside
+each model card, and each method card that alone describes one, the results to hold against it, those that link it or share a
+variable or a condition with it first. Go through all of them, for every model, with the paper open; the eight rules of
+**Which model a result tests** decide. The list also names:
+
+- a model said to be tested that no result names: card the outcome of the fit or test, and give that card the line;
+- a claim, cited or definition card that states a model, theory or hypothesis: where the paper sets it against a result it is
+  a rival, and owed a model card;
+- an assumption marked `not in this paper`: look for a result of the same paper that contradicts it;
+- a model card with an equation and no `parameter::` line.
+
+Then record it: `python3 tools/mesh.py tests P012 --looked "31 results, second reader"` writes
+`- tests_looked:: <date> | 31 results | second reader | …` on the source card. The number is that of all the paper's result
+cards, and the command refuses another. Record only what was done. Where the paper has a second reader (step 7), that reader
+goes through the list, because the links missed are nearly always the first reader's.
+
+### The claims card
+
+Every paper, preprint, thesis or report gets a claims card, `P012-claims.md`. **Write it now, once the source's own cards are linked to each other and before the contradictions pass**, whose first step reads it (2.3.16); the extract gate asks for it. What it feeds is not known yet: write `no finding yet`, and put the findings in at step 8.
+
+1. `python3 tools/mesh.py claims P012` lists the source's claim cards, what each rests on and which findings cite it, and writes a skeleton.
+2. Choose the **main claim**: what the paper says it shows. It is usually in the abstract and the last paragraph. Link the claim card that states it.
+3. Choose up to five **sub-claims**, the claims the main one depends on, in the order the argument needs them. Fewer is better than padding.
+4. On each claim's line, link:
+   - the paper's own evidence: the claim card that states it, and the observations or models it rests on;
+   - `no finding yet`, replaced at step 8 by the findings, tensions, gaps or hypotheses it feeds. A finding linked here should cite some of that evidence. If it does not, add the evidence to the finding or drop the link.
+5. Write **How far the evidence carries it** in your own judgement:
+   - where the paper's evidence is strong;
+   - where it is thin (single runs, overlapping error bars, untested conditions);
+   - what the paper does not show.
+6. Set status `checked` after comparing the card with the paper's abstract and conclusion.
+
 ### Read for contradictions and propose them
 
 Every paper is read against what the brain already holds. Each possible contradiction is graded by the one definition (`brain-mesh` SKILL.md, **What counts as a contradiction**, which rules where this section and it differ) and proposed; it counts only once a second reader confirms it. Contradictions are kept, not smoothed over: they are where theories, hypotheses and experiments come from. Conflicts are found where a paper sets out to test, correct or criticise another, or where a later paper does that to it, so read for them; shared words or a shared quantity are not evidence of a conflict. `python3 tools/mesh.py contradictions help` lists every command.
@@ -388,7 +515,7 @@ Every paper is read against what the brain already holds. Each possible contradi
 1. **Open a pass.** `python3 tools/mesh.py contradictions pass start --by "<your name as a reader>" --how "<the steps you will read>" P012` returns a pass id (`C004`) and writes it to `ledger/conflict-passes.md`. A pass may cover several sources (`... P012 P013`); the order you read them in does not matter. `--how` names the steps of item 2 you will actually do, by their names: "claims, cited works, arguments, numbers" for all four; a shorter list where you leave one out (a source with no claims card: "cited works, arguments, numbers"). Keep one label for one way, so that `coverage` can compare ways of reading. Give every proposal below `--pass C004`.
 2. **Read, in this order.** In trials most conflicts came from (b) and (c), so spend the time there.
    (a) **claims:** the paper's claims card (`P012-claims`). It is a filter more than a source of finds: it tells you which of the pairs in (b) are worth opening. If the source has no claims card, skip this step and say so in `--how`; `contradictions cited` says when one is missing;
-   (b) **cited works:** `python3 tools/mesh.py contradictions cited P012`: every work it cites that the vault holds, with this paper's citing cards (results and claims first), that work's claims, and the cards of that work offered beside them; and every later source in the vault that cites this paper, with its citing cards. Each line is a prompt: open both cards and read them in full before grading, and count only those as pairs read. The most productive pair is a card that reports another work's result set against that work's own card of it. A faithful report is the same finding counted once (none); a misstated one is a conflict to propose with `--misreport`. A held work the list flags as having **no evidence cards** is often the very work the source argues with: record each conflict with it as a proposal against that work (item 3), so that the work goes up the reading queue. Where the list flags that the year cited differs from the year held, check that the vault holds the version the paper cited: a different version of the data is a scope condition;
+   (b) **cited works:** `python3 tools/mesh.py contradictions cited P012`, after a build, which ties the paper to the reference card that other sources cite it by (where that card is already `held` with no `held:: [[P012]]`, write the line by hand; without it the later sources that cite the paper are not listed): every work it cites that the vault holds, with this paper's citing cards (results and claims first), that work's claims, and the cards of that work offered beside them; and every later source in the vault that cites this paper, with its citing cards. Each line is a prompt: open both cards and read them in full before grading, and count only those as pairs read. The most productive pair is a card that reports another work's result set against that work's own card of it. A faithful report is the same finding counted once (none); a misstated one is a conflict to propose with `--misreport`. A held work the list flags as having **no evidence cards** is often the very work the source argues with: record each conflict with it as a proposal against that work (item 3), so that the work goes up the reading queue. Where the list flags that the year cited differs from the year held, check that the vault holds the version the paper cited: a different version of the data is a scope condition;
    (c) **arguments:** the passages where its authors argue with others: the introduction and the discussion;
    (d) **numbers:** its headline numbers, null results and stated mechanisms against what the brain holds on the same matter (`python3 tools/mesh.py facts <concept> ...`). Read the findings and the first evidence lines only, and lay a concept out in full with `table <concept>` only where the paper's number is the point.
    Stop when every citing card with a result or claim in (b) has been set beside its work, and (c) is read; do (d) for the paper's headline numbers only. `python3 tools/mesh.py contradictions P012` lists what is already logged on its cards and says how much (b) holds; it does not find conflicts for you.
@@ -412,7 +539,8 @@ Every paper is read against what the brain already holds. Each possible contradi
 2. `python3 tools/mesh.py sample P012 10` prints ten random cards beside their source paragraphs. Read each pair: is the statement right, are the conditions complete, is the status fair? For a source that a decision will rest on, check every observation.
 3. Run `python3 tools/mesh.py build` and look at `P012_marked.pdf` page by page, as images. Every card should sit on the passage it describes. A card that `build` reports as having only a page-level marker has a wrong `loc` or anchor; fix it. Then read what is not highlighted: any unmarked sentence that states a method, a result, a claim or a caveat is a missed card. `python3 tools/mesh.py unread P012` lists every paragraph that no card is anchored to; go through the whole list, since a paragraph can be covered by a card anchored next door, or not covered at all. End matter counts: data and code availability, and summaries not written by the authors, can hold facts or discrepancies worth a card. Card what was missed, or record in the coverage lines why that part was left.
 4. Every card the reading changes (its title, prose or a value: not a link or a `when::` line added) gets `- corrected:: 2026-11-20 — <what was wrong and what it says now>`. Once the paper is joined to the brain, a hub or synthesis card that links a corrected card and was last updated before the correction owes a look (`check` and the integrate gate of `ingest` list it): carry the correction into each line that rests on the card, or confirm the line still holds, and set the card's `updated:` date.
-5. Record the result in a `pass::` line on the source card, for example `2026-11-20 | full | 84 cards | verified 10 of 10 sampled, marked pages reviewed`, and set its status to `extracted`.
+5. Record the extraction in a `pass::` line on the source card, for example `2026-11-20 | full | 84 cards | verified 10 of 10 sampled, marked pages reviewed`, and set its status to `extracted`.
+6. **The second reader**, who did not write the cards, reads every observation and model card and a random sample of the rest against the page images and the marked PDF, corrects what is wrong (item 4) and records `- pass:: 2026-11-21 | verification | 84 cards | <what was read, what was corrected>`. Only this line passes the verify gate. Where no second reader can be started: `ingest P012 self-read "…"` (**The pipeline**, above).
 
 ## 8. Integrate upward: update a card or create one
 
@@ -420,7 +548,7 @@ As the brain grows, two failures threaten it. Lumping: one finding becomes a cat
 
 | Card | The same card when… | A new source usually means |
 |---|---|---|
-| Evidence | same source and same statement | new cards, linked to the earlier ones; never edit another source's cards |
+| Evidence | same source and same statement | new cards, linked to the earlier ones; another source's cards are not edited, but for the one line `also_cited_by::` on a `cited` card (step 5) |
 | Concept | the same thing is meant (a synonym is an alias) | update the hub; a narrower concept only when a result depends on the distinction |
 | Finding | same proposition, same scope (variable, conditions, population) | add `support` or `against` and re-grade; a sibling finding when the conditions differ |
 | Tension | the same question would settle it | add to its sides or explanations; a new tension only for a different disagreement |
@@ -452,7 +580,7 @@ Then:
 - Turn the authors' open questions and limitations into gap candidates (`brain-mesh-gaps`), searching existing gaps first.
 - **Check the workbench.** Does the source support or undermine an open hypothesis, or already answer a planned or registered experiment? Say so on that card, under `## Amendments` for a registered experiment, and tell the user at once.
 - **Decide on every open gap, tension, contradiction and hypothesis the source bears on** (below).
-- **Write the claims card** (below).
+- **Complete the claims card** (step 6): on each claim put the findings, tensions, gaps or hypotheses it feeds in place of `no finding yet`.
 - **Recheck the discovery cards.** Run `python3 tools/mesh.py discover --recheck` and take every dissolved, strengthened, weakened or re-opened item to the user (`brain-mesh-discover` section 8). It ends with what the new source moved among the routes: opportunities it brought, ingredients that arrived or went, and signals set aside that it reopens. Check too whether the source answers an outside lead or search already on record (`mesh.py outside`). A new paper that answers a seed is often the most useful thing it does.
 - **Check what the brain already credited to it.** If other sources cite this work (its reference card has `cited_by::` lines), read each card that credits it (`- cites::` lines naming it, and the hub lines that credit it) against what the source actually shows now that it is read. A credit it does not support (a number it never measured, a claim it never made) is a contradiction of kind `attribution`: log it with `contradictions add <citing card> <this source's card> "<what is credited and what the source shows>"`. Once read, the work's indexed abstract is superseded: remove its `## Abstract`, `## What it claims`, `- concepts::` and `- indexed::` (`health` lists any left).
 - If the source was in `ledger/reading-queue.md`, `build` marks its reference card held by itself (by DOI, by first author, year, volume and page, or by first author, year and title; set `status: held` and `held:: [[P012]]` by hand if it did not match). Revisit the gap or tension it was suggested for: its `suggested_by::` lines say which.
@@ -485,34 +613,17 @@ Then follow the change through the ontology:
 - A resolved tension usually means a finding changes too. Its contested status may go, or a sibling finding may be needed for the conditions now understood.
 - `gapsdoc` rewrites the research-gaps document. The reading queue drops closed gaps and resolved tensions by itself.
 
-Once the source is integrated, `check` warns about every open gap, tension or hypothesis it bears on that still has no decision.
+The integrate gate of `ingest P012` counts the decisions still owed while the source is being ingested (2.3.16), and `check` warns of them once it is integrated.
 
 ### Judge the paper's evidence against the conclusions it bears on (2.3.14)
 
 Once the paper's cards are verified and linked, and while the paper is still open, its results are judged against every conclusion they could bear on: this is the calibrate step of `ingest`, which stands between link and integrate. The cost grows with the paper, never with the brain, because the tool hands over only the lines this paper's cards are paired with:
 
 1. **Digest.** `python3 tools/mesh.py calibrate digest P012` prints, by conclusion, each expectation line (`expects::`, or a `predicts::` line of a theory or hypothesis that names its variable) that one of the paper's observation, model or oddity cards is owed a judgement against: the card names, on its own Codes lines, one of the line's variables **and every condition concept of the line**, and states no value that excludes the line's. The card's value, statistic and conditions stand beside it. First on the list, marked "cited by the card itself", comes any card of the paper that a conclusion links in its own text, with the words around the link; such a card is owed whatever it names. A card that names a variable and leaves a condition of the line unnamed is a **possible pair**: the digest counts those per line and does not print them (`mesh.py calibrate pairs --possible --source P012` does), they are not owed, and they never hold the calibrate step. So that a card is found by the lines it bears on, name the conditions a result holds under on its `when::` lines, each as a concept. Write a count or another numeric condition so that it can be read as numbers: one number (`= 2`), a list (`= 1, 2 and 3`), a range (`= 3 to 16`), a bound (`= 2 or more`) or `= n (any number …)`, with any note in brackets; a value in another form keeps the card paired, marked "its value for the condition could not be read".
-2. **Judge.** For each pair, one verdict with its reason: `supports`, `contradicts`, `narrows` (it holds only under a condition the line does not state: name the condition), `outside` (the card does not test the line) or `unclear` (it cannot be told from the card). Judge what the card measured, not what its authors conclude from it. A pair the tool did not offer, a possible pair among them, may be judged too; it is recorded as the reader's or as possible, and where it supports, contradicts or narrows it counts in the pairing's miss rate.
+2. **Judge.** For each pair, one verdict with its reason: `supports`, `contradicts`, `narrows` (it holds only under a condition the line does not state: name the condition), `outside` (the card does not test the line) or `unclear` (it cannot be told from the card). Judge what the card measured, not what its authors conclude from it. Against a conclusion **as a whole** (no line), `supports` and `contradicts` are of the statement in its title; a tension or a gap asks a question and states nothing to support, so there it is `outside` where the card does not bear on the question and `unclear` where it does, the reason saying for which side. A pair the tool did not offer, a possible pair among them, may be judged too; it is recorded as the reader's or as possible, and where it supports, contradicts or narrows it counts in the pairing's miss rate.
 3. **Record.** `python3 tools/mesh.py calibrate judge <conclusion> <evidence> <verdict> "<reason>" [--line <n>] --by <who>`, or all at once from a table (`--from <file>`, the columns `| conclusion | evidence | verdict | reason | line | by |`; one faulty row and the whole file is refused). The command prints every standing the judgements moved. The digest ends with what the paper's results did to the theories and hypotheses (`mesh.py calibrate data P012` sets each result beside every account): a result that separates two rivals, one an account forbids, and one no account bears on are each worth a line in the report to the user.
 
 The tool never judges and never changes a conclusion's text. A standing that moved puts the card on the list of text to be revised (`mesh.py calibrate moved`); a theory's text changes on the user's word.
-
-### The claims card
-
-Every paper, preprint, thesis or report gets a claims card, `P012-claims.md`, written once the source's cards are linked to the findings.
-
-1. `python3 tools/mesh.py claims P012` lists the source's claim cards, what each rests on and which findings cite it, and writes a skeleton.
-2. Choose the **main claim**: what the paper says it shows. It is usually in the abstract and the last paragraph. Link the claim card that states it.
-3. Choose up to five **sub-claims**, the claims the main one depends on, in the order the argument needs them. Fewer is better than padding.
-4. On each claim's line, link:
-   - the paper's own evidence: the claim card that states it, and the observations or models it rests on;
-   - the findings, tensions, gaps or hypotheses it feeds, or write `no finding yet`.
-   A finding linked here should cite some of that evidence. If it does not, add the evidence to the finding or drop the link.
-5. Write **How far the evidence carries it** in your own judgement:
-   - where the paper's evidence is strong;
-   - where it is thin (single runs, overlapping error bars, untested conditions);
-   - what the paper does not show.
-6. Set status `checked` after comparing the card with the paper's abstract and conclusion.
 
 ## 9. Update the concept hubs
 

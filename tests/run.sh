@@ -6660,17 +6660,18 @@ ck a1.txt; python3 tools/mesh.py health > a1h.txt; python3 tools/mesh.py tests P
 grep -q "^check: 0 errors, 0 warnings" a1.txt && grep -q "^- panel:: 1 analyte — analyte X, the only molecule tested$" sources/P001-*/P001-002-*.md && grep -q "^## Tested on independent data (1)$" a1t.txt && grep -q "^    how: independent data — another laboratory's films; same data — " a1t.txt \
   && pass "a value card with no n::, a panel with no concentration and two test_kind lines pass check" || { cat a1.txt a1t.txt; fail "a value card with no n::, a panel with no concentration and two test_kind lines pass check"; }
 sed -i "/^- \(fitted_on\|tested_on\|test_kind\|parameter\|space_geometry\|space_map\|tested\|measured_in\):: /d" sources/P0*/P0*-*.md
+sed -i 's/^- id:: P003-040$/&\n- equation:: Q = Q_0 - k T/' sources/P003-*/P003-040-*.md   # a model with a relation is asked how its parameters were set
 for s_ in medium material response; do python3 tools/mesh.py spaces define $s_ "A space of the demo." > /dev/null; done
 python3 tools/mesh.py health > a2h.txt; awk '/^## /{p=0} /^## (Lines recorded at reading time|What was counted, and the panels)/{p=1} p' a2h.txt > a2o.txt; bad=0
 for k in fitted_on tested_on test_kind tested measured_in; do grep -Eq "\($k::.*: 0 of [0-9]+; [0-9]+ without$" a2o.txt || { echo "$k is not owed"; bad=1; }; done
 grep -q "^## What was counted, and the panels: for information, no fault" a2o.txt && grep -Eq "^  cards with a value:: line and no n:: line: [1-9][0-9]* of [0-9]+$" a2o.txt && grep -Eq "^  method cards that describe a panel \(panel::\): 3 of [0-9]+$" a2o.txt || bad=1
-grep -q "parameter\(::\| was set\)\|space_map\|space_geometry" a2h.txt a1h.txt && bad=1
+grep -Eq "\(parameter::.*: 0 of [0-9]+; [0-9]+ without$" a2o.txt && ! grep -q "space_map\|space_geometry" a2h.txt a1h.txt || bad=1   # 2.3.16: how a parameter was set is asked for
 [ $bad = 0 ] && pass "health owes the lines recorded at reading time and none of the optional ones" || { cat a2o.txt; fail "health owes the lines recorded at reading time and none of the optional ones"; }
 ADDP="$ROOT/skills/brain-mesh-add-paper/SKILL.md"; bad=0
-for k in n panel fitted_on tested_on test_kind tested measured_in; do grep -q "\`$k::\`" "$ADDP" || { echo "the add-paper skill does not name $k::"; bad=1; }; done
-grep -q "parameter::" "$ADDP" && { echo "the add-paper skill asks for parameter::"; bad=1; }; grep -q "^\*\*Optional: a measured property of a space, \`space_geometry::\` (2.3.7)\.\*\*" "$ADDP" || bad=1; grep -q "^\*\*Optional: a measured relation between two spaces, \`space_map::\` (2.3.2)\.\*\*" "$ADDP" || bad=1
-python3 tools/mesh.py schema --markers > mk.json; python3 -c 'import json; d = json.load(open("mk.json", encoding="utf-8")); d = d.get("markers", d); assert sorted(k for k, e in d.items() if e.get("trial")) == ["parameter"]; assert d["space_geometry"]["means"].startswith("Optional.") and sorted(d["space_geometry"]["values"]) == ["clustering", "dimension", "shape", "sparseness"]; assert d["space_map"]["means"].startswith("Optional.") and d["space_map"]["values"] == ["decodes", "preserves distances", "correlates", "manipulates", "none found"]' || bad=1
-[ $bad = 0 ] && pass "the add-paper skill names the seven lines, the two about spaces as optional, and not the one the registry marks as under trial" || fail "the add-paper skill names the seven lines, the two about spaces as optional, and not the one under trial"
+for k in n panel fitted_on tested_on test_kind parameter tested measured_in; do grep -q "\`$k::\`" "$ADDP" || { echo "the add-paper skill does not name $k::"; bad=1; }; done
+grep -q "^\*\*Optional: a measured property of a space, \`space_geometry::\` (2.3.7)\.\*\*" "$ADDP" || bad=1; grep -q "^\*\*Optional: a measured relation between two spaces, \`space_map::\` (2.3.2)\.\*\*" "$ADDP" || bad=1
+python3 tools/mesh.py schema --markers > mk.json; python3 -c 'import json; d = json.load(open("mk.json", encoding="utf-8")); d = d.get("markers", d); assert sorted(k for k, e in d.items() if e.get("trial")) == []; assert not d["parameter"]["means"].startswith("Optional"); assert d["space_geometry"]["means"].startswith("Optional.") and sorted(d["space_geometry"]["values"]) == ["clustering", "dimension", "shape", "sparseness"]; assert d["space_map"]["means"].startswith("Optional.") and d["space_map"]["values"] == ["decodes", "preserves distances", "correlates", "manipulates", "none found"]' || bad=1
+[ $bad = 0 ] && pass "the add-paper skill names the eight lines, how a parameter was set among them, and the two about spaces as optional" || fail "the add-paper skill names the eight lines, and the two about spaces as optional"
 # how a model was tested: by test_kind alone, on a model or a method card, once
 rm -rf "$T/qn2"; cp -r "$ROOT/demo-vault" "$T/qn2"; cd "$T/qn2"; cp "$MESH" tools/mesh.py; sed -i 's/"schema": 1/"schema": 2/' MESH.json
 KIND="- test_kind:: independent data — the line is drawn through one laboratory's films and compared with another's"
@@ -7680,6 +7681,24 @@ sed -i 's/^- id:: P001-002$/&\n- parameter:: rebinding time — fixed = 60 min/'
 sed -i 's/^- id:: P001-002$/&\n- test_kind:: held-out part — a third film kept out of the calibration line/' $ME; python3 tools/mesh.py check > c4.txt 2>&1 || true
 grep -q "^ERROR P001-002: 'parameter::' sits on a method card only where the analysis is described only there" c3.txt && ! grep -q "^ERROR P001-002" c4.txt && pass "a parameter line sits on a method card that says what its analysis was fitted on or how it was tested, and on no other method card" || { grep "P001-002" c3.txt c4.txt; fail "parameter on a method card"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
+# 2.3.16: what counts as a test of a model: `holds` on a model's own data, a model marked not tested that a result tests, a method card that is a target
+rm -rf "$T/tk"; cp -r "$ROOT/demo-vault" "$T/tk"; cd "$T/tk"; cp "$MESH" tools/mesh.py; bad=0
+R2=$(ls sources/P003-*/P003-002-*.md); M4=$(ls sources/P003-*/P003-040-*.md); cp $R2 "$T/tk-r2.md"; cp $M4 "$T/tk-m4.md"
+kind() { cp "$T/tk-m4.md" $M4; sed -i "s/^- test_kind:: .*/- test_kind:: $1/" $M4; cp "$T/tk-r2.md" $R2; sed -i "s/^\(- tests_model:: \[\[P003-040[^]]*\]\]\) — .*/\1 — $2/" $R2; python3 tools/mesh.py check P003 > $3 2>&1 || true; }
+own="^warn  P003-002: says that P003-040 holds, and that model was tested only on the data it was fitted to"; nt="^warn  P003-040: its 'test_kind::' says 'not tested', and by their 'tests_model::' lines these results test it: P003-002 ("
+kind "same data — the line is drawn through these means" "holds; the two means against the line" a1.txt; grep -q "$own" a1.txt || bad=1
+kind "same data — the line is drawn through these means" "holds; a third mean, which the line was not fitted to" a2.txt; ! grep -q "$own" a2.txt || bad=2
+kind "same data — the line is drawn through these means" "holds; the exponent was left free and came out at 1.0, where the line requires 1; the same means" a3.txt; ! grep -q "$own" a3.txt || bad=3
+kind "same data — the line is drawn through these means" "fails; on the data it was fitted to, the third mean lies off the line" a4.txt; ! grep -q "$own" a4.txt || bad=4
+kind "independent data — another laboratory's films" "holds; the two means against the line" a5.txt; ! grep -q "$own\|$nt" a5.txt || bad=5
+kind "not tested — checked only against simulated films" "in part; the two means against the line" a6.txt; grep -q "${nt}in part)\. One of the two is wrong" a6.txt || bad=6
+sed -i '/^- tests_model::/d' $R2; python3 tools/mesh.py check P003 > a7.txt 2>&1 || true; ! grep -q "$nt" a7.txt || bad=7   # a simulated result that names its model by another link
+[ $bad = 0 ] && pass "check warns of a model said to hold on the data it was fitted to unless the clause names other data or a quantity left free, and of a model marked not tested that a result tests" || { grep "P003-0" a$bad.txt; fail "what counts as a test of a model ($bad)"; }
+cp "$T/tk-m4.md" $M4; cp "$T/tk-r2.md" $R2; sed -i 's/^- tests_model:: .*/&\n- tests_model:: [[P001-002]] — holds; our own capacity against the calibration line described there/' $R2; python3 tools/mesh.py check P001 > b1.txt 2>&1 || true
+sed -i "s/^- id:: P001-002$/&\n- test_kind:: independent data — another laboratory's films/" sources/P001-*/P001-002-*.md; python3 tools/mesh.py check P001 > b2.txt 2>&1 || true
+grep -q "^warn  P001-002: a method card that a result tests as a model (P003-002 (holds)) and that does not say how the model was tested" b1.txt && ! grep -q "P001-002" b2.txt \
+  && pass "a method card that a result tests as a model and that says nothing of how it was tested is reported" || { cat b1.txt b2.txt; fail "a method card as a target"; }
+cd "$ROOT"
 # 2.3.16: the decisions a source bears on are owed while it is being ingested, not from the moment `finish` has made it integrated
 rm -rf "$T/dd"; cp -r "$ROOT/demo-vault" "$T/dd"; cd "$T/dd"; cp "$MESH" tools/mesh.py; export BRAIN_MESH_NO_MARK=1; bad=0
 sed -i '/^- reviewed:: .* P002 — /d' gaps/G002-*.md; sed -i 's/^status: integrated$/status: extracted/' sources/P002-*/P002-garcia-*.md

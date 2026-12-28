@@ -21281,7 +21281,7 @@ def migration_review_text(m, pid, drafts, spec, kept, start=1):
          "Complete each candidate by editing its indented line: replace every question in angle brackets `<…?>` with the answer the source gives, "
          "and delete a candidate's line where the source does not bear it out. "
          "Write nothing the paper does not state; what the paper lacks goes on the card as a `missing::` line, by hand, and your own inference carries `origin:: claude`.", "",
-         "Forms: `fitted_on:: [[D###]] — which part` · `tested_on:: [[D###]] — which part` (how it was tested is a `test_kind::` line, written by hand) · `parameter:: <name> — fitted | fixed = <value> | assumed = <value>` (optional, under trial) · "
+         "Forms: `fitted_on:: [[D###]] — which part` · `tested_on:: [[D###]] — which part` (how it was tested is a `test_kind::` line, written by hand) · `parameter:: <name> — fitted | fixed = <value> | assumed = <value> | free` · "
          "`assumption:: <kind>; <standing> — note`, kinds " + ", ".join(ASSUMPTION_KINDS) + "; standings " + ", ".join(ASSUMPTION_STANDINGS) + " · "
          "`null:: true — bound <effect size>` or `null:: true — no bound given`.", ""]
     L += [f"## Candidates ({len(drafts)})", ""]
@@ -22461,7 +22461,7 @@ def values_checked_needed(m, c):
 # ---- 2.3.0, Parts N and N2: lines recorded at reading time. What was counted (n::), the panel (panel::), what a model
 # was fitted and tested on and how (fitted_on::, tested_on::, test_kind::), whether an assumption is tested (tested::) and
 # the space a measured quantity lives in (measured_in::). Two readers agreed on these seven, so every new paper gets
-# them. How a parameter was set (parameter::), a measured relation between two spaces (space_map::, in a typed form since
+# them; and, since 2.3.16, how each parameter of a model was set (parameter::). A measured relation between two spaces (space_map::, in a typed form since
 # 2.3.2) and a measured property of one (space_geometry::, typed since 2.3.7) are optional (OPTIONAL_LINES): held to their forms, owed by no
 # card. `check`, `health` and the five commands below read them; no signal miner (routes, discover, gaps) does.
 TEST_KINDS = ["same data", "not tested", "cross-validated", "held-out part", "independent data"]
@@ -22489,8 +22489,7 @@ READING_LINES = {  # the evidence types each line sits on (None: any), in words
     "space_map": (("observation", "model", "oddity"), "a result or model card that reports the relation, with its statistic, as its result"),
     "space_geometry": (("observation", "model", "oddity"), "a result or model card that reports the property, with its number or the outcome of its test, as its result"),
 }
-OPTIONAL_WHY = "two independent readers of one paper did not yet agree on it reliably, so nothing asks for it"
-OPTIONAL_LINES = {"parameter": OPTIONAL_WHY, # checked for form, never owed; this one is under trial
+OPTIONAL_LINES = {  # checked for form, never owed
                   "space_map": "most results relate no two spaces, so a card without one lacks nothing",
                   "space_geometry": "most results measure no property of a space itself, so a card without one lacks nothing"}
 SPACE_LINES = ("measured_in", "space_map", "space_geometry")   # checked only where the vault declares spaces
@@ -22729,6 +22728,15 @@ def model_test(m, v):
     return dict(ids=ids, outcome=outcome, clause=clause.strip(), problem=p)
 
 
+FREE_OF_THE_FIT = re.compile(r"\bnot (?:been |yet )?(?:fitted|fit|used|part of)\b|\b(?:left|kept|held) (?:out|free)\b|\bfree to vary\b|\bfixed in advance\b"
+                             r"|\b(?:no|without(?: any| an)?) (?:adjusted|adjustable|fitted|free) parameter", re.I)
+def own_data_only(m, c, outcome, clause):
+    """Whether a `holds` rests on the data its model was fitted to (2.3.16): the model's only test_kind:: is `same data`,
+    and the clause names neither data the model was not fitted to nor a quantity the model fixes in advance and the
+    analysis left free. A fit cannot show that its model holds; a failure on its own data does count."""
+    return outcome == "holds" and {k for k, _w in test_kinds(c)} == {"same data"} and not FREE_OF_THE_FIT.search(plain(clause))
+
+
 def model_results(m):
     """{model or method card: [(the result that tests it, outcome, clause)]}, from the tests_model:: lines of live
     observation and oddity cards. A line that cannot be read is left out (check names it)."""
@@ -22785,6 +22793,13 @@ def check_reading_lines(m, E, W, notes, only=None):
                 if "same data" in ks and (c.all("test_kind") or format2(m)): W.append(f"{i}: tested on the data it was fitted on{' (' + ', '.join(on) + ')' if on else ''}: not an independent test of the model. Say so where the result is used, and look for held-out data")
                 elif "not tested" in ks: W.append(f"{i}: not tested: the paper reports no test of the fit. Say so where the result is used")
             elif not ks and not c.all("test_kind") and (c.all("fitted_on") or c.all("tested_on")): unsaid += 1
+        by = model_results(m).get(i, []) if c.type in ("model", "method") else []   # 2.3.16: what the results that test it say, against what the card says of itself
+        if by:
+            who = ", ".join(dict.fromkeys(f"{r.id} ({o_})" for r, o_, _cl in by))
+            if {k_ for k_, _w in test_kinds(c)} == {"not tested"}:
+                W.append(f"{i}: its 'test_kind::' says 'not tested', and by their 'tests_model::' lines these results test it: {who}. One of the two is wrong: write how it was tested (for a result of another paper too, naming its data in the clause), or, where the result is a check inside the paper's own simulation, take the 'tests_model::' line off it and link the model by 'obtained_by::' or 'based_on::'")
+            elif c.type == "method" and not c.all("test_kind") and not test_kinds(c):
+                W.append(f"{i}: a method card that a result tests as a model ({who}) and that does not say how the model was tested: add '- test_kind:: <kind> — <one clause>', and '- fitted_on::' where it was fitted")
         for v, p in zip(c.all("parameter"), parameters_of(c)):
             place = parameter_place(c)
             if c.type == "method" and not place: E.append(f"{i}: 'parameter::' sits on a method card only where the analysis is described only there, and then the card says what it was fitted on or how it was tested (fitted_on::, test_kind::): add the line, or move the parameter to the model card"); continue
@@ -22795,6 +22810,8 @@ def check_reading_lines(m, E, W, notes, only=None):
             x = model_test(m, v)
             if x["problem"]: bad("tests_model", v, x["problem"])
             elif not x["clause"]: W.append(f"{i}: 'tests_model:: {one(v, 60)}' does not say what was compared with what: add '; <one clause>' after the outcome")
+            elif own_data_only(m, m.cards[x["ids"][0]], x["outcome"], x["clause"]):
+                W.append(f"{i}: says that {x['ids'][0]} holds, and that model was tested only on the data it was fitted to (test_kind:: same data), which cannot show it. Say in the clause which data it was 'not fitted to', or which quantity the model fixes in advance and the analysis 'left free'; otherwise take the line off")
         for v in ok("tested"):
             k_, _ids, why, p = tested_parts(m, c, v)
             if p: bad("tested", v, p)
@@ -22820,7 +22837,7 @@ def check_reading_lines(m, E, W, notes, only=None):
 
 def reading_counts(m):
     """What `health` says of the lines recorded at reading time, as two lists of rows: the lines a card owes until
-    somebody has looked (fitted_on, tested_on, test_kind, tested, measured_in), and n:: and panel:: for information.
+    somebody has looked (fitted_on, tested_on, test_kind, parameter, tested, measured_in), and n:: and panel:: for information.
     The optional lines (OPTIONAL_LINES) are in neither: no card lacks one."""
     ev = m.evidence(); has = lambda k: (lambda c: bool(c.all(k)))
     def row(words, f, k):
@@ -22830,6 +22847,7 @@ def reading_counts(m):
     owed = row("models and analyses that say what they were fitted on (fitted_on::; none where every parameter was fixed in advance)", model, has("fitted_on"))
     owed += row("models and analyses that say what they were tested on (tested_on::; those marked not tested left out)", lambda c: model(c) and not untested(c), has("tested_on"))
     owed += row("models and analyses that say how they were tested (test_kind::)", model, lambda c: bool(test_kinds(c)))
+    owed += row("model cards with an equation that say how each parameter was set (parameter::; none where the relation has no parameter)", lambda c: c.type == "model" and bool(c.all("equation")), has("parameter"))  # 2.3.16
     owed += row("assumption cards that say whether it is tested (tested::)", lambda c: c.type == "assumption", has("tested"))
     if spaces_declared(m): owed += row("observation and model cards that say which space the quantity lives in (measured_in::)", lambda c: c.type in ("observation", "model"), has("measured_in"))
     vals = [c for c in ev if c.all("value")]; meth = [c for c in ev if c.type == "method"]; info = []
@@ -25211,7 +25229,7 @@ MARKERS = {
     # format 2 (2.0.0): what theories need, checked only in a vault at format 2 and owed only on migrated sources
     "input": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable that goes into the model. Valid and optional: owed by no source since 2.3.0.", reads=["check"], writes=["split"]),
     "output": dict(on=["evidence"], types=["model"], many=True, form="[[<variable concept>]] — <what it is here, with its unit>", means="A variable the model gives. Valid and optional: owed by no source since 2.3.0.", reads=["check"], writes=["split"]),
-    "parameter": dict(on=["evidence"], types=["model", "method"], many=True, form="<name as the paper gives it> — fitted | fixed = <value with unit> | assumed = <value with unit> | free [; <note>]; or [[<variable concept>]] — the same states [; <note>]", values=PARAMETER_STATES, means="Optional, under trial. A parameter of the model, and whether it was fitted to data, fixed at a stated value, assumed (taken from other work or chosen without fitting) or left free.", reads=["check", "tests"], writes=["split"], trial="optional: " + OPTIONAL_WHY),
+    "parameter": dict(on=["evidence"], types=["model", "method"], many=True, form="<name as the paper gives it> — fitted | fixed = <value with unit> | assumed = <value with unit> | free [; <note>]; or [[<variable concept>]] — the same states [; <note>]", values=PARAMETER_STATES, means="A parameter of the model, one line for each, and whether it was fitted to data, fixed at a stated value, assumed (taken from other work or chosen without fitting) or left free (the paper gives no value).", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     "fitted_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>", means="The data set, or the part of it, that the model or analysis was fitted on; written once, on its own card.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     "tested_on": dict(on=["evidence"], types=["model", "method", "observation"], many=True, form="[[D###]] (or the data in words where no card exists) — <which part of it>; the form of 2.0.0, — held out | cross-validated | the fitting data [; <note>], is still read", values=TEST_DATA_KINDS, means="The data the model or analysis was tested on; how it was tested is the test_kind:: line's to say.", reads=["check", "tests", "health"], writes=["split"] + _ADD),
     # 2.3.0: lines recorded at reading time, and the optional ones (a `trial` field says why), read by check, health and their own commands, and by no signal miner
@@ -25279,18 +25297,18 @@ STRUCTURES = [
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-housekeeping"], keyword="mesh.py owed",
          survives="a source finished or integrated before 2.3.15 is not reopened or demoted: what it owes is debt, counted and worked at calibration runs; a merge keeps the lines of the card kept, as any Codes line; a PDF is read again for its displayed equations only when it or the rule that finds them changes, not at an upgrade",
          tested_by="owed lists each kind, a carded equation leaves the list by its own number, and --kind keeps one kind"),
-    dict(name="a model's interface", weekly="none needed: input and output are optional and owed by no source, and so is parameter, under trial: two independent readers did not yet agree on it reliably", since="2.0.0", lines=["input", "output", "parameter"],
+    dict(name="a model's interface", weekly="reports how many model cards with an equation say how their parameters were set, from `health`; input and output are optional and owed by no source", since="2.0.0", lines=["input", "output", "parameter"],
          stored="`- input::`, `- output::` and `- parameter::` lines in the Codes of an evidence card of type model, the first two linking a variable concept, a parameter named by a link or by the paper's own name for it",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
-         checked_by="check: in a format-2 vault each line sits on a model card and a link names a concept card, warned where the concept is not a variable; in any vault a parameter under a plain name says fitted, fixed = <value> or assumed = <value>",
-         reminded_by="none needed: two independent readers agreed on input and output less than half the time, so nothing asks for them, nor for parameter while it is under trial (2.3.0); `tests` lists the parameters assumed",
-         documented_in=["brain-mesh-housekeeping"], keyword="parameter::",
+         checked_by="check: in a format-2 vault each line sits on a model card and a link names a concept card, warned where the concept is not a variable; in any vault a parameter under a plain name says fitted, fixed = <value>, assumed = <value> or free",
+         reminded_by="health counts the model cards with an equation and no parameter:: line (2.3.16), and `tests` lists the parameters assumed; two independent readers agreed on input and output less than half the time, so nothing asks for those", marks=["say how each parameter was set"],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="parameter::",
          survives="a concept merge points the links at the concept kept, as it does every link; a retired card is not checked; upgrade leaves cards alone, and a format-1 vault ignores the linked forms",
          tested_by="a model's input, output and parameter lines are read and must link concepts"),
     dict(name="what a model was fitted and tested on, and how", weekly="reports the results tested on their fitting data or not tested, from `check`, and how many models say how they were tested, from `health`", since="2.0.0", lines=["fitted_on", "tested_on", "test_kind"],
          stored="`- fitted_on::`, `- tested_on::` and `- test_kind::` (2.3.0) lines in the Codes of the model card, or of the method card where an analysis is described only there; once per model or analysis",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
-         checked_by="check: in a format-2 vault a link names a data-set card (words where no card exists); in any vault test_kind is one of the five kinds, sits on a model, method or observation card, and is not repeated on a result card of the same model",
+         checked_by="check: in a format-2 vault a link names a data-set card (words where no card exists); in any vault test_kind is one of the five kinds, sits on a model, method or observation card, and is not repeated on a result card of the same model; a warning for a model marked not tested that a result says it tests, and for a method card that a result tests and that does not say how it was tested (2.3.16)",
          reminded_by="check warns of a model tested on the data it was fitted on, or not tested, and counts those that do not say; `tests` lists them first", marks=["not an independent test of the model", "how it was tested is not stated"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-housekeeping"], keyword="test_kind::",
          survives="a data-set merge points the links at the card kept, as it does every link; upgrade leaves cards alone; no signal miner (routes, discover, gaps) reads test_kind",
@@ -25298,7 +25316,7 @@ STRUCTURES = [
     dict(name="which model a result tests", weekly="none needed: a result owes no line, since the tool cannot know that one is missing; `tests` shows the lines there are", since="2.3.15", lines=["tests_model"],
          stored="`- tests_model::` lines in the Codes of an observation or oddity card, mirrored on the model's card as tested_by_result",
          written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
-         checked_by="check: an error for a target the vault does not hold, a target that is no model or method card or is retired, an outcome outside the list, and a line on a card of another type; a warning where it does not say what was compared",
+         checked_by="check: an error for a target the vault does not hold, a target that is no model or method card or is retired, an outcome outside the list, and a line on a card of another type; a warning where it does not say what was compared, and where it says holds of a model tested only on the data it was fitted to and names neither other data nor a quantity left free (2.3.16)",
          reminded_by="the `owed` worklist names the line beside each model card that does not say how it was tested; `calibrate` owes a judgement of the result to every theory and hypothesis that links the model in its own text", marks=["def model_results", "tests a model this card rests on"],
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch"], keyword="tests_model::",
          survives="a merge follows the link to the card kept, as any link; the line is no part of what reopens a judged pair, so adding it to an old result reopens nothing",

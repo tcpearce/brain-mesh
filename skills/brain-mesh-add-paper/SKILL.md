@@ -229,7 +229,7 @@ A brain can hold thousands of evidence cards and still give a theory nothing to 
 5. **The data set behind a result**: `uses_data::` on the observation. `- uses_data:: [[D003]] — the rebinding capacities this value is the mean of`
 6. **Null results with their sensitivity**: `null::`, with the detection limit or the power after ` — ` where the paper gives it. `- null:: true — a change above 0.3 mg/g would have been detected (power 0.8, n = 4)`. In a format-2 vault write the smallest effect the test could have seen as `- null:: true — bound 0.3 mg g-1 (power 0.8, n = 4)`, or `— no bound given` where the paper gives none.
 7. **Predictions the authors state**: a `claim` card worded as a prediction, with the status that fits: `speculated` for a hedge, `derived` for one computed from a model. `# Films thinner than 200 nm are predicted to keep their binding capacity at 45 °C in water`, with `status: speculated` and `- based_on:: [[P012-015-capacity-falls-linearly-with-temperature]]`.
-8. **Where a model or a claim holds**: `when::` lines on the card, and a `limitation` card for each stated limit, which `qualifies::` the statements it limits. `- when:: [[temperature]] = 25 to 45 degC`; on the limitation, `- qualifies:: [[P012-015-capacity-falls-linearly-with-temperature]]`.
+8. **Where a model, a claim or a result holds**: `when::` lines on the card (**every quantity a figure varies or holds fixed is one**, for a curve or a bar as for a sentence: in the brackets of a value line no tool reads it as a condition; 2.3.16), and a `limitation` card for each stated limit, which `qualifies::` the statements it limits. `- when:: [[temperature]] = 25 to 45 degC`; on the limitation, `- qualifies:: [[P012-015-capacity-falls-linearly-with-temperature]]`.
 9. **What each measured variable means**: a `definition` card where the source defines or operationalises a variable differently from the concept card, and for any variable the brain holds two or more values of with no definition card yet (`routes --readiness` counts those), saying how this source measures it. `# Binding capacity is the analyte bound per gram of dry film after 60 minutes of rebinding`, with `- concepts:: [[binding-capacity]]`.
 
 **In a format-2 vault these lines are checked wherever they appear, and owed on a source once `migrate` has brought it to level 1 or more** (its line in `ledger/migration.md`): `check` then warns of an assumption card with no `assumption::`. A new paper in such a vault is written with them from the start. The forms are in `skills/brain-mesh/FORMATS.md`, Format 2.
@@ -238,8 +238,8 @@ Read each source to the end, supplementary material included, and record coverag
 
 ### Lines recorded at reading time (2.3.0)
 
-Seven lines, in a card's `## Codes`, for every new paper: `n::`, `panel::`, `fitted_on::`, `tested_on::`, `test_kind::`,
-`tested::` and `measured_in::`. **Write them while the paper is open: they come from the paper, and cannot be recovered
+Eight lines, in a card's `## Codes`, for every new paper: `n::`, `panel::`, `fitted_on::`, `tested_on::`, `test_kind::`,
+`parameter::` (2.3.16), `tested::` and `measured_in::`. **Write them while the paper is open: they come from the paper, and cannot be recovered
 later without reading it again.** `check` holds them to the forms below; `tests` and `pool` read them. **Write only what
 the paper states.** Where it does not say, write no line: a missing line means "not stated", never "none". Never guess a
 number. The examples are the demo vault's.
@@ -269,18 +269,64 @@ number. The examples are the demo vault's.
   - A model tested in two ways takes two `test_kind::` lines, the stronger first.
   - A model derived from theory and never fitted is `not tested` only where it is compared with no data, and
     `independent data` where its predictions are compared with data.
-  - A fit to one statistic of a data set scored on another statistic of the same data is `same data`.
+  - **A check inside the paper's own simulation is `not tested`, and the clause says so** (2.3.16): `- test_kind:: not tested
+    — checked only against films the authors simulated from the same equations`. No measurement could have gone against
+    the model. A simulated result names its model by the links there are, `obtained_by::` or `based_on::` with the model
+    card as target, and carries no `tests_model::` line.
+  - A fit to one statistic of a data set scored on another statistic of the same data is `same data`. So is a part kept out
+    of the fit that was also used to choose settings (how many parameters, a threshold, which variant to keep; 2.3.16).
   - Parameters fitted on one kind of sample and tested on separately measured samples of another kind is `independent data`.
   - A card that already has `fitted_on::` or `tested_on::` keeps them and gains the `test_kind::` line.
-- **Which model a result tests, `tests_model::` (2.3.15).** Whenever a result compares a model with data, on the
+- **How each parameter of a model was set, `parameter::`** (asked for since 2.3.16), on the model card, or on the method card
+  where the analysis is described only there, one line for each parameter: `- parameter:: [[binding-capacity]] — fitted; Q_0,
+  the capacity at the reference temperature`, or under the paper's own name for it where no concept means it, `- parameter::
+  reference temperature — fixed = 25 °C`. The state is one of `fitted` (adjusted to the data of `fitted_on::`), `fixed = <value
+  with unit>` (set in advance at a value the paper gives), `assumed = <value with unit>` (taken from other work, or chosen
+  without fitting) and `free` (left as a symbol, no value given). A value left in the prose of a method card is found by no
+  tool. A relation with no parameter has no line.
+- **Which model a result tests, `tests_model::` (2.3.15).** Whenever the paper sets a result against a model, on the
   observation or oddity card of that result, one line for each model:
   `- tests_model:: [[P003-040]] — holds; our own capacity at 45 °C against the line through Smith and Jones's two points`.
   The outcome is `holds`, `fails` or `in part`, as the paper's own comparison shows it, then what was compared with
   what in one clause. The target is the model card, or the method card where the analysis is described only there, and it
-  may be of another source: a result that tests an earlier paper's model names that paper's card. Nothing asks for a
-  missing line, because the tool cannot know of one, so look for it on every result: a result with no such line can sit
-  under a general statistic, and no theory that rests on the model is set against it.
-- **Whether an assumption is tested, `tested::`**, on every assumption card: `- tested:: not in this paper`, or
+  may be of another source: a result that tests an earlier paper's model names that paper's card. A result with no such line
+  can sit under a general statistic, and no theory that rests on the model is set against it. Two readers who had not seen
+  each other's lines agreed on 250 of 280 results whether the result tests a model; 29 of the 30 differences were a link the
+  first had missed, and one the other way. So look for it on every result, and settle these eight points as they stand
+  here, not afresh (2.3.16):
+  1. **Data the model came from.** Data a model was fitted to, chosen by or drawn up from cannot show that it holds: a
+     straight line that passes through the six films it was drawn through gets no `holds` line, and no `in part` line for
+     the films it fits. Two things do count on such data. A model that fails there, or loses there to a rival the paper sets
+     beside it: `fails`, or `in part` where it fails for some of the cases, and the clause begins `on the data it was fitted
+     to`. And a quantity the model fixes in advance and the analysis left free, which may hold: `holds; the Hill slope was
+     left free and came out at 1.0 ± 0.1, where one kind of cavity requires 1; the isotherms the model was fitted to`. A
+     maximum the model requires to be common, an extra parameter shown not to be needed and a prediction with no adjusted
+     parameter are of this kind.
+  2. **Whose arithmetic.** What counts is that the paper compares these data with the model, in a number, a figure or words,
+     not who worked the number out. A comparison the paper never makes gets no line.
+  3. **Repeats.** Where two cards report one measurement both keep the line, and the second says `the same measurement as
+     [[P001-003]]`, so that it is not counted twice.
+  4. **In part** needs two cases or more on the card, at least one each way: the capacity follows the line in water and not
+     in acetonitrile. One case holds or fails. Judge this card's result, not another's. An effect whose size nothing explains
+     is no failure unless the paper says that this model cannot account for it.
+  5. **After the fact.** An explanation found after the result counts only where it rests on something known independently of
+     that result, and another value of it would have gone against the model: a swelling measured on separate films, not one
+     inferred from the capacity it is to explain.
+  6. **The right target** is the model whose own statement the paper sets against the result. Where that statement stands only
+     on a `claim`, `cited` or `definition` card, a rival the paper states or cites and then tests, the paper owes it a
+     `model` card: make the card, then link it.
+  7. **Inconclusive.** Where the paper itself calls the comparison inconclusive, no line.
+  8. **Held out.** Films left out of a fit and then compared with it are a `held-out part`, whatever the reason they were
+     dropped.
+
+  **The outcome of a fit or a test is a result, with an observation card of its own**, also where the paper gives it only in
+  words ("the line describes the later films well; no error is printed"). Left as a sentence on the model card, it is
+  nothing the line can sit on. The model's `test_kind::` must agree with the results that name it: `check` warns of a `holds`
+  on a model tested only on the data it was fitted to whose clause names neither data it was `not fitted to` nor a quantity
+  `left free`; of a model marked `not tested` that a result says it tests; and of a method card that a result tests and that
+  has no `test_kind::`.
+- **Whether an assumption is tested, `tested::`**, on every assumption card: `- tested:: not in this paper` (first look
+  through this paper's own results for one that contradicts it, though nobody set it up as a test; 2.3.16), or
   `- tested:: in this paper by [[card]] — <what the test shows>`, `by [[card of another source]] — …`,
   `contested by [[card]] — …`. `python3 tools/mesh.py stated "<the assumption as a statement>"` looks for a test elsewhere.
 - **The space the measured quantity lives in, `measured_in::`**, on every observation and model card, once, where the

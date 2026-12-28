@@ -8614,6 +8614,32 @@ tail -c 300 m0.json >> index/marks.json; python3 tools/mesh.py build > m1.txt 2>
 head -c 200 m0.json > index/marks.json; python3 tools/mesh.py build > m2.txt 2>&1 || true; cmp -s index/marks.json m0.json && grep -q "^index/marks.json is damaged .*Nothing in it could be read; every record is made again" m2.txt && ! grep -q "Traceback" m1.txt m2.txt || bad=1
 [ $bad = 0 ] && pass "build names a damaged index/marks.json, keeps what is whole in it and makes the rest again" || { cat m1.txt m2.txt; fail "a damaged marks.json"; }
 fi
+
+# citation tracing: a paper that cites by author and year has no numbers to trace, and the charge of Ca2+ is no citation anywhere
+export BRAIN_MESH_NO_MARK=1; cd "$T/rb"; python3 - <<'PY' && pass "a charge, a power or the paper's own numbered list is not taken for a citation, least of all in a paper that cites by author and year" || fail "citation tracing: Ca2+ and author-year papers"
+import glob, os, sys; sys.path.insert(0, ".")
+from rb import mesh
+f = glob.glob("sources/P009*/P009_text.md")[0]
+def text(cite):
+    body = [f"Films of this kind bind their template in water {cite(k)} and lose part of it on heating." for k in range(6)] + ["We worked in three steps: (1) the films were loaded, (2) they were rinsed, (3) they were weighed."]
+    open(f, "w", encoding="utf-8").write("# P009 anchored text\n\n## Page 1\n\n" + "\n\n".join(f"{t} ^b{k + 1:04d}" for k, t in enumerate(body)) + "\n\nReferences ^b0008\n\nSmith A (2021) Binding in water. J Test Mater 12:100-108. ^b0009\n")
+    m = mesh.Mesh("."); mesh.ref_cites = lambda r: [("P009", str(k), []) for k in range(1, 9)] if r.id == sorted(c.id for c in m.cards.values() if c.fam == "reference")[0] else []
+    return mesh.cite_marks(m, "P009")
+os.makedirs("references", exist_ok=True)
+open("references/R0900-smith-2021-2021-binding-in-water.md", "w", encoding="utf-8").write("---\ntype: reference\nstatus: listed\nupdated: 2026-12-01\n---\n# Smith (2021) Binding in water\n\n## Codes\n- id:: R0900\n- authors:: Smith, A.\n- year:: 2021\n")
+pos, num = text(lambda k: "(Smith et al., 2021; Garcia and Lee, 2019)"); assert num and not pos, pos
+pos, num = text(lambda k: f"({k + 1})"); assert len(pos) == 7, pos   # a paper that numbers its references is traced as before
+try:
+    try: import pymupdf as fitz
+    except ImportError: import fitz
+except ImportError: sys.exit(0)
+doc = fitz.open(); pg = doc.new_page(); T = {}
+for k, (a, s, c) in enumerate([("The films were loaded in water with 5 mM of dissolved Ca", "2", "+ and rinsed"), ("The films were loaded in water as described before", "3", " and rinsed twice"), ("The capacity fell when the films were heated", "4", " in the dark"),
+                               ("The films did not recover when they were cooled", "5", " in the dark"), ("The regression line of capacity on heat had an R", "1", " of 0.9")]):
+    y = 80 + 40 * k; w = fitz.get_text_length(a, fontsize=11); pg.insert_text((50, y), a, fontsize=11); pg.insert_text((50 + w, y - 4), s, fontsize=6); pg.insert_text((54 + w, y), c, fontsize=11); T[f"b{k + 1:04d}"] = (1, a + s + c)
+pdf = os.path.join(os.path.dirname(f), "P009.pdf"); doc.save(pdf); at = mesh.cite_places(mesh.Mesh("."), "P009", T, 9); os.remove(pdf)
+assert dict(at) == {3: {"b0002"}, 4: {"b0003"}, 5: {"b0004"}}, dict(at)
+PY
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"   # end of part B
 
 echo "ALL TESTS PASSED"

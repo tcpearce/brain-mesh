@@ -10739,6 +10739,16 @@ def sentences(t):
     return out + [(st, len(t))]
 
 
+def cites_by_name(m, pid):
+    """Whether a source cites by author and year: '(Smith et al., 2021)', 'Garcia and Lee (2019)', more often outside its
+    reference list than that list has numbers. In such a paper a small number is a charge ("Ca2+"), a power or the paper's own list."""
+    def make():
+        region = ref_region({b: v for b, v in m.blocks(pid).items() if b[0] == "b"}); skip = {b for b, _t in region}
+        rx = re.compile(r"(?:\bet\s+al\.?|(?:\band|&)\s+" + SURNAME + r"),?\s+\(?(?:19|20)\d{2}[a-z]?\b")
+        return sum(len(rx.findall(soft(t))) for b, (_pg, t) in m.blocks(pid).items() if b not in skip) >= max(5, 1 + len(split_refs(" ".join(t for _b, t in region))))
+    return once(m, ("by-name", pid), make)
+
+
 def cite_marks(m, pid):
     """{paragraph: [(position, {reference numbers})]}: where in each paragraph the source cites its references, and
     {reference number: [reference cards]}."""
@@ -10747,7 +10757,7 @@ def cite_marks(m, pid):
         if r.fam == "reference" and not r.get("retired"):
             for p_, n, _bs in ref_cites(r):
                 if p_ == pid and str(n).isdigit(): num[int(n)].append(r)  # the main text's numbers only: 'S3' is the supplement's own (issue #28)
-    if not num: return {}, num
+    if not num or cites_by_name(m, pid): return {}, num   # by author and year: the names in the sentence say which work (2.3.16)
     pos = defaultdict(list)
     cite_places(m, pid, m.blocks(pid), max(num), pos)
     return pos, num
@@ -15218,6 +15228,7 @@ def cite_places(m, pid, main, top, pos=None, part=""):
                     for sp in ln["spans"]:
                         t, italic = sp["text"], bool(sp["flags"] & 2) or bool(re.search(r"[.\-,](I|It|Italic|Oblique|BoldItalic)\b|Italic", sp["font"]))
                         sup = bool(sp["flags"] & 1) and not re.search(r"(\d|[−\-^×\[]|\d\s?[a-zA-Zµμ]{1,3})\s*$", before)  # not 10^-4, mm^2 or an isotope label [14C] (issue #14)
+                        sup = sup and not re.search(r"(?<![A-Za-z])(?:Ca|Mg|Zn|Fe|Cu|Mn|Ni|Co|Cd|Ba|Sr|Al|Pb|Hg|Cr|Eu|Tb|La|Gd|R|r|χ)$", before)  # nor the charge of Ca2+ with its plus in another span, nor R2 (2.3.16)
                         ita = italic and re.search(r"[(,–\-]\s*$", before) is not None
                         if re.fullmatch(NUM, t) and (sup or ita) and len(norm(before)) >= 6:
                             ctx = norm(before)[-24:]

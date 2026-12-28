@@ -2,6 +2,44 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.16 (2026-12-28)
+
+**A reader who follows the instructions alone gets further, and what single readers miss is asked for.** The skills were
+tested by use for the first time: four readers who had never seen the paper each added one by the written instructions,
+and three of the four card sets were compared with the working vault's own. The content was good (the same number in 146
+of 150 shared results; 39 of 43 models carded). The coding was not: links between a result and the model it tests, how a
+model was tested, and which concept a symbol stands for. In the same round 280 results were read by two blind readers.
+They agreed on 250 whether a result tests a model, and nearly every difference was a link that the first reader had
+missed (29 against 1).
+
+- **What counts as a test of a model**: eight rules in `brain-mesh-add-paper`, in short in `FORMATS.md`. A model cannot
+  be shown to hold on the data it was fitted to; it can fail there; and a quantity the model fixes in advance and the
+  analysis leaves free does test it. `check` warns of a model that holds only on its own data, of one marked `not
+  tested` that a result says it tests, and of a method card used as a target that does not say how it was tested. A check
+  made inside a paper's own simulation is `not tested`. `parameter::` is no longer under trial: a model card says what
+  was fitted, fixed or assumed.
+- **A step that makes the reader look**: `tests P### --look` lays a paper's results beside each of its models and names
+  tested models that no result points to, and rivals that stand only on claim, cited or definition cards. `tests P###
+  --looked "<n> results, <who>"` records that it was done, and `ingest finish` waits for it.
+- **Decisions are owed while a paper is being added**: `ingest`, `place` and the gate count them for a source that is
+  still `extracted`. Before, the debt appeared only after `finish`.
+- **Characters a PDF's text layer loses**: some publishers' fonts turn "µ" into "m" and drop "−", "±" and the sign for
+  "about", and anchoring said nothing. `anchor` writes the sign where the font settles it and marks the place where it
+  does not. `anchor P### --glyphs` lists the places in a source anchored before, whose text is not rewritten, and `check`
+  names a card that took one over, where every printed occurrence of its number had lost it. `glyphs_read::` records that
+  they were looked at, `read_on_page::` a value read on the page image where the text is garbled.
+- **The instructions**: one table of which section serves which step, printed by `ingest` (about 21,000 tokens before
+  the first card, before about 110,000); one table of what each card type must carry, held to `check` by a test; one rule
+  for a number no concept holds (a `stat::` line); limits such as `< 5` in a value line; the claims card before the
+  contradictions pass; `finish` reads the calibrate gate last and names what became owed. **A session that cannot start
+  a second reader** ends at `extracted`, "read by its writer, second reader owed", and that is no failure.
+- **Reading the paper right**: `refs` reads an author-and-year list author by author and names entries that look merged;
+  citation tracing leaves such a paper to its names, and a charge or a power is no citation; `symbols` tells a constant
+  from its reciprocal and a label from a symbol; `split` writes the Source line in a batch that holds the source card; a
+  damaged `index/marks.json` is named and made again.
+- **One condition written in two ways** split results that belong together: `health` lists it, and a condition's value
+  that is a kind of the one asked for now meets it.
+
 ## 2.3.15 (2026-12-24)
 
 **Concept cards show their equations and figures; every symbol of an equation is linked to its concept; and what a

@@ -62,7 +62,9 @@ line left on the source but a proposed concept that waits on the user, or a note
   second reader has read it; `finish` then integrates it.
 - **calibrate** (2.3.14) stands between link and integrate: it is owed while the paper has results whose pairs with
   a conclusion's line are not judged, the list `mesh.py calibrate digest P012` prints (step 8, **Judge the paper's
-  evidence**). A possible pair, where the card leaves a condition of the line unnamed, never holds it. It holds `finish` back for a paper first read on or after 2.3.14's date. For an earlier paper the step
+  evidence**). Work it twice (2.3.16): step 8 writes the paper's cards into conclusions, and a conclusion that links a
+  card is owed a judgement of it. `finish` reads this gate last and names each pair that became owed; the digest then
+  prints only those. A possible pair, where the card leaves a condition of the line unnamed, never holds it. It holds `finish` back for a paper first read on or after 2.3.14's date. For an earlier paper the step
   shows as passed and its pairs stay in what calibration owes (`mesh.py calibrate`); a vault may set
   `"calibrate_from"` in `MESH.json` to an earlier date to hold such papers too, never to a later one.
 
@@ -397,6 +399,22 @@ The web grows from the bottom up, card to card.
 
 A link should tell a reader something they would want to follow. Do not link cards merely because they share a concept; the concept hub already does that.
 
+### The claims card
+
+Every paper, preprint, thesis or report gets a claims card, `P012-claims.md`. **Write it now, once the source's own cards are linked to each other and before the contradictions pass**, whose first step reads it (2.3.16); the extract gate asks for it. What it feeds is not known yet: write `no finding yet`, and put the findings in at step 8.
+
+1. `python3 tools/mesh.py claims P012` lists the source's claim cards, what each rests on and which findings cite it, and writes a skeleton.
+2. Choose the **main claim**: what the paper says it shows. It is usually in the abstract and the last paragraph. Link the claim card that states it.
+3. Choose up to five **sub-claims**, the claims the main one depends on, in the order the argument needs them. Fewer is better than padding.
+4. On each claim's line, link:
+   - the paper's own evidence: the claim card that states it, and the observations or models it rests on;
+   - `no finding yet`, replaced at step 8 by the findings, tensions, gaps or hypotheses it feeds. A finding linked here should cite some of that evidence. If it does not, add the evidence to the finding or drop the link.
+5. Write **How far the evidence carries it** in your own judgement:
+   - where the paper's evidence is strong;
+   - where it is thin (single runs, overlapping error bars, untested conditions);
+   - what the paper does not show.
+6. Set status `checked` after comparing the card with the paper's abstract and conclusion.
+
 ### Read for contradictions and propose them
 
 Every paper is read against what the brain already holds. Each possible contradiction is graded by the one definition (`brain-mesh` SKILL.md, **What counts as a contradiction**, which rules where this section and it differ) and proposed; it counts only once a second reader confirms it. Contradictions are kept, not smoothed over: they are where theories, hypotheses and experiments come from. Conflicts are found where a paper sets out to test, correct or criticise another, or where a later paper does that to it, so read for them; shared words or a shared quantity are not evidence of a conflict. `python3 tools/mesh.py contradictions help` lists every command.
@@ -469,7 +487,7 @@ Then:
 - Turn the authors' open questions and limitations into gap candidates (`brain-mesh-gaps`), searching existing gaps first.
 - **Check the workbench.** Does the source support or undermine an open hypothesis, or already answer a planned or registered experiment? Say so on that card, under `## Amendments` for a registered experiment, and tell the user at once.
 - **Decide on every open gap, tension, contradiction and hypothesis the source bears on** (below).
-- **Write the claims card** (below).
+- **Complete the claims card** (step 6): on each claim put the findings, tensions, gaps or hypotheses it feeds in place of `no finding yet`.
 - **Recheck the discovery cards.** Run `python3 tools/mesh.py discover --recheck` and take every dissolved, strengthened, weakened or re-opened item to the user (`brain-mesh-discover` section 8). It ends with what the new source moved among the routes: opportunities it brought, ingredients that arrived or went, and signals set aside that it reopens. Check too whether the source answers an outside lead or search already on record (`mesh.py outside`). A new paper that answers a seed is often the most useful thing it does.
 - **Check what the brain already credited to it.** If other sources cite this work (its reference card has `cited_by::` lines), read each card that credits it (`- cites::` lines naming it, and the hub lines that credit it) against what the source actually shows now that it is read. A credit it does not support (a number it never measured, a claim it never made) is a contradiction of kind `attribution`: log it with `contradictions add <citing card> <this source's card> "<what is credited and what the source shows>"`. Once read, the work's indexed abstract is superseded: remove its `## Abstract`, `## What it claims`, `- concepts::` and `- indexed::` (`health` lists any left).
 - If the source was in `ledger/reading-queue.md`, `build` marks its reference card held by itself (by DOI, by first author, year, volume and page, or by first author, year and title; set `status: held` and `held:: [[P012]]` by hand if it did not match). Revisit the gap or tension it was suggested for: its `suggested_by::` lines say which.
@@ -509,27 +527,10 @@ Once the source is integrated, `check` warns about every open gap, tension or hy
 Once the paper's cards are verified and linked, and while the paper is still open, its results are judged against every conclusion they could bear on: this is the calibrate step of `ingest`, which stands between link and integrate. The cost grows with the paper, never with the brain, because the tool hands over only the lines this paper's cards are paired with:
 
 1. **Digest.** `python3 tools/mesh.py calibrate digest P012` prints, by conclusion, each expectation line (`expects::`, or a `predicts::` line of a theory or hypothesis that names its variable) that one of the paper's observation, model or oddity cards is owed a judgement against: the card names, on its own Codes lines, one of the line's variables **and every condition concept of the line**, and states no value that excludes the line's. The card's value, statistic and conditions stand beside it. First on the list, marked "cited by the card itself", comes any card of the paper that a conclusion links in its own text, with the words around the link; such a card is owed whatever it names. A card that names a variable and leaves a condition of the line unnamed is a **possible pair**: the digest counts those per line and does not print them (`mesh.py calibrate pairs --possible --source P012` does), they are not owed, and they never hold the calibrate step. So that a card is found by the lines it bears on, name the conditions a result holds under on its `when::` lines, each as a concept. Write a count or another numeric condition so that it can be read as numbers: one number (`= 2`), a list (`= 1, 2 and 3`), a range (`= 3 to 16`), a bound (`= 2 or more`) or `= n (any number …)`, with any note in brackets; a value in another form keeps the card paired, marked "its value for the condition could not be read".
-2. **Judge.** For each pair, one verdict with its reason: `supports`, `contradicts`, `narrows` (it holds only under a condition the line does not state: name the condition), `outside` (the card does not test the line) or `unclear` (it cannot be told from the card). Judge what the card measured, not what its authors conclude from it. A pair the tool did not offer, a possible pair among them, may be judged too; it is recorded as the reader's or as possible, and where it supports, contradicts or narrows it counts in the pairing's miss rate.
+2. **Judge.** For each pair, one verdict with its reason: `supports`, `contradicts`, `narrows` (it holds only under a condition the line does not state: name the condition), `outside` (the card does not test the line) or `unclear` (it cannot be told from the card). Judge what the card measured, not what its authors conclude from it. Against a conclusion **as a whole** (no line), `supports` and `contradicts` are of the statement in its title; a tension or a gap asks a question and states nothing to support, so there it is `outside` where the card does not bear on the question and `unclear` where it does, the reason saying for which side. A pair the tool did not offer, a possible pair among them, may be judged too; it is recorded as the reader's or as possible, and where it supports, contradicts or narrows it counts in the pairing's miss rate.
 3. **Record.** `python3 tools/mesh.py calibrate judge <conclusion> <evidence> <verdict> "<reason>" [--line <n>] --by <who>`, or all at once from a table (`--from <file>`, the columns `| conclusion | evidence | verdict | reason | line | by |`; one faulty row and the whole file is refused). The command prints every standing the judgements moved. The digest ends with what the paper's results did to the theories and hypotheses (`mesh.py calibrate data P012` sets each result beside every account): a result that separates two rivals, one an account forbids, and one no account bears on are each worth a line in the report to the user.
 
 The tool never judges and never changes a conclusion's text. A standing that moved puts the card on the list of text to be revised (`mesh.py calibrate moved`); a theory's text changes on the user's word.
-
-### The claims card
-
-Every paper, preprint, thesis or report gets a claims card, `P012-claims.md`, written once the source's cards are linked to the findings.
-
-1. `python3 tools/mesh.py claims P012` lists the source's claim cards, what each rests on and which findings cite it, and writes a skeleton.
-2. Choose the **main claim**: what the paper says it shows. It is usually in the abstract and the last paragraph. Link the claim card that states it.
-3. Choose up to five **sub-claims**, the claims the main one depends on, in the order the argument needs them. Fewer is better than padding.
-4. On each claim's line, link:
-   - the paper's own evidence: the claim card that states it, and the observations or models it rests on;
-   - the findings, tensions, gaps or hypotheses it feeds, or write `no finding yet`.
-   A finding linked here should cite some of that evidence. If it does not, add the evidence to the finding or drop the link.
-5. Write **How far the evidence carries it** in your own judgement:
-   - where the paper's evidence is strong;
-   - where it is thin (single runs, overlapping error bars, untested conditions);
-   - what the paper does not show.
-6. Set status `checked` after comparing the card with the paper's abstract and conclusion.
 
 ## 9. Update the concept hubs
 

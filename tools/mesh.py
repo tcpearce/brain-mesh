@@ -6070,6 +6070,19 @@ def ingest_state(m, pid):
     return rows
 
 
+def calibrate_last(m, pid, cap=12):
+    """The calibrate gate as `ingest finish` reads it, after every other step (2.3.16): the pairs owed now, named, and
+    whether they became owed after the paper's pairs had been judged. Step 8 writes the paper's cards into conclusions,
+    and a conclusion that links a card is owed a judgement of it, so a step that was done is owed again."""
+    owes = calib_source_owed(m).get(pid, []) if calibrate_held(m, m.cards[pid]) else []
+    if not owes: return []
+    worked = any(r["eid"][:4] == pid and r["by"] != "card" and r["verdict"] in CALIB_VERDICTS for r in calib_rows(m))
+    L = [f"calibrate, read last: {len(owes)} pair{'s' * (len(owes) != 1)} " + ("became owed after this source's pairs were judged (a conclusion written in step 8 now names the card, or the card or the line has changed since):" if worked else "of its results with a conclusion are not judged:")]
+    for _rk, cid, n, eid, note in owes[:cap]: L.append(f"  {eid} against {cid}{f' line {n}' if n else ', the card as a whole'}" + (f": {one(plain(note), 150)}" if note else ""))
+    if len(owes) > cap: L.append(f"  … {len(owes) - cap} more")
+    return L + [f"  `mesh.py calibrate digest {pid}` prints them in full, and only what is not judged yet"]
+
+
 def ingest_first(m, pid, rows):
     """The step to work next: the first one owed, a second reader last where the writer has read the cards (2.3.16)."""
     owed = [r for r in rows if not r[1]]
@@ -6136,7 +6149,9 @@ def cmd_ingest(m, args):
     if [r[0] for r in rows if not r[1]] == ["verify"] and self_read(m.cards[pid]):  # 2.3.16: a state, not a failure
         ingest_print(m, pid, rows); print(f"ingest {pid} finish: every other gate passes; the source stays {m.cards[pid].status}, {SELF_READ}. `finish` integrates it once that reader's '- pass:: <date> | verification | …' line is on the source card"); return
     if any(not r[1] for r in rows):
-        ingest_print(m, pid, rows); sys.exit(f"ingest {pid} finish: refused, {sum(1 for r in rows if not r[1])} step(s) owed; the source stays {m.cards[pid].status}")
+        ingest_print(m, pid, rows)
+        for x in calibrate_last(m, pid): print(x)  # 2.3.16
+        sys.exit(f"ingest {pid} finish: refused, {sum(1 for r in rows if not r[1])} step(s) owed; the source stays {m.cards[pid].status}")
     src = m.cards[pid]; ev = m.evidence(pid); mk = m.marks()
     how = Counter(k.get("how") for c in ev for pt in PARTS for k in [mk.get(pid + pt, {}).get("cards", {}).get(c.id)] if k)
     line = f"- finished:: {TODAY} | {len(ev)} cards, drawn ({', '.join(f'{v} {k}' for k, v in ranked(how))}) | every gate passed, 0 check lines"

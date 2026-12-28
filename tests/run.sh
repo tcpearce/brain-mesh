@@ -8481,6 +8481,22 @@ lim "= 3.0 ± 0.1"; [ "$(dis)" = "1 False" ] || bad=1; lim "= < 3.0"; [ "$(dis)"
 lim "< 3.0"; python3 tools/mesh.py check P003 > l1.txt 2>&1 || true; grep -q "^ERROR P003-002: 'value::' must start with .*a limit keeps the equals sign" l1.txt || bad=6; lim "= < 3.0"; python3 tools/mesh.py check P003 > l2.txt 2>&1 || true; ! grep -q "^ERROR P003-002" l2.txt || bad=7
 cp c3.keep "$C3"; [ $bad = 0 ] && pass "a limit is written after the equals sign, agrees with the values it allows and is not the bare number" || { dis; cat l1.txt l2.txt; fail "a limit on a value line ($bad)"; }
 
+# finish reads the calibrate gate last: step 8 writes a card of the paper into a conclusion, and the pair that makes is named as owed again
+rm -rf "$T/rd2"; cp -r "$ROOT/demo-vault" "$T/rd2"; cd "$T/rd2"; cp "$MESH" tools/mesh.py; bad=0; D=$(date +%F); S2=$(ls sources/P002-*/P002-garcia-*.md)
+sed -i "s/^status: .*/status: extracted/; s/^- pass:: 2026-11-20 .*/- pass:: $D | verification | 8 cards | every card read, nothing to correct/" "$S2"; echo '{"searched": {"P002": {"date": "2026-12-01"}}, "works": {}}' > ledger/forward.json
+python3 tools/mesh.py contradictions pass start --by reader-a --how "claims, numbers" P002 > /dev/null; python3 tools/mesh.py contradictions pass close "$(grep -o 'C[0-9][0-9][0-9]' ledger/conflict-passes.md | tail -1)" --read 3 > /dev/null; python3 tools/mesh.py build > b1.txt 2>&1 || true; echo "# P002 reference list" > "$(dirname "$S2")/P002_refs.md"
+python3 tools/mesh.py ingest P002 finish > f1.txt 2>&1 && bad=1; N=$(grep -c "^  P002-00[0-9] against " f1.txt); [ "$N" -ge 2 ] && grep -q "^calibrate, read last: $N pairs of its results with a conclusion are not judged:$" f1.txt && tail -1 f1.txt | grep -q "^ingest P002 finish: refused, 1 step(s) owed" || bad=2
+sed -n 's/^  \(P002-00[0-9]\) against \([A-Z][0-9]*\)\( line \([0-9]*\)\)\{0,1\}.*/\1 \2 \4/p' f1.txt | while read -r e c n; do python3 tools/mesh.py calibrate judge "$c" "$e" outside "judged for the test: it does not bear on this" ${n:+--line $n} --by reader-a > /dev/null; done
+python3 tools/mesh.py ingest P002 > f2.txt; grep -q "^  done  calibrate" f2.txt && grep -q "^next: all gates pass" f2.txt || bad=3
+K=$(ls findings/K001-*.md); L=$(basename "$(ls sources/P002-*/P002-002-*.md)" .md); python3 - "$K" "$L" <<'PY'
+import sys
+p, l = sys.argv[1:]; t = open(p, encoding="utf-8").read(); a = "\n## Codes\n"; assert t.count(a) == 1
+open(p, "w", encoding="utf-8").write(t.replace(a, f"\nIn acetonitrile the film holds as much ([[{l}|Garcia and Chen's film]]).\n" + a))
+PY
+python3 tools/mesh.py ingest P002 finish > f3.txt 2>&1 && bad=4; grep -q "^calibrate, read last: 1 pair became owed after this source's pairs were judged (a conclusion written in step 8 now names the card" f3.txt && grep -q "^  P002-002 against K001, the card as a whole: cited by the card itself" f3.txt && grep -q "^status: extracted$" "$S2" || bad=5
+python3 tools/mesh.py calibrate judge K001 P002-002 outside "another solvent: the finding is of water" --by reader-a > /dev/null; python3 tools/mesh.py ingest P002 finish > f4.txt 2>&1 || bad=6; grep -q "^ingest P002 finish: integrated" f4.txt || bad=7
+[ $bad = 0 ] && pass "ingest finish reads the calibrate gate last and names each pair that became owed when the paper's cards were written into a conclusion" || { cat b1.txt f1.txt f2.txt f3.txt f4.txt; fail "ingest: calibrate read last ($bad)"; }
+
 # 2.3.16, part C ends here
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 

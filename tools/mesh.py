@@ -1785,7 +1785,7 @@ class Mesh:
                                 parts.append(("f", f))
                                 if f.lower().endswith((".csv", ".tsv")): dfiles.append(f)  # a deposited data file holds full precision, like a workbook (issue #30)
                             elif f.lower().endswith((".xlsx", ".xlsm")): parts.append(("x", f)); dfiles.append(f)  # a source-data workbook (issue #37)
-                    elif not re.fullmatch(r"(F\d+[a-z]*|p\d+|eq[0-9a-z]+|SI\S*|CR-p\d+)", a): E.append(f"{i}: bad anchor '{a}'")
+                    elif not re.fullmatch(r"(F\d+(?:[a-z]*|-s\d+[a-z]*)|p\d+|eq[0-9a-z]+|SI\S*|CR-p\d+)", a): E.append(f"{i}: bad anchor '{a}'")
                 vals = [s.pair(v) for v in c.all("value")]
                 firstlink = lambda v: (WIKI.search(v).group(1).strip() if WIKI.search(v) else "")
                 for (var, _r), v_ in zip(vals, c.all("value")):
@@ -2293,8 +2293,8 @@ class Mesh:
         i = c.id
         if any("±" not in r and not needs_no_error(r) for _v, r in vals): W.append(f"{i}: a value read from a figure needs its reading error, e.g. '= 0.52 ± 0.01 (Fig. 2, vector read)'; a count ('= 12 films', '= 24 of 25', or a value that ends ' (count)') and a number printed in the figure ('(printed in Fig. 2)') need none")
         if any(re.search(r"±\s*0(?:\.0+)?(?![\d.]*\d)", r) for _v, r in vals): W.append(f"{i}: '± 0' says nothing: give the reading error, or, for a count or a number printed in the figure, leave the ± out and say so ('(count)', '(printed in Fig. 2)')")
-        figs = [a for a in an if re.fullmatch(r"(SI-)?F\d+[a-z]*", a)]
-        files = [f for a in figs for f in glob.glob(J(SRC(s.root, pid), f"{pid}-{'S' if a.startswith('SI') else ''}{a.split('-')[-1]}*.csv"))]
+        figs = [a for a in an if re.fullmatch(r"(SI-)?F\d+(?:[a-z]*|-s\d+[a-z]*)", a)]
+        files = [f for a in figs for f in glob.glob(J(SRC(s.root, pid), f"{pid}-{crop_key(a)}*.csv"))]
         if figs and not files: W.append(f"{i}: values read from {', '.join(figs)} but there is no figure data file; read the panel with `mesh.py figure {pid} <page>`"); return
         rows = []
         # a cell is read only when it is a number: '[\d.]+' admitted '3..3' and '[\d.eE+-]+' admitted '+-', and float() then raised (issue #137)
@@ -3706,6 +3706,48 @@ def cmd_crops(m, args):
     cmd_log(m, f"crops: {len(done)} PNG crops converted to WebP ({mb(was)} -> {mb(now)}, {how}); {edits} embeds and mentions rewritten")
 
 
+def figure_name(t):
+    """A panel's name as its files and anchors have it: F7E is F7e, and 'Figure 4—figure supplement 1' or F4s1 is F4-s1 (2.3.16)."""
+    s = " ".join(str(t).split())
+    mo = re.fullmatch(r"(?:Fig(?:ure)?\.?\s*)?(?:S?F)?(\d+)\s?[—–-]?\s?(?:(?:fig(?:ure)?\.?\s*)?suppl(?:ement)?\.?\s*|s)(\d+)([A-Za-z]*)", s, re.I)
+    if mo: return f"F{mo.group(1)}-s{mo.group(2)}{mo.group(3).lower()}"
+    mo = re.fullmatch(r"(S?[TF]\d+)([A-Za-z]*)(-[A-Za-z0-9]+)?", s)
+    return mo.group(1) + mo.group(2).lower() + (mo.group(3) or "").lower() if mo else s
+
+
+def crop_key(a):
+    """The part of a crop's or a data file's name that an anchor gives: SF3 for SI-F3, F2c and F4-s1b as they stand."""
+    return "S" + a[3:] if a.startswith("SI-") else a
+
+
+def outline_points(dr):
+    """The corners of a filled path in order, one list a loop, its curves sampled at thirds."""
+    loops = []
+    def go(ps):
+        if loops and abs(loops[-1][-1][0] - ps[0][0]) < 0.05 and abs(loops[-1][-1][1] - ps[0][1]) < 0.05: loops[-1] += ps[1:]
+        else: loops.append(list(ps))
+    for it in dr["items"]:
+        if it[0] == "l": go([(it[1].x, it[1].y), (it[2].x, it[2].y)])
+        elif it[0] == "c":
+            p = it[1:5]; go([(sum(k * q.x for k, q in zip(ws, p)), sum(k * q.y for k, q in zip(ws, p))) for t in (0, 1 / 3, 2 / 3, 1) for ws in [((1 - t) ** 3, 3 * t * (1 - t) ** 2, 3 * t * t * (1 - t), t ** 3)]])
+    return loops
+
+
+def outline_centre(dr, n=80):
+    """A curve that the PDF draws as the filled outline of its stroke, as points along its centre: [(x, y)]; [] where the
+    path is no long thin shape. Its two sides are met at each of `n` places along x, and the centre is halfway."""
+    loops = outline_points(dr); r = dr["rect"]
+    if not loops or r.width < 20: return []
+    area = sum(abs(sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(l, l[1:] + l[:1]))) / 2 for l in loops); around = sum(math.dist(a, b) for l in loops for a, b in zip(l, l[1:] + l[:1]))
+    if not around or 2 * area / around > 3 or around < 1.6 * r.width: return []
+    out = []
+    for k in range(n):
+        x = r.x0 + (k + 0.5) / n * r.width
+        ys = sorted(a[1] + (x - a[0]) / (b[0] - a[0]) * (b[1] - a[1]) for l in loops for a, b in zip(l, l[1:] + l[:1]) if (a[0] <= x) != (b[0] <= x))
+        out += [(x, (lo + hi) / 2) for lo, hi in zip(ys[::2], ys[1::2])] if len(ys) % 2 == 0 else []
+    return out
+
+
 def cmd_figure(m, args):
     """figure P012 <page> [--si]: the page with a coordinate grid and an inventory, to choose a panel's box.
     figure P012 <page> <x0,y0,x1,y1> <name> [--si] [--logx] [--logy] [--ycal v@pos,v@pos] [--xcal ...] [--force]:
@@ -3718,7 +3760,7 @@ def cmd_figure(m, args):
     except ImportError: sys.exit("figure needs PyMuPDF (pip install pymupdf)")
     opt = {x.split("=")[0]: (x.split("=", 1)[1] if "=" in x else True) for x in args if x.startswith("--")}
     a = [x for x in args if not x.startswith("--")]
-    for k in ("--ycal", "--xcal", "--yticks"):  # "--ycal 0@512,0.8@340" given as two words
+    for k in ("--ycal", "--xcal", "--yticks", "--xticks"):  # "--ycal 0@512,0.8@340" given as two words
         if k in opt and opt[k] is True and k in args and args.index(k) + 1 < len(args): opt[k] = args[args.index(k) + 1]; a.remove(opt[k])
     if len(a) < 2: sys.exit("figure <P###> <page> [x0,y0,x1,y1 <name>] [--si]")
     pid, pno, part = a[0], int(a[1]), "_SI" if "--si" in opt else ""
@@ -3726,7 +3768,8 @@ def cmd_figure(m, args):
     if not os.path.exists(pdf): sys.exit(f"figure: no {relp(pdf, m.root)}")
     doc = fitz.open(pdf); page = doc[pno - 1]
     if len(a) < 4: return figure_grid(m, fitz, page, pid + part, pno)
-    clip, name = fitz.Rect(*[float(x) for x in a[2].split(",")]), a[3]
+    clip, name = fitz.Rect(*[float(x) for x in a[2].split(",")]), figure_name(" ".join(a[3:]))
+    if name != a[3]: print(f"note: '{' '.join(a[3:])}' is named {name}, which is also how a card anchors it (panel letters small; a figure supplement as F4-s1, its panel b as F4-s1b)")
     if re.fullmatch(r"eq[0-9a-z]+", name):  # an equation (eq4 for a numbered one, eqf5b for one inside Fig. 5B): the image only, for transcribing into LaTeX
         pad = fitz.Rect(clip.x0 - 2, clip.y0 - 2, clip.x1 + 2, clip.y1 + 2)
         out = save_crop(m, page.get_pixmap(dpi=300, clip=pad), J(SRC(m.root, pid), f"{pid}-{name}"))
@@ -3734,7 +3777,7 @@ def cmd_figure(m, args):
               f"embed the image under it with ![[{os.path.basename(out)}]], add '- equation:: <the same LaTeX> ({name.replace('eq', 'eq. ')})' and an anchor '{name}, p{pno}',\n"
               f"then check the transcription with: python3 tools/mesh.py latex <card id>")
         return
-    if not re.fullmatch(r"S?[TF]\d+[a-z]*(-[a-z0-9]+)?", name): sys.exit("figure: name the panel F2, F5c, SF3 (supplementary figure 3) or F2-left, or an equation eq4")
+    if not re.fullmatch(r"S?[TF]\d+[a-z]*(-[a-z0-9]+)?", name): sys.exit("figure: name the panel F2, F5c, SF3 (supplementary figure 3), F4-s1b (panel b of Figure 4—figure supplement 1) or F2-left, or an equation eq4")
     d = SRC(m.root, pid); csv = J(d, f"{pid}-{name}.csv")
     if os.path.exists(csv) and "--force" not in opt:  # never overwrite a data file that may have been checked by hand
         sc = J(m.root, "index", ".scratch"); os.makedirs(sc, exist_ok=True); csv = J(sc, os.path.basename(csv))
@@ -3805,8 +3848,37 @@ def cmd_figure(m, args):
             if f and (not best or len(pairs) > best["ticks"]):
                 best = {"fit": f, "ticks": len(pairs), "how": "tick marks" if marks_ == len(pairs) else "label centres", "err_pos": 0.25 if marks_ == len(pairs) else 1.0, "range": (min(vals_), max(vals_)), "span": max(p_ for p_, _v in pairs) - min(p_ for p_, _v in pairs)}
         return best
+    thin = [sg for sg in segs if sg[4].get("color")] + [(r_.x0, (r_.y0 + r_.y1) / 2, r_.x1, (r_.y0 + r_.y1) / 2, dr) if r_.width > r_.height else ((r_.x0 + r_.x1) / 2, r_.y0, (r_.x0 + r_.x1) / 2, r_.y1, dr) for dr in drs for it in dr["items"] if it[0] == "re" for r_ in [fitz.Rect(it[1])] if min(r_.width, r_.height) < 1.2]
+    def ticks_drawn(kind):
+        """Where the tick marks of an axis stand when its labels are no text: short marks that end on one long line, bottom
+        to top or left to right; of long and short ones, the long."""
+        a0, a1, b0, b1 = (0, 2, 1, 3) if kind == "y" else (1, 3, 0, 2)   # along the mark, and along the axis
+        size = clip.height if kind == "y" else clip.width; best = []
+        axes = [sg for sg in thin if sg[a1] - sg[a0] < 0.6 and sg[b1] - sg[b0] > 0.3 * size]
+        for ax in axes:
+            hit = [sg for sg in thin if sg[b1] - sg[b0] < 0.6 and 0.8 < sg[a1] - sg[a0] < 12 and min(abs(sg[a0] - ax[a0]), abs(sg[a1] - ax[a0])) < 1.2 and ax[b0] - 1 <= (sg[b0] + sg[b1]) / 2 <= ax[b1] + 1]
+            top = max((sg[a1] - sg[a0] for sg in hit), default=0); at = []
+            for p_ in sorted((sg[b0] + sg[b1]) / 2 for sg in hit if sg[a1] - sg[a0] > 0.8 * top):
+                if not at or p_ - at[-1] > 0.8: at.append(p_)
+            if len(at) > len(best): best = at
+        if len(best) < 3:   # no line joins them: at least three equal marks in one row, evenly spaced
+            rows_ = defaultdict(set)
+            for sg in thin:
+                if sg[b1] - sg[b0] < 0.6 and 0.8 < sg[a1] - sg[a0] < 12: rows_[round(sg[a0], 1), round(sg[a1], 1)].add(round((sg[b0] + sg[b1]) / 2, 2))
+            for at in map(sorted, rows_.values()):
+                gaps = [y - x for x, y in zip(at, at[1:])]
+                if len(at) > max(2, len(best)) and min(gaps) > 0.03 * size and max(gaps) < 1.03 * min(gaps): best = at
+        return (best[::-1] if kind == "y" else best) if len(best) > 1 else []
+    drawn_ticks = {}
+    def from_ticks(kind, log):   # the labels are outlines: the marks are in the drawing, and only their values are asked for (2.3.16)
+        at = drawn_ticks[kind] = ticks_drawn(kind); given = opt.get(f"--{kind}ticks")
+        if given in (None, True) or not at: return None
+        vs = [float(t) for t in str(given).split(",")]
+        if len(vs) != len(at): sys.exit(f"figure: --{kind}ticks gives {len(vs)} values and the drawing has {len(at)} tick marks on the {kind} axis, at {', '.join(f'{p_:.1f}' for p_ in at)} ({'bottom to top' if kind == 'y' else 'left to right'}, in points): give one value for each, or --{kind}cal value@position,... for some of them")
+        return {"fit": axis_fit(list(zip(at, vs)), log), "ticks": len(at), "how": "the tick marks of the drawing, their values given by hand", "err_pos": 0.25, "range": (min(vs), max(vs)), "span": max(at) - min(at)}
     manual_y = opt.get("--ycal") if opt.get("--ycal") is not True else None
     ycal, xcal = calib("y", manual_y, "--logy" in opt), calib("x", opt.get("--xcal") if opt.get("--xcal") is not True else None, "--logx" in opt)
+    ycal, xcal = ycal or from_ticks("y", "--logy" in opt), xcal or from_ticks("x", "--logx" in opt)
     # A panel with a second y axis on the right: every series would be converted through one of them, silently wrong for the other (issue #15)
     mid = (clip.x0 + clip.x1) / 2
     side = lambda keep: [r for r in nums if keep((r[0][0] + r[0][2]) / 2 < mid)]
@@ -3835,7 +3907,9 @@ def cmd_figure(m, args):
     for w in words:  # words grouped into text lines, for legends and category labels
         lines_.setdefault((w[5], w[6]), []).append(w)
     tlines = [(fitz.Rect(min(w[0] for w in ws), min(w[1] for w in ws), max(w[2] for w in ws), max(w[3] for w in ws)), " ".join(w[4] for w in sorted(ws, key=lambda w: w[0]))) for ws in lines_.values()]
-    legend, boxes, marks_, verts = {}, [], [], []
+    legend, boxes, marks_, verts, letters_, outlined, outlines = {}, [], [], [], [], [], 0
+    def letter(dr, r, kinds):   # a letter or a digit drawn as its outline: straight and curved pieces mixed, or too many of them for a marker
+        n_ = len(dr["items"]); return "c" in kinds and ("l" in kinds and n_ > 5 or n_ > 8 or not 0.6 < r.width / max(r.height, 0.1) < 1.67)
     for dr in drs:
         r, fill, kinds = fitz.Rect(dr["rect"]), dr.get("fill"), {it[0] for it in dr["items"]}
         if r.width > 0.9 * clip.width and r.height > 0.9 * clip.height: continue  # frame or background
@@ -3843,7 +3917,10 @@ def cmd_figure(m, args):
             right = [t for t in tlines if 0 <= t[0].x0 - r.x1 <= 15 and abs((t[0].y0 + t[0].y1) / 2 - (r.y0 + r.y1) / 2) < 4]
             if r.width < 12 and r.height < 12 and right: legend[hexc(fill)] = right[0][1]; continue
             if r.width >= 1.0 and r.height >= 0.3 and kinds <= {"re", "l", "qu"} and len(dr["items"]) <= 6 and not (r.width < 7 and r.height < 7 and "re" not in kinds): boxes.append((r, hexc(fill)))
-            elif r.width < 8 and r.height < 8: marks_.append((r, hexc(fill)))
+            elif r.width < 8 and r.height < 8: (letters_ if letter(dr, r, kinds) else marks_).append((r, hexc(fill)))
+            elif not white(fill) and len(dr["items"]) > 6:
+                mid_ = outline_centre(dr); outlines += bool(mid_)
+                outlined += [(p_, hexc(fill)) for p_ in mid_]
         elif dr.get("color") and "l" in kinds:  # a data line is a connected path with at least one sloping segment; caps and whiskers are not
             chains = []
             for it in [it for it in dr["items"] if it[0] == "l"]:
@@ -3852,6 +3929,10 @@ def cmd_figure(m, args):
                 else: chains.append([p_, q_])
             for ch in chains:
                 if len(ch) >= 3 and any(abs(a_.x - b_.x) > 0.5 and abs(a_.y - b_.y) > 0.5 for a_, b_ in zip(ch, ch[1:])): verts += [(pt, hexc(dr["color"])) for pt in ch]
+    tall = {round(r.height, 1) for r, _c in letters_}; ink = {c_ for _r, c_ in letters_}
+    if len(letters_) > 3:   # beside outlined letters, a straight-sided shape of their height and colour is one of them: E, L, 1
+        same = [mk for mk in marks_ if mk[1] in ink and any(abs(mk[0].height - h_) < 0.25 for h_ in tall) and not 0.85 < mk[0].width / max(mk[0].height, 0.1) < 1.18]
+        marks_ = [mk for mk in marks_ if mk not in same]; letters_ += same
     if ycal: ycal["grid"] = lattice([b[0].y0 for b in boxes] + [mk[0].y0 for mk in marks_] + [p_.y for p_, _c in verts])
     if xcal: xcal["grid"] = lattice([b[0].x0 for b in boxes] + [mk[0].x0 for mk in marks_] + [p_.x for p_, _c in verts])
     vsegs = [sg for sg in segs if sg[2] - sg[0] < 0.4 and sg[3] - sg[1] > 0.8 and sg[3] - sg[1] < 0.8 * ((ycal or {}).get("span") or clip.height)]  # not the axis line
@@ -3896,6 +3977,7 @@ def cmd_figure(m, args):
         add("bar", col, (r.x0 + r.x1) / 2, ypos, r.x0, r.x1)
     for r, col in sorted(marks_, key=lambda b: b[0].x0): add("marker", col, (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, r.x0, r.x1)
     for p_, col in verts: add("line", col, p_.x, p_.y, p_.x, p_.x)
+    for (x_, y_), col in outlined: add("line", col, x_, y_, 1e9, -1e9)   # samples of a curve: no error bar or category is looked for
     def fmt(v, e):
         if v is None: return ""
         dec = max(0, min(6, -math.floor(math.log10(e)) + 1)) if e else 4
@@ -3905,7 +3987,10 @@ def cmd_figure(m, args):
         if cal:
             a_, b_, rms = cal["fit"]
             head.append(f"# {k} axis: {'log' if log else 'linear'}, {cal['ticks']} ticks from {cal['range'][0]:g} to {cal['range'][1]:g}, placed by {cal['how']}; fit residual {rms:.2g}; position error {cal['err_pos']} pt" + (f"; the drawing sits on a {cal['grid']:.2f} pt grid, which limits precision" if cal.get("grid") else ""))
-        else: head.append(f"# {k} axis: not calibrated (no numeric tick labels found; give --{k}cal value@position,value@position)")
+        elif drawn_ticks.get(k): head.append(f"# {k} axis: not calibrated: its tick labels are no text (a journal may draw them as outlines). {len(drawn_ticks[k])} tick marks found at {', '.join(f'{p_:.1f}' for p_ in drawn_ticks[k])} ({'bottom to top' if k == 'y' else 'left to right'}, in points): read their values off the image and run this again with --{k}ticks v1,v2,... in that order" + (f" (and --log{k} for a log axis)" if not log else ""))
+        else: head.append(f"# {k} axis: not calibrated (no numeric tick labels and no tick marks on an axis line found; give --{k}cal value@position,value@position, positions in points as the grid image of `figure {pid} {pno}` shows them)")
+    if letters_: head.append(f"# {len(letters_)} small shapes that look like letters or digits drawn as outlines are left out")
+    if outlines: head.append(f"# {outlines} curve{'s' * (outlines != 1)} drawn as the filled outline of a line, read along the centre of the outline (kind 'line'): the points are samples, not the paper's data points")
     if ycal2:
         head.append(f"# SECOND Y AXIS: numeric tick labels on both sides, {ycal2[0]['range'][0]:g} to {ycal2[0]['range'][1]:g} on the left and {ycal2[1]['range'][0]:g} to {ycal2[1]['range'][1]:g} on the right."
                     " Every y value below was converted through one axis, so the series belonging to the other is wrong. Read the panel once per axis (a box each, or --ycal value@position,... per series) and keep only the series that axis carries.")
@@ -4075,6 +4160,7 @@ def fill_card(m, pid, content, defaults, did):
             who = re.sub(r"\s*\((\d{4}[a-z]?|n\.d\.)\)", r" \1", short_cite(m.cards[pid]))
             shown = []
             for t in toks:
+                if re.fullmatch(r"F\d+-s\d+[a-z]*", t): shown.append("Fig. " + t[1:].replace("-s", "—figure supplement ")); continue
                 mo = re.fullmatch(r"(SI-)?(?:(F)(\d+[a-z]*)|(T)(\d+)|(eq)([0-9a-z]+))", t)  # the forms `check` accepts; SI-<name> is a data file, not a table
                 if mo: kind, num = next((mo.group(i), mo.group(i + 1)) for i in (2, 4, 6) if mo.group(i)); shown.append(("Supplementary " if mo.group(1) else "") + {"F": "Fig. ", "T": "Table ", "eq": "Eq. "}[kind] + num)
             where = [who, {"_SI": "Supplementary material", "_correction": "Correction"}.get(part)] + shown + [f"p. {page}"]
@@ -4481,7 +4567,7 @@ def mark(m, only=None, force=False):
                 an = [strip(a) for a in m.anchors(c) if part_of(a) == part]
                 stated = [int(a[1:]) for a in an if re.fullmatch(r"p\d+", a)]
                 for a in an:  # each spot is (rank, page, quads): 0 the loc phrase, 1 the anchored paragraph, 2 a label, 3 the page
-                    lab = re.fullmatch(r"([TF])(\d+)[a-z]*", a)
+                    lab = re.fullmatch(r"([TF])(\d+)(?:[a-z]*|-s(\d+)[a-z]*)", a)
                     if a in bl:
                         hit = find([loc, " ".join(words[:6]), " ".join(words[-6:])], [bl[a][0]] + every)
                         if not hit:  # a phrase broken by a hyphenated line end still gets a highlight on its page (issue #16)
@@ -4494,7 +4580,7 @@ def mark(m, only=None, force=False):
                     elif lab:
                         n, T = lab.group(2), lab.group(1) == "T"
                         n_ = ("S" if part == "_SI" else "") + n
-                        names = [f"Table {n_}"] if T else [f"Figure {n_}", f"Fig. {n_}", f"Fig {n_}"]
+                        names = [f"Figure {n_}—figure supplement {lab.group(3)}", f"Figure {n_}–figure supplement {lab.group(3)}", f"Figure {n_}-figure supplement {lab.group(3)}"] if lab.group(3) else [f"Table {n_}"] if T else [f"Figure {n_}", f"Fig. {n_}", f"Fig {n_}"]
                         if part == "_SI": names += [f"Supplementary Table {n}"] if T else [f"Supplementary Figure {n}", f"Supplementary Fig. {n}", f"Supplementary Fig {n}"]  # as many supplements print it (issue #18)
                         hit = label_spot(fitz, doc, names, stated + every, flags)
                         spots.append((2, hit[0], hit[1][:1]) if hit else (3, (stated or [1])[0], None))
@@ -9882,7 +9968,7 @@ def crops_of(m, pid):
 
 def figure_keys(m, c):
     """The figures and tables of the main text an evidence card's anchors name, as F2 and T1 (the panel dropped)."""
-    return [mo.group(1) + str(int(mo.group(2))) for a in m.anchors(c) for mo in [re.fullmatch(r"([TF])(\d+)[a-z]*", a)] if mo]
+    return [mo.group(1) + str(int(mo.group(2))) + (mo.group(3) or "") for a in m.anchors(c) for mo in [re.fullmatch(r"([TF])(\d+)(?:[a-z]*|(-s\d+)[a-z]*)", a)] if mo]
 
 
 def card_crops(m, c):
@@ -9897,12 +9983,12 @@ def card_crops(m, c):
             if not re.match(r"P\d{3}-eq", st) and st in crops_of(m, st[:4]) and (st[:4], st) not in out: out.append((st[:4], st))
         have = [st for st in crops_of(m, pid) if not st.startswith(pid + "-eq")]
         for a in m.anchors(c) if have else []:
-            mo = re.fullmatch(r"(SI-)?([TF])(\d+)([a-z]*)", a)
+            mo = re.fullmatch(r"(SI-)?([TF])(\d+(?:-s\d+)?)([a-z]*)", a)
             if not mo: continue
             whole = f"{pid}-{'S' if mo.group(1) else ''}{mo.group(2)}{mo.group(3)}"; exact = whole + mo.group(4)
-            hits = [st for st in have if st == exact or st.startswith(exact + "-")]
+            hits = [st for st in have if st == exact or st.startswith(exact + "-") and not re.match(r"-s\d", st[len(exact):])]   # a figure supplement is a figure of its own
             if not hits and not mo.group(4): hits = [st for st in have if re.fullmatch(re.escape(whole) + r"[a-z]+(?:-[a-z0-9]+)?", st)]
-            if not hits and mo.group(4): hits = [st for st in have if st == whole or st.startswith(whole + "-")]
+            if not hits and mo.group(4): hits = [st for st in have if st == whole or st.startswith(whole + "-") and not re.match(r"-s\d", st[len(whole):])]
             out += [(pid, st) for st in hits if (pid, st) not in out]
         return out
     return once(m, ("cardcrops", c.id), make)
@@ -10403,14 +10489,31 @@ def displayed_state(m, pid):
 
 def captioned(m, pid):
     """The figures and tables of the main text that a source's anchored text captions, by a caption at the start of a
-    paragraph: {'F2': page, 'T1': page}. Supplementary items are left out."""
+    paragraph: {'F2': page, 'T1': page}. Supplementary items are left out, but for eLife's figure supplements, which belong
+    to a figure of the main text (2.3.16): 'F4-s1', whether the main text or the supplement captions it, or the text only
+    lists it under its figure (`supplement_where`)."""
     def make():
-        out = {}
+        out, last, where = {}, "", m.__dict__.setdefault("_sup_where", {}).setdefault(pid, {})
         for b, (page, text) in sorted(m.blocks(pid).items()):
             mo = CAPTION.match(text) if b.startswith("b") else None
-            if mo and not mo.group(1) and not mo.group(3): out.setdefault(("T" if mo.group(2).lower().startswith("t") else "F") + str(int(mo.group(4))), page)
+            sup = re.match(r"\s*[—–-]\s*figure\s+supplement\s+(\d+)", text[mo.end():], re.I) if mo else None   # eLife's 'Figure 4—figure supplement 1' (2.3.16)
+            if mo and not mo.group(1) and mo.group(2).lower().startswith("f"): last = str(int(mo.group(4)))
+            if not b.startswith("b"):   # the supplement's own captions count for these alone
+                sm = CAPTION.match(text); su = re.match(r"\s*[—–-]\s*figure\s+supplement\s+(\d+)", text[sm.end():], re.I) if sm and b.startswith("s") else None
+                if su: k_ = f"F{int(sm.group(4))}-s{int(su.group(1))}"; where[k_] = "si"; out[k_] = page
+                continue
+            for lm in re.finditer(r"\bfigure supplements?(?:\(s\))?[^.:]{0,40}?\bfor figure (\d+)\s*[:.]|(?:(?<=\. )|(?<=: )|^)Figure supplement (\d+)\s*[.:]", text, re.I):
+                if lm.group(1): last = str(int(lm.group(1)))
+                elif last and f"F{last}-s{int(lm.group(2))}" not in out: where[f"F{last}-s{int(lm.group(2))}"] = "listed"; out[f"F{last}-s{int(lm.group(2))}"] = page
+            if sup and mo: where.pop(f"F{int(mo.group(4))}-s{int(sup.group(1))}", None)
+            if mo and not mo.group(1) and not mo.group(3): out.setdefault(("T" if mo.group(2).lower().startswith("t") else "F") + str(int(mo.group(4))) + (f"-s{int(sup.group(1))}" if sup else ""), page)
         return out
     return once(m, ("captions", pid), make)
+
+
+def supplement_where(m, pid, key):
+    """Where a figure supplement stands: 'si' in the supplement's PDF, 'listed' where the text only names it, '' in the main PDF."""
+    captioned(m, pid); return m.__dict__.get("_sup_where", {}).get(pid, {}).get(key, "")
 
 
 def table_data(m, pid):
@@ -10445,7 +10548,15 @@ def card_tables(m, c):
 
 def has_crop(m, pid, key):
     """Whether a figure or table of the main text (F2, T1) has at least one crop: of the whole, a panel or a part."""
-    return any(re.fullmatch(re.escape(f"{pid}-{key}") + r"[a-z]*(?:-[a-z0-9]+)?", st) for st in crops_of(m, pid))
+    return any(re.fullmatch(re.escape(f"{pid}-{key}") + r"[a-z]*(?:-(?!s\d)[a-z0-9]+)?", st) for st in crops_of(m, pid))
+
+
+def figure_order(k):
+    """Sorts F2, F4, F4-s1, F4-s2, F10, then the tables."""
+    return (k[0] != "F",) + tuple(int(x) for x in re.findall(r"\d+", k))
+
+
+def figure_label(k): return ("Figure " if k[0] == "F" else "Table ") + k[1:].replace("-s", "—figure supplement ")
 
 
 def not_needed(m, pid):
@@ -10457,6 +10568,9 @@ def not_needed(m, pid):
         figs, eqs, src = set(), set(), m.cards.get(pid)
         for v in (src.all("figures_not_needed") if src else []):
             which, kind = v.split(" — ", 1)[0], "F"
+            sup_ = r"(?:\bFig(?:ure)?\.?\s*|\bF)?(\d+)\s*(?:[—–-]\s*(?:figure\s+)?supplement\s*|-s)(\d+)"   # Figure 4—figure supplement 1, F4-s1
+            figs.update(f"F{int(x)}-s{int(y)}" for x, y in re.findall(sup_, which, re.I)); which = re.sub(sup_, " ", which, flags=re.I)
+            if re.search(r"\ball\s+(?:the\s+)?(?:figure\s+)?supplements?\b", which, re.I): figs.add("allS"); which = re.sub(r"\ball\s+(?:the\s+)?(?:figure\s+)?supplements?\b", " ", which, flags=re.I)
             al = re.search(r"\ball\b(?:\s+(?:the\s+)?(figures?|tables?))?", which, re.I)
             if al: figs.update(["allT"] if (al.group(1) or "").lower().startswith("t") else ["allF"] if al.group(1) else ["allF", "allT"])
             for mo in re.finditer(r"(Fig(?:ure)?s?\.?|Tables?|\b[FT](?=\d))|(\d+)\s*(?:[-–]|to)\s*(\d+)|(\d+)", which, re.I):
@@ -10477,7 +10591,7 @@ def not_needed(m, pid):
     return once(m, ("notneeded", pid), make)
 
 
-def figure_waived(figs, key): return key in figs or "all" + key[0] in figs
+def figure_waived(figs, key): return key in figs or "all" + key[0] in figs or "-s" in key and "allS" in figs
 
 
 def unshown(m, c, via="figure"):
@@ -10590,16 +10704,18 @@ def source_owed(m, pid):
             L += [candidates_text(m, c), "for each write '- symbol:: <LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>]', or '- symbol:: <LaTeX of the symbol> = none — <what it is, and why no concept>'"]
             out["symbols"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}", L, len(st["owed"])))
         caps = captioned(m, pid)   # 3. a captioned figure or table with no crop
-        for key in sorted(caps, key=lambda k: (k[0] != "F", int(k[1:]))):
+        for key in sorted(caps, key=figure_order):
             if has_crop(m, pid, key) or key in table_data(m, pid) or figure_waived(figs_nn, key): continue
-            tab = key[0] == "T"
-            out["figures"].append((("Table " if tab else "Figure ") + f"{key[1:]}, captioned on page {caps[key]}, has " + ("neither a transcription nor a crop" if tab else "no crop"),
+            tab, sup_at = key[0] == "T", supplement_where(m, pid, key); si_ = " --si" if sup_at == "si" else ""
+            if sup_at == "listed":
+                out["figures"].append((figure_label(key) + f", listed on page {caps[key]}, has no crop", [f"this PDF names it and may not hold it: take it from the article's page as supplementary material (`{tool} anchor {pid} --si <file>`) and crop it as {key}, or say on the source card why it is not read: '- figures_not_needed:: {figure_label(key)} — <why>' ('all figure supplements' for every one)"], 1)); continue
+            out["figures"].append((figure_label(key) + f", captioned on page {caps[key]}, has " + ("neither a transcription nor a crop" if tab else "no crop"),
                                    ([f"transcribe it exactly as printed to {pid}-{key}.csv in the source's folder, and a card that reads a result off it anchors '{key}, p{caps[key]}'; or crop it:"] if tab else [])
-                                   + [f"`{tool} figure {pid} {caps[key]}` draws the page with a grid; choose the box, then `{tool} figure {pid} {caps[key]} <x0,y0,x1,y1> {key}`" + ("" if tab else f" (for one panel: {key}a)"),
+                                   + [f"`{tool} figure {pid} {caps[key]}` draws the page with a grid; choose the box, then `{tool} figure {pid} {caps[key]} <x0,y0,x1,y1> {key}{si_}`" + ("" if tab else f" (for one panel: {key}a)"),
                                       (f"or say on the source card why it needs neither: '- figures_not_needed:: {key} — <why>'" if tab else f"a card that reads a result off it anchors '{key}, p{caps[key]}' and embeds the crop; or say on the source card why it needs none: '- figures_not_needed:: {key} — <why>'")], 1))
         for c in ev:   # 4. a result read off a figure that does not show it; 5. one read off a table that shows neither its transcription nor a crop
             if unshown(m, c):
-                fa = [a for a in m.anchors(c) if re.fullmatch(r"(SI-)?[TF]\d+[a-z]*", a)]
+                fa = [a for a in m.anchors(c) if re.fullmatch(r"(SI-)?[TF]\d+(?:[a-z]*|-s\d+[a-z]*)", a)]
                 out["shown"].append((f"{c.id} [{c.type}] {one(plain(c.title), 90)}: read off a figure" + (f" ({', '.join(fa)})" if fa else ", and anchors none") + " and shows no crop of it",
                                      [f"crop the panel (`{tool} figure {pid} <page> <x0,y0,x1,y1> " + (fa[0].replace("SI-", "S") if fa else "<F2c>") + "`) and embed it in the card's prose; a crop named as the anchor is found without the embed"], 1))
             elif unshown(m, c, "table"):
@@ -10812,8 +10928,7 @@ def cmd_figures(m, args):
     for x in rest:
         if x not in m.cards: sys.exit(f"figures: no source {x}")
     rows, t = figure_coverage(m, set(rest)), Counter()
-    lab = lambda k: ("Figure " if k[0] == "F" else "Table ") + k[1:]
-    order = lambda ks: sorted(ks, key=lambda k: (k[0] != "F", int(k[1:])))
+    lab, order = figure_label, lambda ks: sorted(ks, key=figure_order)
     for r in rows:
         src = m.cards.get(r["pid"])
         print(f"{r['pid']} {short_cite(src) if src else ''}".rstrip())
@@ -10923,7 +11038,7 @@ def scan_eqfig(m, pid):
         if c.get("retired"): continue
         items = []
         for a in m.anchors(c):
-            e, f = re.fullmatch(r"eq[0-9a-z]+", a), re.fullmatch(r"(SI-)?(F\d+[a-z]*)", a)
+            e, f = re.fullmatch(r"eq[0-9a-z]+", a), re.fullmatch(r"(SI-)?(F\d+(?:[a-z]*|-s\d+[a-z]*))", a)
             if e and crop_file(d, f"{pid}-{a}"): items.append(named(f"{pid}-{a}"))
             elif f: items.append(named(f"{pid}-{'S' if f.group(1) else ''}{f.group(2)}"))
         if c.all("equation") and not any(i.startswith(f"{pid}-eq") for i in items): items.append(c.id)
@@ -25335,7 +25450,7 @@ MARKERS = {
     "stat": dict(on=["evidence"], many=True, form="<statistic> = <value>, d.f. = <n>, P < <p> (<what was compared>)", means="A test statistic the source reports, which is not a quantity of any variable.", reads=["check"], writes=_ADD),
     "when": dict(on=["evidence", "finding"], many=True, form="[[<variable>]] = <value or [[concept]]> (on an entity class: = <the member's name>)", means="One condition the result holds under, or on a finding one part of its scope; on an entity class, which member the card is about.", reads=["check", "parallels", "matrix", "contradictions", "table", "place"], writes=["split", "brain-mesh"] + _ADD),
     "glyphs_read": dict(on=["source"], many=True, form="<date> | <n> places | <who> — <what was looked at on the page and what was corrected; a card named here stands as it is>", means="Somebody looked at the characters of the anchored text that are not what the page prints.", reads=["check"], writes=["anchor", "brain-mesh-add-paper"]),
-    "anchor": dict(on=["evidence"], form="[[P###_text#^b####]] | T<n> | F<n><panel> | p<n> | eq<n> | SI-… (several, separated by commas)", means="Where in the source the statement comes from: a paragraph, table, figure, page or equation.", reads=["build", "check", "mark", "unread", "progress", "show", "scan"], writes=["split", "experiment"] + _ADD),
+    "anchor": dict(on=["evidence"], form="[[P###_text#^b####]] | T<n> | F<n><panel> | F<n>-s<m><panel> | p<n> | eq<n> | SI-… (several, separated by commas)", means="Where in the source the statement comes from: a paragraph, table, figure, page or equation.", reads=["build", "check", "mark", "unread", "progress", "show", "scan"], writes=["split", "experiment"] + _ADD),
     "loc": dict(on=["evidence"], form="\"<six to twelve consecutive words of the anchored paragraph>\"", means="A short phrase that confirms the anchor and places the card's highlight on the PDF.", reads=["check", "mark", "split", "scan"], writes=_ADD),
     "missing": dict(on=["evidence"], many=True, form="<kind> — <what the source does not give>", values=MISSING, means="Something the card needs that the source itself does not give: a hole in the evidence.", reads=["check", "gaps"], writes=_ADD),
     "equation": dict(on=["evidence"], many=True, form="<LaTeX> (eq. <n>)", means="An equation the source prints or defines in words, in LaTeX.", reads=["check", "latex", "scan"], writes=_ADD),

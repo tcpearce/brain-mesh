@@ -394,6 +394,36 @@ def value_number(rest):
     A digit inside a name or label (pEC50, OR1A1, GCaMP6f, TM5, C6–C25, 6x55) is not a value, and nothing in the note
     is; a unit may follow the number (5 nM, 5nM, 25%). None when the value is given in words."""
     return OWN_NUMBER.search(re.split(r"[(\[]", plain(rest), maxsplit=1)[0])
+def works_named(m, c):
+    """The works a card's `cites::` lines name, as one key: reference cards and sources by id, an entry not yet linked by
+    its number in the source's list ('' where they name none)."""
+    ws = {t for v in c.all("cites") for t in m.ids(v)[0]} | {f"{c.id[:4]} {mo.group(0)}" for v in c.all("cites") for mo in [re.match(r"ref\s+S?\d+\b", v)] if mo}
+    return ", ".join(sorted(ws))
+def read_on_page(m, c):
+    """The numbers of a card's `value::` lines that somebody read on the page image because the text layer garbles them
+    (`read_on_page::`, 2.3.16), as written there, and what is wrong with a line that does not hold: ({number}, [why])."""
+    seen, bad, tidy = set(), [], lambda x: x.replace("−", "-").lstrip("+")
+    own = {tidy(mo.group(0)) for v in c.all("value") for mo in [value_number(m.pair(v)[1])] if mo}
+    for v in c.all("read_on_page"):
+        head, _d, why = v.partition(" — "); r = [x.strip() for x in head.split("|")]; pg = re.fullmatch(r"(SI-)?p(\d+)", r[1]) if len(r) == 3 else None
+        if not pg or not r[2] or len(why.split()) < 4 or not OWN_NUMBER.fullmatch(r[0]):
+            bad.append(f"'read_on_page:: {one(v, 60)}' reads '<number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>'"); continue
+        last = max([p for a, (p, _t) in m.blocks(c.id[:4]).items() if a[0] == ("s" if pg.group(1) else "b")] or [0])
+        if last and int(pg.group(2)) > last: bad.append(f"'read_on_page:: {r[0]}' names page {pg.group(2)}, and the source has {last}")
+        elif tidy(r[0]) not in own: bad.append(f"'read_on_page:: {r[0]}' is the number of no value:: line of this card; it clears nothing")
+        else: seen.add(tidy(r[0]))
+    return seen, bad
+def value_limit(rest):
+    """'<' or '>' where a `value::` line gives an upper or a lower limit and no number of its own (`= < 5 mg g-1`,
+    `= ≥ 1000`), '' otherwise (2.3.16)."""
+    mo = re.match(r"\s*(<|>|≤|≥)=?\s*[-+−]?\d", plain(rest))
+    return "" if not mo else "<" if mo.group(1) in "<≤" else ">"
+def values_apart(xa, la, xb, lb):
+    """How far two values stand apart: a number is a point, a limit everything on its side, so a limit and a number it
+    allows stand 0 or less apart and are no disagreement (2.3.16)."""
+    ends = lambda x, l: (-math.inf if l == "<" else x, math.inf if l == ">" else x)
+    (a0, a1), (b0, b1) = ends(xa, la), ends(xb, lb)
+    return max(a0, b0) - min(a1, b1)
 NUM_TXT = r"[-+−]?\d+(?:\.\d+)?(?:[eE][-+−]?\d+)?"
 UNIT_TOKEN = re.compile(r"(?:[A-Za-zµμÅ°Ω%][A-Za-zµμÅ°Ω/·^]*(?:\^?[-−]?\d+)?)(?:/[A-Za-zµμÅ°Ω]+(?:\^?[-−]?\d+)?)*")
 UNIT_NOT = {"and", "or", "of", "in", "at", "for", "with", "than", "the", "a", "an", "to", "from", "vs", "versus", "by", "on", "is", "was", "were", "not", "no", "p", "higher", "lower", "more", "less", "increase",
@@ -409,6 +439,7 @@ def value_parts(rest):
     if len(ns) == 1: out["n"] = ns.pop()  # two different counts: which is the value's own cannot be told
     mo = value_number(rest)
     if not mo: return out
+    if value_limit(rest): out["limit"] = value_limit(rest)
     f = lambda x: float(x.replace("−", "-"))
     out["number"] = f(mo.group(0)); i = mo.end(); before = head[:mo.start()]
     pct = re.match(r"\s?%", head[i:])
@@ -1493,6 +1524,7 @@ class Mesh:
             out.append(ms[k].group(0)); k += 1
         return out
     def same_value(s, a, b):  # the same number; or, with no number on either side, the same words (issue #34)
+        if value_limit(s.pair(a.get("value"))[1]) != value_limit(s.pair(b.get("value"))[1]): return False  # '< 5' is not 5 (2.3.16)
         ia, ib = s.value_items(a), s.value_items(b)
         if any(isinstance(x, tuple) for x in ia + ib): return set(ia) == set(ib)  # a range is never a single value, and ranges match only end for end (issue #50)
         na, nb = s.num(a), s.num(b)
@@ -1629,7 +1661,7 @@ class Mesh:
                 firstlink = lambda v: (WIKI.search(v).group(1).strip() if WIKI.search(v) else "")
                 for (var, _r), v_ in zip(vals, c.all("value")):
                     if not var and firstlink(v_) in s.proposed(): continue
-                    if not var or s.cards[var].fam != "concept": E.append(f"{i}: 'value::' must start with a [[variable]] concept link then ' = '")
+                    if not var or s.cards[var].fam != "concept": E.append(f"{i}: 'value::' must start with a [[variable]] concept link then ' = '" + ("; a limit keeps the equals sign: '= < 5 mg g-1', '= > 1000'" if re.search(r"\]\]\s*[<>≤≥]", v_) else ""))
                 for wv, val, is_term in s.whens(c):
                     if not wv and any(firstlink(v_) in s.proposed() for v_ in c.all("when")): continue
                     if not wv or s.cards[wv].fam != "concept": E.append(f"{i}: 'when::' must start with a [[variable]] concept link then ' = '")
@@ -1647,10 +1679,11 @@ class Mesh:
                     near = lambda x: close_in(numlists, x)
                     # a spreadsheet cell holds full precision, so a value the card rounds from it is found too: within half a unit in its last decimal place (issue #37)
                     rounded = lambda x, d: d > 0 and within_in((xs,), x, 0.5 * 10 ** -d + 1e-12)
-                    tabs = None
+                    tabs = None; seen_ = read_on_page(s, c)[0]
                     for _var, rest in vals:
                         num = value_number(rest)
                         v = float(num.group(0).replace("−", "-")) if num else 0
+                        if num and num.group(0).replace("−", "-").lstrip("+") in seen_: continue  # 2.3.16: read on the page image, where the text layer garbles it
                         if v and origin == "authors":
                             ex = math.floor(math.log10(abs(v)))
                             dec = len(num.group(0).split(".")[1]) if "." in num.group(0) and "e" not in num.group(0).lower() else 0
@@ -1663,10 +1696,11 @@ class Mesh:
                                 elif any(x is not None for _sp, (x, _why) in got):
                                     W.append(f"{i}: value {num.group(0)} does not match what '- computed::' recomputes from the anchored data ({', '.join(f'{x:.6g}' for _sp, (x, _why) in got if x is not None)}); check the value, the columns it names, or the rounding")
                                 elif got: W.append(f"{i}: value {num.group(0)} rests on '- computed::' but it could not be recomputed ({got[0][1][1]}), so it is unchecked")
-                                else: W.append(f"{i}: value {num.group(0)} not found in the anchored source" + ("; if the authors computed it from the data, say how with '- computed:: <op> of <column> [where <column> = <value>]'" if dfiles else ""))
+                                else: W.append(f"{i}: value {num.group(0)} not found in the anchored source" + ("; if the authors computed it from the data, say how with '- computed:: <op> of <column> [where <column> = <value>]'" if dfiles else "") + "; if the page image shows it and the text layer garbles it, say so with '- read_on_page:: <number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>'")
+                if c.get("read_on_page"): W += [f"{i}: {x}" for x in read_on_page(s, c)[1]]
                 if via == "figure" and vals: s.figure_values(c, pid, an, vals, W)
                 if c.type == "observation" and not vals and not c.get("stat") and result_numbers(c.prose()):
-                    W.append(f"{i}: the prose states result numbers ({', '.join(result_numbers(c.prose())[:4])}) but Codes have no '- value::' or '- stat::' line, so searches and comparisons cannot see them")
+                    W.append(f"{i}: the prose states result numbers ({', '.join(result_numbers(c.prose())[:4])}) but Codes have no '- value::' or '- stat::' line, so searches and comparisons cannot see them; a number whose quantity no concept holds goes on '- stat:: <the quantity in words> = <number> <unit> (<what it is>; no concept)'")
                 for k, v in c.codes:
                     if k in EVIDENCE_RELS and any(t[:4] != pid and s.cards[t].fam == "evidence" for t in s.ids(v)[0]) and len(reason(v).split()) < 3: E.append(f"{i}: '{k}::' links another source, so it needs ' — ' and a reason of a few words")
                 digits = re.sub(r"\s|(?<=\d),(?=\d{3}\b)", "", plain(c.prose()))
@@ -1680,7 +1714,7 @@ class Mesh:
                         what = "its anchored paragraph" if any(k["how"] == "paragraph" for k in ks) else "a figure or table label" if any(k["how"] == "label" for k in ks) else "a page-level marker"
                         W.append(f"{i}: its loc phrase could not be found in the source's PDFs, so it is marked by {what} only; correct the loc or the anchor")
                 rels = {k for k, _v in c.codes}
-                if c.type == "cited" and not c.get("ref"): W.append(f"{i}: cited card has no '- ref::'")
+                if c.type == "cited" and not c.get("ref") and not works_named(s, c): W.append(f"{i}: cited card has no '- ref::' and no '- cites::' line that names the work: add '- cites:: [[R…]] — what it supports', or, where no reference card exists, '- ref::' with the authors and year as the paper gives them")
                 eqs = c.all("equation")
                 if c.human.count("$$") % 2 or (re.sub(r"\$\$.*?\$\$", "", c.human, flags=re.S).count("$") % 2): W.append(f"{i}: unbalanced $ signs in the prose, so Obsidian will not render its mathematics")
                 for v in eqs:
@@ -2210,18 +2244,19 @@ class Mesh:
                 for y in range(x + 1, len(cs)):
                     a_, b_ = cs[x], cs[y]
                     if a_.id[:4] == b_.id[:4] or s.told_apart(a_, b_): continue
+                    la, lb = value_limit(s.pair(a_.get("value"))[1]), value_limit(s.pair(b_.get("value"))[1])
                     if f2:  # format 2: only values in units that come down to one base, compared in that base, weighed against their stated errors
                         pa, pb = value_parts(s.pair(a_.get("value"))[1]), value_parts(s.pair(b_.get("value"))[1])
                         if pa["number"] is None or pb["number"] is None: continue
                         if not comparable(s, pa, pb): s._not_comparable += 1; continue
                         (xa, ua), (xb, ub) = in_base(s, pa), in_base(s, pb)
                         tol = 2 * math.sqrt((ua or 0) ** 2 + (ub or 0) ** 2) if (ua or ub) else 0.1 * max(abs(xa), abs(xb))
-                        if abs(xa - xb) > tol: out.append((a_, b_, pa["number"], pb["number"]))
+                        if values_apart(xa, la, xb, lb) > tol: out.append((a_, b_, pa["number"], pb["number"]))
                         continue
                     (va, ua), (vb, ub) = s.numval(s.pair(a_.get("value"))[1]), s.numval(s.pair(b_.get("value"))[1])
                     if va is None or vb is None: continue
                     tol = 2 * math.sqrt((ua or 0) ** 2 + (ub or 0) ** 2) if (ua or ub) else 0.1 * max(abs(va), abs(vb))
-                    if abs(va - vb) > tol: out.append((a_, b_, va, vb))
+                    if values_apart(va, la, vb, lb) > tol: out.append((a_, b_, va, vb))
         return out
 
     def dependants(s, seeds):
@@ -2311,9 +2346,14 @@ class Mesh:
         cited = defaultdict(list)
         for c in ev:
             if c.type == "cited" and c.get("ref"): cited[" ".join(c.get("ref").lower().split())].append(c)
+        for c in ev:  # a card that names its work on cites:: alone is set beside every card of the same works (2.3.16)
+            if c.type == "cited" and works_named(s, c): cited[works_named(s, c)].append(c)
+        done_ = set()
         for ref, g in cited.items():
             for x in range(len(g)):
                 for y in range(x + 1, len(g)):
+                    if (g[x].id, g[y].id) in done_: continue
+                    done_.add((g[x].id, g[y].id))
                     if jac(s.terms(g[x]), s.terms(g[y])) >= 0.99 and not s.linked(g[x], g[y]): W.append(f"{g[y].id}: repeats the background claim already carded as {g[x].id} ({ref}); add '- also_cited_by::' to {g[x].id} and retire this card")
         con, idx = [c for c in s.cards.values() if c.fam == "concept"], defaultdict(set)
         names = {c.id: {" ".join(str(a).lower().split()) for a in [c.id.replace("-", " "), c.title] + aliases(c)} for c in con}
@@ -5542,6 +5582,8 @@ def cmd_health(m):
     days = lambda d: (datetime.date.today() - datetime.date.fromisoformat(str(d)[:10])).days if re.match(r"\d{4}-\d\d-\d\d", str(d)) else 0
     row = lambda c: f"{c.id} {one(c.title, 100)}"
     if completeness_line(m): print(completeness_line(m))  # 2.3.15: what the sources owe of their equations, symbols and figures
+    for x in (self_read_line(m), unnamed_quantities_line(m)):  # 2.3.16
+        if x: print(x)
     use, cited = defaultdict(list), {t for c in m.pages("KXGHETA") for k in PAGES[c.id[0]][3] for v in c.all(k) for t in m.ids(v)[0]}
     for c in m.cards.values():
         if c.fam in ("evidence", "page") and not c.get("retired"):
@@ -5861,7 +5903,32 @@ INGEST_FROM = "2026-12-24"  # a source first passed on or after this date is fin
 INGEST_WAITS = ("is a proposed concept",)  # warnings that wait on the user's decision, not on the session
 INGEST_FACTS = ("tested on the data it was fitted on", "not tested: the paper reports no test")  # what the paper did, said wherever its result is used: no line on the source clears it
 INGEST_KINDS = ("paper", "preprint", "thesis", "report")  # the kinds read from a PDF; own results and data sets come in by their own routes
-INGEST_STEPS = ["gather", "references", "extract", "draw", "verify", "complete", "link", "calibrate", "integrate", "close", "clean"]
+INGEST_STEPS = ["gather", "references", "extract", "draw", "verify", "complete", "link", "tests", "calibrate", "integrate", "close", "clean"]
+# Which sections serve which step (2.3.16): a reader starts on the first row and opens the rest when a step calls for it.
+# `ingest` prints a step's row beside it; the table in brain-mesh-add-paper is this one, and the tests hold the two equal
+# and every section named to one that exists.
+INGEST_READ = {
+    "start": [("access", "1. Every session"), ("map", "The ideas that hold it together; Ids and names; The card families"), ("add-paper", "The pipeline")],
+    "gather": [("add-paper", "0. Gather the whole source first; 1. Register and anchor")],
+    "references": [("add-paper", "1. Register and anchor")],
+    "extract": [("add-paper", "2. Read and take inventory; 3. Extract; What a theory will need; Lines recorded at reading time; 4. Concepts; 5. The new-card checker; The claims card"),
+                ("FORMATS", "Card anatomy; Source cards; Evidence cards; Claims cards"), ("concept-scan", "2. Work one source; What the scan leaves out by itself")],
+    "draw": [("add-paper", "7. Verify against the PDF")],
+    "verify": [("add-paper", "7. Verify against the PDF")],
+    "complete": [("add-paper", "Reading values from figures; Equations; Data sets and code")],
+    "link": [("add-paper", "6. Link; Read for contradictions and propose them"), ("map", "What counts as a contradiction"), ("FORMATS", "Links")],
+    "tests": [("add-paper", "Lines recorded at reading time; Go through the results for those that test a model")],
+    "calibrate": [("add-paper", "Judge the paper's evidence against the conclusions it bears on")],
+    "integrate": [("add-paper", "8. Integrate upward; Decisions on gaps, tensions and hypotheses; 9. Update the concept hubs"), ("FORMATS", "Concept cards; Synthesis cards")],
+    "close": [("add-paper", "10. Close"), ("citation-index", "2. Find the abstract; 3. Write what it claims; 4. Codes; 4a. Set its priority")],
+    "clean": [("FORMATS", "Evidence cards")],
+}
+INGEST_DOCS = {"access": "brain-mesh-access/SKILL.md", "map": "brain-mesh/SKILL.md", "FORMATS": "brain-mesh/FORMATS.md", "add-paper": "brain-mesh-add-paper/SKILL.md", "concept-scan": "brain-mesh-concept-scan/SKILL.md", "citation-index": "brain-mesh-citation-index/SKILL.md"}
+
+
+def ingest_read(step): return " · ".join(f"{d}: {s}" for d, s in INGEST_READ.get(step, []))
+
+
 CALIBRATE_FROM = "2026-12-24"  # 2.3.14: a source first passed on or after this date has its results judged against the conclusions they are paired with before it is finished
 
 
@@ -5929,6 +5996,41 @@ def ingest_own(pid, lines):
     return own, waits
 
 
+SELF_READ = "read by its writer, second reader owed"   # 2.3.16: the words of a pass line of kind `self-check`
+
+
+def self_read(src):
+    """The date the writer of a source's cards last recorded reading them against the page, while no other reader has
+    verified them ('' otherwise). It is a state, not a failure and not a verification: a session that cannot start a
+    second reader does everything else, the source stays extracted, and `ingest` and `health` say what it waits for."""
+    rows = [[x.strip() for x in v.split("|")] for v in src.all("pass")]
+    if any(len(r) > 1 and r[1].lower().startswith("verif") for r in rows): return ""
+    return max((r[0] for r in rows if len(r) > 1 and r[1].lower().startswith("self-check")), default="")
+
+
+def unnamed_quantities(m):
+    """The quantities on `stat::` lines marked `no concept` that three or more cards of two or more sources now give
+    under the same words: {words: [cards]}. Each is owed a proposal as a variable (2.3.16)."""
+    by = defaultdict(set)
+    for c in m.evidence():
+        for v in c.all("stat"):
+            head, eq, rest = plain(v).partition("=")
+            if eq and re.search(r"\bno concept\b", rest, re.I): by[" ".join(head.lower().split())].add(c.id)
+    return {q: sorted(cs) for q, cs in sorted(by.items()) if len(cs) >= 3 and len({x[:4] for x in cs}) >= 2}
+
+
+def unnamed_quantities_line(m):
+    """Said in `health` while a quantity with no concept has reached the number of cards at which it is proposed."""
+    q = unnamed_quantities(m)
+    return "Quantities to propose as variables: " + "; ".join(f"{w} ({len(cs)} cards of {len({x[:4] for x in cs})} sources: {', '.join(cs[:6])}{' …' if len(cs) > 6 else ''})" for w, cs in q.items()) + ". Each stands on stat:: lines marked 'no concept' (`mesh.py propose <slug> \"<definition>\" --kind variable`; once adopted, move the numbers to value:: lines)" if q else ""
+
+
+def self_read_line(m):
+    """Said in `health` while any source waits for its second reader."""
+    ws = [c.id for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and not c.get("retired") and c.status == "extracted" and self_read(c)]
+    return f"Second reader owed: {len(ws)} source{'s' * (len(ws) != 1)} read only by the writer of the cards ({', '.join(ws[:12])}{' …' if len(ws) > 12 else ''}). A reader who did not write them does brain-mesh-add-paper step 7 on each (`mesh.py ingest <P###>`)" if ws else ""
+
+
 def ingest_state(m, pid):
     """[(step, ok, what is owed, how to do it)] for one source, in pipeline order. Run m.check() first: the gates read
     m.err and m.warn."""
@@ -5951,7 +6053,7 @@ def ingest_state(m, pid):
     # 3. extract: cards, coverage, claims card, concept scan
     owed = []
     if not ev: owed.append("no evidence cards")
-    if src.status not in ("extracted", "integrated"): owed.append(f"source status is {src.status}")
+    if src.status not in ("extracted", "integrated"): owed.append(f"source status is {src.status} (set it to extracted by hand once its cards are written)")
     if not src.all("coverage"): owed.append("no coverage lines")
     if paper and pid + "-claims" not in m.cards: owed.append("no claims card")
     if m.blocks(pid) and scan_todo(m, pid): owed.append(f"{len(scan_todo(m, pid))} concepts named in passages with no decision (`scan {pid}`)")
@@ -5964,8 +6066,8 @@ def ingest_state(m, pid):
     rows.append(("draw", not owed, "; ".join(owed), f"`ingest {pid} next` draws them (`mark {pid}`; BRAIN_MESH_NO_MARK never applies to it); then correct each listed loc:: or anchor:: and look at {pid}_marked.pdf page by page for unmarked results (add-paper step 7.3)"))
     # 5. verify: a reader who did not write the cards
     ver = [v for v in src.all("pass") if len(v.split("|")) > 1 and v.split("|")[1].strip().lower().startswith("verif")]
-    rows.append(("verify", bool(ver), "" if ver else "no '- pass:: <date> | verification | …' line",
-                 f"a fresh agent that did not write the cards does add-paper step 7 on {pid}: every observation and model card and a random sample of the rest against the page images and the marked PDF; it corrects what is wrong and records '- pass:: {TODAY} | verification | <n> cards | <what was read, what was corrected>'"))
+    rows.append(("verify", bool(ver), "" if ver else (f"{SELF_READ} (its writer read it on {self_read(src)})" if self_read(src) else "no '- pass:: <date> | verification | …' line"),
+                 f"a fresh agent that did not write the cards does add-paper step 7 on {pid}: every observation and model card and a random sample of the rest against the page images and the marked PDF; it corrects what is wrong and records '- pass:: {TODAY} | verification | <n> cards | <what was read, what was corrected>'. A session that cannot start a second reader reads its own cards that way, records it with `mesh.py ingest {pid} self-read \"<what was read, what was corrected>\"` and goes on with the other steps: the source then stays extracted, {SELF_READ}"))
     # complete (2.3.15): every displayed equation carded, every symbol linked, every captioned figure cropped and every result read off one showing it
     cnt_ = owed_counts(m, pid); done_ = bool(src.get("finished")) or (src.status == "integrated" and ingest_grandfathered(m, src))
     rows.append(("complete", done_ or not sum(cnt_.values()), ("owes " + owed_words(cnt_) if sum(cnt_.values()) else "") + (" (finished before this step: counted as debt in the Completeness owed line, worked at a calibration run)" if done_ and sum(cnt_.values()) else ""),
@@ -6007,21 +6109,42 @@ def ingest_state(m, pid):
     return rows
 
 
+def calibrate_last(m, pid, cap=12):
+    """The calibrate gate as `ingest finish` reads it, after every other step (2.3.16): the pairs owed now, named, and
+    whether they became owed after the paper's pairs had been judged. Step 8 writes the paper's cards into conclusions,
+    and a conclusion that links a card is owed a judgement of it, so a step that was done is owed again."""
+    owes = calib_source_owed(m).get(pid, []) if calibrate_held(m, m.cards[pid]) else []
+    if not owes: return []
+    worked = any(r["eid"][:4] == pid and r["by"] != "card" and r["verdict"] in CALIB_VERDICTS for r in calib_rows(m))
+    L = [f"calibrate, read last: {len(owes)} pair{'s' * (len(owes) != 1)} " + ("became owed after this source's pairs were judged (a conclusion written in step 8 now names the card, or the card or the line has changed since):" if worked else "of its results with a conclusion are not judged:")]
+    for _rk, cid, n, eid, note in owes[:cap]: L.append(f"  {eid} against {cid}{f' line {n}' if n else ', the card as a whole'}" + (f": {one(plain(note), 150)}" if note else ""))
+    if len(owes) > cap: L.append(f"  … {len(owes) - cap} more")
+    return L + [f"  `mesh.py calibrate digest {pid}` prints them in full, and only what is not judged yet"]
+
+
+def ingest_first(m, pid, rows):
+    """The step to work next: the first one owed, a second reader last where the writer has read the cards (2.3.16)."""
+    owed = [r for r in rows if not r[1]]
+    return next((r for r in owed if not (r[0] == "verify" and self_read(m.cards[pid]))), owed[0] if owed else None)
+
+
 def ingest_print(m, pid, rows):
-    src = m.cards[pid]; first = next((r for r in rows if not r[1]), None)
+    src = m.cards[pid]; first = ingest_first(m, pid, rows)
     print(f"{pid} [{src.status}{', finished' if src.get('finished') else ''}] {one(src.title, 80)}")
     for st, ok, owed, _how in rows: print(f"  {'done' if ok else 'OWED'}  {st:<10} {owed}")
-    if first: print(f"next: {first[0]} — {first[3]}")
+    if first: print(f"next: {first[0]} — {first[3]}" + (f"\nread for it, if not read yet: {ingest_read(first[0])}" if ingest_read(first[0]) else ""))
     else: print(f"next: all gates pass — `mesh.py ingest {pid} finish`")
 
 
 def cmd_ingest(m, args):
-    """`ingest [P###] [next | finish]`: the pipeline that takes a source from its PDF to integrated, the one way a
+    """`ingest [P###] [next | finish | self-read "<what was read>"]`: the pipeline that takes a source from its PDF to integrated, the one way a
     source is integrated. With no source: every source not yet finished and the first step it owes. `ingest P###`
     prints each step's gate. `ingest P### next` runs the mechanical steps the source owes (cite --update, mark,
     handover --apply), checks again and names the next step that needs reading, with its brief. `ingest P### finish`
-    sets the source integrated and records '- finished::' once every gate passes, and refuses otherwise."""
-    pids = [a for a in args if re.fullmatch(r"P\d{3}", a)]; verb = next((a for a in args if a in ("next", "finish", "status")), "status")
+    sets the source integrated and records '- finished::' once every gate passes, and refuses otherwise. `ingest P###
+    self-read "<what was read, what was corrected>"` records that the writer of the cards read them against the page and
+    that a second reader is owed; `finish` then leaves the source extracted and says so, without a failure (2.3.16)."""
+    pids = [a for a in args if re.fullmatch(r"P\d{3}", a)]; verb = next((a for a in args if a in ("next", "finish", "status", "self-read")), "status")
     if not pids:  # the overview reads the last build's check lines (index/check.txt): a full check takes minutes
         cp = J(m.root, "index", "check.txt")
         if os.path.exists(cp):
@@ -6032,12 +6155,21 @@ def cmd_ingest(m, args):
         print(f"ingest: {len(todo)} sources not finished through the pipeline")
         for c in todo:
             if c.status != "integrated": m.warn += review_due_lines(m, c.id)   # 2.3.16: check counts the decisions of integrated sources only
-            rows = ingest_state(m, c.id); first = next((r for r in rows if not r[1]), None)
+            rows = ingest_state(m, c.id); first = ingest_first(m, c.id, rows)
             print(f"  {c.id} [{c.status}] " + (f"owes {first[0]}: {one(first[2], 120)}" if first else "ready: `ingest " + c.id + " finish`"))
         return
     pid = pids[0]
+    if pid not in m.cards and m.blocks(pid) and verb in ("status", "next"):  # 2.3.16: anchored, and its source card not written yet
+        print(f"{pid}: anchored ({len(m.blocks(pid))} paragraphs), with no source card yet\nnext: extract — read the paper, then write its cards in batch files with the source card first, and `mesh.py split <batch file>`; `ingest {pid}` prints the gates once the source card exists\nread for it, if not read yet: {ingest_read('extract')}"); return
     if pid not in m.cards or m.cards[pid].fam != "source": sys.exit(f"ingest: no source {pid}")
     if m.cards[pid].get("kind") not in INGEST_KINDS: sys.exit(f"ingest: {pid} is a {m.cards[pid].get('kind')}; the pipeline takes {', '.join(INGEST_KINDS)} (an own result comes in through `experiment`)")
+    if verb == "self-read":
+        said = " ".join(" ".join(a for a in args[args.index("self-read") + 1:] if a != pid).replace("|", "/").split()); src, n = m.cards[pid], len(m.evidence(pid))
+        if any(len(v.split("|")) > 1 and v.split("|")[1].strip().lower().startswith("verif") for v in src.all("pass")): sys.exit(f"ingest {pid} self-read: a second reader has already verified this source; nothing to record")
+        if not n: sys.exit(f"ingest {pid} self-read: no evidence cards to have read")
+        if len(said.split()) < 4: sys.exit(f"ingest {pid} self-read: say what was read against the page and what was corrected, in quotes")
+        line = f"- pass:: {TODAY} | self-check | {n} cards | {SELF_READ}: {said}"
+        wr(src.path, add_code_line(src.raw, "pass", line)); print(f"{pid}: {line[2:]}\nGo on with the other steps (`mesh.py ingest {pid} next`). Tell the user that a second reader is owed: until one has read it the source stays extracted."); return
     if verb == "next":
         sd, did = SRC(m.root, pid), []
         if os.path.exists(J(sd, pid + "_refs.md")) and any(re.search(r"(?m)^- cites:: ref \d", c.raw) for c in m.evidence(pid)):
@@ -6056,8 +6188,12 @@ def cmd_ingest(m, args):
         for w in waits: print("note " + w)
         print(f"{pid}: {len(own)} check lines owed, {len(waits)} that wait on the user or state what the paper did"); return
     if verb != "finish": ingest_print(m, pid, rows); return
+    if [r[0] for r in rows if not r[1]] == ["verify"] and self_read(m.cards[pid]):  # 2.3.16: a state, not a failure
+        ingest_print(m, pid, rows); print(f"ingest {pid} finish: every other gate passes; the source stays {m.cards[pid].status}, {SELF_READ}. `finish` integrates it once that reader's '- pass:: <date> | verification | …' line is on the source card"); return
     if any(not r[1] for r in rows):
-        ingest_print(m, pid, rows); sys.exit(f"ingest {pid} finish: refused, {sum(1 for r in rows if not r[1])} step(s) owed; the source stays {m.cards[pid].status}")
+        ingest_print(m, pid, rows)
+        for x in calibrate_last(m, pid): print(x)  # 2.3.16
+        sys.exit(f"ingest {pid} finish: refused, {sum(1 for r in rows if not r[1])} step(s) owed; the source stays {m.cards[pid].status}")
     src = m.cards[pid]; ev = m.evidence(pid); mk = m.marks()
     how = Counter(k.get("how") for c in ev for pt in PARTS for k in [mk.get(pid + pt, {}).get("cards", {}).get(c.id)] if k)
     line = f"- finished:: {TODAY} | {len(ev)} cards, drawn ({', '.join(f'{v} {k}' for k, v in ranked(how))}) | every gate passed, 0 check lines"
@@ -8833,6 +8969,7 @@ def same_in_base(m, a, b):
     """Format 2's 'the same value' for two read values (1.52.0): equal once both are in their base unit. A range is the
     same only as a range with the same two ends, and values with no number only when their words are the same."""
     if a["number"] is None or b["number"] is None: return a["number"] is None and b["number"] is None and a["note"].lower() == b["note"].lower()
+    if a.get("limit") != b.get("limit"): return False
     ra, rb = a["uncertainty_kind"] == "range", b["uncertainty_kind"] == "range"
     if ra != rb or not comparable(m, a, b): return False
     fa = unit_base(m, a["unit"])[1] if a["unit"] else 1.0; fb = unit_base(m, b["unit"])[1] if b["unit"] else 1.0
@@ -16740,7 +16877,8 @@ user's word, or where a vault rule below tells it to. Proposals must not pile up
 the numbers they give, before any other work. The list applies four rules and the commands enforce them: a proposal
 that numbers or conditions hang on stays a variable; one that three or more papers name is adopted; any other gets no
 card, and its cards are filed under a parent concept (`under`); and every adoption carries a parent link (`--broader`
-or `--part-of`). Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
+or `--part-of`). A number whose quantity no concept holds is not proposed for its own sake: it goes on a `stat::` line
+marked `no concept` (`brain-mesh` FORMATS.md), and `health` says when three cards of two sources make it a variable. Record a parent on each entry that lacks one (`staged parent <n> <concept>`) before showing the list. Over the ceiling (`proposal_ceiling` in MESH.json, 30 unless set) the
 tooling starts no new paper; only the user changes that number. The same holds for `calibration_ceiling`, which is
 unset until the user sets it: the pairs of a conclusion and an evidence card that wait for a reader's judgement
 (`python3 tools/mesh.py calibrate`). After a new concept, `python3 tools/mesh.py scan <concept>`
@@ -24891,7 +25029,7 @@ WRITES_WHEN = {  # command: the subcommands or options that write; any other use
     "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
     "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
     "queue": ("add", "mark"), "literature": ("judge", "record"), "capture": ("--apply",), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
-    "tests": ("--looked",), "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish"),
+    "tests": ("--looked",), "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish", "self-read"),
 }
 DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
            "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry", "literature": "literature judge|record", "capture": "capture"}
@@ -25017,8 +25155,9 @@ draft <file> [--out file]     worklist for auditing a draft against the brain: p
 sample <P###> [n]             random cards beside their source text, for spot checks
 unread <P###> [min chars]     paragraphs of a source that no card is anchored to, for finding missed cards
 progress <P###>               where the extraction of a source stands, for resuming it
-ingest [P###] [next | finish] [--lines]  the pipeline from PDF to integrated: each step's gate (--lines: every check line owed); `next` runs the mechanical steps (cite --update, mark, handover --apply)
-                              and names the next step that needs reading; `finish` alone sets a source integrated, once every gate passes
+ingest [P###] [next | finish | self-read "<what was read>"] [--lines]  the pipeline from PDF to integrated: each step's gate (--lines: every check line owed); `next` runs the mechanical steps (cite --update, mark, handover --apply)
+                              and names the next step that needs reading; `finish` alone sets a source integrated, once every gate passes;
+                              `self-read` records that the writer of the cards read them and a second reader is owed: the source stays extracted, with no failure
                               (2.3.14: the calibrate step, after link, is owed while the paper's results have pairs with a conclusion's line not judged: `calibrate digest P###`)
 claims <P###>                 list a source's claim cards and start its claims card (main claim, up to five sub-claims)
 mentions <P###>               paragraphs naming data sets and code, with links, accessions and matching cards
@@ -25167,8 +25306,8 @@ MARKERS = {
     "retraction_checked": dict(on=["evidence", "claims"] + [p[1] for p in PAGES.values()], many=True, form="<P### or card> — <what changed>", means="The card was reviewed after a retraction of something it rests on.", reads=["check", "health"], writes=["brain-mesh-housekeeping"]),
     "retracted": dict(on=["source", "evidence"], form="<date and reason>", means="The source, or the single card, was retracted.", reads=["build", "check", "health", "mark", "ask", "draft"], writes=["brain-mesh-housekeeping"]),
     # evidence cards
-    "value": dict(on=["evidence"], many=True, form="[[<variable>]] = <number> ± <uncertainty> <unit> (<kind of uncertainty>, n = <N>)", means="One quantity the card states, in a form the checks can read and compare across sources.", reads=["check", "parallels", "contradictions", "table", "ask", "facts", "report"], writes=["split"] + _ADD),
-    "stat": dict(on=["evidence"], many=True, form="<statistic> = <value>, d.f. = <n>, P < <p> (<what was compared>)", means="A test statistic the source reports, which is not a quantity of any variable.", reads=["check"], writes=_ADD),
+    "value": dict(on=["evidence"], many=True, form="[[<variable>]] = <number> ± <uncertainty> <unit> (<kind of uncertainty>, n = <N>) | [[<variable>]] = < <number> <unit> (a limit: < or >)", means="One quantity the card states, in a form the checks can read and compare across sources.", reads=["check", "parallels", "contradictions", "table", "ask", "facts", "report"], writes=["split"] + _ADD),
+    "stat": dict(on=["evidence"], many=True, form="<statistic> = <value>, d.f. = <n>, P < <p> (<what was compared>) | <a quantity in words> = <number> <unit> (<what it is>; no concept)", means="A number that is on no value:: line: a test statistic, or a quantity no concept of the vault holds.", reads=["check", "health"], writes=_ADD),
     "when": dict(on=["evidence", "finding"], many=True, form="[[<variable>]] = <value or [[concept]]> (on an entity class: = <the member's name>)", means="One condition the result holds under, or on a finding one part of its scope; on an entity class, which member the card is about.", reads=["check", "parallels", "matrix", "contradictions", "table", "place"], writes=["split", "brain-mesh"] + _ADD),
     "glyphs_read": dict(on=["source"], many=True, form="<date> | <n> places | <who> — <what was looked at on the page and what was corrected; a card named here stands as it is>", means="Somebody looked at the characters of the anchored text that are not what the page prints.", reads=["check"], writes=["anchor", "brain-mesh-add-paper"]),
     "anchor": dict(on=["evidence"], form="[[P###_text#^b####]] | T<n> | F<n><panel> | p<n> | eq<n> | SI-… (several, separated by commas)", means="Where in the source the statement comes from: a paragraph, table, figure, page or equation.", reads=["build", "check", "mark", "unread", "progress", "show", "scan"], writes=["split", "experiment"] + _ADD),
@@ -25178,10 +25317,11 @@ MARKERS = {
     "symbol": dict(on=["evidence"], many=True, form="<LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>] | <LaTeX of the symbol> = none — <what it is, and why no concept>", means="What one symbol of the card's equation stands for: the concept it is, or that the brain holds no concept for it and why, with the unit it has here.", reads=["build", "check", "symbols", "owed", "ingest", "health"], writes=_ADD),
     "not_applicable": dict(on=["evidence"], many=True, form="[[<condition concept>]] — <why it does not apply to this card>", means="A condition the vault's owner requires of cards like this one (`requires` in MESH.json) that does not apply to this card, with the reason: it settles the card, and `owed` does not list it.", reads=["check", "owed", "ingest", "health"], writes=_ADD),
     "computed": dict(on=["evidence"], form="<op> of <column> [where <column> = <value>] [in <sheet or file>]", means="How the authors computed the value from a data file the card anchors, so that check can recompute it.", reads=["check"], writes=_ADD),
+    "read_on_page": dict(on=["evidence"], many=True, form="<number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>", means="A number of a value:: line that the text layer garbles, read on the page image: check then does not look for that number, and for no other, in the anchored text.", reads=["check", "ingest"], writes=_ADD),
     "via": dict(on=["evidence"], form="table | figure | si | inferred", values=VIA, means="Where the statement came from when not from the running text.", reads=["check"], writes=_ADD),
     "null": dict(on=["evidence"], form="true [— bound <effect size with unit> | — no bound given | — <how sensitive the test was>]", means="The card reports a null or negative result, and where the source gives it, the smallest effect the test could have seen.", reads=["build", "contradictions", "facts", "table", "routes"], writes=_ADD),
     "flag": dict(on=["evidence"], many=True, form="<a doubt about the extraction>", means="A doubt about how the card was extracted, for a person to settle.", reads=["check", "health", "progress", "report"], writes=_ADD),
-    "ref": dict(on=["evidence"], types=["cited"], form="<the reference as the source gives it>", means="On a cited card, the work the background statement is taken from.", reads=["check", "genealogy"], writes=_ADD),
+    "ref": dict(on=["evidence"], types=["cited"], form="<authors and year, as the source gives them>", means="On a cited card whose work has no reference card to name on cites::, the work the background statement is taken from.", reads=["check", "genealogy"], writes=_ADD),
     "also_cited_by": dict(on=["evidence"], types=["cited"], many=True, form="[[P###]] — <why>", means="Another source that cites the same background claim, so it is carded once.", reads=_LINK, writes=["brain-mesh-add-paper"]),
     "lens": dict(on=["evidence"], form="L<###>", means="The lens pass that added the card.", reads=[], writes=["brain-mesh-add-paper"]),
     "asof": dict(on=["evidence"], form="<year>", means="The year a claim is true as of, where it is older than the paper reporting it.", reads=["build", "chronology", "tidy", "handover"], writes=["brain-mesh-add-paper"]),
@@ -25207,7 +25347,7 @@ MARKERS = {
     "not_equation": dict(on=["source"], many=True, form="p<page> <x0>,<y0>,<x1>,<y1> — <why>", means="A candidate of the list `equations` prints that someone looked at and found is not an equation, by its page and box: `owed` never asks for it again.", reads=["owed", "equations", "figures", "ingest", "health", "check"], writes=["equations"]),
     "figures_not_needed": dict(on=["source"], many=True, form="<which: Fig. 3, Table 1, Figures 2 to 4, or all> — <why>", means="Captioned figures or tables of the source that need no crop, with the reason: they are accounted for, and `owed` does not list them.", reads=["owed", "figures", "ingest", "health", "check"], writes=_ADD),
     "finished": dict(on=["source"], form="<date> | <cards, and how each was drawn> | every gate passed, 0 check lines", means="The source went through every gate of the ingestion pipeline; only `ingest <P###> finish` writes it, and a source integrated since 2.3.12 without it is an error.", reads=["ingest", "check"], writes=["ingest"]),
-    "pass": dict(on=["source"], many=True, form="<date> | <kind> | <cards> | <verification>", means="One extraction pass over the source.", reads=["progress", "chronology", "report"], writes=_ADD),
+    "pass": dict(on=["source"], many=True, form="<date> | <kind> | <cards> | <verification> (kind `verification`: a reader who did not write the cards; kind `self-check`: read by its writer, second reader owed)", means="One pass over the source: its extraction, or a reading of its cards against the page.", reads=["ingest", "health", "progress", "chronology", "report"], writes=["ingest"] + _ADD),
     "question": dict(on=["source"], form="<the question the study asks, in one sentence>", means="The study profile: the question the study asks.", reads=["check", "table", "report", "zoom"], writes=_ADD),
     "design": dict(on=["source"], many=True, form="<design> — <what was done>", values=list(DESIGNS), means="The study profile: one study in the paper and its design, which sets what its results can establish.", reads=["check", "table", "report", "routes", "zoom"], writes=["experiment"] + _ADD),
     "sample": dict(on=["source"], form="<what was studied and how many>", means="The study profile: what was studied, and how many.", reads=["check", "table", "report", "routes"], writes=_ADD),
@@ -25376,6 +25516,22 @@ NOT_CARD_LINES = {
 # source keeps and no entry names. So a change that adds a structure cannot pass the tests without its plan.
 # "none needed: <why>" is a plan; an empty field is not.
 STRUCTURES = [
+    dict(name="a number whose quantity no concept holds", weekly="reports the quantities that three cards of two sources now give, from `health`", since="2.3.16", lines=["stat"],
+         stored="`- stat:: <the quantity in words> = <number> <unit> (<what it is>; no concept)` lines in the Codes of an evidence card, beside the stat lines of test statistics, which do not carry the words `no concept`",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check asks an observation whose prose states numbers for a value or a stat line and accepts either",
+         reminded_by="health names each quantity that three or more cards of two or more sources give under the same words, to be proposed as a variable", marks=["Quantities to propose as variables: "],
+         documented_in=["brain-mesh-add-paper", "brain-mesh-batch", "brain-mesh-concept-scan"], keyword="stat::",
+         survives="a merge keeps the lines of the card kept, as any Codes line; a retired card is not counted; once the variable is adopted the numbers are moved to value lines by hand and health falls silent; upgrade leaves cards alone",
+         tested_by="a number no concept holds goes on a stat:: line that check accepts, and health says when it is owed a variable"),
+    dict(name="a value read on the page image where the text layer garbles it", weekly="none needed: a line that does not hold is among the warnings of `check`", since="2.3.16", lines=["read_on_page"],
+         stored="`- read_on_page:: <number> | p<page> | <who looked> — <what the page prints, and what the text layer gives>` lines in the Codes of an evidence card, one for each number",
+         written_by="split (from a batch file); otherwise by hand as brain-mesh-add-paper says",
+         checked_by="check warns of a line with no page, reader or reason, of a page the source does not have and of a number that no value:: line of the card gives; a line that holds clears the 'not found in the anchored source' warning for its own number only",
+         reminded_by="the warning it clears gives the line to write", marks=["def read_on_page", "if the page image shows it and the text layer garbles it"],
+         documented_in=["brain-mesh-add-paper"], keyword="read_on_page::",
+         survives="a merge keeps the line of the card kept, as any Codes line; a changed value leaves the line naming a number the card no longer gives, which check reports; upgrade leaves cards alone",
+         tested_by="a value the text layer garbles is cleared by a line that names the page and who looked, for that number only"),
     dict(name="the characters a PDF's text layer loses", weekly="reports the sources whose lost characters nobody looked at and the cards that took a unit or a number over from one, from `check`", since="2.3.16", lines=["glyphs_read"],
          stored="in a text anchored since 2.3.16, the marks ⟦m|µ?⟧ and ⟦?⟧ where only the drawn shape speaks or nothing could be read; for a text anchored before, nothing: the PDF is read again (kept on each computer in index/.scratch/cache against the PDF's checksum and the reader's version); `- glyphs_read::` lines on a source card",
          written_by="anchor (the marks as the text is written; the glyphs_read line with --glyphs --read)",
@@ -25761,10 +25917,10 @@ STRUCTURES = [
          survives="a merge keeps the line of the card kept, as any Codes line; upgrade leaves cards alone",
          tested_by="an oddity enters the ranked list only when it says it is unexplained"),
     dict(name="the ingestion pipeline's record on a source", weekly="runs `ingest` and reports the sources not finished through the pipeline, with the first step each owes", since="2.3.12", lines=["finished", "pass"], settings=["ingest_from"],
-         stored="`- pass:: <date> | <kind> | <cards> | <verification>` lines, one for each pass over the source, and one `- finished:: <date> | <cards, and how each was drawn> | every gate passed, 0 check lines` line, in the Codes of a source card",
-         written_by="ingest (the finished line and no other command writes it; a pass line is written by hand by the reader of the pass as brain-mesh-add-paper says)",
+         stored="`- pass:: <date> | <kind> | <cards> | <verification>` lines, one for each pass over the source (kind `verification` for a second reader, `self-check` for the writer's own reading, which leaves the source extracted and a second reader owed), and one `- finished:: <date> | <cards, and how each was drawn> | every gate passed, 0 check lines` line, in the Codes of a source card",
+         written_by="ingest (the finished line and no other command writes it; the self-check pass line with self-read; any other pass line is written by hand by the reader of the pass as brain-mesh-add-paper says)",
          checked_by="check gives an error for a paper set integrated with no finished line, unless it was first passed before 2.3.12 (or before the earlier date a vault sets as `ingest_from`, to hold a batch read just before the release); ingest reads the pass lines for a verification by a reader who did not write the cards",
-         reminded_by="ingest lists the sources not finished and the first step each owes; build and sync stop on a paper integrated by hand", marks=["sources not finished through the pipeline", "integrated by hand"],
+         reminded_by="ingest lists the sources not finished and the first step each owes; health names the sources that wait for a second reader; build and sync stop on a paper integrated by hand", marks=["sources not finished through the pipeline", "integrated by hand", "Second reader owed: "],
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch"], keyword="ingest",
          survives="a merge keeps the lines of the card kept, as any Codes line; a retired source is not listed; upgrade leaves cards alone, and a source first passed before 2.3.12 is never asked for the finished line",
          tested_by="check refuses a paper set integrated by hand, and leaves one first passed before 2.3.12"),

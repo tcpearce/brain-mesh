@@ -8442,6 +8442,22 @@ python3 tools/mesh.py calibrate run | grep -q "^   [0-9]* possible, a condition 
 [ $bad = 0 ] && pass "a sweep lists a conclusion's possible pairs first, a judgement on one counts in the miss rate as what the stricter pairing cost, and a run's worklist counts them apart from what is owed" || { cat w9a.txt j10.txt; python3 tools/mesh.py calibrate; python3 tools/mesh.py calibrate run | head -12; fail "calibration: the sweep and the possible pairs"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 
+# 2.3.16, the instructions a reader follows. A session that cannot start a second reader: the source stays extracted, with a line that says so, and no failure
+export BRAIN_MESH_NO_MARK=1; rm -rf "$T/rd"; cp -r "$ROOT/demo-vault" "$T/rd"; cd "$T/rd"; cp "$MESH" tools/mesh.py; bad=0
+S2=$(ls sources/P002-*/P002-garcia-*.md); sed -i 's/^status: .*/status: extracted/' "$S2"; echo '{"searched": {"P002": {"date": "2026-12-01"}}, "works": {}}' > ledger/forward.json
+python3 tools/mesh.py contradictions pass start --by reader-a --how "claims, numbers" P002 > /dev/null; python3 tools/mesh.py contradictions pass close "$(grep -o 'C[0-9][0-9][0-9]' ledger/conflict-passes.md | tail -1)" --read 3 > /dev/null; python3 tools/mesh.py build > b1.txt 2>&1 || true; echo "# P002 reference list" > "$(dirname "$S2")/P002_refs.md"
+python3 tools/mesh.py ingest P002 finish > i1.txt 2>&1 && bad=1; grep -q "^ingest P002 finish: refused, 1 step(s) owed; the source stays extracted$" i1.txt && grep -q "^  OWED  verify .*no '- pass:: <date> | verification" i1.txt || bad=1
+python3 tools/mesh.py ingest P002 self-read "read" > i2.txt 2>&1 && bad=1; grep -q "say what was read against the page" i2.txt || bad=1
+python3 tools/mesh.py ingest P002 self-read "every card against its page, one unit corrected" > /dev/null; grep -q "^- pass:: $(date +%F) | self-check | 8 cards | read by its writer, second reader owed: every card against its page, one unit corrected$" "$S2" || bad=1
+python3 tools/mesh.py ingest P002 finish > i3.txt 2>&1 || bad=1; grep -q "^  OWED  verify .*read by its writer, second reader owed" i3.txt && grep -q "every other gate passes; the source stays extracted, read by its writer, second reader owed" i3.txt && grep -q "^status: extracted$" "$S2" && ! grep -q "^- finished::" "$S2" || bad=1
+python3 tools/mesh.py ingest > i5.txt; grep -q "^  P002 \[extracted\] owes verify: read by its writer, second reader owed" i5.txt || bad=1; python3 tools/mesh.py health > h1.txt; grep -q "^Second reader owed: 1 source read only by the writer of the cards (P002)" h1.txt || bad=1
+sed -i "0,/^- pass:: /s//- pass:: $(date +%F) | verification | 8 cards | every card read, nothing to correct\n&/" "$S2"; python3 tools/mesh.py health > h2.txt; ! grep -q "^Second reader owed" h2.txt || bad=1
+python3 tools/mesh.py ingest P002 finish > i4.txt 2>&1 || bad=1; grep -q "^ingest P002 finish: integrated" i4.txt && grep -q "^status: integrated$" "$S2" || bad=1
+[ $bad = 0 ] && pass "a source read only by its writer stays extracted with a second reader owed, shown by ingest and health and no failure, and finishes once that reader has verified it" || { cat b1.txt i1.txt i2.txt i3.txt i4.txt i5.txt; grep "Second" h1.txt h2.txt; fail "ingest: second reader owed"; }
+
+# 2.3.16, part C ends here
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"
+
 # 2.3.16: the characters a PDF's text layer loses
 if python3 -c "import pymupdf" 2>/dev/null || python3 -c "import fitz" 2>/dev/null; then
 export BRAIN_MESH_NO_MARK=1; rm -rf "$T/gl"; cp -r "$ROOT/demo-vault" "$T/gl"; cd "$T/gl"; cp "$MESH" tools/mesh.py; bad=0

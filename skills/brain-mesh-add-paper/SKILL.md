@@ -55,7 +55,11 @@ line left on the source but a proposed concept that waits on the user, or a note
 - Never set `BRAIN_MESH_NO_MARK` in a session that adds or changes papers: the drawn PDF is how step 7 is checked,
   and the draw gate reads it.
 - Every paper gets the independent reader of step 7, not only a high-priority one: a reader who did not write the
-  cards finds what the writer cannot.
+  cards finds what the writer cannot. **A session that cannot start one** (2.3.16) reads its own cards as step 7 says,
+  records it with `ingest P012 self-read "<what was read, what was corrected>"`, does every other step and tells the
+  user. The paper then stops at `extracted`, "read by its writer, second reader owed": that is where such a session
+  ends, not a failure, and it never writes the verification line itself. `ingest` and `health` name the paper until a
+  second reader has read it; `finish` then integrates it.
 - **calibrate** (2.3.14) stands between link and integrate: it is owed while the paper has results whose pairs with
   a conclusion's line are not judged, the list `mesh.py calibrate digest P012` prints (step 8, **Judge the paper's
   evidence**). A possible pair, where the card leaves a condition of the line unnamed, never holds it. It holds `finish` back for a paper first read on or after 2.3.14's date. For an earlier paper the step
@@ -77,7 +81,6 @@ Ask also for the paper's priority (`brain-mesh`): normal unless the user says ot
 |---|---|---|---|
 | Extraction (step 3) | every unit at full depth, every figure panel read, supplementary material carded | as below | skim allowed for background and discussion, recorded in `coverage::` |
 | References (step 1) | every entry checked, title and DOI found for each | entries the queue will show | as extracted |
-| Verification (step 7) | an independent agent checks a sample against the pages | spot checks | spot checks |
 | Decisions on gaps and tensions (step 8) | owed from relevance 0.25 | 0.35 | 0.5 |
 | Claims card (step 8) | a full **How far the evidence carries it** | as below | short |
 | Data sets and code | every property, each README read in depth | as below | name, location, use |
@@ -421,7 +424,8 @@ Every paper is read against what the brain already holds. Each possible contradi
 2. `python3 tools/mesh.py sample P012 10` prints ten random cards beside their source paragraphs. Read each pair: is the statement right, are the conditions complete, is the status fair? For a source that a decision will rest on, check every observation.
 3. Run `python3 tools/mesh.py build` and look at `P012_marked.pdf` page by page, as images. Every card should sit on the passage it describes. A card that `build` reports as having only a page-level marker has a wrong `loc` or anchor; fix it. Then read what is not highlighted: any unmarked sentence that states a method, a result, a claim or a caveat is a missed card. `python3 tools/mesh.py unread P012` lists every paragraph that no card is anchored to; go through the whole list, since a paragraph can be covered by a card anchored next door, or not covered at all. End matter counts: data and code availability, and summaries not written by the authors, can hold facts or discrepancies worth a card. Card what was missed, or record in the coverage lines why that part was left.
 4. Every card the reading changes (its title, prose or a value: not a link or a `when::` line added) gets `- corrected:: 2026-11-20 — <what was wrong and what it says now>`. Once the paper is joined to the brain, a hub or synthesis card that links a corrected card and was last updated before the correction owes a look (`check` and the integrate gate of `ingest` list it): carry the correction into each line that rests on the card, or confirm the line still holds, and set the card's `updated:` date.
-5. Record the result in a `pass::` line on the source card, for example `2026-11-20 | full | 84 cards | verified 10 of 10 sampled, marked pages reviewed`, and set its status to `extracted`.
+5. Record the extraction in a `pass::` line on the source card, for example `2026-11-20 | full | 84 cards | verified 10 of 10 sampled, marked pages reviewed`, and set its status to `extracted`.
+6. **The second reader**, who did not write the cards, reads every observation and model card and a random sample of the rest against the page images and the marked PDF, corrects what is wrong (item 4) and records `- pass:: 2026-11-21 | verification | 84 cards | <what was read, what was corrected>`. Only this line passes the verify gate. Where no second reader can be started: `ingest P012 self-read "…"` (**The pipeline**, above).
 
 ## 8. Integrate upward: update a card or create one
 

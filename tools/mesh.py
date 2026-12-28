@@ -5542,6 +5542,7 @@ def cmd_health(m):
     days = lambda d: (datetime.date.today() - datetime.date.fromisoformat(str(d)[:10])).days if re.match(r"\d{4}-\d\d-\d\d", str(d)) else 0
     row = lambda c: f"{c.id} {one(c.title, 100)}"
     if completeness_line(m): print(completeness_line(m))  # 2.3.15: what the sources owe of their equations, symbols and figures
+    if self_read_line(m): print(self_read_line(m))  # 2.3.16
     use, cited = defaultdict(list), {t for c in m.pages("KXGHETA") for k in PAGES[c.id[0]][3] for v in c.all(k) for t in m.ids(v)[0]}
     for c in m.cards.values():
         if c.fam in ("evidence", "page") and not c.get("retired"):
@@ -5929,6 +5930,24 @@ def ingest_own(pid, lines):
     return own, waits
 
 
+SELF_READ = "read by its writer, second reader owed"   # 2.3.16: the words of a pass line of kind `self-check`
+
+
+def self_read(src):
+    """The date the writer of a source's cards last recorded reading them against the page, while no other reader has
+    verified them ('' otherwise). It is a state, not a failure and not a verification: a session that cannot start a
+    second reader does everything else, the source stays extracted, and `ingest` and `health` say what it waits for."""
+    rows = [[x.strip() for x in v.split("|")] for v in src.all("pass")]
+    if any(len(r) > 1 and r[1].lower().startswith("verif") for r in rows): return ""
+    return max((r[0] for r in rows if len(r) > 1 and r[1].lower().startswith("self-check")), default="")
+
+
+def self_read_line(m):
+    """Said in `health` while any source waits for its second reader."""
+    ws = [c.id for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and not c.get("retired") and c.status == "extracted" and self_read(c)]
+    return f"Second reader owed: {len(ws)} source{'s' * (len(ws) != 1)} read only by the writer of the cards ({', '.join(ws[:12])}{' …' if len(ws) > 12 else ''}). A reader who did not write them does brain-mesh-add-paper step 7 on each (`mesh.py ingest <P###>`)" if ws else ""
+
+
 def ingest_state(m, pid):
     """[(step, ok, what is owed, how to do it)] for one source, in pipeline order. Run m.check() first: the gates read
     m.err and m.warn."""
@@ -5964,8 +5983,8 @@ def ingest_state(m, pid):
     rows.append(("draw", not owed, "; ".join(owed), f"`ingest {pid} next` draws them (`mark {pid}`; BRAIN_MESH_NO_MARK never applies to it); then correct each listed loc:: or anchor:: and look at {pid}_marked.pdf page by page for unmarked results (add-paper step 7.3)"))
     # 5. verify: a reader who did not write the cards
     ver = [v for v in src.all("pass") if len(v.split("|")) > 1 and v.split("|")[1].strip().lower().startswith("verif")]
-    rows.append(("verify", bool(ver), "" if ver else "no '- pass:: <date> | verification | …' line",
-                 f"a fresh agent that did not write the cards does add-paper step 7 on {pid}: every observation and model card and a random sample of the rest against the page images and the marked PDF; it corrects what is wrong and records '- pass:: {TODAY} | verification | <n> cards | <what was read, what was corrected>'"))
+    rows.append(("verify", bool(ver), "" if ver else (f"{SELF_READ} (its writer read it on {self_read(src)})" if self_read(src) else "no '- pass:: <date> | verification | …' line"),
+                 f"a fresh agent that did not write the cards does add-paper step 7 on {pid}: every observation and model card and a random sample of the rest against the page images and the marked PDF; it corrects what is wrong and records '- pass:: {TODAY} | verification | <n> cards | <what was read, what was corrected>'. A session that cannot start a second reader reads its own cards that way, records it with `mesh.py ingest {pid} self-read \"<what was read, what was corrected>\"` and goes on with the other steps: the source then stays extracted, {SELF_READ}"))
     # complete (2.3.15): every displayed equation carded, every symbol linked, every captioned figure cropped and every result read off one showing it
     cnt_ = owed_counts(m, pid); done_ = bool(src.get("finished")) or (src.status == "integrated" and ingest_grandfathered(m, src))
     rows.append(("complete", done_ or not sum(cnt_.values()), ("owes " + owed_words(cnt_) if sum(cnt_.values()) else "") + (" (finished before this step: counted as debt in the Completeness owed line, worked at a calibration run)" if done_ and sum(cnt_.values()) else ""),
@@ -6003,8 +6022,14 @@ def ingest_state(m, pid):
     return rows
 
 
+def ingest_first(m, pid, rows):
+    """The step to work next: the first one owed, a second reader last where the writer has read the cards (2.3.16)."""
+    owed = [r for r in rows if not r[1]]
+    return next((r for r in owed if not (r[0] == "verify" and self_read(m.cards[pid]))), owed[0] if owed else None)
+
+
 def ingest_print(m, pid, rows):
-    src = m.cards[pid]; first = next((r for r in rows if not r[1]), None)
+    src = m.cards[pid]; first = ingest_first(m, pid, rows)
     print(f"{pid} [{src.status}{', finished' if src.get('finished') else ''}] {one(src.title, 80)}")
     for st, ok, owed, _how in rows: print(f"  {'done' if ok else 'OWED'}  {st:<10} {owed}")
     if first: print(f"next: {first[0]} — {first[3]}")
@@ -6012,12 +6037,14 @@ def ingest_print(m, pid, rows):
 
 
 def cmd_ingest(m, args):
-    """`ingest [P###] [next | finish]`: the pipeline that takes a source from its PDF to integrated, the one way a
+    """`ingest [P###] [next | finish | self-read "<what was read>"]`: the pipeline that takes a source from its PDF to integrated, the one way a
     source is integrated. With no source: every source not yet finished and the first step it owes. `ingest P###`
     prints each step's gate. `ingest P### next` runs the mechanical steps the source owes (cite --update, mark,
     handover --apply), checks again and names the next step that needs reading, with its brief. `ingest P### finish`
-    sets the source integrated and records '- finished::' once every gate passes, and refuses otherwise."""
-    pids = [a for a in args if re.fullmatch(r"P\d{3}", a)]; verb = next((a for a in args if a in ("next", "finish", "status")), "status")
+    sets the source integrated and records '- finished::' once every gate passes, and refuses otherwise. `ingest P###
+    self-read "<what was read, what was corrected>"` records that the writer of the cards read them against the page and
+    that a second reader is owed; `finish` then leaves the source extracted and says so, without a failure (2.3.16)."""
+    pids = [a for a in args if re.fullmatch(r"P\d{3}", a)]; verb = next((a for a in args if a in ("next", "finish", "status", "self-read")), "status")
     if not pids:  # the overview reads the last build's check lines (index/check.txt): a full check takes minutes
         cp = J(m.root, "index", "check.txt")
         if os.path.exists(cp):
@@ -6027,12 +6054,19 @@ def cmd_ingest(m, args):
         todo = [c for c in sorted(m.cards.values(), key=lambda c: c.id) if c.fam == "source" and c.get("kind") in INGEST_KINDS and not c.get("retired") and not c.get("finished") and not (c.status == "integrated" and ingest_grandfathered(m, c))]
         print(f"ingest: {len(todo)} sources not finished through the pipeline")
         for c in todo:
-            rows = ingest_state(m, c.id); first = next((r for r in rows if not r[1]), None)
+            rows = ingest_state(m, c.id); first = ingest_first(m, c.id, rows)
             print(f"  {c.id} [{c.status}] " + (f"owes {first[0]}: {one(first[2], 120)}" if first else "ready: `ingest " + c.id + " finish`"))
         return
     pid = pids[0]
     if pid not in m.cards or m.cards[pid].fam != "source": sys.exit(f"ingest: no source {pid}")
     if m.cards[pid].get("kind") not in INGEST_KINDS: sys.exit(f"ingest: {pid} is a {m.cards[pid].get('kind')}; the pipeline takes {', '.join(INGEST_KINDS)} (an own result comes in through `experiment`)")
+    if verb == "self-read":
+        said = " ".join(" ".join(a for a in args[args.index("self-read") + 1:] if a != pid).replace("|", "/").split()); src, n = m.cards[pid], len(m.evidence(pid))
+        if any(len(v.split("|")) > 1 and v.split("|")[1].strip().lower().startswith("verif") for v in src.all("pass")): sys.exit(f"ingest {pid} self-read: a second reader has already verified this source; nothing to record")
+        if not n: sys.exit(f"ingest {pid} self-read: no evidence cards to have read")
+        if len(said.split()) < 4: sys.exit(f"ingest {pid} self-read: say what was read against the page and what was corrected, in quotes")
+        line = f"- pass:: {TODAY} | self-check | {n} cards | {SELF_READ}: {said}"
+        wr(src.path, add_code_line(src.raw, "pass", line)); print(f"{pid}: {line[2:]}\nGo on with the other steps (`mesh.py ingest {pid} next`). Tell the user that a second reader is owed: until one has read it the source stays extracted."); return
     if verb == "next":
         sd, did = SRC(m.root, pid), []
         if os.path.exists(J(sd, pid + "_refs.md")) and any(re.search(r"(?m)^- cites:: ref \d", c.raw) for c in m.evidence(pid)):
@@ -6051,6 +6085,8 @@ def cmd_ingest(m, args):
         for w in waits: print("note " + w)
         print(f"{pid}: {len(own)} check lines owed, {len(waits)} that wait on the user or state what the paper did"); return
     if verb != "finish": ingest_print(m, pid, rows); return
+    if [r[0] for r in rows if not r[1]] == ["verify"] and self_read(m.cards[pid]):  # 2.3.16: a state, not a failure
+        ingest_print(m, pid, rows); print(f"ingest {pid} finish: every other gate passes; the source stays {m.cards[pid].status}, {SELF_READ}. `finish` integrates it once that reader's '- pass:: <date> | verification | …' line is on the source card"); return
     if any(not r[1] for r in rows):
         ingest_print(m, pid, rows); sys.exit(f"ingest {pid} finish: refused, {sum(1 for r in rows if not r[1])} step(s) owed; the source stays {m.cards[pid].status}")
     src = m.cards[pid]; ev = m.evidence(pid); mk = m.marks()
@@ -24769,7 +24805,7 @@ WRITES_WHEN = {  # command: the subcommands or options that write; any other use
     "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
     "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
     "queue": ("add", "mark"), "literature": ("judge", "record"), "capture": ("--apply",), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
-    "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish"),
+    "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish", "self-read"),
 }
 DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
            "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry", "literature": "literature judge|record", "capture": "capture"}
@@ -24894,8 +24930,9 @@ draft <file> [--out file]     worklist for auditing a draft against the brain: p
 sample <P###> [n]             random cards beside their source text, for spot checks
 unread <P###> [min chars]     paragraphs of a source that no card is anchored to, for finding missed cards
 progress <P###>               where the extraction of a source stands, for resuming it
-ingest [P###] [next | finish] [--lines]  the pipeline from PDF to integrated: each step's gate (--lines: every check line owed); `next` runs the mechanical steps (cite --update, mark, handover --apply)
-                              and names the next step that needs reading; `finish` alone sets a source integrated, once every gate passes
+ingest [P###] [next | finish | self-read "<what was read>"] [--lines]  the pipeline from PDF to integrated: each step's gate (--lines: every check line owed); `next` runs the mechanical steps (cite --update, mark, handover --apply)
+                              and names the next step that needs reading; `finish` alone sets a source integrated, once every gate passes;
+                              `self-read` records that the writer of the cards read them and a second reader is owed: the source stays extracted, with no failure
                               (2.3.14: the calibrate step, after link, is owed while the paper's results have pairs with a conclusion's line not judged: `calibrate digest P###`)
 claims <P###>                 list a source's claim cards and start its claims card (main claim, up to five sub-claims)
 mentions <P###>               paragraphs naming data sets and code, with links, accessions and matching cards
@@ -25084,7 +25121,7 @@ MARKERS = {
     "not_equation": dict(on=["source"], many=True, form="p<page> <x0>,<y0>,<x1>,<y1> — <why>", means="A candidate of the list `equations` prints that someone looked at and found is not an equation, by its page and box: `owed` never asks for it again.", reads=["owed", "equations", "figures", "ingest", "health", "check"], writes=["equations"]),
     "figures_not_needed": dict(on=["source"], many=True, form="<which: Fig. 3, Table 1, Figures 2 to 4, or all> — <why>", means="Captioned figures or tables of the source that need no crop, with the reason: they are accounted for, and `owed` does not list them.", reads=["owed", "figures", "ingest", "health", "check"], writes=_ADD),
     "finished": dict(on=["source"], form="<date> | <cards, and how each was drawn> | every gate passed, 0 check lines", means="The source went through every gate of the ingestion pipeline; only `ingest <P###> finish` writes it, and a source integrated since 2.3.12 without it is an error.", reads=["ingest", "check"], writes=["ingest"]),
-    "pass": dict(on=["source"], many=True, form="<date> | <kind> | <cards> | <verification>", means="One extraction pass over the source.", reads=["progress", "chronology", "report"], writes=_ADD),
+    "pass": dict(on=["source"], many=True, form="<date> | <kind> | <cards> | <verification> (kind `verification`: a reader who did not write the cards; kind `self-check`: read by its writer, second reader owed)", means="One pass over the source: its extraction, or a reading of its cards against the page.", reads=["ingest", "health", "progress", "chronology", "report"], writes=["ingest"] + _ADD),
     "question": dict(on=["source"], form="<the question the study asks, in one sentence>", means="The study profile: the question the study asks.", reads=["check", "table", "report", "zoom"], writes=_ADD),
     "design": dict(on=["source"], many=True, form="<design> — <what was done>", values=list(DESIGNS), means="The study profile: one study in the paper and its design, which sets what its results can establish.", reads=["check", "table", "report", "routes", "zoom"], writes=["experiment"] + _ADD),
     "sample": dict(on=["source"], form="<what was studied and how many>", means="The study profile: what was studied, and how many.", reads=["check", "table", "report", "routes"], writes=_ADD),
@@ -25637,10 +25674,10 @@ STRUCTURES = [
          survives="a merge keeps the line of the card kept, as any Codes line; upgrade leaves cards alone",
          tested_by="an oddity enters the ranked list only when it says it is unexplained"),
     dict(name="the ingestion pipeline's record on a source", weekly="runs `ingest` and reports the sources not finished through the pipeline, with the first step each owes", since="2.3.12", lines=["finished", "pass"], settings=["ingest_from"],
-         stored="`- pass:: <date> | <kind> | <cards> | <verification>` lines, one for each pass over the source, and one `- finished:: <date> | <cards, and how each was drawn> | every gate passed, 0 check lines` line, in the Codes of a source card",
-         written_by="ingest (the finished line and no other command writes it; a pass line is written by hand by the reader of the pass as brain-mesh-add-paper says)",
+         stored="`- pass:: <date> | <kind> | <cards> | <verification>` lines, one for each pass over the source (kind `verification` for a second reader, `self-check` for the writer's own reading, which leaves the source extracted and a second reader owed), and one `- finished:: <date> | <cards, and how each was drawn> | every gate passed, 0 check lines` line, in the Codes of a source card",
+         written_by="ingest (the finished line and no other command writes it; the self-check pass line with self-read; any other pass line is written by hand by the reader of the pass as brain-mesh-add-paper says)",
          checked_by="check gives an error for a paper set integrated with no finished line, unless it was first passed before 2.3.12 (or before the earlier date a vault sets as `ingest_from`, to hold a batch read just before the release); ingest reads the pass lines for a verification by a reader who did not write the cards",
-         reminded_by="ingest lists the sources not finished and the first step each owes; build and sync stop on a paper integrated by hand", marks=["sources not finished through the pipeline", "integrated by hand"],
+         reminded_by="ingest lists the sources not finished and the first step each owes; health names the sources that wait for a second reader; build and sync stop on a paper integrated by hand", marks=["sources not finished through the pipeline", "integrated by hand", "Second reader owed: "],
          documented_in=["brain-mesh-add-paper", "brain-mesh-batch"], keyword="ingest",
          survives="a merge keeps the lines of the card kept, as any Codes line; a retired source is not listed; upgrade leaves cards alone, and a source first passed before 2.3.12 is never asked for the finished line",
          tested_by="check refuses a paper set integrated by hand, and leaves one first passed before 2.3.12"),

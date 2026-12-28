@@ -8683,6 +8683,16 @@ assert [n for n, _r in mesh.ay_list([("b0001", t)])] == [1, 2, 3]
 assert mesh.ref_region({"b0001": (1, "The text."), "b0002": (2, "IX. REFERENCES"), "b0003": (2, "Smith AB (1977) One site. Test Chem 2:267-281.")}) == [("b0003", "Smith AB (1977) One site. Test Chem 2:267-281.")]
 PY
 [ $bad = 0 ] && pass "refs reads an author-year list author by author, takes journal, volume and DOI out of the title, tells Garcia and Lee from Garcia et al., and names the entries that look merged" || { cat r1.txt $R; fail "refs: an author-year list"; }
+
+# symbols: a reciprocal is said, a word under a bracket or in a label is not read letter by letter, a name of several words is one symbol
+export BRAIN_MESH_NO_MARK=1; rm -rf "$T/rb5"; cp -r "$ROOT/demo-vault" "$T/rb5"; cd "$T/rb5"; cp "$MESH" tools/mesh.py; bad=0
+C=$(ls sources/P001*/P001-003-*.md); sed -i 's/^- id:: P001-003$/&\n- equation:: \\text{Loss Index} = \\frac{\\langle \\ln K^{-1} \\rangle_{hot} - \\langle \\ln K^{-1} \\rangle_{cold}}{\\mathrm{Mean}_{max}\\, q^{hot\/cold}} + K_0/' $C
+python3 tools/mesh.py symbols P001-003 > y1.txt; grep -q "^  owed: Loss Index, K (printed only as K^{-1}), Mean_{max}, q^{hot/cold}, K_0$" y1.txt && grep -q "^Link the quantity as the page prints it: a symbol printed only as its reciprocal" y1.txt || bad=1
+sed -i 's/^- equation:: .*Loss Index.*$/&\n- equation:: q = c K\n- symbol:: \\text{Loss Index} = none — how much of the film is lost, which no concept holds\n- symbol:: K^{-1} = [[temperature]] — stands in for the reciprocal here\n- symbol:: K = [[binding-capacity]] — stands in for the quantity itself/' $C
+python3 tools/mesh.py symbols P001-003 > y2.txt; grep -q "^  owed: Mean_{max}, q^{hot/cold}, K_0$" y2.txt && ! python3 tools/mesh.py check P001 2>&1 | grep -q "P001-003.*do not contain" || bad=1
+python3 tools/mesh.py symbols --concept temperature > y3.txt; python3 tools/mesh.py symbols --concept binding-capacity > y4.txt
+grep -q '^  \$K^{-1}\$ in P001-003 .*Loss Index' y3.txt && [ "$(grep -c "in P001-003" y3.txt)" = 1 ] && grep -q '^  \$K\$ in P001-003 .*\$\$q = c K\$\$$' y4.txt && [ "$(grep -c 'K.* in P001-003' y4.txt)" = 1 ] || bad=1   # each line stands for the equation that prints it so
+[ $bad = 0 ] && pass "symbols says where a symbol is printed only as its reciprocal and keeps the two apart, reads a label under a bracket as a label and a name of several words as one symbol" || { cat y1.txt y2.txt y3.txt y4.txt; fail "symbols: reciprocals, labels and names"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"   # end of part B
 
 echo "ALL TESTS PASSED"

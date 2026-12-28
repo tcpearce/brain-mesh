@@ -9519,7 +9519,26 @@ def sym_alone(tex):
     return out
 
 
-def eq_symbols(tex, names=(), whole=None):
+SYM_TITLE = re.compile(r"(?:^|.*(?:[,;&]|\\\\|\\q?quad(?![A-Za-z])))\s*\\(?:" + "|".join(SYM_NAMED) + r")\s*\{\s*([A-Za-z][A-Za-z0-9\-]*(?:(?:\s|~|\\[ ,;:])+[A-Za-z][A-Za-z0-9\-]*){1,5})\s*\}\s*", re.S)
+
+def sym_titles(tex):
+    """The names of several words that stand alone before an equals sign, {'Modulation Value'} of \\text{Modulation Value}
+    = …, or that are the whole of what a symbol line names: what the equation gives, and so one symbol (2.3.16)."""
+    parts = str(tex).replace("$", " ").split("="); out = set()
+    for side in parts[:-1] or parts:
+        mo = SYM_TITLE.fullmatch(side); ws = re.sub(r"~|\\[ ,;:]", " ", mo.group(1)).split() if mo else []
+        if ws and ws[0].lower() not in SYM_WORDS: out.add(" ".join(ws))
+    return out
+
+
+def sym_as_printed(tok, powers):
+    """A symbol owed with the exponents it stands with in its equation, which the symbol leaves out: a reciprocal is another
+    quantity, with a concept of its own (2.3.16)."""
+    ps = list(dict.fromkeys(powers.get(tok, []))); ups = [p for p in ps if p]
+    return tok + (f" (printed {'only ' if '' not in ps else 'also '}as " + ", ".join(tok + "^" + (p if len(p) == 1 else "{" + p + "}") for p in ups[:3]) + ")" if ups else "")
+
+
+def eq_symbols(tex, names=(), whole=None, powers=None):
     """The letter-like symbols of an equation, each once in the order met, and its indices: (['Q', 'Q_0', 'k', 'T',
     'T_0'], {'i'}). A symbol is a Latin or a Greek letter with any subscript, a prime or a star, and a label above it
     that is a word (k^{on}; one letter above a symbol is an exponent); an accent or another alphabet makes another symbol (\\hat{y}, \\mathcal{L}), roman or bold type does not. Operators, numerals,
@@ -9532,8 +9551,10 @@ def eq_symbols(tex, names=(), whole=None):
     (the names and aliases of the vault's concepts); it is a word of three small letters or more that is called as a
     function (score(x)); it is a word in roman type (\\mathrm{SNR}, \\text{SNR},
     \\operatorname{SNR}) that is no function, no joining word and no unit after a number. Any other run is read letter
-    by letter, as a product. A T above a letter or a bracket is the transpose and no symbol, unless `names` holds T."""
-    out, idx, alone = [], set(), sym_alone(tex)
+    by letter, as a product. A T above a letter or a bracket is the transpose and no symbol, unless `names` holds T.
+    A name of several words alone before the equals sign is one symbol (`sym_titles`), and a word written under a bracket
+    (⟨x⟩_{act}) is a label. `powers`, a dictionary, is given the exponents each symbol stands with ('' for none)."""
+    out, idx, alone, titles = [], set(), sym_alone(tex), sym_titles(tex)
     names = sorted({n for n in names if n}, key=len, reverse=True)
     def run_at(s, i):
         """The name of several letters that begins at s[i], or ''."""
@@ -9545,8 +9566,9 @@ def eq_symbols(tex, names=(), whole=None):
         if mo.group(2): return mo.group(0)
         sub = re.match(r"\s*_\s*(?:\{\s*(\d+)\s*\}|(\d))", s[i + mo.end():])   # XY_{50}, where XY50 is the name of a concept
         return mo.group(1) if mo.group(1) in alone or (whole and (whole(mo.group(1)) or (sub and whole(mo.group(1) + (sub.group(1) or sub.group(2)))))) else ""
-    def add(tok):
+    def add(tok, exps=()):
         if tok and tok not in out: out.append(tok)
+        if tok and powers is not None: powers.setdefault(tok, []).append("".join(_sub_text(a) for a in exps))
     def tail(s, i, base):
         """Read the subscript, the marks and the exponents that follow a base: (the symbol, the next index, the exponents)."""
         sub, mark, exps = None, "", []
@@ -9559,7 +9581,7 @@ def eq_symbols(tex, names=(), whole=None):
                 a, i = _tex_atom(s, j + 1)
                 if base and base not in SYMBOL_EXEMPT and "T" not in names and SYM_TRANSPOSE.fullmatch(a): continue   # the transpose of a matrix or a vector
                 if a.strip() in SYM_MARKS: mark += "^" + a.strip()
-                elif base and base not in SYMBOL_EXEMPT and re.fullmatch(r"[A-Za-z]{2,}", _sub_text(a)): mark += "^{" + _sub_text(a) + "}"   # k^{on}: a word above a symbol is a label, part of its name
+                elif base and base not in SYMBOL_EXEMPT and re.fullmatch(r"[A-Za-z]{2,}|[A-Za-z]{3,}(?:[/,\-][A-Za-z]{3,})+", _sub_text(a)): mark += "^{" + _sub_text(a) + "}"   # k^{on}: a word above a symbol is a label, part of its name
                 else: exps.append(a)
                 continue
             break
@@ -9592,12 +9614,17 @@ def eq_symbols(tex, names=(), whole=None):
                     if one_ and (not one_.group(1) or one_.group(1) in SYM_GREEK):
                         plain_ = name in SYM_FONTS
                         tok, i, exps = tail(s, k2, inner if plain_ else "\\" + name + "{" + inner + "}")
-                        if not (plain_ and tok in SYMBOL_EXEMPT): add(tok)   # an upright d or e is the differential or the constant
+                        if not (plain_ and tok in SYMBOL_EXEMPT): add(tok, exps)   # an upright d or e is the differential or the constant
                         for a in exps: scan(a)
                         continue
                     if name in SYM_ACCENTS: scan(g)   # \overline{x + y}: the letters under the mark
+                    elif " ".join(inner.split()) in titles or (inner.lower() in ("mean", "median", "average") and re.match(r"\s*_\s*\{\s*(?:\\[a-z]+\s*\{\s*)?[A-Za-z]{2,}", s[k2:])
+                                                                and not re.match(r"\s*_\s*\{[^{}]*(?:\{[^{}]*\})?[^{}]*\}\s*(?:[(\[]|\\\{)", s[k2:])):
+                        tok, i, exps = tail(s, k2, " ".join(inner.split())); add(tok, exps)   # the name of what the equation gives; a mean with a word under it, which is applied to nothing
+                        for a in exps: scan(a)
+                        continue
                     elif re.fullmatch(r"[A-Za-z][A-Za-z0-9]+", inner) and (inner in names or name in SYM_NAMED and inner.lower() not in SYM_WORDS and not (inner in SYM_UNITS and re.search(r"\d\s*$", s[:i]))):
-                        tok, i, exps = tail(s, k2, inner); add(tok)   # a name in roman type is one symbol
+                        tok, i, exps = tail(s, k2, inner); add(tok, exps)   # a name in roman type is one symbol
                         for a in exps: scan(a)
                         continue
                     _t, i, exps = tail(s, k2, "")     # a word in roman type is not a letter; its subscript goes with it
@@ -9619,7 +9646,7 @@ def eq_symbols(tex, names=(), whole=None):
                     i = i2; continue
                 if name in SYM_GREEK:
                     tok, i, exps = tail(s, j, "\\" + name)
-                    if tok not in SYMBOL_EXEMPT: add(tok)
+                    if tok not in SYMBOL_EXEMPT: add(tok, exps)
                     for a in exps: scan(a)
                     continue
                 i = j; continue   # any other command is an operator or a function: its arguments are read as the scan goes on
@@ -9631,15 +9658,18 @@ def eq_symbols(tex, names=(), whole=None):
                 if call and call.group(1) in SYM_WORDS: i += call.end(1); continue
                 run = run_at(s, i) or (call.group(1) if call else "")
                 if run:
-                    tok, i, exps = tail(s, i + len(run), run); add(tok)
+                    tok, i, exps = tail(s, i + len(run), run); add(tok, exps)
                     for a in exps: scan(a)
                     continue
                 word = re.match(r"[A-Za-z]{2,}", s[i:])
                 if word and (len(word.group(0)) > 2 or word.group(0) in ("ln", "lg")) and "\\" + word.group(0) in SYMBOL_EXEMPT: i += word.end(); continue   # log, exp, max written without the backslash
                 tok, i, exps = tail(s, i + 1, ch)
-                if not (tok in SYMBOL_EXEMPT and tok != "d"): add(tok)
+                if not (tok in SYMBOL_EXEMPT and tok != "d"): add(tok, exps)
                 for a in exps: scan(a)
                 continue
+            if ch == "_":   # under a bracket, not under a letter: ⟨x⟩_{act}, [X]_{air}
+                a, j = _tex_atom(s, i + 1)
+                if re.fullmatch(r"[A-Za-z]{2,}(?:[/,\-][A-Za-z]{2,})*", _sub_text(a)): i = j; continue
             i += 1
     scan(sym_clean(tex))
     return [t for t in out if t not in idx], idx
@@ -9701,7 +9731,7 @@ def card_symbols(m, c):
         names = {n for v in c.all("symbol") for mo in [SYMBOL_LINE.match(v)] if mo for n in [sym_name(mo.group(1))] if n}
         names |= {"T"} if any(mo and mo.group(1).strip().strip("$").strip() == "T" for v in c.all("symbol") for mo in [SYMBOL_LINE.match(v)]) else set()   # the card says what T is, so a T above a letter is that
         alone, known = {n for tex, _no in card_equations(c) for n in sym_alone(tex)}, concept_run(m); whole = lambda run: run in alone or known(run)
-        read = lambda tex: eq_symbols(tex, names, whole)
+        read = lambda tex, powers=None: eq_symbols(tex, names, whole, powers)
         for tex, no in card_equations(c):
             syms, ix = read(tex); eqs.append((tex, no, syms)); idx |= ix
         lines = symbol_lines(m, c, names, whole)
@@ -9727,8 +9757,14 @@ def candidates_text(m, c):
 
 def symbol_here(m, c, con, tex):
     """The symbols that stand for a concept in one equation of a card, as its symbol lines give them."""
-    st = card_symbols(m, c); toks, flat = set(st["read"](tex)[0]), sym_flat(tex)
-    return [l["sym"] for l in st["lines"] if l["concept"] == con and not l["bad"]
+    pw = {}; st = card_symbols(m, c); toks, flat = set(st["read"](tex, pw)[0]), sym_flat(tex)
+    def own(l):   # a line for \\kappa^{-1} beside one for \\kappa: each stands for the equations that print it so (2.3.16)
+        ps = lambda x: {p for _t, v in x.items() for p in v}; mine = {}; st["read"](l["sym"], mine)
+        if len(mine) != 1: return True
+        t0, p0 = next((t, v[0]) for t, v in mine.items()); here = ps({t: v for t, v in pw.items() if sym_covers(t0, t, st["idx"])})
+        rival = any(l2 is not l and l2["tokens"] == l["tokens"] and sym_flat(l2["sym"]) != sym_flat(l["sym"]) for l2 in st["lines"])
+        return p0 in here or not (p0 or rival)
+    return [l["sym"] for l in st["lines"] if l["concept"] == con and not l["bad"] and own(l)
             and (any(sym_covers(n, t, st["idx"]) for n in l["tokens"] for t in toks) or (sym_flat(l["sym"]) and sym_flat(l["sym"]) in flat))]
 
 
@@ -9801,18 +9837,19 @@ def cmd_symbols(m, args):
             c0 = need(m, rest[0])
             if c0.fam != "evidence": sys.exit(f"symbols: {c0.id} is not an evidence card (give a source, an evidence card, or --concept <concept>)")
             cards = [c0]
-    eqc, shown = [c for c in cards if c.all("equation")], 0
+    eqc, shown, inverse = [c for c in cards if c.all("equation")], 0, 0
     for c in eqc:
         st = card_symbols(m, c)
         if not st["owed"]: continue
         shown += 1
         print(f"{c.id} [{c.type}] {one(plain(c.title), 100)}")
         for tex, no, syms in st["eqs"]:
-            ow = [t for t in syms if t in st["owed"]]
-            print(f"  $${tex}$$" + (f" (eq. {no})" if no else "") + ("\n  owed: " + ", ".join(ow) if ow else "\n  every symbol linked"))
+            ow, pw = [t for t in syms if t in st["owed"]], {}; st["read"](tex, pw); inverse += any(set(pw.get(t, [""])) == {"-1"} for t in ow)
+            print(f"  $${tex}$$" + (f" (eq. {no})" if no else "") + ("\n  owed: " + ", ".join(sym_as_printed(t, pw) for t in ow) if ow else "\n  every symbol linked"))
         print("  " + candidates_text(m, c))
     n_eq, n_ow = sum(len(card_symbols(m, c)["eqs"]) for c in eqc), symbols_owing(m, eqc)
     if shown: print("\nFor each symbol owed a reader writes one line on the card, choosing the concept from the page and the card; the tool never writes one:\n  - symbol:: <LaTeX of the symbol> = [[<concept>]] — <what it is here>[; unit <unit>]\n  - symbol:: <LaTeX of the symbol> = none — <what it is, and why no concept>")
+    if inverse: print("Link the quantity as the page prints it: a symbol printed only as its reciprocal, \\kappa^{-1}, goes to the concept of the reciprocal, on a line written so (`- symbol:: \\kappa^{-1} = [[<concept>]] — …`), and never to the concept of \\kappa.")
     print(f"{n_ow} of {n_eq} equation{'s' * (n_eq != 1)} on {len(eqc)} card{'s' * (len(eqc) != 1)} {'has' if n_ow == 1 else 'have'} symbols not linked to a concept" + (f" ({rest[0]})" if rest else "") + ".")
 
 

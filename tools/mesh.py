@@ -904,8 +904,8 @@ def soft(t):
     return re.sub(r"[­​‌‍﻿]", "", t)
 
 
-REF_HEAD = r"\s*(?:REFERENCES AND NOTES|References and Notes|REFERENCES|References|LITERATURE CITED|Literature cited|BIBLIOGRAPHY|Bibliography)"
-REF_STOP = r"\s*(ACKNOWLEDG|Acknowledg|AUTHOR CONTRIBUTIONS|Author contributions|COMPETING|Competing interests|SUPPLEMENTARY MATERIALS|Supplementary Materials|Correspondence|METHODS\s*$|ONLINE METHODS|Online Methods\s*$|(?:Article\s+)?Methods\s*$)"  # 'Article Methods': Nature's running head glued to the heading (issue #52)
+REF_HEAD = r"\s*(?:(?:[IVX]{1,5}|\d{1,2})\.?\s+)?(?:REFERENCES AND NOTES|References and Notes|REFERENCES|References|LITERATURE CITED|Literature cited|BIBLIOGRAPHY|Bibliography)"
+REF_STOP = r"\s*(ACKNOWLEDG|Acknowledg|AUTHOR CONTRIBUTIONS|Author contributions|COMPETING|Competing interests|SUPPLEMENTARY MATERIALS|Supplementary Materials|Correspondence|METHODS\s*$|ONLINE METHODS|Online Methods\s*$|Conflicts? of [Ii]nterest|CONFLICTS? OF INTEREST|Declaration of [Ii]nterest|Publisher[’']s [Nn]ote|Additional (?:files|information)\b|How to cite this|Cite this article|(?:Article\s+)?Methods\s*$)"  # 'Article Methods': Nature's running head glued to the heading (issue #52)
 
 def ref_region(blocks):
     """The paragraphs holding a source's reference list: after a REFERENCES heading, or from the last paragraph that
@@ -917,7 +917,7 @@ def ref_region(blocks):
     for k, b in enumerate(ids):
         t = soft(blocks[b][1])
         if re.match(REF_HEAD + r"\s*$", t): starts.append(k + 1)                        # a heading on its own
-        elif re.match(REF_HEAD + r"\s+(?:\d{1,3}\.\s+[A-ZÀ-ɏ\"“(]|" + AY_HEAD + ")", t): starts.append(k)  # the list runs on after the heading, numbered or author-year
+        elif re.match(REF_HEAD + r"\s+(?:\d{1,3}\.\s+[A-ZÀ-ɏ\"“(]|" + AY_HEAD + ")", t) or ay_run_on(t): starts.append(k)  # the list runs on after the heading, numbered or author-year
     if not starts:
         firsts = [k for k, b in enumerate(ids) if re.match(r"\s*1\.\s+[A-ZÀ-ɏ]", blocks[b][1]) and k > len(ids) * 0.4]
         starts = [firsts[0]] if firsts else []
@@ -933,7 +933,7 @@ def ref_region(blocks):
                 t = soft(blocks[b][1])
                 if re.match(REF_STOP, t): break
                 if re.match(r"\s*(NATURE |©|ARTICLES\s*$|RESEARCH\s*\||Published online|\d{1,4}\s*$)", t): continue  # page furniture
-                region.append((b, re.sub(REF_HEAD + r"\s+(?=\d{1,3}\.\s|" + AY_HEAD + ")", "", t, count=1)))
+                region.append((b, ay_run_on(t) or re.sub(REF_HEAD + r"\s+(?=\d{1,3}\.\s|" + AY_HEAD + ")", "", t, count=1)))
             # A 'list' that runs over half the text up to a later reference heading is the paper's body, after the reference
             # list of the preceding article bound into the same PDF (a scanned journal issue): it is not a reference list (issue #122)
             if len(heads) > 1 and len(region) > len(ids) / 2: continue
@@ -980,6 +980,149 @@ def split_refs_author_year(text):
     return out
 
 
+# ---- an author-year list read author by author (2.3.16) ----
+UP_ = r"[^\W\d_a-zà-öø-ÿ]"   # a capital letter, Ł and Š with it
+AY_PART = r"(?:(?:[Dd]e|[Vv][ao]n|[Dd][aiou]|[Dd]e[lnr]|[Ll][ae]|[Tt]e[nr]|[Dd][ao]s|[Zz]u[rm]?|[Ee]l|[Aa]l|[Ss]t\.?|[Dd]es|’t|'t)[\s\-]){0,3}"
+AY_SUR = AY_PART + r"(?:[Dd]['’])?" + UP_ + r"[^\W\d_'’\-]*(?:['’\-]\s?[^\W\d_]+)*(?:\s(?:da|de|del|der|di|dos|du|van|von)\s" + UP_ + r"[^\W\d_'’\-]+)?"
+AY_INIT = r"(?:" + UP_ + r"\.(?:\s?-?\s?" + UP_ + r"\.){0,4}(?:\s?" + UP_ + r"(?![\w'’.]))?|" + UP_ + r"(?:-?" + UP_ + r"){0,3}(?![\w'’]))"
+AY_JR = r"(?:,?\s(?:Jr|Sr|II|III|2nd|3rd)\b\.?)?"
+AY_AUTHOR = [re.compile(p) for p in (
+    r"(?P<s>" + AY_SUR + r"(?:\s" + UP_ + r"[^\W\d_]+)?),\s*(?P<i>" + AY_INIT + r")" + AY_JR,                          # Snitz, K.  /  ABAFFY, T.
+    r"(?P<s>" + AY_SUR + r"(?:\s" + UP_ + r"[^\W\d_]*[a-zà-öø-ÿ][^\W\d_]*)?)(?:\s(?:Jr|Sr|II|III)\b\.?)?\s(?P<i>(?:" + UP_ + r"\.){1,4}(?:\s(?:de|van|von|di|da)(?=,))?|" + UP_ + r"(?:-?" + UP_ + r"){0,3}(?![\w'’]))" + AY_JR,   # Snitz K  /  De Valois RL
+    r"(?P<s>" + AY_SUR + r"),\s(?P<i>" + UP_ + r"[a-zà-öø-ÿ][^\W\d_]*(?:[\s\-]" + UP_ + r"(?:\.|[^\W\d_]+))*)",           # Snitz, Kobi M.
+    r"(?P<i>(?:" + UP_ + r"\.\s?-?\s?){1,4})\s?(?P<s>" + AY_SUR + r")",                                                 # K. Snitz, after the first author
+    r"(?P<i>" + UP_ + r"[a-zà-öø-ÿ]+(?:[\s\-]" + UP_ + r"(?:\.|[^\W\d_]*))*|" + UP_ + r"{1,3})\s(?P<s>" + AY_SUR + r")(?=\s*(?:[.,;(]|and\s|&))")]   # Kobi Snitz  /  K Snitz, likewise
+AY_SEP = re.compile(r"\s*(?:[,;]\s*(?:and(?=\s|" + UP_ + r")|&;?|…|\.\.\.)?|\s(?:and(?=\s|" + UP_ + r")|&;?))\s*")
+AY_ETAL = re.compile(r"\s*,?\s*(?:…\s*)?\bet\.?\s+al\b\.?|\s*,?\s*and\s(?:others|colleagues)\b")
+AY_THEN = re.compile(r"\s*[.,:;]?\s*(?:\(?\s*\b[Ee]ds?\b\.?\s*\)?[.,]?\s*)?(?:\((?P<a>(?:1[5-9]|20)\d{2})[a-z]?(?:[,\s][^()]{0,30}|[-–/]\d{2,4})?\)|(?P<b>(?:1[5-9]|20)\d{2})[a-z]?(?=[.,:;)\s]))\s*[.,:;]?")
+
+def mend_accents(t):
+    """'Bartho ́ P', 'Mu ¨ ller': an accent that the PDF set beside its letter goes back on it."""
+    sign = {"´": "\u0301", "¨": "\u0308", "`": "\u0300", "ˆ": "\u0302", "˜": "\u0303"}
+    def put(mo):   # on the letter before it, or, where that letter carries no such accent (Mu ˜noz), on the one after
+        a, x, sp, b = mo.group(1), sign.get(mo.group(2), mo.group(2)), mo.group(3), mo.group(4); own = "nNaAoO" if x == "\u0303" else "aeiouyAEIOUYıcnszrgCNSZRG"
+        return a + x + (sp if b[:1].isupper() else "") + b if a in own or b[:1] not in own or not b else a + b + x
+    t = re.sub(r"([^\W\d_])\s?([´¨`ˆ˜]|[\u0300-\u036f](?=\s?[a-zà-öø-ÿı]))(\s?)([^\W\d_])", put, t).replace("ı\u0301", "i\u0301")
+    t = re.sub(r"(?<=[^\W\d_])€([aouAOU])", lambda mo: mo.group(1) + "\u0308", t)   # H€ausser, in one publisher's font
+    return unicodedata.normalize("NFC", re.sub(r"([^\W\d_])\s?([\u0300-\u036f])\s?(?=[a-zà-öø-ÿ])|([^\W\d_])\s?([\u0300-\u036f])", lambda mo: (mo.group(1) or mo.group(3)) + (mo.group(2) or mo.group(4)), t))
+
+def ay_people(t, pos=0):
+    """The author list that begins at a place of a text: (['Snitz, K.', …], whether it says et al., where it ends), or
+    None. Author by author, so that a list of forty names or a name with a particle ends where it ends."""
+    out, others = [], False
+    while True:
+        hits = [mo for rx in (AY_AUTHOR if out else AY_AUTHOR[:3]) for mo in [rx.match(t, pos)] if mo]
+        if not hits: break
+        mo = max(hits, key=lambda h: h.end()); ini = mo.group("i").strip()
+        given = re.search(r"[a-zà-öø-ÿ.]", ini)   # a name, or initials with their stops: as printed
+        out.append(" ".join(mo.group("s").split()) + ", " + (" ".join(ini.split()) if given else " ".join(c + "." for c in re.findall(UP_, ini)))); end = mo.end()
+        et = AY_ETAL.match(t, end)
+        if et: others = True; end = et.end(); break
+        sep = AY_SEP.match(t, end)
+        if not sep: break
+        pos = sep.end()
+    if not out: return None
+    return out, others, end
+
+REF_LINKS = re.compile(r"\s*(?:\b(?:PMID|PMCID):?\s*(?:PMC)?\d+|(?:\bdoi:?\s*)?(?:https?://(?:dx\.)?doi\.org/|\bdoi:\s*|(?<![\w/])(?=10\.\d{4,9}/))10\.\d{4,9}/\S+|https?://\S+|\bwww\.\S+|\[?\b(?:CrossRef|Medline|PubMed|Google Scholar|Web of Science|Abstract/FREE(?: Full Text)?|Free Full Text|Full Text)\b\]?|\bEpub\s[\w ]{4,16})[.,;]?", re.I)
+
+def ref_links(raw):
+    """(an entry without its DOI, links, PubMed ids and link words, the DOI, the first other address): what a publisher
+    prints after the pages, and what the title swallowed with journal and volume when nobody took it off (2.3.16)."""
+    t = re.sub(r"\b10\.\s+(?=\d{4,9}/)", "10.", re.sub(r"(https?://\S*?[./])\s+(?=[a-z])|(\b10\.\d{4,9}/)\s+", lambda mo: mo.group(1) or mo.group(2), raw))
+    t = re.sub(r"(\b10\.\d{4,9}/\S*[./_\-])\s+(?=[a-z]*\d[\w.\-()]*(?:[,.;]?\s*(?:PMID|$)|,))", r"\1", t)   # a DOI broken at the end of a line
+    d = re.search(r"\b(10\.\d{4,9}/[^\s,;]+[^\s,;.])", t); u = next((x for x in re.findall(r"https?://\S+", t) if "doi.org" not in x), "")
+    doi = d.group(1) if d else ""
+    if doi.endswith(")") and doi.count(")") > doi.count("("): doi = doi[:-1]
+    return " ".join(REF_LINKS.sub(" ", t).split()).strip(" ,;"), doi, re.sub(r"[.;,)]+$", "", u)
+
+def ay_fields(raw):
+    """The fields of an entry that begins with its authors, whatever the punctuation between them, or None: the year
+    right after them, or after the journal ('Chem Senses. 1977:2(3):267–281'). Volume and pages are read with a comma or
+    a colon between them, and the journal is what stands before the volume."""
+    t, doi, url = ref_links(mend_accents(raw)); got = ay_people(t)
+    if not got: return None
+    people, others, end = got; yr = AY_THEN.match(t, end)
+    if yr: year, tail = yr.group("a") or yr.group("b"), t[yr.end():]
+    else:
+        tail = re.sub(r"^[\s.:,]+", "", t[end:]); ys = list(re.finditer(r"[\s(]((?:1[5-9]|20)\d{2})[a-z]?(?=\s*[:;.,)]|\s*$)(?:\s[A-Z][a-z]{2}(?:\s\d{1,2})?)?\)?", tail))
+        if not ys: return None
+        mo = next((y for y in ys if re.match(r"\s*[:;]\s*\d", tail[y.end():])), ys[-1]); year = mo.group(1)
+        tail = tail[:mo.start()].rstrip(" .,") + " " + re.sub(r"^\s*[:;,.]\s*", "", tail[mo.end():])
+    core = " ".join(tail.split()).strip(" .,;")
+    core = re.sub(r"\s*\b(\d{1,4})\s*(?:\(\s*(?:Suppl\.?\s*)?[\w–\-/ ]+\s*\))?\s*[:,]\s*(?:pp?\.\s*)?(?=[A-Za-z]{0,3}\d[\w.]*(?:\s?[–\-]\s?[A-Za-z]?\d+)?(?:\.e\d+)?$)", r" \1, ", core)   # 7:20, 30(5), 342–361 and 'Journal, 17, 55' are all 'Journal 17, 55'
+    core = re.sub(r"(?<=\d)\s?([–\-])\s?(?=[A-Za-z]?\d+$)", r"\1", core)
+    core = re.sub(r"[,.;]\s+(?=\d{1,4}, [A-Za-z]{0,3}\d[\w.–\-]*$)", lambda mo: ("." if mo.group(0)[0] == "." else "") + " ", core)
+    f = parse_ref(f"Anon, {core} ({year}). " + (f"https://doi.org/{doi}" if doi else url))
+    f.update(authors="; ".join(people) + ("; others" if others else ""), year=year, raw=raw, doi=doi, url=f"https://doi.org/{doi}" if doi and "doi.org" in raw else url)
+    if f.get("title"): f["title"] = re.sub(r"\s*\((?:1[5-9]|20)\d{2}[a-z]?\)$", "", f["title"])
+    if f.get("kind") != "article": return ay_other(f, core, raw)
+    return f
+
+def ay_other(f, body, raw):
+    """An author-year entry with no journal and volume: a preprint, software, a chapter or a book, told apart by what the entry names (issue #49)."""
+    srv = re.search(r"(?:^|[.,]\s*)(bioRxiv|medRxiv|ChemRxiv|arXiv|Research Square|Preprints|PsyArXiv|SSRN)\b[^()]*$", body)
+    ch = re.search(r"[.,?]\s+[Ii]n:?\s+(?=[A-Z])", body)
+    if srv: f.update(kind="preprint", title=body[:srv.start()].strip(" .,"))
+    elif re.search(r"\b(?:R package|Python package|MATLAB toolbox|software)\b|\b[Vv]ersion\s+\d", body):  # named as software; a bare number such as 18.1.0 is too often a DOI's or an address's digits
+        pm = re.search(r"\s*\(([^()]*)\)$", body); t_ = body[:pm.start()] if pm else body
+        f.update(kind="software", title=re.split(r",\s*(?=(?:R|Python) package\b|[Vv]ersion\s+\d)", t_)[0].strip(" .,"))
+        if pm: f["publisher"] = pm.group(1).split(":")[-1].strip()
+    elif f.get("kind") == "incollection": pass
+    elif ch: f.update(kind="incollection", title=body[:ch.start()].strip(" .,"), booktitle=re.split(r"\s*\(?\b[Ee]ds?\b", body[ch.end():])[0].strip(" .,(") or f.get("booktitle", ""))
+    else:
+        pm = re.search(r"\s*\(([^()]*)\)$", body)
+        if pm and not re.fullmatch(r"(?:19|20)\d{2}[a-z]?", pm.group(1).strip()): f.update(kind="book", publisher=pm.group(1).split(":")[-1].strip(), title=body[:pm.start()].strip(" .,"))
+    return f
+
+def ay_entries(region):
+    """An author-year list split author by author, or, where that finds next to nothing, at each surname with a year near it."""
+    new, old = ay_list(region), split_refs_author_year(" ".join(t for _b, t in region))
+    return new if len(new) * 2 >= len(old) else old
+
+def ref_merged(raw):
+    """Whether an entry looks like two works run together: two DOIs, or two volumes each with a range of pages."""
+    t = " ".join(raw.split()); dois = {d.rstrip(".,;)").lower() for d in re.findall(r"\b10\.\d{4,9}/[^\s,;]+", t)}
+    return len(dois) > 1 or len(re.findall(r"\b\d{1,4}\s*(?:\(\s*[\w–\-/ ]+\)\s*)?[:,]\s*[A-Za-z]?\d+\s?[–\-]\s?[A-Za-z]?\d+", REF_LINKS.sub(" ", t))) > 1
+
+def ay_run_on(t):
+    """The list that runs on after its heading in one paragraph, 'References Amoore JE (1963) Title …', without the heading; "" otherwise."""
+    mo = re.match(REF_HEAD + r"\s+", t); got = ay_people(t, mo.end()) if mo else None
+    return t[mo.end():] if got and AY_THEN.match(t, got[2]) else ""
+
+def ay_list(region):
+    """The entries of an author-year list, [(n, text)], from its paragraphs [(id, text)] (2.3.16). An entry begins where
+    an author list begins, at the start of a paragraph or after the end of a sentence, a number or a link, and is followed
+    by its year, or, in a list that prints the year after the journal ('Amoore JE. Title. J. 1977:2(3):267'), by its title.
+    What stands before the first entry is left out."""
+    paras = [mend_accents(soft(t)) for _b, t in region]; text, opens = "", set()
+    for t in paras:
+        t = " ".join(t.split())
+        if text: text += " "
+        opens.add(len(text)); text += t
+    dated, titled = [], []
+    pos = 0
+    for mo in re.finditer(r"(?:^|(?<=[\s*•\]]))(?=[^\W\d_]|’t)(?!(?:Medline|CrossRef|PubMed|Google Scholar|Scholar|DOI|PMID)\b)", text):
+        s = mo.start()
+        if s < pos: continue
+        before = text[max(0, s - 80):s].rstrip(" *•")
+        if s not in opens and before and not re.search(r"(?:[.)\]\d>/]|\b(?:Medline|CrossRef|PubMed|Scholar|Abstract|Text|PDF)|[^\s,;]*\d[^\s,;]*)$", before): continue   # the last: a DOI or a page that ends in a letter
+        got = ay_people(text, s)
+        if not got: continue
+        people, others, end = got; yr = AY_THEN.match(text, end)
+        if yr: dated.append((s, people[0])); pos = yr.end()
+        elif re.match(r"\s*[.:]\s+[^\W\d_a-z]", text[end - 1:]) or re.match(r"\s*[.:]\s+[^\W\d_a-z]", text[end:]): titled.append((s, people[0])); pos = end
+    if len(titled) > 3 * len(dated):   # the year stands after the journal: an entry holds one, and does not begin inside another's
+        starts = sorted(s for s, _p in titled + dated)
+        starts = [s for k, s in enumerate(starts) if re.search(r"\b(?:1[89]|20)\d{2}\b", text[s:(starts[k + 1] if k + 1 < len(starts) else len(text))])]
+    else: starts = [s for s, _p in dated]
+    keep = []
+    for s in starts:
+        if keep and s - keep[-1] < 40: continue
+        keep.append(s)
+    return [(k + 1, text[s:(keep[k + 1] if k + 1 < len(keep) else len(text))].strip()) for k, s in enumerate(keep)]
+
+
 def ref_order(n):
     """Sort key for a reference number as written: the main list's '12' before the supplement's own 'S3' (issue #28)."""
     s = str(n).strip()
@@ -1020,6 +1163,8 @@ def parse_ref_plos(raw):
 def parse_ref_author_year(raw):
     """The fields of an author-year entry, 'Snitz, K., Yablonka, A. (2013). Title. Journal 9, e1003184.' The year is
     moved to the end so that the same field parser reads it as it reads a numbered entry (issue #5)."""
+    named = ay_fields(raw)
+    if named: return named
     mo = AY_YEAR.search(raw)
     if not mo: return parse_ref(raw)
     who = re.sub(r",?\s*(?:and|&)\s*$", "", re.sub(r"[,;]\s*$", "", raw[:mo.start()].strip())).strip()
@@ -1075,18 +1220,25 @@ def parse_entry(raw, style="numbered"):
 def author_year_cites(main, refs):
     """{entry number: paragraphs citing it} for an author-year list: '(Snitz et al. 2013)', '(Snitz and Sobel, 2013)',
     'Snitz et al. (2013)', with the letter of '2013a' kept (issue #5)."""
-    want = {}
+    want, who, short = {}, {}, defaultdict(list)
+    def named(ns, words):   # Cleland and Linster 2002 is not Cleland et al. 2002: where several entries fit, the names decide (2.3.16)
+        if len(ns) < 2: return ns
+        if re.search(r"\bet\.?\s+al\b", words): return [n for n in ns if len(who[n]) > 2] or ns
+        two = re.search(r"(?:\band|&)\s+(" + SURNAME + r")", words)
+        return ([n for n in ns if len(who[n]) == 2 and who[n][1] == squeeze(two.group(1))] if two else [n for n in ns if len(who[n]) == 1]) or ns
     for n, raw in refs:
         f = parse_entry(raw, "author-year")
         sur = squeeze(first_surname(f.get("authors")) or raw.split(",")[0])
         yr = (f.get("year") or "").strip()
-        if sur and yr: want.setdefault((sur, yr), []).append(n)
+        if sur and yr: want.setdefault((sur, yr), []).append(n); who[n] = [squeeze(first_surname(a)) for a in (f.get("authors") or "").split(";") if a.strip()]
+        ws = first_surname(f.get("authors")).split()
+        for w in {squeeze(" ".join(ws[k:])) for k in range(1, len(ws))} | {squeeze(ws[0])} if yr and len(ws) > 1 else (): short[w, yr].append(n)   # the text's reading of 'Delgado Ruiz' or 'van der Berg' may take one word of it
     at = defaultdict(set)
     for b, (_pg, raw_) in main.items():
         t = soft(raw_)
         for mo in re.finditer(r"(" + SURNAME + r")(?:[^()]{0,60}?)??[\s,]*(?:et al\.?|and\s+" + SURNAME + r"|&\s*" + SURNAME + r")?[\s,]*\(?((?:19|20)\d{2})([a-z])?\)?", t):
             key = (squeeze(mo.group(1)), mo.group(2) + (mo.group(3) or ""))
-            for n in want.get(key, []) or want.get((key[0], mo.group(2)), []): at[n].add(b)
+            for n in named(want.get(key, []) or want.get((key[0], mo.group(2)), []) or short.get(key, []), mo.group(0)): at[n].add(b)
     return at
 
 
@@ -1126,6 +1278,9 @@ FURNITURE = [r"\s*Downloaded from \S+ by \S+ on [A-Z][a-z]+ \d{1,2}, \d{4}(?: fr
              r"\s+pnas\.org(?=\s|$)",
              r"\s*\bll(?:\s+OPEN\s+ACCESS)?(?:\s+Article)?(?=\s|$)",  # Cell Press's page head, and its footer: 'Current Biology 30, 2574–2587, July 6, 2020 2585 Article' (issue #49)
              r"\s*(?:\bArticle\s+)?(?:\b\d{1,4}\s+)?\b[A-Z][A-Za-z&]*(?:\s+(?:[A-Z][A-Za-z&]*|of|and|in))*\s+\d{1,4},\s+[\w–\-.]+,\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}(?:\s+\d{1,4}(?=\s|$))?(?:\s+Article\b)?",
+             r"\s*\b[A-Z][\w\-]+(?:\s+et al\.?|\s+and\s+[A-Z][\w\-]+\.?)\s+eLife\s+\d{4};\d+:e\w+\.(?:\s+DOI:\s+(?:https?://\S+|10\.\S+))?(?:\s+\d{1,3} of \d{1,3})?(?:\s+(?:Research article|Research advance|Short report|Tools and resources))?(?:\s+(?:Neuroscience|Computational and Systems Biology|Physics of Living Systems|Cell Biology|Structural Biology and Molecular Biophysics|Biochemistry(?: and Chemical Biology)?))*(?=\s|$)",  # eLife's foot and head (2.3.16)
+             r"\s*(?:\b\d{3,5}\s•\s)?(?:\b[A-Z][\w\-]+\s(?:et al\.|and\s[A-Z][\w\-]+)\s•\s(?:[\w\-,:]+\s){1,8}?)?\bJ\. Neurosci\., [A-Z][a-z]+ \d{1,2}, \d{4}\s•\s[\d():–\-]+(?:\s•\s\d{3,5})?(?=\s|$)",
+             r"\s*\bFrontiers in [A-Z][\w ]+ \| [\w ]+ [A-Z][a-z]+ \d{4} \| Volume \d+ \| Article \w+ \| \d+(?=\s|$)", r"\s*\bwww\.frontiersin\.org(?=\s|$)",
              r"\s*\bSTAR\s*[+★]?\s*METHODS\b.*$",  # the STAR Methods that follow the last entry are not part of it
              r"\s\d{1,3} of \d{1,3}(?=\s+https?://|\s*$)"]  # a page counter, "6 of 6", once what followed it is gone
 
@@ -15163,9 +15318,9 @@ def cmd_refs(m, pid, force=False):
     bl = {k: v for k, v in m.blocks(pid).items() if k[0] == "b"}
     region = ref_region(bl)
     refs, style = split_refs(" ".join(t for _b, t in region)), "numbered"
-    if len(refs) < 2:  # an author-year list, common in chemical senses, psychophysics and food science (issue #5)
-        ay = split_refs_author_year(" ".join(t for _b, t in region))
-        if len(ay) > len(refs): refs, style = ay, "author-year"
+    if len(refs) < 2 or cites_by_name(m, pid):  # an author-year list, common in chemical senses, psychophysics and food science (issue #5); a volume and a page can look like the numbers of a few entries (2.3.16)
+        ay = ay_entries(region)
+        if len(ay) > 2 * len(refs): refs, style = ay, "author-year"
     if not refs: sys.exit(f"{pid}: no reference list found in {pid}_text.md. Check that the list is in the anchored text, or write {pid}_refs.md by hand in the same format")
     inref = {b for b, _t in region}  # every paragraph of the list, so the Methods between a split list's two parts still count as text (issue #23)
     main = {b: v for b, v in bl.items() if b not in inref}
@@ -15180,7 +15335,7 @@ def cmd_refs(m, pid, force=False):
     sregion = ref_region(sbl) if sbl else []
     srefs, sstyle, left_out = split_refs(" ".join(t for _b, t in sregion)), "numbered", 0
     if len(srefs) < 2 and sregion:
-        say = split_refs_author_year(" ".join(t for _b, t in sregion))
+        say = ay_entries(sregion)
         if len(say) > len(srefs): srefs, sstyle = say, "author-year"
     if srefs and sum(1 for _n, raw in srefs if re.search(r"\b(?:1[89]|20)\d{2}[a-z]?\b", raw)) * 2 < len(srefs):
         left_out, srefs = len(srefs), []  # a numbered protocol or algorithm: few of its entries carry a year
@@ -15202,6 +15357,14 @@ def cmd_refs(m, pid, force=False):
     if left_out: print(f"  a numbered list of {left_out} entries in the supplement was not taken for references: fewer than half carry a year (a protocol or an algorithm?). If it is a reference list, add its entries to the file by hand as S1 onwards")
     thin = [n for n, raw in refs if not pr(raw, n).get("year") or not pr(raw, n).get("authors")]
     if thin: print(f"  check by hand: references {', '.join(map(str, thin[:20]))} parsed without a year or authors")
+    two = [(n, raw) for n, raw in refs if ref_merged(raw)]
+    if two: print(f"  check by hand: {len(two)} entr{'ies' if len(two) > 1 else 'y'} look{'s' * (len(two) == 1)} like two works run together (a second DOI, or a second volume with pages): " + "; ".join(f"{n} “…{one(raw[-60:], 60)}”" for n, raw in two[:12]) + (" …" if len(two) > 12 else "")
+                  + ". Split them in the file, so that every work has its own entry; the count of entries agreeing with the paper's does not show this")
+    if style == "author-year":
+        names = [(n, squeeze(ascii_fold(first_surname(pr(raw, n).get("authors"))))) for n, raw in refs if str(n)[:1] != "S"]
+        odd = [b for a, b, c in zip(names, names[1:], names[2:]) if a[1] and b[1] and c[1] and a[1][:3] <= c[1][:3] and not a[1][:3] <= b[1][:3] <= c[1][:3]]
+        if odd and len(odd) * 6 < len(names): print(f"  check by hand: {len(odd)} entries stand out of the alphabet, so an entry may begin in the wrong place or hide its first author: " + ", ".join(f"{n} ({s})" for n, s in odd[:12]) + (" …" if len(odd) > 12 else ""))
+        print("  a work by an organisation has no author list to be found by, and stays at the end of the entry before it: compare the entries with the printed list, not only their count")
 
 
 def cite_places(m, pid, main, top, pos=None, part=""):

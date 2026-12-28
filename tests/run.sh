@@ -8640,6 +8640,49 @@ for k, (a, s, c) in enumerate([("The films were loaded in water with 5 mM of dis
 pdf = os.path.join(os.path.dirname(f), "P009.pdf"); doc.save(pdf); at = mesh.cite_places(mesh.Mesh("."), "P009", T, 9); os.remove(pdf)
 assert dict(at) == {3: {"b0002"}, 4: {"b0003"}, 5: {"b0004"}}, dict(at)
 PY
+
+# an author-year list is read author by author: entries end where they end, titles stop at the journal, and what is run together is named
+rm -rf "$T/rb4"; cp -r "$ROOT/demo-vault" "$T/rb4"; cd "$T/rb4"; cp "$MESH" tools/mesh.py; bad=0; mkdir sources/P009
+cat > sources/P009/P009_text.md <<'TXT'
+# P009 anchored text
+
+## Page 1
+
+Imprinted films lose capacity on heating (Smith et al., 2021; Garcia and Lee, 2019). ^b0001
+
+The control was set as before (Garcia et al., 2019), and swelling was found by Delgado Ruiz and Olsen (2018). ^b0002
+
+A film that is dried keeps its cavities (Xu et al., 2015; Muñoz-Vega et al., 2016; Ørsted, 2009). ^b0003
+
+## Page 2
+
+References Delgado Ruiz M, Olsen K. 2018. Swelling of cross-linked films. Journal of Test Polymers 14:131–137. DOI: https://doi.org/10. 1016/j.jtp.2018.02.011, PMID: 11111111 Garcia P, Lee K. 2019. Heat and the imprinted film. Polymer Tests 7:20–31. DOI: https://doi.org/10.1000/pt.2019.7, PMID: 22222222 Garcia P, Lee K, Park J, van der Berg AA, De Vries RL, Kim S, Novak T, Horvath B, Ito M, Sato Y, Tanaka H, Suzuki R, Silva C, Rossi F, Weber D, Meyer L, Dubois N, Moreau E, Lopez I, Costa V, ^b0004
+
+Nilsson O. 2019. Controls for imprinting. Test Chem 33(4):40–48. DOI: https://doi.org/10.1000/tc.33.40 ^b0005
+
+Mu ̃noz-Vega J, Chen X, Li Y. 2016. Cavities in dry films. Test Chem 30:8–18. Polymer Standards Institute. 2012. Rules for testing films. J Rules 3:1–9. ^b0006
+
+Ørsted H. 2009. Drying. Test Chem 23:100–110. Smith A, Jones B, et al. 2021. Capacity on heating. J Test Mater 12:e1006175. CrossRef Medline Xu W, Ahn D, Ito K. 2015. Cavities that last. Polymer Tests 3:77–80. ^b0007
+
+Conflict of interest. The authors declare none. ^b0008
+TXT
+python3 tools/mesh.py refs P009 > r1.txt; R=$(ls sources/P009*/P009_refs.md); entry() { sed -n "/^## $1\$/,/^## /p" $R; }
+grep -q "^P009: 7 references (author-year list)" r1.txt || bad=1
+entry 1 | grep -q "^- authors:: Delgado Ruiz, M\.; Olsen, K\.$" && entry 1 | grep -q "^- title:: Swelling of cross-linked films$" && entry 1 | grep -q "^- journal:: Journal of Test Polymers$" && entry 1 | grep -q "^- volume:: 14$" && entry 1 | grep -q "^- pages:: 131--137$" && entry 1 | grep -q "^- doi:: 10.1016/j.jtp.2018.02.011$" && entry 1 | grep -q "^- kind:: article$" || bad=1
+entry 3 | grep -q "^- authors:: Garcia, P\.; .*; van der Berg, A\. A\.; De Vries, R\. L\.; .*Nilsson, O\.$" && entry 3 | grep -q "^- volume:: 33$" || bad=1   # twenty-one authors over a paragraph break
+entry 1 | grep -q "^- cited_at:: b0002$" && entry 2 | grep -q "^- cited_at:: b0001$" && entry 3 | grep -q "^- cited_at:: b0002$" || bad=1   # Garcia and Lee 2019 is not Garcia et al. 2019
+entry 4 | grep -q "^- authors:: Muñoz-Vega, J\." && entry 6 | grep -q "^- authors:: Smith, A\.; Jones, B\.; others$" && entry 6 | grep -q "^- pages:: e1006175$" && ! entry 7 | grep -q "Conflict" || bad=1
+grep -q "check by hand: 1 entry looks like two works run together (a second DOI, or a second volume with pages): 4 " r1.txt && grep -q "a work by an organisation has no author list to be found by" r1.txt || bad=1
+python3 - <<'PY' || bad=1
+import sys; sys.path.insert(0, "../rb")
+from rb import mesh
+f = mesh.parse_entry("Smith AB, Garcia P. Specific binding and the concept of the site. Test Chem. 1977:2(3):267–281. doi:10.1093/tc/2.3.267", "author-year")   # the year after the journal
+assert (f["authors"], f["year"], f["title"], f["journal"], f["volume"], f["pages"]) == ("Smith, A. B.; Garcia, P.", "1977", "Specific binding and the concept of the site", "Test Chem", "2", "267--281"), f
+t = "Smith AB. One site. Test Chem. 1977:2(3):267–281. Weber D, Ito M. Two sites. J Test. 1980:4(1):1–9. Xu W. Three sites. J Test. 1981:5:10–19."
+assert [n for n, _r in mesh.ay_list([("b0001", t)])] == [1, 2, 3]
+assert mesh.ref_region({"b0001": (1, "The text."), "b0002": (2, "IX. REFERENCES"), "b0003": (2, "Smith AB (1977) One site. Test Chem 2:267-281.")}) == [("b0003", "Smith AB (1977) One site. Test Chem 2:267-281.")]
+PY
+[ $bad = 0 ] && pass "refs reads an author-year list author by author, takes journal, volume and DOI out of the title, tells Garcia and Lee from Garcia et al., and names the entries that look merged" || { cat r1.txt $R; fail "refs: an author-year list"; }
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"   # end of part B
 
 echo "ALL TESTS PASSED"

@@ -8550,4 +8550,54 @@ cksum "$S9/P009_text.md" | cmp -s - ck1 || bad=1   # ground truth is not rewritt
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 else echo "skip the lost-character tests: PyMuPDF not installed"; fi
 
+# 2.3.16, part B: reading the paper right
+export BRAIN_MESH_NO_MARK=1; rm -rf "$T/rb"; cp -r "$ROOT/demo-vault" "$T/rb"; cd "$T/rb"; cp "$MESH" tools/mesh.py
+cat > rb.py <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("mesh", "tools/mesh.py"); mesh = importlib.util.module_from_spec(spec); spec.loader.exec_module(mesh)
+PY
+# a lost unit or sign: a card is named only where every printed occurrence of its number was misread
+cat > ga.md <<'CARDS'
+=== P009-demo-2024-loading
+---
+type: source
+status: extracted
+updated: 2026-12-01
+---
+# Demo (2024) Loading of imprinted films
+
+**What it is.** Written for the test.
+
+## Cards from this source
+<!--AUTO:START-->
+<!--AUTO:END-->
+
+## Codes
+- kind:: paper
+- authors:: Demo, A.
+- year:: 2024
+- coverage:: all | full | one page
+CARDS
+python3 tools/mesh.py split ga.md > /dev/null; S9=$(ls -d sources/P009*)
+card9() { printf -- '=== P009-%s\n---\ntype: method\nstatus: measured\nupdated: 2026-12-01\n---\n# %s\n\n%s\n\n## Codes\n%s- concepts:: [[water]], [[binding-capacity]]\n- anchor:: %s\n' "$1" "$2" "$2" "$4" "$3"; }
+{ card9 001-loaded-at-25-mm "The films were loaded at 25 mM in water" b0001 ""; card9 002-set-s18-in-the-first-step "Set S18 was cut into films in the first step" b0002 ""
+  card9 003-seventy-percent "The films kept 70 percent of their capacity" b0003 "- value:: [[binding-capacity]] = 70 %
+"; } > ga2.md; python3 tools/mesh.py split ga2.md > /dev/null
+text9() { printf '# P009 anchored text (PyMuPDF, glyphs read)\n\n## Page 1\n\nThe films were loaded with the template at 25 ⟦m|μ?⟧M in water. ^b0001\n\nThe films of the 1 ⟦8|°?⟧ step were cut from set S18. ^b0002\n\nAfter one cycle the films kept ⟦B|∼?⟧70%% of their capacity. ^b0003\n\n%s ^b0004\n' "$1" > $S9/P009_text.md; }
+bad=0; text9 "Nothing else was measured."; python3 tools/mesh.py check P009 > ga1.txt 2>&1 || true
+grep -q "^warn  P009-001: says '25 mM' where the page prints '25 μM'" ga1.txt && grep -q "^warn  P009-003: gives 70 where the page prints '∼70'" ga1.txt && ! grep -q "P009-002: says" ga1.txt || bad=1   # the 18 of a name is no 1 8
+text9 "The stock held 25 mM of the template, and in the controls 70% was kept."; python3 tools/mesh.py check P009 > ga2.txt 2>&1 || true; python3 tools/mesh.py anchor P009 --glyphs > ga3.txt
+! grep -q "where the page prints" ga2.txt && grep -q "the page prints 25 μM, not 25 mM · cards anchored there: P009-001 · ^b0004 prints 25 mM as well, so no card is named$" ga3.txt || bad=1
+python3 - <<'PY' || bad=1
+import glob, sys; sys.path.insert(0, ".")
+from rb import mesh   # one phrase in two legends of a page, and a place at the end of a paragraph: each find of the PDF goes to its own paragraph
+open(glob.glob("sources/P009*/P009_text.md")[0], "w", encoding="utf-8").write("# P009 anchored text (PyMuPDF)\n\n## Page 1\n\n(D) Two films in 25 mM template (blue). ^b0001\n\n(F) Two films in 25 mM template (blue) or none. ^b0002\n\nHalf was lost at 200 mM. ^b0003\n\nThe films were dried. ^b0004\n")
+m = mesh.Mesh("."); one = [1, "m", "μ", "shape", "Two films in 25 ", "M template (b", "F"]
+mesh.glyph_finds = lambda m, pid, part="": [one, list(one), [1, "m", "μ", "shape", "f was lost at 200 ", "M. The films", "F"]] if not part else []
+xs = mesh.glyph_places(m, "P009"); assert [x["para"] for x in xs] == ["b0001", "b0002", "b0003"], xs
+assert not any(mesh.glyph_elsewhere(m, "P009", x, mesh.glyph_misread(x)) for x in xs)
+PY
+[ $bad = 0 ] && pass "a card is said to have a wrong unit or to lack a sign only where every printed occurrence of the number was misread" || { cat ga1.txt ga2.txt ga3.txt; fail "lost characters: a paper that prints both"; }
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"   # end of part B
+
 echo "ALL TESTS PASSED"

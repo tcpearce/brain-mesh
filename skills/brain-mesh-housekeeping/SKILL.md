@@ -272,7 +272,8 @@ The concept cards need nothing from this stage but the build: each shows the equ
 that took over a unit or a number from one. A µ that came out as m is an error of a factor of a thousand which no other
 check can see, because the card and the anchored text agree, so work the card warnings first. For each source run
 `python3 tools/mesh.py anchor P012 --glyphs`: it lists the kinds, then every place where a number hangs on one, with the
-cards anchored there. Look at those on the page image and correct the cards (`- corrected:: …`); the anchored text is
+cards anchored there. No card is named where the source prints the number both ways, 300 mM and 300 µM; the list says so,
+and the page tells which one the card means. Look at those on the page image and correct the cards (`- corrected:: …`); the anchored text is
 ground truth and stays as it is. Then record the look with `--read "<what was looked at and corrected>" --by "<who>"`,
 naming a card that stands as it is. A page set in a font no extractor can read shows as thousands of `?`: read that
 source from its page images only.

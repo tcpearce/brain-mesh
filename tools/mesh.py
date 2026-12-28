@@ -3131,8 +3131,11 @@ def glyph_places(m, pid):
                 for pg, got, sign, how, before, after, _font in glyph_finds(m, pid, part) or []:
                     key, lost = squeeze(before[-14:] + got + after[:8]), is_lost(got)
                     if len(key) < 4 and not lost: continue   # a piece of a displayed equation, which is read from its image
-                    a = next((a for a, t, sq in pages[pg] if key in sq and (not lost or t.count(got) > known[a, got])), None)
-                    if a: known[a, got] += 1; out.append(dict(para=a, page=pg, got=got, sign=sign, how=how, before=before, after=after))
+                    a = next((a for a, t, sq in pages[pg] if sq.count(key) > known[a, key] and (not lost or t.count(got) > known[a, got])), None)   # one phrase may stand in two legends of a page
+                    if a is None and len(key) > 8:   # the words after it, or before it, are another paragraph's
+                        ends, starts = [squeeze(before[-14:] + got + after[:k]) for k in range(8)], [squeeze(before[len(before) - k:] + got + after[:12]) for k in range(1, 14)]
+                        a = next((a for a, t, sq in pages[pg] if any(len(e) > 5 and sq.endswith(e) for e in ends) or any(len(e) > 8 and sq.startswith(e) for e in starts)), None)
+                    if a: known[a, got] += 1; known[a, key] += got != key; out.append(dict(para=a, page=pg, got=got, sign=sign, how=how, before=before, after=after))
             for a, pg, t in mine:
                 for mo in GLYPH_MARK.finditer(t): out.append(dict(para=a, page=pg, got=mo.group(1), sign=mo.group(2), how="shape" if mo.group(1) else "none", before=glyph_unmark(t[max(0, mo.start() - 40):mo.start()])[-24:], after=glyph_unmark(t[mo.end():mo.end() + 30])[:12]))
                 for k, ch in enumerate(t):
@@ -3172,22 +3175,43 @@ def glyphs_looked(m, pid):
     return (max(ns) if ns else 10 ** 9 if vs else 0), " ".join(vs)
 
 
+def glyph_elsewhere(m, pid, x, w):
+    """The first paragraph of a source that prints the number of a misread place the way the text layer gives it: 300 mM, the
+    stock, in a paper whose 300 μM, the final concentration, also reads 300 mM; or a plain 70 % beside a ∼70 %. A card
+    that says so may be right, and only the page tells. "" where every occurrence is one that was misread."""
+    kind, num, wrong, right = w; n = r"(?<![\w.,])" + re.escape(num); span = r"(?:\s*-?\s*(?:[-–−]|to\b|and\b|or\b)\s*-?\d[\d.,]*)?"
+    if kind == "unit":
+        rx = re.compile(n + r"\s*-?" + re.escape(wrong) + r"(?![A-Za-z])"); same = Counter(y["para"] for y in glyph_places(m, pid) if (glyph_misread(y) or ())[:3] == (kind, num, wrong))
+        return next((a for a, (_pg, t) in m.blocks(pid).items() if len(rx.findall(glyph_unmark(t))) > same[a]), "")
+    unit = re.match(r"\s?" + re.escape(num) + span + r"\s*-?([%‰]|[^\W\d_]+)", x["after"]); lost = {"−": "-−–", "∼": "~∼≈", "≈": "~∼≈"}.get(right, "<>≤≥")
+    if not unit: return ""   # a bare number: the same digits elsewhere may be anything
+    rx = re.compile(n + span + r"\s*-?" + re.escape(unit.group(1)))
+    for a, (_pg, t) in m.blocks(pid).items():
+        t = GLYPH_MARK.sub(lambda mo: mo.group(2) or mo.group(1) or "\x01", t)
+        for mo in rx.finditer(t):
+            b = t[:mo.start()].rstrip(" ")[-1:]
+            if not (b and (b in lost or b == x["got"] or is_lost(b))): return a
+    return ""
+
+
 def glyph_cards(m, pid):
     """[(card, place, what it does)] for each live card of a source whose own words carry a number with the unit or without
-    the sign that the text layer lost at its anchored passage: {"unit": 36 mM where the page prints 36 μM}."""
+    the sign that the text layer lost at its anchored passage: {"unit": 36 mM where the page prints 36 μM}. Only where
+    every place that prints the number was misread: a paper may print both (`glyph_elsewhere`)."""
     def make():
         by, out, looked = defaultdict(list), [], glyphs_looked(m, pid)[1]
         for x in glyph_places(m, pid):
             w = glyph_misread(x)
-            if w: by[x["para"]].append((x, w))
+            if w and not glyph_elsewhere(m, pid, x, w): by[x["para"]].append((x, w))
         for c in (source_evidence(m, pid) if by else []):
             if re.search(r"(?<!\d)" + c.id + r"(?!\d)", looked): continue   # the reader who looked says the card stands
             said = unicodedata.normalize("NFKC", " ".join([c.title, plain(c.prose())] + [plain(v) for k in ("value", "when", "stat") for v in c.all(k)]))
             for a in m.anchors(c):
                 for x, (kind, num, wrong, right) in by.get(a, []):
-                    n = r"(?<![\d.,])" + re.escape(num)
+                    n = r"(?<![\w.,])" + re.escape(num)   # nor the 18 of a name such as S18
                     if kind == "unit":
-                        if not re.search(n + r"\s*-?" + re.escape(wrong) + r"(?![A-Za-z])", said): continue
+                        rx = n + r"\s*-?" + re.escape(wrong) + r"(?![A-Za-z])"
+                        if not re.search(rx, said) or right in said and not re.search(rx, re.sub(r"[\"“][^\"“”]{1,60}[\"”]", "", said)): continue   # quoted as what the text file gives, beside what the page prints
                         out.append((c, x, f"says '{num} {wrong}' where the page prints '{num} {right}'"))
                     elif any(mo and mo.group(0).lstrip("+-−") == num for v in c.all("value") for mo in [value_number(m.pair(v)[1])]) and not re.search(GLYPH_BEFORE_NUMBER[right], said, re.I):
                         out.append((c, x, f"gives {num} where the page prints '{right}{num}'"))
@@ -3240,7 +3264,8 @@ def cmd_anchor_glyphs(m, pid, args):
         num.sort(key=lambda t: (not hit.get(id(t[0])), not at.get(t[0]["para"]), t[0]["para"])); show = num if "--all" in args else num[:40]
         print(f"\nWhere a number hangs on one ({len(num)}), those a card took over first:")
         for x, (kind, n, wrong, right) in show:
-            print(f"  {say(x)}: the page prints " + (f"{n} {right}, not {n} {wrong}" if kind == "unit" else f"{right}{n}") + (" · CARD TO CORRECT: " + "; ".join(hit[id(x)]) if hit.get(id(x)) else f" · cards anchored there: {', '.join(at[x['para']][:6])}" if at.get(x["para"]) else ""))
+            also = "" if hit.get(id(x)) else glyph_elsewhere(m, pid, x, (kind, n, wrong, right))
+            print(f"  {say(x)}: the page prints " + (f"{n} {right}, not {n} {wrong}" if kind == "unit" else f"{right}{n}") + (" · CARD TO CORRECT: " + "; ".join(hit[id(x)]) if hit.get(id(x)) else f" · cards anchored there: {', '.join(at[x['para']][:6])}" if at.get(x["para"]) else "") + (f" · ^{also} prints {n} {wrong}".rstrip() + " as well, so no card is named" if also else ""))
         if len(show) < len(num): print(f"  … {len(num) - len(show)} more (`--all`)")
     done = glyphs_looked(m, pid)[1]
     print("\n" + (f"On the source card: {done}" if done else f"When the places that matter have been read on the page and the cards corrected: python3 tools/mesh.py anchor {pid} --glyphs --read \"<what was looked at and corrected>\" --by \"<who>\""))

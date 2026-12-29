@@ -8927,4 +8927,46 @@ sed -i 's/^- figures_not_needed:: .*/- figures_not_needed:: all figure supplemen
 fi
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"   # end of part B
 
+# 2.3.17: counts a reader trusts. One rule's warnings are one kind in the check's summary, whatever concepts, units,
+# authors or lists of sources their words name; a readiness share never passes 100%; a card linked against itself is
+# warned of, and goes to no reader as a proposed contradiction
+OUT=$(MESH_DIR="$ROOT/tools" python3 - <<'PY'
+import os, sys
+sys.path.insert(0, os.environ["MESH_DIR"])
+import mesh
+w = ["water: links P001-003, corrected on 2026-12-27 after water was last updated (2026-12-07): carry the correction into each line",
+     "binding-capacity: links P002-004, corrected on 2026-12-27 after binding-capacity was last updated (2026-12-23): carry the correction",
+     "K001: links P001-004, corrected on 2026-12-28 after K001 was last updated (2026-12-24): carry the correction",
+     "P001-003: 'symbol:: Q' gives the unit mg/g, and [[binding-capacity]] is a variable in umol/g, another unit: check it",
+     "P001-005: 'symbol:: d' gives the unit nm, and [[film-thickness]] is a variable in um, another unit: check it",
+     "P002-004: 'symbol:: f' gives the unit %, and [[swelling-ratio]] is a variable in 1, another unit: check it",
+     "solvent: adopted 2026-12-23, still named in 9 passages of P001, P002, P003 that no card covers: run `mesh.py sweep solvent`",
+     "film-thickness: adopted 2026-11-22, still named in 2 passages of P002 that no card covers: run `mesh.py sweep film-thickness`",
+     "P001-007: its passage cites R0012 Smith et al. (2019); add a cites line",
+     "P002-006: its passage cites R0014 van der Berg et al. (2020); add a cites line",
+     "water: 1 line states facts from evidence without the works that evidence cites: P001-003 → R0012",
+     "temperature: 4 lines state facts from evidence without the works that evidence cites: P001-004 → R0012, R0014",
+     "G001: P001 bears on this gap (P001-006 shares its concepts, 0.31) but no decision is recorded",
+     "V001: P001 bears on this contradiction (P001-004 shares its concepts, 0.38) but no decision is recorded",
+     "P001-010: value 199 not found in the anchored source; say how it was computed"]
+for lab, n, _w in mesh.warn_kinds(w, frozenset({"water", "solvent", "temperature"})): print(f"{n} x {lab}")
+PY
+)
+[ "$(echo "$OUT" | wc -l)" = 8 ] && echo "$OUT" | grep -qx "3 x links …, corrected on … after … was last updated" && echo "$OUT" | grep -qx "3 x gives the unit …, and … is a variable in …, another unit" \
+  && echo "$OUT" | grep -qx "2 x adopted …, still named in … passages of … that no card covers" && echo "$OUT" | grep -qx "2 x its passage cites … et al" \
+  && echo "$OUT" | grep -qx "2 x line states facts from evidence without the works that evidence cites" && echo "$OUT" | grep -qx "1 x bears on this gap" \
+  && echo "$OUT" | grep -qx "1 x bears on this contradiction" && echo "$OUT" | grep -qx "1 x value … not found in the anchored source" \
+  && pass "the check's summary counts one rule's warnings as one kind, whatever concept, unit, author or list of sources they name; different rules stay apart" || { echo "$OUT"; fail "warning kinds"; }
+cp -r "$ROOT/demo-vault" "$T/kinds"; cd "$T/kinds"; cp "$MESH" tools/mesh.py
+python3 -c "import json; c = json.load(open('MESH.json')); c['system_variables'] = ['solvent']; json.dump(c, open('MESH.json', 'w'), indent=1)"
+S2=$(ls sources/P002*/P002-garcia*.md); sed -i 's/^- kind:: paper$/- kind:: other/' "$S2"
+python3 tools/mesh.py routes --readiness > rr.txt 2>&1 || true
+grep -q "^- sources with a species or preparation on their cards: [0-9]* of [0-9]*" rr.txt && ! grep -Eq "\((10[1-9]|1[1-9][0-9]|[2-9][0-9]{2,})%\)" rr.txt \
+  && pass "routes --readiness counts a source of a kind it leaves out of the whole in no share either, so none passes 100%" || { grep "species\|%)" rr.txt | head -5; fail "readiness share over 100%"; }
+C3=$(ls sources/P001*/P001-003-*.md); sed -i "s/^- id:: P001-003$/&\n- contradicts:: [[$(basename "$C3" .md)]] — a link to itself/" "$C3"
+python3 tools/mesh.py check P001 > ck.txt 2>&1 || true; python3 tools/mesh.py contradictions review > cr.txt 2>&1 || true
+grep -q "P001-003: 'contradicts::' links the card itself" ck.txt && ! grep -q "link:P001-003~P001-003" cr.txt \
+  && pass "a contradicts:: link from a card to itself is warned of and goes to no second reader" || { grep "itself" ck.txt; grep "P001-003" cr.txt | head -3; fail "self-link"; }
+cd "$ROOT"
+
 echo "ALL TESTS PASSED"

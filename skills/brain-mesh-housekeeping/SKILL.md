@@ -150,6 +150,35 @@ Two cards from different sources that say the same thing are not duplicates. The
 
 Tell the user what changed in the brain's conclusions, not only which cards were edited.
 
+### A second independent reading, figures first (2.3.20)
+
+A single reading of a paper is not enough for the papers that conclusions rest on. In the working vault, ten papers
+behind its theories were read a second time by readers who never saw the cards, starting from the figures and taking
+their values from the PDFs' vector drawings: between 5 and 24 cards of each paper were wrong, mostly values read off
+figures by eye, and the readings found tests done one-sided, a goodness-of-fit statistic that left out the measurement
+error, and percentages of the wrong total, which no card had recorded. Every one of those papers had passed a
+verification pass, because a verifier who reads the cards first sees what the cards say.
+
+- `python3 tools/mesh.py reread` lists the sources that theories, hypotheses or findings rest on (a judgement of the
+  calibration ledger, or a link from the conclusion's text) and that have had no second reading, most conclusions
+  first. `health` says how many there are.
+- `python3 tools/mesh.py reread P012` prepares one: a folder outside the cards (`index/.scratch/reread/P012/`) holding
+  the paper's PDFs and texts and nothing of the brain's, and two briefs. Give a reader that has never seen the cards
+  `BRIEF-read.md` and that folder alone; it writes `read-P012.md`, every result with its reading error and how it was
+  read, the equations, and the disagreements inside the paper. Then give a second reader `BRIEF-compare.md`: it matches
+  every number on the cards against the blind reading, decides each difference at the page, corrects the wrong cards
+  (`- corrected:: <date> — … — second independent reading, figures first`) and lists what the brain lacks that the
+  conclusions resting on the paper would use.
+- Copy both files into `reports/` and record the reading:
+  `python3 tools/mesh.py reread P012 --done --checked <numbers checked> --wrong <cards corrected> --report reports/<file> --by <who>`.
+  It writes a `pass::` line of kind `second reading` on the source card.
+- Then carry the corrections: `check` lists every hub, theory, finding, contradiction and claims card whose text links
+  a card corrected after it was last updated; the calibration ledger reopens every judgement on a corrected card
+  (stage 4 of the calibration run). Card the missing results and the disagreements inside the paper (`oddity_kind::
+  reporting`) as new cards of the paper.
+
+Run the readers as agents, one paper each; the blind reader must be given nothing but its folder.
+
 ## Edits made in Obsidian
 
 The user is free to edit prose. After they have, `build` shows what moved: a value or concept in the prose that no longer matches the Codes, a renamed file whose name no longer starts with its id, a broken link.
@@ -213,6 +242,7 @@ One procedure keeps every conclusion in step with the evidence (`PRIORITIES.md`,
 | 2. New data against theory | Each new result judged against every line it is paired with. `calibrate pairs` (or `calibrate digest <P###>`), `calibrate judge`, then `calibrate data` for what each result did: it separates rivals, every account predicts it, an account forbids it, or no account bears on it | tool shortlists; reader judges; a second reader re-judges any judgement that contradicts or moves a standing (by hand in this version: the latest judgement stands) | nothing: judgements are recorded without the owner |
 | 3. New data sets | The untested lines each could test, and a proposed experiment for each. `calibrate untested --since <date>`, `experiment new <card> --expects <n>` | tool lists and drafts | registering and running any experiment |
 | 4. What changed underneath | Judgements reopened because a line was reworded or an evidence card corrected, retracted or changed. `calibrate pairs` lists them first; `calibrate judge` | tool reopens; reader judges again | nothing |
+| 4a. Second readings | The sources that conclusions rest on and that have had no second reading, blind and figures first: `reread`, most conclusions first; `reread <P###>` prepares one (**A second independent reading** above) | tool lists; a blind reader, then a reader who compares and corrects | nothing |
 | 5. Premises | Not built: there is no premise card yet | | |
 | 6. Standings and measures | Worked out again at every command from the judgements on record, in two lines never merged (against the literature; with the brain's own results). `calibrate standing`, `calibrate moved` | tool | nothing |
 | 7. Consistency | Not built in this version; the contradictions register and its passes stand as before (item 15) | reader, second reader | |

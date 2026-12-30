@@ -9067,6 +9067,31 @@ cd "$T/own"; mkdir -p index/.scratch/cache; touch -d "2 hours ago" index/.scratc
 MESH_SNAPSHOT=1 python3 tools/mesh.py show H001 > /dev/null 2>&1; [ ! -e index/.scratch/cache/cards.snapshot.111.tmp ] && [ -e index/.scratch/cache/cards.snapshot.222.tmp ] && [ -s index/.scratch/cache/cards.snapshot ] || bad=1
 rm -f index/.scratch/cache/cards.snapshot*; mkdir index/.scratch/cache/cards.snapshot; MESH_SNAPSHOT=1 python3 tools/mesh.py show H001 > /dev/null 2>&1; [ -z "$(ls index/.scratch/cache/ | grep 'cards.snapshot\..*tmp')" ] || bad=1; rmdir index/.scratch/cache/cards.snapshot
 [ $bad = 0 ] && pass "a snapshot that cannot be put in place leaves no copy behind, and older leftovers are removed" || { ls -la index/.scratch/cache; fail "snapshot leftovers"; }
+# 2.3.20: a second independent reading, figures first, of the papers conclusions rest on
+cp -r "$ROOT/demo-vault" "$T/rr"; cd "$T/rr"; cp "$MESH" tools/mesh.py; bad=0
+python3 tools/mesh.py reread > r1.txt 2>&1; grep -q "^  P001 — 2 conclusions: H001 K001" r1.txt || bad=1
+python3 tools/mesh.py health > r2.txt 2>&1; grep -q "^Second readings owed: 3 sources" r2.txt || bad=1
+python3 tools/mesh.py reread P001 > r3.txt 2>&1 || bad=1
+D=index/.scratch/reread/P001; [ -f $D/P001.pdf ] && [ -f $D/P001_text.md ] && [ -f $D/BRIEF-read.md ] && [ -f $D/BRIEF-compare.md ] || bad=1
+[ -z "$(ls $D | grep -v -e '^P001\.pdf$' -e '^P001_text\.md$' -e '^BRIEF-read\.md$' -e '^BRIEF-compare\.md$')" ] || bad=1   # nothing of the brain's: no card, no figure table
+grep -q "Open nothing outside your folder" $D/BRIEF-read.md && grep -q "H001 The loss of binding capacity" $D/BRIEF-compare.md || bad=1
+python3 tools/mesh.py reread P001 --done --checked 40 --wrong 2 --report reports/none.md --by "a test reader" > r4.txt 2>&1 && bad=1; grep -q "no file reports/none.md in the vault" r4.txt || bad=1
+mkdir -p reports; echo "# the comparison" > reports/2026-12-30-compare-P001.md
+python3 tools/mesh.py reread P001 --done --checked 40 --wrong 2 --report reports/2026-12-30-compare-P001.md --by "a test reader" > r5.txt 2>&1 || bad=1
+grep -q "^- pass:: [0-9-]* | second reading | 11 cards | blind, figures first, by a test reader: 40 numbers checked, 2 cards corrected — reports/2026-12-30-compare-P001.md$" sources/P001*/P001-smith*.md || bad=1
+python3 tools/mesh.py reread > r6.txt 2>&1; grep -q "1 sources read a second time (P001); 2 that conclusions rest on are owed one" r6.txt && ! grep -q "^  P001 " r6.txt || bad=1
+python3 tools/mesh.py check > r7.txt 2>&1 || true; grep -q "check: 0 errors" r7.txt || bad=1
+[ $bad = 0 ] && pass "reread lists the sources conclusions rest on, prepares a folder with nothing of the brain's, and records the reading as a pass line that clears the source from the list" || { cat r1.txt r3.txt r4.txt r5.txt r6.txt; tail -3 r7.txt; fail "reread"; }
+# a paper's claims card repeats its cards: a correction made after the claims card was dated is owed there too
+S1=$(ls -d sources/P001*); C=$(ls $S1/P001-claims.md 2>/dev/null)
+if [ -n "$C" ]; then
+  E=$(grep -o "P001-0[0-9][0-9]" $C | head -1); F=$(ls $S1/$E-*.md)
+  sed -i "s/^- id:: $E$/- id:: $E\n- corrected:: 2099-01-01 — a value read again on the page — second independent reading, figures first/" $F
+  python3 tools/mesh.py check > r8.txt 2>&1 || true
+  grep -q "P001-claims: links $E, corrected on 2099-01-01" r8.txt && pass "a paper's claims card that links a card corrected after it was dated is asked to carry the correction (2.3.20)" || { grep "P001-claims" r8.txt | head -3; fail "claims card and a correction"; }
+else fail "the demo vault has no claims card for P001"; fi
+cd "$ROOT"
+
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 
 echo "ALL TESTS PASSED"

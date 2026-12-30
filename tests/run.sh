@@ -8,7 +8,7 @@ export BRAIN_MESH_NO_RESOLVE=1  # build makes connections by itself (1.34.0); se
 pass() { echo "ok   $1"; }; fail() { echo "FAIL $1"; exit 1; }
 BEFORE_FORMAT2=25e86c5f665b2dc98332d9bfb730fe4ee64a80c5  # release 1.50.1, the last tool with no format-2 code: the tests that show a format-1 vault is unchanged run it beside the present tool
 # The Codes lines the demo vault has gained since 2.2.0, which release 1.50.1 does not know: every comparison with that release takes them off first, by this one list. A new line of the demo vault's cards is added here and nowhere else.
-LINES_SINCE_220='implements\|result_from\|verdict\|answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|tests_model\|tested_by_result\|tests_looked\|glyphs_read\|measured_in\|space_map\|space_geometry'
+LINES_SINCE_220='answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|tests_model\|tested_by_result\|tests_looked\|glyphs_read\|measured_in\|space_map\|space_geometry'
 LINES_OF_A_FIT='parameter\|fitted_on\|tested_on'  # taken off as well, but not where a test writes them itself (the format-2 vaults)
 
 # 1. versions agree
@@ -5896,6 +5896,7 @@ git -C "$ROOT" show "$BEFORE_FORMAT2":tools/mesh.py > "$T/old_mesh.py" 2>/dev/nu
 rm -rf "$T/migA" "$T/migB"; cp -r "$ROOT/demo-vault" "$T/migA"; cp -r "$ROOT/demo-vault" "$T/migB"; cp "$T/old_mesh.py" "$T/migA/tools/mesh.py"; cp "$MESH" "$T/migB/tools/mesh.py"
 for v in migA migB; do find "$T/$v" -name "*.md" -not -path "*/tools/*" -not -path "*/.brain-mesh/*" -exec sed -i "/^- \\($LINES_SINCE_220\\|$LINES_OF_A_FIT\\):: /d" {} +; done  # the demo's lines since 2.2.0, which the older release does not know; with tests_model goes its back-link tested_by_result (2.3.15), which that release takes for a hand-written line and moves up
 for v in migA migB; do (cd "$T/$v" && python3 tools/mesh.py build > "$T/$v.build" 2>&1; python3 tools/mesh.py check > "$T/$v.check" 2>&1; python3 tools/mesh.py migrate status > /dev/null 2>&1 || true); done
+for v in migA migB; do sed -i '/^\*\*Proposed, and what became of it:\*\*/,+1d' "$T/$v/MAP.md"; done   # 2.3.18: the map's line to the workbench, which the older release does not write
 cmp -s "$T/migA.build" "$T/migB.build" && cmp -s "$T/migA.check" "$T/migB.check" && diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB" > /dev/null \
   && pass "a format-1 vault's build and check are unchanged by the migrate code" || { diff "$T/migA.build" "$T/migB.build" || true; diff "$T/migA.check" "$T/migB.check" || true; diff -r -q -x .scratch -x mesh.py "$T/migA" "$T/migB" || true; fail "a format-1 vault's build and check are unchanged by the migrate code"; }
 # 2.0.1: the scale generator, and discovery holding only what it prints with every count exact

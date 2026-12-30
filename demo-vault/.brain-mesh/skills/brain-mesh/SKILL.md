@@ -72,7 +72,7 @@ sources/P012-<first author>-<year>-<words>/  one folder per source:
 references/R0042-<slug>.md  library.bib    the works the sources cite
 findings/K###  tensions/X###  contradictions/V###  gaps/G###   the brain's own conclusions and unknowns
 hypotheses/H###  experiments/E###  candidate-papers/M###   the brain's own work: hypotheses and their models, experiments, possible papers
-WORKBENCH.md                               all of it on one page, with what became of each (generated)
+WORKBENCH.md                               all of it on one page, with what became of each (generated; `mesh.py workbench <card>` prints one card's history)
 theories/T###  analogies/A###  seeds/S###  discovery cards
 data-sets/D###  code/C###                  what the studies use
 reports/<date>-<kind>.md                   dated snapshots, never sources

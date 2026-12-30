@@ -1820,7 +1820,7 @@ class Mesh:
                     ws = list(dict.fromkeys(r for a in s.anchors(c) if re.fullmatch(r"[bsc]\d{4}", a) for r in cited_at(s).get((pid, a), [])))
                     if ws: W.append(f"{i}: its passage cites {', '.join(f'{r.id} {short_cite(r)}' for r in ws[:5])}{' …' if len(ws) > 5 else ''}; add '- cites:: [[R…]] — what it supports' for each work the statement rests on, or '- cites:: none — <why>' (`mesh.py scan {pid}` shows the works cited in its own sentence)")
                 for k, _v in c.codes:
-                    if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited") and not (k == "answered_by" and c.type == "question") and not (k == "implements" and c.type == "model"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
+                    if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited") and not (k == "answered_by" and c.type == "question") and not (k == "implements" and c.type in ("model", "method")): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
                     # an inverse name is what build writes under '## Linked from'; by hand in ## Codes it links nothing at all (issue #138)
                     elif k in BACK_RELS: E.append(f"{i}: '{k}::' is the generated inverse of '{BACK_RELS[k]}::', not a link: write '- {BACK_RELS[k]}:: [[{i}]] — <why>' on the other card instead")
                 bl, parts, has_block, an, dfiles = s.blocks(pid), [], False, s.anchors(c), []  # parts: the pieces of anchored material, in anchor order
@@ -21447,6 +21447,12 @@ def own_check(m, c, W, E):
         if not c.get("origin"): W.append(f"{i}: no '- origin:: {' | '.join(ORIGINS)} — <date>, <where it was proposed>': nobody can tell later whose idea it was")
         elif c.get("origin").split(" — ")[0].strip() not in ORIGINS: W.append(f"{i}: 'origin::' begins {' | '.join(ORIGINS)}, then ' — <date>, <where it was proposed>' (got '{one(c.get('origin'), 40)}')")
     if L == "E":
+        for p, e in own_runs(m):   # what the sealed rule left open, no other number of the same run decides
+            if e.id != i: continue
+            for x in (verdict_parts(m, v) for v in c.all("verdict")):
+                if x["problem"] or x["word"] not in ("inconclusive", "not tested") or any(y["id"] == x["id"] and y["word"] in ("supported", "refuted") for y in (verdict_parts(m, v) for v in c.all("verdict"))): continue
+                V = calib_view(m); hit = sorted({r["eid"] for (cid, _n), es in V.entries.items() if cid == x["id"] for r in es if r["eid"][:4] == p.id and r["verdict"] in ("supports", "contradicts")})
+                if hit: W.append(f"{x['id']}: {', '.join(hit)}, from the run of {i}, is judged to support or contradict it, and the sealed rule of {i} says {x['word']}: a secondary number does not decide what the registered one left open. Judge it `narrows` or `unclear` (`mesh.py calibrate judge`)")
         for v in c.all("verdict"):
             x = verdict_parts(m, v)
             if x["problem"]: W.append(f"{i}: 'verdict::' {x['problem']}")
@@ -21524,11 +21530,11 @@ def own_models(m):
     by, free = defaultdict(lambda: defaultdict(list)), []
     for p, _e in own_runs(m):
         for c in source_evidence(m, p.id):
-            if c.type == "model" and not c.get("retired"):
+            if (c.type == "model" or c.type == "method" and c.get("implements")) and not c.get("retired"):
                 got = [implements_parts(m, v) for v in c.all("implements")]
                 for h, eqs, _w, prob in got:
                     if h and not prob:
-                        for n in eqs: by[h][n].append(c.id)
+                        for n in eqs or [0]: by[h][n].append(c.id)   # 0: a paper's model card, which is one model whole
                 if not any(h for h, *_r in got): free.append(c)
     out = []
     for h in sorted(m.pages("H") + [m.cards[i] for i in by if i in m.cards and i[0] != "H"], key=lambda c: c.id):
@@ -21572,7 +21578,7 @@ def own_page(m, only="", links=True):
         hs, free = own_models(m); rs = []
         for h, eq, by, old in hs:
             done = sorted(n for n in by); never = [n for n in sorted(eq) if n not in by]
-            rs.append("| " + " | ".join([f"**{ln(h)}** {cell(one(plain(h.title), 120))}", ", ".join(f"E{n}" for n in sorted(eq)) or "—", cell("; ".join(f"E{n} by {', '.join(by[n])}" for n in done)), ", ".join(f"E{n}" for n in never) or "—", ", ".join(old) or "—"]) + " |")
+            rs.append("| " + " | ".join([f"**{ln(h)}** {cell(one(plain(h.title), 120))}", ", ".join(f"E{n}" for n in sorted(eq)) or "—", cell("; ".join((f"E{n} by " if n else "by ") + ", ".join(by[n]) for n in done)), ", ".join(f"E{n}" for n in never) or "—", ", ".join(old) or "—"]) + " |")
         for c in free: rs.append("| " + " | ".join([f"**{ln(c)}** {cell(one(plain(c.title), 120))}", "its own", f"by {c.id[:4]}", "—", "—"]) + " |")
         table(rs, ["Model", "Equations", "Computed by a sealed run", "Never computed", "With an earlier form"], "Models", "No hypothesis states a numbered equation yet.")
     if only in ("", "hypotheses"):
@@ -21602,7 +21608,7 @@ def own_card_history(m, c):
     for k in ("graded", "verdict", "changed", "dropped_leg", "registered", "reviewed"):
         for v in c.all(k): L.append(f"  {k}: {one(plain(v), 500)}")
     if c.id[0] in "HT":
-        for _h, _eq, runs, _old in [x for x in own_models(m)[0] if x[0].id == c.id]: L += [f"  E{n} was computed by {', '.join(ids)}" for n, ids in sorted(runs.items())]
+        for _h, _eq, runs, _old in [x for x in own_models(m)[0] if x[0].id == c.id]: L += [f"  E{n} was computed by {', '.join(ids)}" for n, ids in sorted(runs.items()) if n]
         L += [f"  a leg of {p.id}: {plain(p.title)}" for p in m.pages("M") if c.id in {x for v in p.all("leg") for x in m.ids(v)[0]}]
     return "\n".join(L)
 
@@ -26312,7 +26318,7 @@ MARKERS = {
     "kind": dict(on=["source", "concept", "reference", "gap", "contradiction"], form="<the kind, from the list for the card's type>", values={"source": SOURCE_KINDS, "concept": CONCEPT_KINDS, "gap": GAP_KINDS, "contradiction": CONTRA_KINDS}, means="What sort of thing the card is: a source's kind of work, a concept's kind, a cited work's BibTeX type, a gap's or a contradiction's kind.", reads=["build", "check", "concept", "table", "contradictions", "gaps"], writes=["propose", "adopt", "build", "cite", "contradictions", "experiment"] + _ADD),
     "concepts": dict(on=["evidence", "reference"] + [p[1] for p in PAGES.values()], many=True, form="[[<concept>]], [[<concept>]] (on a cited work also: none — <why>)", means="Every concept the card involves beyond its values and conditions, which puts it on their hubs.", reads=["build", "check", "ask", "zoom", "scan", "literature"], writes=["contradictions", "experiment", "scan", "resolve", "tidy", "brain-mesh-citation-index"] + _ADD),
     "origin": dict(on=["evidence", "concept", "hypothesis", "experiment", "candidate-paper"], form="claude | made by the user, <date>; on a hypothesis, an experiment or a candidate paper: owner | brain | literature — <date>, <where it was proposed>", means="Whose reading the statement is (the authors' unless it says claude), or that the user made the concept from a note of their own; on the brain's own work, who proposed it.", reads=["check", "report", "workbench"], writes=["build", "experiment", "candidate", "brain-mesh-experiment"] + _ADD),
-    "implements": dict(on=["evidence"], types=["model"], many=True, form="[[<hypothesis, theory or model card>]] E1, E3 — <in which form, and what the code leaves out> | none — <why>", means="On the model card of a sealed run: whose equations its code computed. A result bears only on the equations that were computed.", reads=_LINK + ["experiment", "workbench"], writes=["brain-mesh-experiment"]),
+    "implements": dict(on=["evidence"], types=["model", "method"], many=True, form="[[<hypothesis, theory or model card>]] E1, E3 — <in which form, and what the code leaves out> | none — <why>", means="On the model card of a sealed run, or its method card where the equations are given only there: whose equations its code computed. A result bears only on the equations that were computed.", reads=_LINK + ["experiment", "workbench"], writes=["brain-mesh-experiment"]),
     "result_from": dict(on=["evidence"], types=["observation", "oddity"], form="measured data | the model | a check of the code — <which>", means="On a result of the brain's own, what its number is evidence of: a simulation shows what a model implies, never what the world does.", reads=["check", "experiment", "candidate", "workbench"], writes=["brain-mesh-experiment"]),
     "verdict": dict(on=["experiment"], many=True, form="<date> | [[<hypothesis or theory>]] | supported | refuted | inconclusive | not tested — <why>; [[<result card>]] (the third field takes one of the four words)", means="What a sealed run decided about one hypothesis, by the rule registered before it and no other.", reads=["check", "experiment", "candidate", "workbench"], writes=["brain-mesh-experiment"]),
     "changed": dict(on=["hypothesis", "theory", "experiment", "candidate-paper", "evidence"], many=True, form="<date> <E2 | claim | the statistic> — corrected | narrowed | replaced | withdrawn — <what was wrong> — by <who found it>; or <date> state — <the new state> — <why> — by <who>", means="A part of the brain's own work that was changed after it was written; the old form is kept. A judgement on a prediction that follows from a changed equation is reopened.", reads=["check", "calibrate", "workbench"], writes=["revise", "brain-mesh-experiment"]),
@@ -26952,13 +26958,13 @@ STRUCTURES = [
          survives="a line is identified by a hash of its text, so a reworded line is a changed line and its judgements are reopened, while a line moved up or down keeps them; a retired conclusion is left out; a merge keeps the lines of the card kept; upgrade leaves cards alone",
          tested_by="a faulty expects line is an error in both formats"),
     dict(name="the record of the brain's own work: its models, hypotheses, experiments and possible papers", weekly="reports the runs not closed, the hypotheses the brain proposed that wait for the user, and what changed state in the week, from WORKBENCH.md", since="2.3.18",
-         files=["ledger/own-work.md", "WORKBENCH.md"], settings=["run_ceiling"],
+         files=["ledger/own-work.md", "WORKBENCH.md"], settings=["run_ceiling"], lines=["implements", "result_from", "verdict", "changed", "claim", "leg", "dropped_leg", "must_beat", "already_published"],
          stored="ledger/own-work.md, append-only: one line for each part of a hypothesis, theory, experiment or candidate-paper card (its state, claim, each numbered equation, each prediction, a paper's legs) the first time it is seen and each time it changes: date and time | card | part | build, or the commit it was read from | the text. The first build of a vault with a git history writes every earlier version of those cards from it. WORKBENCH.md is generated from the cards and that ledger",
          written_by="build", checked_by="check asks a changed equation or claim for its changed:: line; reads origin::, verdict::, implements::, result_from:: and the state of a candidate paper; and names what each sealed run still owes",
          reminded_by="every sync says which runs are not closed and which hypotheses the brain proposed wait for the user; at run_ceiling runs not closed (3 unless set) no further experiment is registered; `experiment close` lists what one run owes",
          documented_in=["brain-mesh-experiment", "brain-mesh"], keyword="mesh.py workbench",
          survives="a line is never rewritten or removed; the text is recorded with its links reduced to ids, so that build expanding a link adds nothing; a retired card keeps its lines; two clones' lines are both kept by a merge (.gitattributes, merge=union)",
-         tested_by="a build that changes nothing adds no line; a changed equation adds its new form and leaves the old one, and is asked for a reason"),
+         tested_by="a changed equation keeps its old form and its reason, and a judgement on the prediction that follows from it is reopened"),
     dict(name="the calibration ledger: judgements of conclusions against evidence", weekly="reports the pairs never judged and reopened, the evidence withdrawn, the miss rate of the pairing and the conclusions not yet swept, in the calibration section `weekly` prints", since="2.3.14",
          files=["ledger/calibration.md"], settings=["calibration_ceiling", "calibrate_from"],
          stored="ledger/calibration.md, append-only: one line a judgement (date | conclusion | line number, 0 for the card as a whole | hash of the line | evidence card | origin | verdict | reader | proposed by tool, card, possible or reader | state of the evidence card | reason, which ends `, through K###` where a card's own judgement reaches the evidence through a finding), and one line an event (reopen, swept, withdrawn, taken). The latest judgement of a pair stands. A paper's reader leaves a table of judgements in sources/*/P###_calibration.md. MESH.json \"calibration_ceiling\": a number of pairs owed, unset by default (then nothing is enforced) and set only by the user, by hand; MESH.json \"calibrate_from\": an earlier date from which a source's pairs must be judged before `ingest finish`, unset by default",

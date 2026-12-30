@@ -182,6 +182,7 @@ Where a vault names spaces, they are the coordinate system for everything in thi
     - **New data against theory:** each new result, from a source or from the brain's own experiment, paired with every prediction in its cell and judged, with the outcome recorded (function 5, item 1).
     - **New data sets** set against the untested predictions they could test; experiments drafted.
     - **What changed underneath:** every judgement resting on a corrected, retracted or reworded card reopened.
+    - **Second readings** (2.3.20): the papers conclusions rest on are read a second time, blind and figures first, and their cards corrected (`mesh.py reread`, most conclusions first); a single reading of ten such papers left 5 to 24 wrong cards in each.
     - **Premises:** every account resting on a premise whose standing moved is marked.
     - **Standings and measures** worked out again (function 4), each move logged with the card that caused it.
     - **Consistency** (function 5): the register of what cannot both be true, the table for each phenomenon, chains, the checklist for new model cards.

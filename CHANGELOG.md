@@ -2,6 +2,32 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.20 (2026-12-30)
+
+**The papers that conclusions rest on are read a second time, blind and figures first.** In the working vault ten
+papers behind its theories were read again by readers who never saw the cards, starting from the figures and taking
+values from the PDFs' vector drawings; a second reader then compared the two readings and decided every difference at
+the page. Between 5 and 24 cards of each paper were wrong, about 100 in eight papers, mostly values read off figures
+by eye, though every paper had passed a verification pass: a verifier who reads the cards first sees what the cards
+say. The readings also found what no card had recorded: a combined test done one-sided that is not significant done
+two-sided, a goodness-of-fit statistic computed without the measurement error that rejects the model once the error
+bars are used, a percentage of the wrong total, a dose stated as ten times lower than the paper's own recipe gives.
+
+- `reread` lists the sources that theories, hypotheses or findings rest on (a judgement of the calibration ledger, or a
+  link from the conclusion's text) and that have had no second reading, most conclusions first. `health` and the
+  weekly run report the count (`second_readings_owed`).
+- `reread <P###>` prepares one: a folder outside the cards (`index/.scratch/reread/<P###>/`) holding the paper's PDFs
+  and texts and nothing of the brain's, a brief for the blind reader and a brief for the reader who compares and
+  corrects, naming the conclusions that rest on the paper.
+- `reread <P###> --done --checked <n> --wrong <n> --report <file> --by <who>` records it as a `pass::` line of kind
+  `second reading`.
+- A paper's claims card now answers for its corrected cards like a hub: `check` asks it to carry a correction made
+  after it was last dated. In the working vault the comparisons had found claims cards still stating results their
+  own corrected cards no longer state.
+
+`brain-mesh-housekeeping` (**A second independent reading, figures first**) gives the procedure; the calibration run
+has it as stage 4a; `PRIORITIES.md` lists it under function 3.
+
 ## 2.3.19 (2026-12-30)
 
 **A build fits in the memory of an ordinary computer.** A full build of the working vault (some 160 papers, 22,800
@@ -25,8 +51,9 @@ Measured stage by stage, three things made it so, and none of them was work the 
   written in the new form at the end of the next command that reads a changed card.
 
 On the working vault the build's peak fell from 2.04 GB to 1.21 GB with the snapshot off, in the same time (6
-minutes), and every file it wrote is byte for byte the same as before. A brain loaded for any other command takes about a quarter less. New tests anchor a card to two
-workbooks and find a value in the second, and read a snapshot in the older form.
+minutes), and every file it wrote is byte for byte the same as before. A brain loaded for any other command takes
+about a quarter less. New tests anchor a card to two workbooks and find a value in the second, and read a snapshot
+in the older form.
 
 ## 2.3.18 (2026-12-30)
 

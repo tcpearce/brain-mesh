@@ -5475,7 +5475,7 @@ t = re.sub(r"(?ms)\n## (?:Concept cards with equations or figures on their evide
 if re.search(r"(?m)^warn  \d+ concept cards? ha(?:ve|s) equations or figures on the evidence cards", t):  # 2.3.15: check says when a build has not caught up with the cards, which the older release does not
     t = re.sub(r"(?m)^warn  \d+ concept cards? ha(?:ve|s) equations or figures on the evidence cards.*\n", "", t)
     t = re.sub(r"(?m)^check: (\d+) errors, (\d+) warnings", lambda mo: f"check: {mo.group(1)} errors, {int(mo.group(2)) - 1} warnings", t)
-t = re.sub(r"(?m)^(?:Calibration owed: |Completeness owed: |Theories and hypotheses that state no mathematics: |PLAN\.md: ).*\n", "", t)  # 2.3.14
+t = re.sub(r"(?m)^(?:Calibration owed: |Completeness owed: |Second readings owed: |Theories and hypotheses that state no mathematics: |PLAN\.md: ).*\n", "", t)  # 2.3.14; second readings 2.3.20
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
 find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i "/^- \\($LINES_SINCE_220\\|$LINES_OF_A_FIT\\):: /d" {} +  # the demo's 2.2.0 lines, which the older release does not know
@@ -5511,7 +5511,7 @@ open("ledger/migration.md", "w").write("# Migration\n\n- 2026-12-01 | P001 | rea
 PY
 python3 tools/mesh.py weekly > w2.txt 2>&1 || { cat w2.txt; fail "weekly failed in format 2"; }
 cp "$ROOT/demo-vault/MESH.json" MESH.json; rm -f ledger/migration.md
-[ "$(grep -c '^date=' w1f.txt)" = 1 ] && sed -n 3p w1f.txt | grep -q "^## Calibration" && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_awaiting_second_reader=[0-9]*; sources_in_no_conflict_pass=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; likely_mentions_waiting=[0-9]*; relations_with_no_proposal=[0-9]*; relations_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; conclusions_with_no_expectation_line=[0-9]*; calibration_pairs_owed=[0-9]*; theories_and_hypotheses_with_no_mathematics=[0-9]*; format=1$" w1.txt \
+[ "$(grep -c '^date=' w1f.txt)" = 1 ] && sed -n 3p w1f.txt | grep -q "^## Calibration" && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_awaiting_second_reader=[0-9]*; sources_in_no_conflict_pass=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; likely_mentions_waiting=[0-9]*; relations_with_no_proposal=[0-9]*; relations_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; conclusions_with_no_expectation_line=[0-9]*; calibration_pairs_owed=[0-9]*; theories_and_hypotheses_with_no_mathematics=[0-9]*; second_readings_owed=[0-9]*; format=1$" w1.txt \
   && grep -q "; format=2; migration_coded=1; migration_read=1$" w2.txt \
   && pass "weekly prints one line of counts with the date and the version" || { cat w1.txt w2.txt; fail "weekly prints one line of counts with the date and the version"; }
 python3 tools/mesh.py weekly --write > w3.txt 2>&1 || { cat w3.txt; fail "weekly --write failed"; }
@@ -9067,6 +9067,31 @@ cd "$T/own"; mkdir -p index/.scratch/cache; touch -d "2 hours ago" index/.scratc
 MESH_SNAPSHOT=1 python3 tools/mesh.py show H001 > /dev/null 2>&1; [ ! -e index/.scratch/cache/cards.snapshot.111.tmp ] && [ -e index/.scratch/cache/cards.snapshot.222.tmp ] && [ -s index/.scratch/cache/cards.snapshot ] || bad=1
 rm -f index/.scratch/cache/cards.snapshot*; mkdir index/.scratch/cache/cards.snapshot; MESH_SNAPSHOT=1 python3 tools/mesh.py show H001 > /dev/null 2>&1; [ -z "$(ls index/.scratch/cache/ | grep 'cards.snapshot\..*tmp')" ] || bad=1; rmdir index/.scratch/cache/cards.snapshot
 [ $bad = 0 ] && pass "a snapshot that cannot be put in place leaves no copy behind, and older leftovers are removed" || { ls -la index/.scratch/cache; fail "snapshot leftovers"; }
+# 2.3.20: a second independent reading, figures first, of the papers conclusions rest on
+cp -r "$ROOT/demo-vault" "$T/rr"; cd "$T/rr"; cp "$MESH" tools/mesh.py; bad=0
+python3 tools/mesh.py reread > r1.txt 2>&1; grep -q "^  P001 — 2 conclusions: H001 K001" r1.txt || bad=1
+python3 tools/mesh.py health > r2.txt 2>&1; grep -q "^Second readings owed: 3 sources" r2.txt || bad=1
+python3 tools/mesh.py reread P001 > r3.txt 2>&1 || bad=1
+D=index/.scratch/reread/P001; [ -f $D/P001.pdf ] && [ -f $D/P001_text.md ] && [ -f $D/BRIEF-read.md ] && [ -f $D/BRIEF-compare.md ] || bad=1
+[ -z "$(ls $D | grep -v -e '^P001\.pdf$' -e '^P001_text\.md$' -e '^BRIEF-read\.md$' -e '^BRIEF-compare\.md$')" ] || bad=1   # nothing of the brain's: no card, no figure table
+grep -q "Open nothing outside your folder" $D/BRIEF-read.md && grep -q "H001 The loss of binding capacity" $D/BRIEF-compare.md || bad=1
+python3 tools/mesh.py reread P001 --done --checked 40 --wrong 2 --report reports/none.md --by "a test reader" > r4.txt 2>&1 && bad=1; grep -q "no file reports/none.md in the vault" r4.txt || bad=1
+mkdir -p reports; echo "# the comparison" > reports/2026-12-30-compare-P001.md
+python3 tools/mesh.py reread P001 --done --checked 40 --wrong 2 --report reports/2026-12-30-compare-P001.md --by "a test reader" > r5.txt 2>&1 || bad=1
+grep -q "^- pass:: [0-9-]* | second reading | 11 cards | blind, figures first, by a test reader: 40 numbers checked, 2 cards corrected — reports/2026-12-30-compare-P001.md$" sources/P001*/P001-smith*.md || bad=1
+python3 tools/mesh.py reread > r6.txt 2>&1; grep -q "1 sources read a second time (P001); 2 that conclusions rest on are owed one" r6.txt && ! grep -q "^  P001 " r6.txt || bad=1
+python3 tools/mesh.py check > r7.txt 2>&1 || true; grep -q "check: 0 errors" r7.txt || bad=1
+[ $bad = 0 ] && pass "reread lists the sources conclusions rest on, prepares a folder with nothing of the brain's, and records the reading as a pass line that clears the source from the list" || { cat r1.txt r3.txt r4.txt r5.txt r6.txt; tail -3 r7.txt; fail "reread"; }
+# a paper's claims card repeats its cards: a correction made after the claims card was dated is owed there too
+S1=$(ls -d sources/P001*); C=$(ls $S1/P001-claims.md 2>/dev/null)
+if [ -n "$C" ]; then
+  E=$(grep -o "P001-0[0-9][0-9]" $C | head -1); F=$(ls $S1/$E-*.md)
+  sed -i "s/^- id:: $E$/- id:: $E\n- corrected:: 2099-01-01 — a value read again on the page — second independent reading, figures first/" $F
+  python3 tools/mesh.py check > r8.txt 2>&1 || true
+  grep -q "P001-claims: links $E, corrected on 2099-01-01" r8.txt && pass "a paper's claims card that links a card corrected after it was dated is asked to carry the correction (2.3.20)" || { grep "P001-claims" r8.txt | head -3; fail "claims card and a correction"; }
+else fail "the demo vault has no claims card for P001"; fi
+cd "$ROOT"
+
 unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 
 echo "ALL TESTS PASSED"

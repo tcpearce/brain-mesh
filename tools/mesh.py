@@ -21398,13 +21398,34 @@ def runs_open(m):
     return m._runs_open
 
 
+def data_of(m, i):
+    """The data sets a card's number rests on: its own uses_data:: lines, or its source's."""
+    c = m.cards[i]; own = {x for v in c.all("uses_data") for x in m.ids(v)[0] if x[0] == "D"}
+    return own or ({x for v in m.cards[i[:4]].all("uses_data") for x in m.ids(v)[0] if x[0] == "D"} if c.fam == "evidence" and i[:4] in m.cards else set())
+
+
+def written_from(m, hid):
+    """The data sets a hypothesis was written from: those of the evidence it explains, cited itself or through a finding.
+    A result of the brain's own that stands under a finding it explains is left out: it came after, often from the very
+    experiment that tests the hypothesis."""
+    B = calib_base(m); return {d for e, via in B.written_for(hid).items() if not (via and B.own(e)) for d in data_of(m, e)} if hid[0] == "H" else set()
+
+
+def same_data(m, x):
+    """The data sets a verdict rests on, where every one of them is one its hypothesis was written from; else an empty
+    set. A hypothesis read from a pattern in some data is not tested by those data again (principle 8)."""
+    d = {y for i in x["cards"] for y in data_of(m, i)}
+    return d if d and d <= written_from(m, x["id"]) else set()
+
+
 def earned_by(m, hid):
     """The verdict that makes a leg count towards a paper (principle 14): `supported`, on a registered experiment, by a
-    result that comes from measured data. None where there is none: a simulation shows what a model implies, and an
-    unregistered run nothing that was fixed in advance."""
+    result that comes from measured data the hypothesis was not written from. None where there is none: a simulation shows
+    what a model implies, an unregistered run nothing that was fixed in advance, and the data that suggested a hypothesis
+    cannot test it."""
     reg = registrations(m.root)
     for e, x in verdicts_on(m, hid):
-        if x["word"] == "supported" and e.id in reg and any(m.cards[i].get("result_from").startswith("measured data") for i in x["cards"]): return e, x
+        if x["word"] == "supported" and e.id in reg and any(m.cards[i].get("result_from").startswith("measured data") for i in x["cards"]) and not same_data(m, x): return e, x
     return None
 
 
@@ -21416,7 +21437,7 @@ def leg_state(m, i):
     if vs:
         def said(e, x):
             kinds = sorted({m.cards[k].get("result_from").split(" — ")[0] for k in x["cards"] if m.cards[k].get("result_from")})
-            return f"{x['word']} by {e.id} on {x['date']}" + (f" (evidence: {', '.join(kinds)})" if kinds else "")
+            return f"{x['word']} by {e.id} on {x['date']}" + (f" (evidence: {', '.join(kinds)}{', the same data it was written from' if same_data(m, x) else ''})" if kinds else "")
         return "; ".join(said(e, x) for e, x in vs[-3:])
     if c.id[0] == "E": return c.status
     es = [e for e in m.pages("E") if i in tested_of(m, e) and e.status not in ("abandoned",) and not e.get("retired")]
@@ -21457,13 +21478,16 @@ def own_check(m, c, W, E):
             x = verdict_parts(m, v)
             if x["problem"]: W.append(f"{i}: 'verdict::' {x['problem']}")
             elif x["id"] not in tested_of(m, c): W.append(f"{i}: 'verdict::' is on {x['id']}, which the experiment does not test (no tests:: line)")
+            elif x["word"] == "supported" and same_data(m, x): W.append(f"{i}: its verdict on {x['id']} rests on {', '.join(sorted(same_data(m, x)))}, the data {x['id']} was written from: it shows the pattern again and does not test it. Say so in the verdict; data it was not written from must decide")
+    if L == "H" and c.status == "supported" and not earned_by(m, i):
+        W.append(f"{i}: status supported, and no registered experiment supports it on measured data it was not written from" + (": " + leg_state(m, i) if verdicts_on(m, i) else "") + ". Until one does it is open")
     if L == "M":
         if not c.get("claim"): W.append(f"{i}: no '- claim:: <one sentence: what the paper would assert>'")
         if not c.all("leg"): W.append(f"{i}: no '- leg:: [[<hypothesis or result>]] — <what it must show>'")
         if not c.all("must_beat"): W.append(f"{i}: no '- must_beat:: [[<theory>]]': a candidate for a paper is what sealed evidence puts ahead of a theory")
         if c.status in OWN_PAPER_EARNED:
             legs = [x for v in c.all("leg") for x in m.ids(v)[0]]
-            if not any(earned_by(m, x) for x in legs): E.append(f"{i}: status {c.status}, and no leg has earned it: one needs the verdict 'supported' by a registered experiment, on measured data. Until then it is an idea. The legs: " + "; ".join(f"{x}, {leg_state(m, x)}" for x in legs[:6]))
+            if not any(earned_by(m, x) for x in legs): E.append(f"{i}: status {c.status}, and no leg has earned it: one needs the verdict 'supported' by a registered experiment, on measured data the hypothesis was not written from. Until then it is an idea. The legs: " + "; ".join(f"{x}, {leg_state(m, x)}" for x in legs[:6]))
         if c.status in ("parked", "dropped") and not c.all("changed"): W.append(f"{i}: {c.status}, and no '- changed:: <date> state — {c.status} — <why> — by <who>' says why")
     hist = own_history(m).get(i, []); last = {}
     for r in hist: last.setdefault(r["part"], []).append(r)
@@ -21642,7 +21666,7 @@ def cmd_candidate(m, args):
     L += [f"- leg:: [[{i}]] — what it must show" for i in legs] + [f"- must_beat:: [[{i}]] — {one(plain(m.cards[i].title), 90)}" for i in beat]
     cs = list(dict.fromkeys(x for i in legs for v in m.cards[i].all("concepts") for x in m.ids(v)[0]))[:6]
     if cs: L.append("- concepts:: " + ", ".join(f"[[{x}]]" for x in cs))
-    wr(p, "\n".join(L) + "\n"); print(f"written: {relp(p, m.root)}, as an idea. Say on each leg:: line what it must show, and fill the two sections. It becomes a candidate when a leg is supported by a registered experiment on measured data; `check` holds it to that.")
+    wr(p, "\n".join(L) + "\n"); print(f"written: {relp(p, m.root)}, as an idea. Say on each leg:: line what it must show, and fill the two sections. It becomes a candidate when a leg is supported by a registered experiment on measured data the hypothesis was not written from; `check` holds it to that.")
 
 
 def cmd_revise(m, args):

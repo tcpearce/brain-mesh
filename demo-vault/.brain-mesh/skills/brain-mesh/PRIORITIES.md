@@ -344,7 +344,7 @@ Where a vault names spaces, they are the coordinate system for everything in thi
 
 **What is built, and what is not**
 
-- *Built:* claims cards per source; the report and writing skills. Since 2.3.18: a card for each possible paper (`candidate-papers/M###`), because a paper stands on several hypotheses and a line on one of them cannot hold it; its claim and every earlier claim; its legs, where each stands, and the legs it lost; the theory it must beat; what is already published; and the list, on `WORKBENCH.md`. It is an **idea** until a leg is supported by a registered experiment on measured data, and only then a **candidate** (principle 14); the tool refuses the word before that.
+- *Built:* claims cards per source; the report and writing skills. Since 2.3.18: a card for each possible paper (`candidate-papers/M###`), because a paper stands on several hypotheses and a line on one of them cannot hold it; its claim and every earlier claim; its legs, where each stands, and the legs it lost; the theory it must beat; what is already published; and the list, on `WORKBENCH.md`. It is an **idea** until a leg is supported by a registered experiment on measured data its hypothesis was not written from (principle 8), and only then a **candidate** (principle 14); the tool refuses the word before that.
 - *Not built:* the comparison with the theory it must beat, on named measures (it waits for function 4); handing a candidate on as claims with their evidence.
 
 ---

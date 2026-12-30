@@ -29,7 +29,8 @@ paper's claim had been rewritten twice in one row of a plan, and the first two w
   `check` and every sync name the open runs, and at three (`run_ceiling`) no further experiment is registered.
 - **A possible paper has a card,** `M###` in `candidate-papers/`: claim, legs, legs lost, the theory to beat, what is
   published, what would sink it. `build` writes where each leg stands. It is an idea until a leg is supported by a
-  registered experiment on measured data; `check` refuses `candidate` before that. `candidate new` writes one.
+  registered experiment on measured data that its hypothesis was not written from; `check` refuses `candidate` before
+  that, and questions `supported` on a hypothesis on the same ground. `candidate new` writes one.
 - **A changed equation or claim keeps its old form.** `revise` writes the new form, the reason and who found it, and moves
   the old one under `## Earlier forms`. Judgements on a prediction that follows from a changed equation are reopened, and
   a run that computed the old form is named. `check` asks a change made by hand for its reason.

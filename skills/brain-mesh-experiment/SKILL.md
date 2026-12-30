@@ -394,6 +394,7 @@ Run `python3 tools/mesh.py build` until there are no errors, regenerate the rese
 - **`origin::`** on every hypothesis, experiment and paper: `owner`, `brain` or `literature`, then the date and where it was proposed. A hypothesis the brain proposes is `status: proposed` until the user accepts it, and is offered to the user in the numbered list of `brain-mesh-discover`, not made into a card beside it.
 - **An own model is the numbered equations of the hypothesis it belongs to.** It has no second home that could drift from the first. The model cards of the sealed runs point back to it by `implements::`, so the workbench shows which equations a run has computed and which none has.
 - **To change an equation or a claim,** `python3 tools/mesh.py revise H001 E2 "<the new form>" --as narrowed --why "<what was wrong>" --by "<who found it>"`. The old form stays on the card under **Earlier forms**; every judgement on a prediction that follows from that equation is reopened; and a run that computed the old form is named. By hand: the old form under `## Earlier forms`, `### E2, from <date> to <date> (narrowed)`, and `- changed:: <date> E2 — narrowed — <what was wrong> — by <who>`.
+- **Say on each leg which outcome the paper needs.** A paper may need a hypothesis refuted: "the published relation is not due to transport through the film" is shown by the test that refutes transport.
 - **What a hypothesis was written to explain is not support for it.** `explains::` names it. `calibrate standing` shows it on a line of its own and counts it nowhere.
 
 ### A possible paper: the `M` card
@@ -425,6 +426,6 @@ status: idea
 
 States: `idea`, `candidate`, `writing`, `submitted`, `published`, `parked`, `dropped`.
 
-**An idea is not a candidate.** It becomes one when at least one leg has the verdict `supported`, from a registered experiment, on `measured data` (PRIORITIES.md, principle 14). `check` refuses the word before that and says where each leg stands. Keep the idea all the same: that is what the card is for.
+**An idea is not a candidate.** It becomes one when at least one leg has the verdict `supported`, from a registered experiment, on `measured data` that the hypothesis was not written from (PRIORITIES.md, principles 8 and 14). The data sets of the evidence a hypothesis `explains::` are the data it was written from: a second question put to them can count against it, and cannot prove it. The same holds for the state `supported` on a hypothesis. `check` refuses the word before that and says where each leg stands. Keep the idea all the same: that is what the card is for.
 
 When the claim changes, `revise M001 claim "…"`; when a leg fails, move it from `leg::` to `dropped_leg::` with the date and the reason. Neither is ever simply deleted.

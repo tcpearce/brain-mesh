@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.18"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.19"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1479,16 +1479,23 @@ class Card:
             else: v = v.strip("'\"") if v else []
             s.fm[key] = v
         s.fm = {k: ("" if v == [] and k != "aliases" else v) for k, v in s.fm.items()}
-        s.human, sep, tail = ("\n" + body.split("\n## Linked from")[0]).partition("\n## Codes")
+        human, sep, tail = ("\n" + body.split("\n## Linked from")[0]).partition("\n## Codes")
         s.has_codes = bool(sep)
         s.codes = [(k, v.strip()) for k, v in re.findall(r"^- ([a-z_]+)::[ \t]*(.*)$", tail, re.M)]
         lf = body.split("\n## Linked from", 1)[1] if "\n## Linked from" in body else ""
         s.codes += [(k, v.strip()) for k, v in re.findall(r"^- ([a-z_]+)::[ \t]*(.*)$", lf, re.M) if not is_backlabel(k)]  # Codes lines added below the back-links: `build` moves them up
-        t = re.search(r"^# (.+)$", s.human, re.M)
+        t = re.search(r"^# (.+)$", human, re.M)
         s.title = t.group(1).strip() if t else ""
         s.type, s.status = str(s.fm.get("type", "")), str(s.fm.get("status", ""))
         s.vstate = ""; s.stored_status = s.status  # 2.1.0: a contradiction card's status as written; the tooling reads a derived one (derive_states)
         s.priority = str(s.fm.get("priority") or "normal")
+    @property
+    def human(s):
+        """The card's own text above its Codes and back-links. Worked out from the file's text when asked, not held:
+        a copy of most of every card's text, kept for every card, was a quarter of the memory a loaded brain took
+        (2.3.19)."""
+        mo = re.match(r"---\n(.*?)\n---\n?(.*)", s.raw, re.S)
+        return ("\n" + (mo.group(2) if mo else s.raw).split("\n## Linked from")[0]).partition("\n## Codes")[0]
     def get(s, k, d=""): return next((v for kk, v in s.codes if kk == k), d)
     def all(s, k): return [v for kk, v in s.codes if kk == k]
     def fields(s):
@@ -1519,6 +1526,7 @@ class Mesh:
         s._hits, s._crx, s._clinks, s._citedat, s._proposed, s._members = {}, {}, {}, None, None, {}
         s.cfg = json.loads(rd(J(root, "MESH.json")))
         _KEPT["dir"] = J(root, "index", ".scratch", "cache"); s._parts, s._xsorted, s._sifiles = {}, {}, {}
+        _KEPT["mem"].clear()  # 2.3.19: a file read for an earlier copy of the brain is read again from the cache on disk, not held for the whole run
         s.cards, s.byname, s.alias = {}, {}, {}
         snap = snap_open(root)
         def add(f, fam, cid):
@@ -1627,8 +1635,10 @@ class Mesh:
             else: s._parts[key] = list(kept(key[1], "squeezed-" + key[0], lambda: sq(text()))) + [kept(key[1], "textnumbers2-" + key[0], lambda: nm(text()), floats=True)]
         return s._parts[key]
     def data_numbers(s, dfiles):
-        """The numbers of the data files a card anchors, sorted; worked out once for each set of files."""
-        if dfiles not in s._xsorted: s._xsorted[dfiles] = file_numbers(dfiles[0]) if len(dfiles) == 1 else sorted(itertools.chain.from_iterable(file_numbers(f) for f in dfiles))
+        """The numbers of the data files a card anchors: one sorted list for each file, as close_in and within_in take
+        them. Each file's list is the one kept for it (file_numbers); until 2.3.19 the lists of a set of files were
+        merged into one, a copy for every different set, which held a few hundred megabytes in a large brain."""
+        if dfiles not in s._xsorted: s._xsorted[dfiles] = tuple(file_numbers(f) for f in dfiles)
         return s._xsorted[dfiles]
     def si_files(s, pid, a):
         """The supplementary files an anchor such as SI-data-s3 names, looked up once per run."""
@@ -1852,17 +1862,17 @@ class Mesh:
                     elif s.cards[wv].get("unit") == "categorical" and not is_term and not any(t.strip() in s.proposed() for v_ in c.all("when") if s.pair(v_)[0] == wv for t, _a, _d in WIKI.findall(s.pair(v_)[1])):  # a proposed value is a warning, as every link to a proposal is (issue #72)
                         E.append(f"{i}: when {wv} is categorical, so its value must be a concept link (got '{val}')")
                 dig = [s.part(k) for k in parts] if via in ("text", "table", "si") else []
-                xs = s.data_numbers(tuple(dfiles)) if via in ("text", "table", "si") else []
-                if (any(d[0] for d in dig) or xs) and via in ("text", "table", "si"):
+                xs = s.data_numbers(tuple(dfiles)) if via in ("text", "table", "si") else ()
+                if (any(d[0] for d in dig) or any(len(a) for a in xs)) and via in ("text", "table", "si"):
                     loc = c.get("loc").strip("\"'“”")
                     if loc:
                         ql = squeeze(loc)  # in one piece, or across the join of two: the pieces squeezed and joined are the whole squeezed
                         if not (any(ql in d[1] for d in dig) or ql in "".join(d[1] for d in dig)): W.append(f"{i}: loc phrase not found in the anchored source")
                     elif via == "text" and has_block: W.append(f"{i}: no '- loc::' phrase")
-                    numlists = tuple(d[2] for d in dig) + (xs,)
+                    numlists = tuple(d[2] for d in dig) + xs
                     near = lambda x: close_in(numlists, x)
                     # a spreadsheet cell holds full precision, so a value the card rounds from it is found too: within half a unit in its last decimal place (issue #37)
-                    rounded = lambda x, d: d > 0 and within_in((xs,), x, 0.5 * 10 ** -d + 1e-12)
+                    rounded = lambda x, d: d > 0 and within_in(xs, x, 0.5 * 10 ** -d + 1e-12)
                     tabs = None; seen_ = read_on_page(s, c)[0]
                     for _var, rest in vals:
                         num = value_number(rest)
@@ -4867,11 +4877,12 @@ def fix_inverse(root):
     return n
 
 
-def cmd_build(root):
-    for d in ["concepts", "sources", "references", "ledger", "index"] + [v[0] for v in PAGES.values()]: os.makedirs(J(root, d), exist_ok=True)  # git keeps no empty folders
-    fixconcepts(root); fixnames(root); fixfolders(root); fixsums(root)
-    seed_grades(Mesh(root)); seed_priority(root); fix_inverse(root)
-    n = fixlinks(Mesh(root))
+def build_pages(root):
+    """The first half of a build: the pages every build rewrites from the cards (source-card lists, possible papers,
+    claims tables, concept hubs and their spill pages, references and BibTeX). Kept in a function of its own (2.3.19) so
+    that the brain it read, and every list of cards it made, is let go when it returns: the steps that follow each read
+    the brain afresh, and a build that held two copies at once needed twice the memory. Returns the links it expanded."""
+    n = 0
     m = Mesh(root)
     if str(m.cfg.get("auto_resolve", True)).lower() not in ("false", "0", "no") and not os.environ.get("BRAIN_MESH_NO_RESOLVE"):
         done_, left_ = resolve_connections(m)  # every build makes the connections that need no judgement (1.34.0)
@@ -5067,11 +5078,21 @@ def cmd_build(root):
     if refs:
         srcbib = [bibtex(source_fields(c), c.id) for c in sorted((c for c in m.cards.values() if c.fam == "source"), key=lambda c: c.id)]
         wr(J(root, "references", "library.bib"), "% Generated by brain mesh: the sources in the brain (keyed by their ids), then every work they cite.\n\n" + "\n\n".join(srcbib + [bibtex(r.fields(), keys[r.id]) for r in refs]) + "\n")
+    return n
+
+
+def cmd_build(root):
+    for d in ["concepts", "sources", "references", "ledger", "index"] + [v[0] for v in PAGES.values()]: os.makedirs(J(root, d), exist_ok=True)  # git keeps no empty folders
+    fixconcepts(root); fixnames(root); fixfolders(root); fixsums(root)
+    seed_grades(Mesh(root)); seed_priority(root); fix_inverse(root)
+    n = fixlinks(Mesh(root))
+    n += build_pages(root)  # 2.3.19: the brain this half reads is let go before the next is read
     write_reading_queue(Mesh(root))  # all of it generated (1.32.0): suggested by the skills, forward, backward
     write_register(Mesh(root))
     write_backlinks(Mesh(root))
     marked = [] if os.environ.get("BRAIN_MESH_NO_MARK") else mark(Mesh(root))  # a session that never opens a PDF (a report run in the cloud) can skip the marked copies
     m = Mesh(root); notes, ix = m.check(), J(root, "index")
+    m._parts.clear(); m._xsorted.clear(); _KEPT["mem"].clear()  # 2.3.19: what check read of the anchored files and data sets is not needed after it
     relations_save(m, *relations_rows(m))  # 2.3.8
     tsv = lambda rows: "\n".join("\t".join(" ".join(str(c).split()) for c in r) for r in rows) + "\n"
     live = [c for c in m.cards.values() if not c.get("retired")]

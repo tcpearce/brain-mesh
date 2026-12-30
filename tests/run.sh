@@ -1728,6 +1728,15 @@ CARD
 python3 tools/mesh.py build > b.txt 2>&1; grep -q "check: 0 errors" b.txt && ! grep -q "P001-012: value" b.txt && ! grep -q "P001-012: loc phrase" b.txt && pass "a value rounded from a workbook cell, and a loc phrase in its header, are found" || { grep "P001-012" b.txt; fail "workbook read"; }
 sed -i 's/^- value:: \[\[binding-capacity\]\] = 0.82 /- value:: [[binding-capacity]] = 0.83 /' $S1/P001-012-*.md; python3 tools/mesh.py build > b.txt 2>&1
 grep -q "P001-012: value 0.83 not found in the anchored source" b.txt && pass "a value the workbook does not hold still warns" || { grep "P001-012" b.txt; fail "workbook value missing"; }
+python3 - "$S1/P001_SI-second-data.xlsx" <<'PY'
+import sys, openpyxl
+wb = openpyxl.Workbook(); ws = wb.active; ws.title = "Fig S3"
+ws.append(["Film", "Capacity after drying (normalised)"]); ws.append(["A", 0.4417]); ws.append(["B", 0.3902]); wb.save(sys.argv[1])
+PY
+sed -i 's/^- value:: \[\[binding-capacity\]\] = 0.83 /- value:: [[binding-capacity]] = 0.44 /; s/^- anchor:: SI-source-data$/- anchor:: SI-source-data; SI-second-data/' $S1/P001-012-*.md; python3 tools/mesh.py build > b.txt 2>&1
+! grep -q "P001-012: value" b.txt && pass "a value rounded from a cell of the second of two anchored workbooks is found, each workbook's numbers kept once (2.3.19)" || { grep "P001-012" b.txt; fail "second workbook value"; }
+sed -i 's/^- value:: \[\[binding-capacity\]\] = 0.44 /- value:: [[binding-capacity]] = 0.47 /' $S1/P001-012-*.md; python3 tools/mesh.py build > b.txt 2>&1
+grep -q "P001-012: value 0.47 not found in the anchored source" b.txt && pass "a value neither of two anchored workbooks holds still warns" || { grep "P001-012" b.txt; fail "two workbooks value missing"; }
 else echo "skip workbook tests: openpyxl not installed"; fi
 
 # 30. four false alarms and a title (1.22.1): issues #31, #36, #39, #40

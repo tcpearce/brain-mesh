@@ -2,6 +2,28 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.19 (2026-12-30)
+
+**A build fits in the memory of an ordinary computer.** A full build of the working vault (some 160 papers, 22,800
+cards) reached 2.04 GB of memory in the cloud and could not finish on the owner's computer, which had about 1 GB free.
+Measured stage by stage, three things made it so, and none of them was work the build needed:
+
+- **Two copies of the brain at once.** The first half of `build` (source-card lists, possible papers, claims tables,
+  concept hubs, references and BibTeX) kept the brain it read, and every list of cards it made, while each of the
+  following steps read the brain again. That half is now a function of its own, `build_pages`, so all of it is let go
+  before the next copy is read.
+- **A merged copy of the data files' numbers for every set of files.** `check` looks each number a card states up in
+  the data files the card anchors. The numbers of a set of files were merged into one sorted list, held for every
+  different set, as Python numbers: 194 MB in the working vault. Each file's own packed list is now used as it is;
+  a number is found in a set of files exactly when it is found in one of them, so no warning changes.
+- **The hand-written part of every card held twice.** A card kept its text above Codes and back-links as a second copy
+  of most of its file, a quarter of the memory a loaded brain takes. It is now worked out from the card's text when
+  asked. What `check` read of the anchored files is also let go once `check` is done.
+
+On the working vault the build's peak fell from 2.04 GB to 1.21 GB, in the same time (6 minutes), and every file it
+wrote is byte for byte the same as before. A brain loaded for any other command takes about a quarter less. A new test
+anchors a card to two workbooks and finds a value in the second.
+
 ## 2.3.18 (2026-12-30)
 
 **The brain's own work has a history: what was proposed, by whom, what became of it and why.** The owner of a working

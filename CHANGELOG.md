@@ -19,10 +19,14 @@ Measured stage by stage, three things made it so, and none of them was work the 
 - **The hand-written part of every card held twice.** A card kept its text above Codes and back-links as a second copy
   of most of its file, a quarter of the memory a loaded brain takes. It is now worked out from the card's text when
   asked. What `check` read of the anchored files is also let go once `check` is done.
+- **The snapshot of card texts read as one string.** On Windows, where the snapshot is on by default, loading it read
+  the whole file (100 MB in the working vault) as one string before parsing it: 623 MB to load the brain. The snapshot
+  is now written one card to a line and read line by line: 338 MB. A snapshot in the older form is still read, and is
+  written in the new form at the end of the next command that reads a changed card.
 
-On the working vault the build's peak fell from 2.04 GB to 1.21 GB, in the same time (6 minutes), and every file it
-wrote is byte for byte the same as before. A brain loaded for any other command takes about a quarter less. A new test
-anchors a card to two workbooks and finds a value in the second.
+On the working vault the build's peak fell from 2.04 GB to 1.21 GB with the snapshot off, in the same time (6
+minutes), and every file it wrote is byte for byte the same as before. A brain loaded for any other command takes about a quarter less. New tests anchor a card to two
+workbooks and find a value in the second, and read a snapshot in the older form.
 
 ## 2.3.18 (2026-12-30)
 

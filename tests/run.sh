@@ -4378,9 +4378,16 @@ cd "$ROOT"
 cp -r "$ROOT/demo-vault" "$T/sn"; cd "$T/sn"; cp "$MESH" tools/mesh.py
 find . -name "*.md" -exec touch -d "2 hours ago" {} +
 MESH_SNAPSHOT=report python3 tools/mesh.py check > s1.txt 2> s1e.txt || true; NC=$(grep -o "of [0-9]* cards" s1e.txt | cut -d' ' -f2)
-grep -q "^snapshot: 0 of $NC cards from the snapshot$" s1e.txt && [ "$NC" -gt 20 ] && grep -q '"format": 1' index/.scratch/cache/cards.snapshot && pass "the first run reads every card and leaves a snapshot on this computer" || { cat s1e.txt; fail "snapshot: first run"; }
+grep -q "^snapshot: 0 of $NC cards from the snapshot$" s1e.txt && [ "$NC" -gt 20 ] && head -1 index/.scratch/cache/cards.snapshot | grep -q '"format": 2' && pass "the first run reads every card and leaves a snapshot on this computer" || { cat s1e.txt; fail "snapshot: first run"; }
 MESH_SNAPSHOT=report python3 tools/mesh.py check > s2.txt 2> s2e.txt || true
 grep -q "^snapshot: $NC of $NC cards from the snapshot$" s2e.txt && diff -q s1.txt s2.txt > /dev/null && pass "the next run reads none of them again and reports the same" || { cat s2e.txt; diff s1.txt s2.txt | head -5; fail "snapshot: second run"; }
+python3 - index/.scratch/cache/cards.snapshot <<'PY'
+import json, sys
+L = open(sys.argv[1], encoding="utf-8").read().splitlines()
+json.dump({"format": 1, "cards": {r[0]: r[1:] for r in map(json.loads, L[1:])}}, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)
+PY
+MESH_SNAPSHOT=report python3 tools/mesh.py check > s2b.txt 2> s2be.txt || true
+grep -q "^snapshot: $NC of $NC cards from the snapshot$" s2be.txt && diff -q s1.txt s2b.txt > /dev/null && pass "a snapshot in the older form, the whole file one line, is still read (2.3.19)" || { cat s2be.txt; fail "snapshot: older form"; }
 FS=$(ls sources/P001*/P001-001-*.md); sed -i 's/^- id:: P001-001$/- id:: P001-091/' "$FS"
 MESH_SNAPSHOT=report python3 tools/mesh.py check > s3.txt 2> s3e.txt || true
 grep -q "^snapshot: $((NC - 1)) of $NC cards from the snapshot$" s3e.txt && grep -q "found 'P001-091'" s3.txt && pass "a card changed by hand to the same length is read again, and the change is seen" || { cat s3e.txt; head -5 s3.txt; fail "snapshot: a changed card"; }
@@ -4389,7 +4396,7 @@ MESH_SNAPSHOT=report python3 tools/mesh.py check > s4.txt 2> s4e.txt || true; ME
 grep -q "^snapshot: $((NC - 1)) of $NC cards from the snapshot$" s4e.txt && grep -q "^snapshot: $((NC - 1)) of $NC cards from the snapshot$" s5e.txt && diff -q s1.txt s5.txt > /dev/null && pass "a card read within five seconds of its writing is read again next time, so a rewrite in the same tick cannot be missed" || { cat s4e.txt s5e.txt; fail "snapshot: the settling rule"; }
 echo "not a snapshot" > index/.scratch/cache/cards.snapshot
 MESH_SNAPSHOT=report python3 tools/mesh.py check > s6.txt 2> s6e.txt || true
-grep -q "^snapshot: 0 of $NC cards from the snapshot$" s6e.txt && diff -q s1.txt s6.txt > /dev/null && grep -q '"format": 1' index/.scratch/cache/cards.snapshot && pass "a damaged snapshot is ignored and written afresh" || { cat s6e.txt; fail "snapshot: damaged"; }
+grep -q "^snapshot: 0 of $NC cards from the snapshot$" s6e.txt && diff -q s1.txt s6.txt > /dev/null && head -1 index/.scratch/cache/cards.snapshot | grep -q '"format": 2' && pass "a damaged snapshot is ignored and written afresh" || { cat s6e.txt; fail "snapshot: damaged"; }
 MESH_SNAPSHOT=0 python3 tools/mesh.py check > s7.txt 2> s7e.txt || true; ! grep -q "snapshot" s7e.txt && diff -q s1.txt s7.txt > /dev/null && pass "MESH_SNAPSHOT=0 turns the snapshot off" || { cat s7e.txt; fail "snapshot: off"; }
 rm -f index/.scratch/cache/cards.snapshot; sed -i '/^index\/\.scratch\/$/d' .gitignore
 MESH_SNAPSHOT=1 python3 tools/mesh.py check > s8.txt 2>&1 || true; [ ! -f index/.scratch/cache/cards.snapshot ] && pass "no snapshot is written in a vault whose .gitignore does not keep it out of git" || fail "snapshot: written where git would pick it up"

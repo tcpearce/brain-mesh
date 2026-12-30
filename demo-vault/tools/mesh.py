@@ -177,8 +177,14 @@ def snap_open(root):
                            "on": os.environ.get("MESH_SNAPSHOT", "1" if os.name == "nt" else "0") != "0" and not (os.path.exists(gi) and "index/.scratch/" not in rd(gi))}  # never where git would pick it up
         if s["on"]:
             try:
-                with open(s["file"], encoding="utf-8") as h: d = json.load(h)
-                if d.get("format") == 1 and isinstance(d.get("cards"), dict): s["cards"] = d["cards"]
+                with open(s["file"], encoding="utf-8") as h:
+                    head = json.loads(h.readline())
+                    if head.get("format") == 2:  # 2.3.19: one card to a line, so loading never holds the whole file as one string
+                        for line in h:
+                            r = json.loads(line)
+                            if isinstance(r, list) and len(r) == 5: s["cards"][r[0]] = r[1:]
+                    elif head.get("format") == 1 and isinstance(head.get("cards"), dict): s["cards"] = head["cards"]  # the older form, read once more
+                    else: raise ValueError("not a snapshot")
             except Exception: s["cards"] = {}  # missing, cut short or not ours: read the files
             atexit.register(snap_save, root); snap_sweep(s["file"])
     s["dirs"], s["seen"], s["hits"], s["reads"] = {}, set(), 0, 0
@@ -232,7 +238,9 @@ def snap_save(root):
     try:
         keep = {k: v for k, v in s["cards"].items() if k in s["seen"]} if s["seen"] else s["cards"]
         os.makedirs(os.path.dirname(s["file"]), exist_ok=True); tmp = s["file"] + f".{os.getpid()}.tmp"
-        with open(tmp, "w", encoding="utf-8") as h: json.dump({"format": 1, "cards": keep}, h, ensure_ascii=False)
+        with open(tmp, "w", encoding="utf-8") as h:
+            h.write('{"format": 2}\n')
+            for k, v in keep.items(): h.write(json.dumps([k] + list(v), ensure_ascii=False) + "\n")
         for k_ in range(5):   # on Windows a file another command has open cannot be replaced: wait a moment
             try: os.replace(tmp, s["file"]); break
             except PermissionError:

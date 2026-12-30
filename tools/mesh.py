@@ -1806,7 +1806,7 @@ class Mesh:
             if c.fm.get("updated") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(c.fm["updated"]).strip()):
                 W.append(f"{i}: 'updated: {c.fm['updated']}' is not a date (YYYY-MM-DD)")
             prose_terms = {r for t, _a, _d in WIKI.findall(authored(c.human)) for r in [s.resolve(t)] if r and s.cards[r].fam == "concept"}
-            if c.fam in ("evidence", "page") and prose_terms - s.terms(c): W.append(f"{i}: concepts linked in the prose but absent from Codes: {' '.join(sorted(prose_terms - s.terms(c)))}")
+            if c.fam in ("evidence", "page") and i[0] != "E" and prose_terms - s.terms(c): W.append(f"{i}: concepts linked in the prose but absent from Codes: {' '.join(sorted(prose_terms - s.terms(c)))}")
             if c.fam in ("evidence", "page") and not s.terms(c) and not any(t.strip() in s.proposed() for _k, v in c.codes for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: Codes link no concept card (add '- concepts:: [[...]]')")
             if c.fam == "evidence":
                 if c.get("retired"): continue
@@ -21519,11 +21519,26 @@ def own_when(m, c):
     return min((x for x in ds if re.fullmatch(r"\d{4}-\d\d-\d\d", x)), default=str(c.fm.get("updated") or ""))
 
 
+def own_withdrawn(c):
+    """A statistic of an experiment withdrawn after its run, in words: shown before any outcome that rests on it."""
+    return "; ".join(f"{x[1]} withdrawn on {x[0]}: {one(plain(x[3]), 150)}" for x in map(change_parts, c.all("changed")) if x[2] == "withdrawn")
+
+
+def own_answer(m, c):
+    """What an experiment that asks a question, and tests no hypothesis, found: the first bold line of its assessment."""
+    if tested_of(m, c) or not c.get("results"): return ""
+    if own_withdrawn(c): return own_withdrawn(c)
+    mo = re.search(r"^- \*\*(.+?)$", (re.search(r"^## Outcome and assessment\s*\n(.*?)(?=^## |\Z)", c.human, re.S | re.M) or [""] * 2)[1], re.M)
+    return one(plain(mo.group(1).replace("**", "")), 200) if mo else ""
+
+
 def own_last(m, c):
     """(date, words): the last thing that happened to a card, from its dated lines and the record."""
     L = [(v.strip()[:10], one(v.strip()[10:].partition(" — ")[2], 120) or "registered") for v in c.all("registered")]
-    L += [(v.strip()[:10], one(plain(v.strip()[10:]).strip(" —"), 170)) for v in c.all("graded")]
-    L += [(x["date"], one(f"{x['word']} on {x['id']}: {plain(x['why'])}", 170)) for x in (verdict_parts(m, v) for v in c.all("verdict")) if not x["problem"]]
+    short = lambda v: re.sub(r"\[\[([^\]]+)\]\]", r"\1", own_text(m, v))   # a link as its id, not its long file name
+    L += [(v.strip()[:10], one(short(v.strip()[10:]).strip(" —"), 170)) for v in c.all("graded") if "status when the grading history began" not in v]
+    L += [(x["date"], one(f"{x['word']} on {x['id']}: {short(x['why'])}", 170)) for x in (verdict_parts(m, v) for v in c.all("verdict")) if not x["problem"]]
+    if c.id[0] == "E" and own_answer(m, c): L.append((max((m.cards[i].get("ran")[:10] for v in c.all("results") for i in m.ids(v)[0]), default=""), own_answer(m, c)))
     L += [(x[0], f"{x[1]} {x[2]}: {one(plain(x[3]), 150)}") for x in map(change_parts, c.all("changed")) if x[0]]
     L = [x for x in L if re.fullmatch(r"\d{4}-\d\d-\d\d", x[0])]
     return max(enumerate(L), key=lambda p: (p[1][0], p[0]))[1] if L else ("", "")
@@ -21542,7 +21557,7 @@ def own_waits(m, c):
         o = next((o for _p, e, o in runs_open(m) if e.id == c.id), None)
         if o: return f"its run to be closed ({len(o)} things owed)"
         if c.status == "proposed":
-            n = days_since(own_when(m, c)); return "to be registered and run" + (f"; designed {n} days ago" if n and n < 9999 else "")
+            n = days_since(own_when(m, c)); return "to be registered and run" + (f"; designed {n} day{'s' * (n != 1)} ago" if n and n < 9999 else "")
         return {"registered": "its run", "running": "its result"}.get(c.status, "—")
     legs = [x for v in c.all("leg") for x in m.ids(v)[0]]; bare = [x for x in legs if x[0] in "HT" and not earned_by(m, x)]
     return ("a leg supported on measured data; " if c.status == "idea" else "") + ("legs still open: " + ", ".join(bare) if bare else "nothing: every leg is supported")
@@ -21574,7 +21589,7 @@ def own_untaken(m):
     for f in sorted(glob.glob(J(m.root, "campaigns", "*", "proposals", "*.md"))):
         x = rd(f); g = lambda k: [v.strip() for v in re.findall(rf"^- {k}:: *(.*)$", x, re.M)]
         i = (g("id") or [os.path.basename(f)[:6]])[0]; ti = re.search(r"^# (.+)$", x, re.M); h = g("history")
-        to = sorted({c.id for c in m.pages("HE") if re.search(r"\b" + re.escape(i) + r"\b", " ".join(c.all("from_proposal") + c.all("origin"))) or re.search(r"promoted from campaign proposal " + re.escape(i) + r"\b", " ".join(c.all("graded")))})
+        to = sorted({c.id for c in m.pages("HE") if re.search(r"\b" + re.escape(i) + r"\b", " ".join(c.all("from_proposal"))) or re.search(r"campaign proposal " + re.escape(i) + r", (?:promoted|accepted)", " ".join(c.all("origin"))) or re.search(r"promoted from campaign proposal " + re.escape(i) + r"\b", " ".join(c.all("graded")))})
         out.append((i, plain(ti.group(1)) if ti else "", ("became " + ", ".join(to) if to else (g("status") or ["?"])[0] + (": " + (g("killed_by") + g("merged_into") + h[-1:])[0] if g("killed_by") + g("merged_into") + h else "")), relp(f, m.root)))
     for c in sorted(m.pages("S"), key=lambda c: c.id): d, w = own_last(m, c); out.append((c.id, plain(c.title), c.status + (": " + plain(c.get("dropped") or w) if c.get("dropped") or w else ""), relp(c.path, m.root)))
     return out
@@ -21612,7 +21627,7 @@ def own_page(m, only="", links=True):
     if only in ("", "experiments"):
         def res(c):
             vs = [verdict_parts(m, v) for v in c.all("verdict")]; ps = [i for v in c.all("results") for i in m.ids(v)[0]]
-            return [cell(", ".join(tested_of(m, c)) or "a question"), cell("; ".join(f"{x['id']} {x['word']}" for x in vs if not x["problem"]) or "—"), cell(", ".join(ps) or "—")]
+            return [cell(", ".join(tested_of(m, c)) or "a question"), cell((own_withdrawn(c) + "; " if own_withdrawn(c) and tested_of(m, c) else "") + "; ".join(f"{x['id']} {x['word']}" for x in vs if not x["problem"]) or own_answer(m, c) or "—"), cell(", ".join(ps) or "—")]
         table(rows(cards("E"), res), ["Experiment", "Proposed by", "Since", "State", "Tests", "Verdict", "Run", "Last change", "Waiting for"], "Experiments", "None yet.")
     if only in ("", "ideas"):
         un = own_untaken(m)

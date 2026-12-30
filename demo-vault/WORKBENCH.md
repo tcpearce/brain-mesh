@@ -23,4 +23,4 @@ None yet. `mesh.py candidate new` writes one.
 
 | Experiment | Proposed by | Since | State | Tests | Verdict | Run | Last change | Waiting for |
 |---|---|---|---|---|---|---|---|---|
-| **[[E001-heat-cool-cycle-two-solvents\|E001]]** Heat-then-cool cycle in water and acetonitrile with one assay | owner | 2026-11-20 | done | H001 | H001 supported | P003 | 2026-11-20: supported on H001: 4.0 falls to 1.4 and returns to 3.8 on cooling, within one standard deviation of the start; P003-003-capacity-recovers-on-cooling | — |
+| **[[E001-heat-cool-cycle-two-solvents\|E001]]** Heat-then-cool cycle in water and acetonitrile with one assay | owner | 2026-11-20 | done | H001 | H001 supported | P003 | 2026-11-20: supported on H001: 4.0 falls to 1.4 and returns to 3.8 on cooling, within one standard deviation of the start; P003-003 | — |

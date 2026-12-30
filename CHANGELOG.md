@@ -2,6 +2,36 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.17 (2026-12-29)
+
+**Counts a reader can quote as they stand.** A weekly maintenance run on a working vault found three counts that misled
+the reader who acts on them.
+
+- **One rule, one kind, in the check's summary.** Past forty warnings `check` (and so every `build`) counts them by kind.
+  The kind was the warning's words without its cards, numbers and quoted text, so a rule whose words name a concept
+  ("corrected … after `<concept>` was last updated"), a unit as written ("gives the unit ppm"), an author ("cites
+  van der Berg et al.") or a list of sources of varying length came out as one kind per name. On a working vault of
+  over a hundred sources the summary showed about four times as many kinds as there are rules, and the rule that asks
+  for a corrected evidence card to be carried into the hubs that repeat it, the debt that keeps conclusions calibrated
+  as the evidence is corrected, was shown at under a third of its size, split over dozens of rows by concept name. The
+  kind now also leaves out concept names (hyphenated, or any of the vault's concept ids), units, authors before "et
+  al." and lists of names, and counts singular and plural wordings together; that rule then counts whole and ranks
+  among the largest. Rules that differ in their words ("bears on this gap", "bears on this contradiction") stay apart.
+  `warn_kinds` is the summary, and is tested on its own.
+- **No readiness share over 100%.** `routes --readiness` counted the sources with a species or preparation on their
+  cards among every source, but divided by the sources of the kinds it profiles, so a vault with a source of kind
+  `other` read more than 100%. The count is now taken over the same sources as the whole.
+- **A card linked against itself is no proposed contradiction.** A `contradicts::` line that named its own card (left
+  when a reader's note was mended into a line) became a contradiction proposal with the same card on both sides, and
+  two readers were asked to grade it before it was retired. Such a link is no longer proposed, and `check` warns of
+  any evidence relation (`contradicts::`, `replicates::`, `supports::` and the rest) that links the card itself.
+- **The weekly run's own upkeep.** The register's line for the weekly record of counts says what to report when the
+  owner has not let the run commit `ledger/weekly.md` (its counts, and that no trend is kept until the owner allows
+  that one file); before, a run that may not write the file had nothing to compare with and no instruction. The
+  housekeeping skill says that a scheduled run in a fresh clone sets `BRAIN_MESH_NO_MARK=1`: the clone has no marked
+  PDFs, and its first build otherwise spends the better part of an hour redrawing copies the run never opens, while
+  `index/marks.json`, which `check` reads, is in git.
+
 ## 2.3.16 (2026-12-28)
 
 **A reader who follows the instructions alone gets further, and what single readers miss is asked for.** The skills were

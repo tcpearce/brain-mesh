@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.16"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.17"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -1779,6 +1779,7 @@ class Mesh:
                 if items and "" in items: W.append(f"{i}: '{k}::' has an empty item (a stray comma); `mesh.py tidy {pid if c.fam in ('evidence', 'source', 'claims') else i}` removes it")
                 rep = sorted(t_ for t_ in {link_target(x) for x in items if x} if sum(1 for x in items if x and link_target(x) == t_) > 1) if items else []
                 if rep: W.append(f"{i}: '{k}::' repeats {', '.join(f'[[{t_}]]' for t_ in rep)}; `mesh.py tidy {pid if c.fam in ('evidence', 'source', 'claims') else i}` keeps each link once")
+                if k in EVIDENCE_RELS and i in s.ids(v)[0]: W.append(f"{i}: '{k}::' links the card itself; name the other card, or take the line off")  # 2.3.17: a contradicts:: link to itself went to two readers as a proposal
                 if k in LINK_KEYS and not s.ids(v)[0] and v and not (k == "cites" and re.match(r"none\b", v, re.I)) and not any(t.strip() in s.proposed() for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: '{k}::' has no card link")
             # a date that is not a date is still read as one by the reports that sort on it (issue #116)
             if c.fm.get("updated") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(c.fm["updated"]).strip()):
@@ -2561,12 +2562,41 @@ HUB_INLINE = 20   # a hub links this many further cards by id on its own page; m
 CHECK_SHOW = 40   # check prints every warning up to this many, and a summary by kind beyond it
 
 
-def warn_kind(w):
-    """The kind of a warning: its words without the cards, numbers and quoted text it names."""
+AUTHOR_PARTICLES = "de|van|von|der|den|di|da|du|del|le|la"
+
+
+def warn_kind(w, names=()):
+    """The kind of a warning: its words without the cards, concepts, numbers, units, authors and quoted text it names,
+    a list of any of those counted as one. Before 2.3.17 only cards, numbers and quoted text were taken out, so a rule
+    whose words name a concept, a unit or an author ('corrected after <concept> was last updated', 'gives the unit
+    <unit>', 'cites <author> et al.') or a list of sources of varying length was split into one kind per name, and
+    its count fell far down the summary, shown at a fraction of its size. `names` are the vault's concept ids, so that
+    a concept named in one plain word is taken out too."""
     t = re.sub(r"^[^:]{1,60}: ", "", w, count=1) if re.match(r"(?:[A-Z]\d{3,4}|[a-z0-9-]+\b)", w) else w
     t = re.sub(r"\[\[[^\]]*\]\]|'[^']*'|\"[^\"]*\"|`[^`]*`", "…", t)
-    t = re.sub(r"\b[A-Z]{1,2}\d{3,4}(?:-\d{3}|-claims)?\b|[-+−]?\d[\d.,]*", "…", t)
-    return one(re.split(r"[;:(]", t, maxsplit=1)[0], 80).strip(" .…") or one(t, 60)
+    t = re.sub(r"\b[a-z0-9]+(?:-[a-z0-9]+)+\b", "…", t)  # a concept's or a card's name, or a date
+    if names: t = re.sub(r"\b[a-z][a-z0-9]*\b", lambda mo: "…" if mo.group(0) in names else mo.group(0), t)
+    t = re.sub(r"\b[A-Z]{1,2}\d{3,4}(?:-\d{3}|-claims)?\b|[-+−]?\d(?:[\d.,]*\d)?", "…", t)  # a number, without the comma after it
+    t = re.sub(r"\b(the unit|a variable in) (?!…)[^,;]*?,", r"\1 …,", t)  # a unit as the card writes it
+    t = re.sub(rf"(?:\b(?:{AUTHOR_PARTICLES}) )*(?:\b[A-Z][\w'’-]+ )+(?:(?:{AUTHOR_PARTICLES}) )?(?:[A-Z][\w'’-]+ )*et al\b\.?", "… et al", t)
+    t = re.sub(r"…[\w…]*", "…", t)  # what is left of a name a mask cut into
+    t = re.sub(r"…(?:\s*(?:,|and|or|→)?\s*…)+", "…", t)  # a list of names: one
+    return one(re.split(r"[;:(]", " ".join(t.split()), maxsplit=1)[0], 80).strip(" .…") or one(t, 60)
+
+
+def warn_kind_key(k):
+    """What two kinds share when they differ only in number ('1 line states', '4 lines state'): the words without a
+    final s, and 'are' and 'have' as 'is' and 'has'. Used to count, never shown."""
+    return " ".join(re.sub(r"(?<=\w)s$", "", x) for x in re.sub(r"\bare\b", "is", re.sub(r"\bhave\b", "has", k)).split())
+
+
+def warn_kinds(warns, names=()):
+    """[(kind, count, the first warning of the kind)], the most frequent first: the summary `check` prints past
+    CHECK_SHOW warnings. Each kind is shown in the words of its first warning."""
+    n, first, label = Counter(), {}, {}
+    for w in warns:
+        k = warn_kind(w, names); g = warn_kind_key(k); n[g] += 1; first.setdefault(g, w); label.setdefault(g, k)
+    return [(label[g], c, first[g]) for g, c in ranked(n)]
 
 
 def report(m, notes, save=False):
@@ -2581,10 +2611,9 @@ def report(m, notes, save=False):
     if "--all" in sys.argv or len(m.warn) <= int(m.cfg.get("check_show", CHECK_SHOW)):
         for w in m.warn: print("warn ", w)
     else:
-        kinds, first = Counter(), {}
-        for w in m.warn: k = warn_kind(w); kinds[k] += 1; first.setdefault(k, w)
+        kinds = warn_kinds(m.warn, frozenset(c.id for c in m.cards.values() if c.fam == "concept"))
         print(f"warn  {len(m.warn)} warnings of {len(kinds)} kinds, counted here with an example of each. Every line: " + ("index/check.txt, or " if save or os.path.exists(J(m.root, "index", "check.txt")) else "") + "`mesh.py check --all`; one source: `mesh.py check P012`.")
-        for k, n in ranked(kinds): print(f"warn  {n:4d} x {k}" + (f" · e.g. {one(first[k], 150)}" if n > 1 else f" · {one(first[k], 170)}"))
+        for k, n, w in kinds: print(f"warn  {n:4d} x {k}" + (f" · e.g. {one(w, 150)}" if n > 1 else f" · {one(w, 170)}"))
     absent = list(dict.fromkeys(m.absent))
     for a in absent[:8]: print("note ", a)  # true of this copy of the vault only, so not counted in MAP.md
     if len(absent) > 8 and "--all" not in sys.argv: print(f"note  … and {len(absent) - 8} more notes of the same kind (`--all` prints them)")
@@ -12234,7 +12263,7 @@ def contradiction_candidates(m):
     for c in ev:
         for v in c.all("contradicts"):
             for t in m.ids(v)[0]:
-                if t not in m.cards or m.cards[t].get("retired"): continue
+                if t not in m.cards or m.cards[t].get("retired") or t == c.id: continue  # 2.3.17: a card against itself is no proposal (`check` names the line)
                 x, y = sorted((c.id, t)); add(f"{x}~{y}", "link", [x], [y], f"{c.id} records that it contradicts {t}" + (f": {reason(v)}" if reason(v) else ""), m.terms(c) | m.terms(m.cards[t]))
     f2 = format2(m); u_ = lambda c: (" " + value_parts(m.pair(c.get("value"))[1])["unit"]).rstrip() if f2 else ""  # 1.52.0: format 2 names the units it compared
     for a, b, va, vb in m.disagreements(ev):
@@ -19139,7 +19168,7 @@ def readiness(m):
         ("method cards that link a technique concept", sum(1 for c in meth if any(kind(t) == "technique" for t in m.terms(c))), len(meth), "the same"),
         ("observations with a value line", sum(1 for c in obs if L.var[c.id]), len(obs), "pooling, unification, new-model, mechanism"),
         ("observations with conditions", sum(1 for c in obs if c.all("when")), len(obs), "resolve-contradiction, extension, pooling"),
-        ("sources with a species or preparation on their cards", len({c.id[:4] for c in ev if L.systems[c.id]}), len(srcs), "extension, joining-literatures, reach verdicts"),
+        ("sources with a species or preparation on their cards", len({c.id[:4] for c in ev if L.systems[c.id]} & {c.id for c in srcs}), len(srcs), "extension, joining-literatures, reach verdicts"),
         ("sources with a design and a sample", sum(1 for c in srcs if c.get("design") and c.get("sample")), len(srcs), "replication, pooling (what a result can establish)"),
         ("sources read in full", read_counts(m, srcs)[1], read_counts(m, srcs)[0], "every route: not in the brain is not not in the paper"),
         ("sources whose reference list is carded", sum(1 for c in srcs if L.cites.get(c.id)), len(srcs), "joining-literatures (do the two sides cite each other?)"),
@@ -26135,7 +26164,7 @@ STRUCTURES = [
          documented_in=["brain-mesh-housekeeping"], keyword="pilot seal",
          survives="kept as a record: a line is never rewritten, and a merge, a retirement or an upgrade leaves the file alone. The sample file stays in the vault so that its checksum can be checked again; a pilot is never re-sealed, a second attempt takes a new name",
          tested_by="pilot seal records the marks and the sample's checksum, and a sealed name cannot be sealed again"),
-    dict(name="the weekly record of counts", weekly="runs `weekly --write` and reports each count that moved against the previous line", since="2.0.0", files=["ledger/weekly.md"],
+    dict(name="the weekly record of counts", weekly="runs `weekly --write` where the owner lets the run commit ledger/weekly.md, and reports each count that moved against the previous line; where not, prints `weekly`, reports its counts and says that no trend is kept until the owner allows that file", since="2.0.0", files=["ledger/weekly.md"],
          stored="ledger/weekly.md: one line of `key=value` counts a weekly run, dated and with the tool's version. ledger/migration.md, format 2's record of each source's migration, is read here only to count the sources at each level; the migration keeps it",
          written_by="weekly --write", checked_by="weekly --write refuses a second line for the same date; weekly --trend reads only the lines it can parse",
          reminded_by="none needed: written by the weekly scheduled run itself, which `structures --weekly` sends to it",

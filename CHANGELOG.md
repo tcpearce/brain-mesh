@@ -2,6 +2,50 @@
 
 Newest first. Raise `VERSION` here, in the `VERSION` file and in `tools/mesh.py` together.
 
+## 2.3.18 (2026-12-30)
+
+**The brain's own work has a history: what was proposed, by whom, what became of it and why.** The owner of a working
+vault asked how to go back to promising models, experiments and papers identified before. The brain's whole history was
+taken as the test: 27 hypotheses, 27 experiments, nine sealed runs and one idea for a paper. Ten hypotheses were shown as
+supported and none had passed a test. Five had had an experiment run, and one card said so. Two experiments that had run
+said `abandoned`, because no state meant "run, never registered". No run said which equations its code computed. The
+paper's claim had been rewritten twice in one row of a plan, and the first two were gone from it.
+
+- **What a hypothesis was written to explain is no support for it.** `calibrate` read `explains::` on a hypothesis as a
+  judgement `supports`, for the evidence it cites and for everything under a finding it cites. It now shows that evidence
+  on a line of its own and counts it nowhere, as PRIORITIES.md asks ("a hypothesis read from a pattern in some data is not
+  supported by those data"). The first build withdraws the judgements recorded before, on the record, and logs each
+  standing that changes. Theories keep the old reading until their cards say what each was built from.
+- **A page and a history.** `WORKBENCH.md`, written by `build` and linked from the map, lists every possible paper, model,
+  hypothesis and experiment, and every idea a campaign or a seed left, with who proposed it, its state, the last change
+  and what it waits for. `ledger/own-work.md` keeps each form of each claim, equation, prediction, state and leg with its
+  date; the first build reads the earlier forms out of git. `workbench [papers|models|hypotheses|experiments|ideas]` and
+  `workbench <card>` print them.
+- **A sealed run is closed, or says what it owes.** A model card for the equations its code computes, with `implements::`
+  (whose equations, in which form, what is left out), or a method card where it only analyses data; `result_from::` on each
+  result (measured data, the model, a check of the code), because a simulation shows what a model implies and nothing
+  about the world; a `verdict::` on each hypothesis tested, by the sealed rule; a new grade on that hypothesis, whatever
+  the outcome. `experiment run` asks for them, `experiment close` says what is missing and marks the experiment done,
+  `check` and every sync name the open runs, and at three (`run_ceiling`) no further experiment is registered.
+- **A possible paper has a card,** `M###` in `candidate-papers/`: claim, legs, legs lost, the theory to beat, what is
+  published, what would sink it. `build` writes where each leg stands. It is an idea until a leg is supported by a
+  registered experiment on measured data that its hypothesis was not written from; `check` refuses `candidate` before
+  that, and questions `supported` on a hypothesis on the same ground. `candidate new` writes one.
+- **A changed equation or claim keeps its old form.** `revise` writes the new form, the reason and who found it, and moves
+  the old one under `## Earlier forms`. Judgements on a prediction that follows from a changed equation are reopened, and
+  a run that computed the old form is named. `check` asks a change made by hand for its reason.
+- **New states and lines.** Hypotheses may be `proposed` (the brain's, waiting for the user) or `parked`; experiments
+  `exploratory` (run, never registered) or `parked`; `origin::` says who proposed a hypothesis, an experiment or a paper; a
+  model's parameter may be `scanned`.
+- **An experiment is filed under what it is about.** `experiment new` wrote the first eight concepts of the alphabet on
+  the card; nine experiments of one programme could not be found from the quantity they measure. It now takes the
+  hypothesis's own concepts and variables first, then the closest.
+- **13 GB of leftovers.** On Windows the snapshot of the card texts could not replace one another command had open, and
+  the half-written copy stayed: 154 of them in one vault, each the size of every card together. A failed save now tries
+  again and removes its own copy, and any older than an hour are removed.
+- **Two clones' additions to one ledger merge by themselves.** The append-only ledgers of judgements, moves and own work
+  are marked `merge=union` in `.gitattributes`.
+
 ## 2.3.17 (2026-12-29)
 
 **Counts a reader can quote as they stand.** A weekly maintenance run on a working vault found three counts that misled

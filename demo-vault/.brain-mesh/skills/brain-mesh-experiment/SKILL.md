@@ -281,7 +281,9 @@ Ground every choice in cards and cite them in the prose:
 - **Predictions.** Give numbers for each rival, taken from cards where they exist. A prediction that every rival shares decides nothing; redesign until at least one outcome separates them.
 - **Uninformative outcomes.** State which results would leave the question open, and whether the design can be changed to avoid them.
 
-Status runs `proposed`, `registered`, `running`, `done` or `abandoned`.
+Status runs `proposed`, `registered`, `running`, `done`; or `exploratory` (it ran, and was never registered), `parked` (put aside, may be taken up again) or `abandoned` (it will never be run). An experiment that ran is never `abandoned`.
+
+`experiment new` writes `- origin:: brain — <date>, …`; where the user proposed the experiment, write `owner` with the date and the place (**The record of the brain's own work**, below).
 
 The literature can overtake an experiment. When a newly added paper closes a gap an experiment `addresses`, `check` warns until the experiment is amended (under **Amendments**), re-aimed or `abandoned`, with a `- reviewed:: <date> P012 — G004 closed: <what changes>` line on the experiment. The same goes for a hypothesis whose tension a paper resolves: re-grade it with a `graded::` line naming the tension.
 
@@ -319,11 +321,21 @@ writes an own-result source `P###` holding:
 - `P###_text.md`: the complete output, **anchored line by line**, so a card can cite the line its number came from exactly as
   a card from a paper cites a paragraph.
 
-A run dated before its registration is an error, not a warning. A run of an unsealed experiment is recorded as exploratory.
+A run dated before its registration is an error, not a warning. A run of an unsealed experiment is recorded as `exploratory`.
+
+No further experiment is registered while three sealed runs are not closed (`run_ceiling` in MESH.json, the user's to change).
 
 ## 4b. Card the results against the lines that produced them
 
-One observation card per result, in the run's own folder, as for any source (`brain-mesh-add-paper`):
+**First, how the numbers were made (2.3.18).** Every sealed run has a **model card** for the equations its code computes, written as for a paper (`equation::`, `symbol::`, `parameter::`, `test_kind::`), or a **method card** where it only analyses data. The model card says whose equations were computed:
+
+```markdown
+- implements:: [[H001]] E1, E3 — the form of 2026-11-26; E2 is not in the code, so no result of this run bears on it
+```
+
+Read the code for this, not the plan: a run credited to an account may have computed another paper's equation, or only its limiting case. A model from a paper is linked by that paper's model card; `none — <why>` where it belongs to nothing in the vault. A parameter the run was repeated over because nothing measures it is `— scanned = <range with unit>`.
+
+**Then the results.** One observation card per result, in the run's own folder, as for any source (`brain-mesh-add-paper`):
 
 ```markdown
 - value:: [[share-above-boundary]] = 3.4 %
@@ -331,10 +343,13 @@ One observation card per result, in the run's own folder, as for any source (`br
 - loc:: "share of labelled-odourless molecules above the boundary: 3.4%"
 - uses_data:: [[D029]] — the labelled molecules
 - obtained_by:: [[P036-001]] — the method card for this run
+- result_from:: measured data — the released labels, analysed again
 ```
 
 `check` then verifies that each number really appears in the sealed output, exactly as it does for a number read off a
 figure or a page. A number that is not in the log is not in the brain: rerun, or correct the card.
+
+**What a number is evidence of (2.3.18).** `result_from::` begins `measured data`, `the model` or `a check of the code`. A simulation shows what a model implies. It settles a claim about the model, and nothing about the world, because it follows from the model's own assumptions: judge it `outside` for every line about the world. A comparison of two solvers is a check of the code and settles neither.
 
 **Then judge them (2.3.14).** `experiment run` ends by saying so: once the result cards are written and built, `python3 tools/mesh.py calibrate digest <P###>` lists every conclusion line the run's cards are paired with, and the hypothesis (or theory) the experiment `tests::` is always among them, whatever the cards measure. Judge each pair and record it (`mesh.py calibrate judge`), then read `mesh.py calibrate data <P###>`: what each result did to the accounts. A result of the brain's own moves only the second standing line, "with the brain's own results"; a theory's standing against the literature is never moved by it. The hypothesis card's status and text change only now, after the run is sealed and judged.
 
@@ -343,7 +358,11 @@ figure or a page. A number that is not in the log is not in the brain: rerun, or
 ## 5. Assess the outcome
 
 1. **Card everything the run produced**, including nulls, failed runs and the pipeline null, and card every departure from the registration as a limitation, with its line of the log. Link the cards to the literature cards they replicate, contradict or extend.
-2. **Judge each registered prediction** under `## Outcome and assessment`: supported, refuted, inconclusive, or not tested because of a deviation, with the numbers and links to the result cards. Apply the decision rule as written. Add `- results:: [[P0nn]]` and set status `done`.
+2. **Judge each registered prediction** under `## Outcome and assessment`: supported, refuted, inconclusive, or not tested because of a deviation, with the numbers and links to the result cards. Apply the decision rule as written. Then write one line for each hypothesis or theory the experiment `tests::`, by the sealed rule and no other:
+   `- verdict:: 2026-11-26 | [[H001]] | inconclusive — 0.97 %, between the 0.5 % that refutes and the 2 % that supports; [[P036-001]]`
+   A finding the sealed rule did not ask for is written in the prose, marked exploratory; it never changes the verdict. A statistic found unsound after the run is kept and said so: `- changed:: <date> <the statistic> — withdrawn — <why> — by <who>`.
+   Every hypothesis tested gets a new `graded::` line that names the experiment, **whatever the outcome**: "still open, because …" is what a reader needs to find.
+   `python3 tools/mesh.py experiment close E001` says what is still owed, and with nothing owed marks the experiment done.
 3. **Propagate.**
    - Hypotheses: set the status of the one tested and of its rivals.
    - Findings: add the result cards as `support` or `against` and re-grade.
@@ -364,3 +383,49 @@ Standards for the assessment:
 ## 6. Close
 
 Run `python3 tools/mesh.py build` until there are no errors, regenerate the research-gaps document with `python3 tools/mesh.py gapsdoc` if any gap changed, and `python3 tools/mesh.py log "<what was proposed, registered or assessed, and what changed>"`. Report to the user in a few lines: the verdict on each prediction, what changed in the brain, and what to do next.
+
+## 7. The record of the brain's own work (2.3.18)
+
+**The question it answers:** what have the user and the brain proposed, who proposed it, what became of it, and why? Every hypothesis, its model, every experiment and every possible paper must be found again a year later, with what it said before it was changed.
+
+- **Each has a card, a state and a dated history that is only added to.** Never a row in a plan or a line in a report: a row is rewritten, and what it said is gone.
+- **`WORKBENCH.md`** lists them all, whatever became of them. `build` writes it; `python3 tools/mesh.py workbench [papers|models|hypotheses|experiments|ideas]` prints it, and `workbench <card>` prints one card's whole history.
+- **The history keeps itself.** At each build the state, the claim, each numbered equation, each prediction and a paper's legs are compared with what `ledger/own-work.md` last recorded, and a changed one is added with its date. The first build reads the earlier versions out of git. `check` asks a changed equation or claim for its reason.
+- **`origin::`** on every hypothesis, experiment and paper: `owner`, `brain` or `literature`, then the date and where it was proposed. A hypothesis the brain proposes is `status: proposed` until the user accepts it, and is offered to the user in the numbered list of `brain-mesh-discover`, not made into a card beside it.
+- **An own model is the numbered equations of the hypothesis it belongs to.** It has no second home that could drift from the first. The model cards of the sealed runs point back to it by `implements::`, so the workbench shows which equations a run has computed and which none has.
+- **To change an equation or a claim,** `python3 tools/mesh.py revise H001 E2 "<the new form>" --as narrowed --why "<what was wrong>" --by "<who found it>"`. The old form stays on the card under **Earlier forms**; every judgement on a prediction that follows from that equation is reopened; and a run that computed the old form is named. By hand: the old form under `## Earlier forms`, `### E2, from <date> to <date> (narrowed)`, and `- changed:: <date> E2 — narrowed — <what was wrong> — by <who>`.
+- **Say on each leg which outcome the paper needs.** A paper may need a hypothesis refuted: "the published relation is not due to transport through the film" is shown by the test that refutes transport.
+- **What a hypothesis was written to explain is not support for it.** `explains::` names it. `calibrate standing` shows it on a line of its own and counts it nowhere.
+
+### A possible paper: the `M` card
+
+`python3 tools/mesh.py candidate new "<title>" --claim "<one sentence>" --origin "owner — <date>, <where>" --legs H001 H002 --beat T001` writes `candidate-papers/M001-….md`:
+
+```markdown
+---
+type: candidate-paper
+status: idea
+---
+# Is the loss of capacity on heating set by swelling alone?
+
+**Claim.** …
+
+## Where its legs stand          (written by `build`, from the verdicts)
+## What is already published
+## What would sink it
+
+## Codes
+- id:: M001
+- origin:: owner — 2026-11-26, his note of that day
+- claim:: <one sentence: what the paper would assert>
+- leg:: [[H001]] — <what it must show>
+- must_beat:: [[T001]] — <what the theory says>
+- already_published:: [[P002]] — <which part of the claim it already holds>
+- dropped_leg:: [[H003]] — 2026-12-02: <what took it away>
+```
+
+States: `idea`, `candidate`, `writing`, `submitted`, `published`, `parked`, `dropped`.
+
+**An idea is not a candidate.** It becomes one when at least one leg has the verdict `supported`, from a registered experiment, on `measured data` that the hypothesis was not written from (PRIORITIES.md, principles 8 and 14). The data sets of the evidence a hypothesis `explains::` are the data it was written from: a second question put to them can count against it, and cannot prove it. The same holds for the state `supported` on a hypothesis. `check` refuses the word before that and says where each leg stands. Keep the idea all the same: that is what the card is for.
+
+When the claim changes, `revise M001 claim "…"`; when a leg fails, move it from `leg::` to `dropped_leg::` with the date and the reason. Neither is ever simply deleted.

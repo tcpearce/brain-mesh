@@ -7,7 +7,7 @@ Run inside the vault:  python3 tools/mesh.py <command> [args]      (`help` lists
 import sys, os, re, json, glob, math, time, bisect, random, shutil, atexit, hashlib, datetime, difflib, itertools, subprocess, unicodedata, urllib.parse
 from collections import Counter, defaultdict
 
-VERSION = "2.3.17"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
+VERSION = "2.3.18"   # tooling version; the source of truth is tools/mesh.py in the brain-mesh repository
 SCHEMA = 1
 EVIDENCE_TYPES = ["method", "observation", "model", "claim", "assumption", "limitation", "question", "definition", "cited", "oddity"]
 EVIDENCE_STATUS = ["reported", "measured", "derived", "inferred", "asserted", "speculated", "cited"]
@@ -20,7 +20,7 @@ MISSING = ["method", "basis", "data", "statistics", "sample-size", "definition"]
 # Format 2 (2.0.0): the vocabularies of the lines theories need. Read and checked only in a vault at format 2.
 ASSUMPTION_KINDS = ["mathematical", "structural", "mechanistic", "statistical", "biological", "experimental", "measurement", "approximation"]  # what sort of thing an assumption card assumes
 ASSUMPTION_STANDINGS = ["established", "supported", "untested", "convenient", "contested", "contradicted"]  # how far the evidence bears it out
-PARAMETER_STATES = ["fitted", "fixed", "free", "assumed"]  # a model's parameter: fitted to data, fixed at a stated value, left free, or (2.3.0) assumed: taken from other work or chosen without fitting
+PARAMETER_STATES = ["fitted", "fixed", "free", "assumed", "scanned"]  #  scanned (2.3.18): run at several values because nothing measures it; a model's parameter: fitted to data, fixed at a stated value, left free, or (2.3.0) assumed: taken from other work or chosen without fitting
 TEST_DATA_KINDS = ["held out", "cross-validated", "the fitting data"]  # what a result was tested on, measured against what it was fitted on
 PREDICTION_DIRECTIONS = ["rises", "falls", "unchanged", "equals"]  # what a prediction says of its variable (`= <value>` is equals)
 PREDICTION_BASES = ["deduced", "computed", "plausible", "speculative"]  # how a prediction was reached: proved from the commitments, computed from a model, argued, or guessed
@@ -52,13 +52,14 @@ STALE_DAYS = {"high": 90, "elevated": 180, "normal": 180, "low": 365}  # when a 
 CLAIMS_STATUS = ["drafted", "checked"]
 CLAIM_KEYS = ["main_claim", "sub_claim"]
 UNIVERSAL = ["cites", "see_also"]  # link keys any card may carry: cites:: a reference card or source, see_also:: any card, each with a reason
-REVIEW_OPEN = {"G": ("open", "fillable", "confirmed", "planned"), "X": ("open", "explained"), "H": ("open",), "V": ("open",)}
+REVIEW_OPEN = {"G": ("open", "fillable", "confirmed", "planned"), "X": ("open", "explained"), "H": ("open", "proposed"), "V": ("open",)}
 PAGES = {  # id prefix: (folder, type, allowed status, link keys in Codes)
     "K": ("findings", "finding", ["established", "probable", "tentative", "single-source", "contested"], ["support", "against"]),
     "X": ("tensions", "tension", ["open", "explained", "resolved"], ["sides", "explained_by", "resolved_by"]),
     "G": ("gaps", "gap", ["open", "fillable", "confirmed", "planned", "closed", "dropped"], ["from", "closed_by", "answered_by"]),
-    "H": ("hypotheses", "hypothesis", ["open", "supported", "refuted", "retired"], ["explains", "rivals"]),
-    "E": ("experiments", "experiment", ["proposed", "registered", "running", "done", "abandoned"], ["tests", "addresses", "uses", "results"]),
+    "H": ("hypotheses", "hypothesis", ["proposed", "open", "parked", "supported", "refuted", "retired"], ["explains", "rivals"]),
+    "E": ("experiments", "experiment", ["proposed", "registered", "running", "done", "exploratory", "parked", "abandoned"], ["tests", "addresses", "uses", "results"]),   # exploratory: run, never registered; abandoned: will never be run
+    "M": ("candidate-papers", "candidate-paper", ["idea", "candidate", "writing", "submitted", "published", "parked", "dropped"], ["leg", "dropped_leg", "must_beat", "already_published"]),   # 2.3.18: a paper the brain's own work could make
     "D": ("data-sets", "dataset", ["open", "on-request", "restricted", "unavailable", "unknown"], ["used_by", "derived_from"]),
     "C": ("code", "code", ["open", "on-request", "restricted", "unavailable", "unknown"], ["used_by", "uses_data", "depends_on"]),
     # discovery cards (brain-mesh-discover): rival accounts, structural analogies, and low-bar ideas waiting to be judged
@@ -70,7 +71,7 @@ PAGES = {  # id prefix: (folder, type, allowed status, link keys in Codes)
 }
 PG = "".join(PAGES)
 MINED = re.compile(r"([a-z]+:\S+) \| (\d{4}-\d\d-\d\d) \| ([-\d.]+) \| ?(.*)")  # stamp on a card a miner proposed: key | date | score | basis sources  # id prefixes of synthesis, workbench and discovery cards
-GRADED = "KXGHTAV"    # cards that keep a graded:: history of their status
+GRADED = "KXGHTAVM"    # cards that keep a graded:: history of their status
 MINERS = ["contradictions", "bridges", "moderators", "definitions", "transfer", "implied", "constraints", "genealogy", "assumptions", "oddities", "theories", "analogies", "links",
           "unify", "tools", "mechanism", "recognised", "cornerstones", "bottlenecks", "ceilings", "data", "limits"]  # the last nine read the lens (1.21.0)
 SEED_ROUTES = MINERS + ["inversion", "red-team", "levels", "lens", "import", "application", "campaign", "manual"]  # how a seed arose: a miner, or a pass Claude runs by reading
@@ -80,8 +81,8 @@ CONCEPT_RELS = ["broader", "part_of", "measured_by", "affects", "related"]
 SOURCE_STATUS = ["registered", "extracted", "integrated"]
 DEPTHS = ["full", "skim", "none", "missing"]
 SOURCE_KINDS = ["paper", "preprint", "thesis", "report", "dataset", "own-result", "other"]
-LINK_KEYS = list(dict.fromkeys(EVIDENCE_RELS + sorted({k for p in PAGES.values() for k in p[3]}) + CONCEPT_RELS + ["also_cited_by"] + UNIVERSAL + CLAIM_KEYS))
-INVERSE = {"tests_model": "tested_by_result", "obtained_by": "used_to_obtain", "based_on": "basis_for", "qualifies": "qualified_by", "underlies": "rests_on", "supports": "supported_by",
+LINK_KEYS = list(dict.fromkeys(EVIDENCE_RELS + ["implements"] + sorted({k for p in PAGES.values() for k in p[3]}) + CONCEPT_RELS + ["also_cited_by"] + UNIVERSAL + CLAIM_KEYS))
+INVERSE = {"tests_model": "tested_by_result", "implements": "computed_by", "leg": "leg_of", "dropped_leg": "once_a_leg_of", "must_beat": "to_be_beaten_by", "already_published": "publishes_part_of", "obtained_by": "used_to_obtain", "based_on": "basis_for", "qualifies": "qualified_by", "underlies": "rests_on", "supports": "supported_by",
            "contradicts": "contradicted_by", "replicates": "replicated_by", "extends": "extended_by", "superseded_by": "supersedes", "support": "supports_finding", "against": "counts_against",
            "sides": "side_of", "from": "raises", "closed_by": "closes", "explains": "explained_by", "rivals": "rival_of", "tests": "tested_by",
            "addresses": "addressed_by", "uses": "used_by", "results": "result_for", "also_cited_by": "also_cites",
@@ -97,7 +98,7 @@ STOP = set("a an the of in on at to for by with and or is are was were be as it 
 MARK_COLOURS = {"method": (0.55, 0.75, 1.0), "observation": (1.0, 0.9, 0.2), "model": (0.55, 0.9, 0.9), "claim": (0.6, 0.9, 0.5), "assumption": (1.0, 0.7, 0.4),
                 "limitation": (1.0, 0.7, 0.4), "question": (0.8, 0.7, 1.0), "oddity": (1.0, 0.6, 0.8), "definition": (0.85, 0.85, 0.85), "cited": (0.85, 0.85, 0.85)}
 LEGEND = "brain mesh marks: method blue · observation yellow · claim green · model teal · limitation and assumption orange · question purple · oddity pink · cited and definition grey. Each tag opens its card; a three-digit tag beside a column is the card number within this paper."
-NOTES = ("MAP", "SCHEMA", "RESEARCH-GAPS", "CHANGELOG", "lenses", "reading-queue")
+NOTES = ("MAP", "WORKBENCH", "SCHEMA", "RESEARCH-GAPS", "CHANGELOG", "lenses", "reading-queue")
 WIKI = re.compile(r"\[\[([^\]|#\\]+)\\?(#[^\]|\\]*)?\\?(\|[^\]]*)?\]\]")  # a '\|' inside a table cell is allowed
 IDLINK = re.compile(r"\[\[(P\d{3}-claims|P\d{3}-\d{3}|P\d{3}|[" + PG + r"]\d{3}|R\d{4})(-[a-z0-9-]*)?(?=[\]|#\\])")
 J = os.path.join
@@ -114,6 +115,9 @@ def ranked(counter, n=None):
 
 
 GITATTR = "# Keep text files in LF on every system, so a build on Windows changes nothing; PDFs and images are binary.\n* text=auto eol=lf\n*.pdf binary\n*.png binary\n*.webp binary\n*.jpg binary\n*.xlsx binary\n"
+UNION_LEDGERS = ("calibration.md", "calibration-moves.md", "own-work.md")   # append-only: where two clones each added lines, a merge keeps both (2.3.18)
+UNION_ATTR = "".join(f"ledger/{x} merge=union\n" for x in UNION_LEDGERS)
+GITATTR += UNION_ATTR
 def relp(p, root):
     """A path relative to the vault, always with forward slashes, so files the tooling writes are identical on Windows."""
     return os.path.relpath(p, root).replace(os.sep, "/")
@@ -176,7 +180,7 @@ def snap_open(root):
                 with open(s["file"], encoding="utf-8") as h: d = json.load(h)
                 if d.get("format") == 1 and isinstance(d.get("cards"), dict): s["cards"] = d["cards"]
             except Exception: s["cards"] = {}  # missing, cut short or not ours: read the files
-            atexit.register(snap_save, root)
+            atexit.register(snap_save, root); snap_sweep(s["file"])
     s["dirs"], s["seen"], s["hits"], s["reads"] = {}, set(), 0, 0
     return s
 
@@ -208,18 +212,35 @@ def snap_text(s, root, path):
     return raw
 
 
+def snap_sweep(file, mine=None):
+    """Remove the half-written copies a snapshot leaves when it cannot be put in place: this run's own, and any more than
+    an hour old (2.3.18). On Windows the replacement fails while another command has the snapshot open, and each failure
+    left a copy the size of every card's text: one working vault had gathered 154 of them, 13 GB."""
+    for f in glob.glob(glob.escape(file) + ".*.tmp"):
+        try:
+            if f == mine or time.time() - os.path.getmtime(f) > 3600: os.remove(f)
+        except OSError: pass
+
+
 def snap_save(root):
     """Write the snapshot at the end of the run, if any file was read; entries of files that are gone are dropped."""
     s = _SNAP.get(root)
     if not s or not s["on"]: return
     if os.environ.get("MESH_SNAPSHOT") == "report": print(f"snapshot: {s['hits']} of {s['hits'] + s['reads']} cards from the snapshot", file=sys.stderr)
     if not s["dirty"]: return
+    tmp = None
     try:
         keep = {k: v for k, v in s["cards"].items() if k in s["seen"]} if s["seen"] else s["cards"]
         os.makedirs(os.path.dirname(s["file"]), exist_ok=True); tmp = s["file"] + f".{os.getpid()}.tmp"
         with open(tmp, "w", encoding="utf-8") as h: json.dump({"format": 1, "cards": keep}, h, ensure_ascii=False)
-        os.replace(tmp, s["file"]); s["dirty"] = False
+        for k_ in range(5):   # on Windows a file another command has open cannot be replaced: wait a moment
+            try: os.replace(tmp, s["file"]); break
+            except PermissionError:
+                if k_ == 4: raise
+                time.sleep(0.2)
+        s["dirty"] = False
     except Exception: pass  # a snapshot that cannot be written costs time, never correctness
+    finally: snap_sweep(s["file"], tmp)
 
 
 _BOOKS, _SHEETS, _TABLES, _CSVNUMS = {}, {}, {}, {}
@@ -1780,12 +1801,12 @@ class Mesh:
                 rep = sorted(t_ for t_ in {link_target(x) for x in items if x} if sum(1 for x in items if x and link_target(x) == t_) > 1) if items else []
                 if rep: W.append(f"{i}: '{k}::' repeats {', '.join(f'[[{t_}]]' for t_ in rep)}; `mesh.py tidy {pid if c.fam in ('evidence', 'source', 'claims') else i}` keeps each link once")
                 if k in EVIDENCE_RELS and i in s.ids(v)[0]: W.append(f"{i}: '{k}::' links the card itself; name the other card, or take the line off")  # 2.3.17: a contradicts:: link to itself went to two readers as a proposal
-                if k in LINK_KEYS and not s.ids(v)[0] and v and not (k == "cites" and re.match(r"none\b", v, re.I)) and not any(t.strip() in s.proposed() for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: '{k}::' has no card link")
+                if k in LINK_KEYS and not s.ids(v)[0] and v and not (k in ("cites", "implements") and re.match(r"none\b", v, re.I)) and not any(t.strip() in s.proposed() for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: '{k}::' has no card link")
             # a date that is not a date is still read as one by the reports that sort on it (issue #116)
             if c.fm.get("updated") and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(c.fm["updated"]).strip()):
                 W.append(f"{i}: 'updated: {c.fm['updated']}' is not a date (YYYY-MM-DD)")
             prose_terms = {r for t, _a, _d in WIKI.findall(authored(c.human)) for r in [s.resolve(t)] if r and s.cards[r].fam == "concept"}
-            if c.fam in ("evidence", "page") and prose_terms - s.terms(c): W.append(f"{i}: concepts linked in the prose but absent from Codes: {' '.join(sorted(prose_terms - s.terms(c)))}")
+            if c.fam in ("evidence", "page") and i[0] != "E" and prose_terms - s.terms(c): W.append(f"{i}: concepts linked in the prose but absent from Codes: {' '.join(sorted(prose_terms - s.terms(c)))}")
             if c.fam in ("evidence", "page") and not s.terms(c) and not any(t.strip() in s.proposed() for _k, v in c.codes for t, _a, _d in WIKI.findall(v)): E.append(f"{i}: Codes link no concept card (add '- concepts:: [[...]]')")
             if c.fam == "evidence":
                 if c.get("retired"): continue
@@ -1794,11 +1815,12 @@ class Mesh:
                 origin, via = c.get("origin", "authors"), c.get("via", "text")
                 if origin not in ORIGIN: E.append(f"{i}: origin '{origin}' not in {ORIGIN}")
                 if via not in VIA: E.append(f"{i}: via '{via}' not in {VIA}")
+                if any(k in ("implements", "result_from", "changed") for k, _v in c.codes): own_check(s, c, W, E)
                 if c.status not in ("measured", "derived") and not c.all("cites"):
                     ws = list(dict.fromkeys(r for a in s.anchors(c) if re.fullmatch(r"[bsc]\d{4}", a) for r in cited_at(s).get((pid, a), [])))
                     if ws: W.append(f"{i}: its passage cites {', '.join(f'{r.id} {short_cite(r)}' for r in ws[:5])}{' …' if len(ws) > 5 else ''}; add '- cites:: [[R…]] — what it supports' for each work the statement rests on, or '- cites:: none — <why>' (`mesh.py scan {pid}` shows the works cited in its own sentence)")
                 for k, _v in c.codes:
-                    if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited") and not (k == "answered_by" and c.type == "question"): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
+                    if k in LINK_KEYS and k not in EVIDENCE_RELS + UNIVERSAL and not (k == "also_cited_by" and c.type == "cited") and not (k == "answered_by" and c.type == "question") and not (k == "implements" and c.type in ("model", "method")): E.append(f"{i}: '{k}::' is not an evidence relation {EVIDENCE_RELS}")
                     # an inverse name is what build writes under '## Linked from'; by hand in ## Codes it links nothing at all (issue #138)
                     elif k in BACK_RELS: E.append(f"{i}: '{k}::' is the generated inverse of '{BACK_RELS[k]}::', not a link: write '- {BACK_RELS[k]}:: [[{i}]] — <why>' on the other card instead")
                 bl, parts, has_block, an, dfiles = s.blocks(pid), [], False, s.anchors(c), []  # parts: the pieces of anchored material, in anchor order
@@ -2138,6 +2160,7 @@ class Mesh:
                     if c.priority == "high" and c.status == "open": W.append(f"{i}: a high-priority gap not yet searched (brain-mesh-gaps rung 2)")
                     if c.priority == "high" and c.status in ("fillable", "confirmed", "planned") and days_since(c.get("searched")) > st_: W.append(f"{i}: a high-priority gap last searched {c.get('searched')}, over {st_} days ago: search again")
                     if c.status in ("fillable", "confirmed", "planned") and not c.get("searched"): W.append(f"{i}: status {c.status} needs '- searched:: <date>'")
+                if i[0] in "HTEM": own_check(s, c, W, E)
                 if i[0] == "E" and c.status in ("registered", "running", "done") and not c.get("registered"): E.append(f"{i}: status {c.status} needs '- registered:: <date>'")
                 if i[0] == "E" and c.status == "done" and not n("results"): W.append(f"{i}: done but no '- results::' source")
                 if i[0] == "H":
@@ -2172,6 +2195,8 @@ class Mesh:
                     if route in MINERS and not c.all("mined"): W.append(f"{i}: came from the {route} miner but has no '- mined::' stamp, so `discover --recheck` cannot follow it as sources are added")
                 for v in c.all("mined"):
                     if not MINED.fullmatch(v.strip()): W.append(f"{i}: 'mined::' reads '<signal key> | <date> | <score> | <basis sources>', as `discover` prints it (got '{one(v, 60)}')")
+        for p_, e_, o_ in runs_open(s):
+            if not only or p_.id == only: W.append(f"{p_.id}: the run of {e_.id} is not closed: it owes {'; '.join(o_)}")
         for src in [c for c in s.cards.values() if c.fam == "source" and (not only or c.id == only)]:
             if src.priority == "high":
                 thin = [v.split("|")[0].strip() for v in src.all("coverage") if [x.strip() for x in v.split("|")][1:2] == ["skim"] or ([x.strip() for x in v.split("|")][1:2] == ["none"] and not re.search(r"supplement|\bSI\b", v.split("|")[0], re.I))]
@@ -2634,7 +2659,8 @@ links, structured values and provenance. People read the top; Claude and the too
 card highlighted on the page), `P###_text.md` (paragraph anchors
 `^b0001`) and tables beside it · `sources/P###/P###-NNN-<slug>.md` evidence cards · `concepts/<slug>.md` concept
 cards (the shared vocabulary and the hubs: every card links at least one, and each concept card lists what uses it) · `findings/K`, `tensions/X`, `gaps/G` synthesis
-cards · `hypotheses/H`, `experiments/E` workbench cards · `theories/T`, `analogies/A`, `seeds/S` discovery cards (proposed by
+cards · `hypotheses/H`, `experiments/E`, `candidate-papers/M` the brain's own work, listed with what became of it in
+`WORKBENCH.md` · `theories/T`, `analogies/A`, `seeds/S` discovery cards (proposed by
 `mesh.py discover`, written only when the user accepts, followed by their `mined::` stamps) · `references/R####-<slug>.md` reference cards, one per work the
 sources cite, with BibTeX (made by `mesh.py refs` and `cite`; `ledger/reading-queue.md` lists what to read next) ·
 `sources/P###/P###-claims.md` the paper's main claim and up to five sub-claims, linked to its evidence and the findings
@@ -2698,6 +2724,8 @@ def cmd_upgrade(vault, quiet=False):
     ignore_marked(vault)
     if not os.path.exists(J(vault, ".gitattributes")): wr(J(vault, ".gitattributes"), GITATTR)
     elif "*.webp" not in rd(J(vault, ".gitattributes")): wr(J(vault, ".gitattributes"), rd(J(vault, ".gitattributes")).rstrip("\n") + "\n*.webp binary\n")
+    ga_ = J(vault, ".gitattributes")
+    if any(f"ledger/{x} merge=union" not in rd(ga_) for x in UNION_LEDGERS): wr(ga_, rd(ga_).rstrip("\n") + "\n" + "".join(f"ledger/{x} merge=union\n" for x in UNION_LEDGERS if f"ledger/{x} merge=union" not in rd(ga_)))
     for d in [p[0] for p in PAGES.values()] + ["references"]: os.makedirs(J(vault, d), exist_ok=True)
     write_claude_md(vault)
     gi = J(vault, ".gitignore")
@@ -4869,6 +4897,9 @@ def cmd_build(root):
             if rows: L += [f"**{label} ({len(rows)})**"] + [f"- {lk(d, d.get('name') or one(d.title, 90))} · {d.status}" + next((f" — {reason(v)}" for v in d.all("used_by") if src.id in m.ids(v)[0] and reason(v)), "") for d in rows] + [""]
         if cites_: L += [f"**References ({len(cites_)})** " + " · ".join(f"[[{r.name}|{rn}]]" for rn, r in cites_), ""]
         fill(src, L)
+    for c in m.pages("M"):   # 2.3.18: where each leg of a possible paper stands, from the verdicts
+        rows = [f"| [[{m.cards[x].name}\\|{x}]] {one(plain(m.cards[x].title), 90).replace('|', '/')} | {one(plain(reason(v)), 200).replace('|', '/') or '—'} | {leg_state(m, x).replace('|', '/')} |" for v in c.all("leg") for x in m.ids(v)[0]]
+        fill(c, (["| Leg | What it must show | Where it stands |", "|---|---|---|"] + rows if rows else ["No leg yet."]) + [f"\nDropped: {lk(m.cards[x])} — {plain(reason(v))}" for v in c.all("dropped_leg") for x in m.ids(v)[0]])
     for cl in [c for c in m.cards.values() if c.fam == "claims"]:  # each claims card: how far the evidence carries each claim
         L = ["| | Claim | Evidence of this paper | Findings, tensions, gaps, hypotheses |", "|---|---|---|---|"]
         for lab, v in [("Main", x) for x in cl.all("main_claim")] + [(f"Sub {k + 1}", x) for k, x in enumerate(cl.all("sub_claim"))]:
@@ -5092,6 +5123,11 @@ def cmd_build(root):
     if front: L += ["**Most-cited sources not yet in the brain:** " + "; ".join(f"{k} ({len(v)})" for k, v in front[:8]), ""]
     cl = J(root, "ledger", "CHANGELOG.md")
     if os.path.exists(cl): L += ["**Recent changes**"] + [l for l in rd(cl).splitlines() if l.startswith("- ")][-5:] + [""]
+    own_settle(m); op_ = J(root, OWN_PAGE + ".md")   # 2.3.18: what changed in the brain's own work, and the page that lists it
+    if m.pages("HEM") or os.path.exists(op_):
+        pg_ = own_page(m)
+        if not os.path.exists(op_) or rd(op_) != pg_: wr(op_, pg_)
+        L.insert(0, f"**Proposed, and what became of it:** [[{OWN_PAGE}]] — " + ", ".join(f"{len([c for c in m.pages(k) if not c.get('retired')])} {w}" for k, w in (("M", "possible papers"), ("H", "hypotheses"), ("E", "experiments"))) + "\n")
     L.append(f"**Integrity:** {len(m.err)} errors, {len(m.warn)} warnings" + "".join(f"; {v} {k}" for k, v in notes.items()))
     mp = J(root, "MAP.md"); t = rd(mp)
     if "<!--AUTO:START" not in t or "<!--AUTO:END-->" not in t: t = t.rstrip() + "\n\n<!--AUTO:START (rebuilt by `mesh.py build`; do not edit by hand)-->\n<!--AUTO:END-->\n"
@@ -5422,7 +5458,7 @@ def condense(text, cid, n_auto=10, n_lf=12, concept=False):
 # ---- 1.19.0: zoom: the brain as a hierarchy, disclosed on a need-to-know basis ----
 
 OPEN_WEIGHT = {"V": 3.0, "X": 3.0, "G": 2.0, "H": 2.0, "S": 1.0, "E": 1.0}
-OPEN_STATUS = {"V": ("open",), "X": ("open",), "G": ("open", "fillable", "confirmed", "planned"), "H": ("open",), "S": ("new", "developing"), "E": ("proposed", "registered", "running")}
+OPEN_STATUS = {"V": ("open",), "X": ("open",), "G": ("open", "fillable", "confirmed", "planned"), "H": ("open", "proposed"), "S": ("new", "developing"), "E": ("proposed", "registered", "running"), "M": ("idea", "candidate", "writing")}
 
 
 def hub_facts(m, cid, Q=(), kw=None, n_pts=5, n_q=2):
@@ -17240,7 +17276,7 @@ def cmd_sync(root, msg=None, push=True):
         if m.err: sys.exit(f"sync: build has {len(m.err)} errors; fix them before syncing (nothing committed)")
         guard_large(root, m)
         for x in calib_take_in(m): print(x)  # 2.3.14: each paper's P###_calibration.md, once
-        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [conflicts_line(m), relations_line(m), migration_line(m), tooling_line(), calibration_line(m), calibration_possible_line(m), plan_line(m), capture_line(m)] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
+        qline = agenda_line(m) + chr(10) + queue_stale_line(m) + chr(10) + coverage_line(m) + chr(10) + sweep_line(m) + chr(10) + proposals_line(m) + (chr(10) + spaces_line(m) if spaces_line(m) else "") + "".join(chr(10) + x for x in [conflicts_line(m), relations_line(m), migration_line(m), tooling_line(), calibration_line(m), calibration_possible_line(m), plan_line(m), capture_line(m), own_line(m)] if x)  # said at the end of every sync, so neither the reading queue nor the concept mesh can go stale unnoticed (issues #56, 1.34.0)
         gone = untrack_marked(root)
         if completeness_line(m): qline = completeness_line(m) + chr(10) + qline  # 2.3.15
         if gone: print(f"sync: {gone} marked PDFs are no longer kept in git. `build` makes them from the originals and the cards, and your own highlights on them travel in P###_annotations.json. They stay on this computer; git keeps the old copies in its history.")
@@ -17340,7 +17376,8 @@ between two, property by property.
 ## Where things are
 
 `MAP.md` (start here) · `concepts/` hubs · `sources/P###-…/` papers, their evidence cards and claims cards ·
-`findings/` `tensions/` `gaps/` synthesis · `hypotheses/` `experiments/` workbench · `data-sets/` · `code/` ·
+`findings/` `tensions/` `gaps/` synthesis · `hypotheses/` `experiments/` `candidate-papers/` the brain's own work, all of
+it listed with what became of it in `WORKBENCH.md` · `data-sets/` · `code/` ·
 `references/` cited works and `library.bib` · `contradictions/` and `ledger/contradictions.md` the contradictions
 register · `ledger/` changelog, reading queue, checksums, and discovery's history (routes record, outside checks,
 explored branches, `beyond.md` and the Wikipedia pages cached in `beyond/wiki/`) · `reports/` dated reports (`mesh.py report`) · `PROFILE.md` the user's research profile ·
@@ -17389,7 +17426,7 @@ MINER_DESC = {
     "links": "cards in different sources that share rare concepts and are not linked",
 }
 HOUSEKEEPING = {"links", "implied:data", "genealogy:held", "contradictions:log"}  # signal kinds Claude may act on without asking (brain-mesh-discover)
-LIVE = {"V": ("open", "explained"), "S": ("new", "developing"), "G": ("open", "fillable", "confirmed", "planned"), "H": ("open",), "T": ("active", "strained"), "A": ("proposed", "productive"), "K": None, "X": ("open", "explained"), "E": ("proposed", "registered", "running")}
+LIVE = {"V": ("open", "explained"), "S": ("new", "developing"), "G": ("open", "fillable", "confirmed", "planned"), "H": ("open", "proposed"), "M": ("idea", "candidate", "writing", "submitted"), "T": ("active", "strained"), "A": ("proposed", "productive"), "K": None, "X": ("open", "explained"), "E": ("proposed", "registered", "running")}
 
 
 def leading(m, rest):
@@ -18842,7 +18879,7 @@ def cmd_outside(m, args):
 # An open question is a card that says something is not known, not settled or not yet done: a gap, an experiment not yet
 # run, an open hypothesis, tension or contradiction, a finding one group holds, a seed. Each may already be answered in a
 # paper the brain has not read, and an experiment designed on an unsearched question may repeat a published one.
-AGENDA_OPEN = {"E": ("proposed", "registered"), "G": ("open", "fillable", "confirmed", "planned"), "H": ("open",), "X": ("open",), "V": ("open",),
+AGENDA_OPEN = {"E": ("proposed", "registered"), "G": ("open", "fillable", "confirmed", "planned"), "H": ("open", "proposed"), "X": ("open",), "V": ("open",),
                "K": ("single-source", "tentative"), "S": ("new", "developing")}
 AGENDA_ASK = {"E": "has this experiment, or one that answers its question, already been published?", "G": "is this answered in the literature?",
               "H": "has this been tested?", "X": "has this disagreement been settled?", "V": "has a later paper said which side holds?",
@@ -21156,6 +21193,540 @@ def cmd_hypothesis(m, args):
           f"Read every card listed, replace each `?` with how it bears, then rewrite the Rationale, Rival explanations and Predictions against what you found.")
 
 
+# --- the brain's own work: hypotheses and their models, experiments, papers (2.3.18) -------------------------------
+# Each has a card, a state from a short list and a dated history that is only added to; one generated page lists them all.
+ORIGINS = ("owner", "brain", "literature")
+VERDICT_WORDS = ("supported", "refuted", "inconclusive", "not tested")
+RESULT_FROM = ("measured data", "the model", "a check of the code")   # what a run's number is evidence of
+CHANGE_WORDS = ("corrected", "narrowed", "replaced", "withdrawn")
+OWN_LEDGER, OWN_PAGE, OWN_OFF = "own-work.md", "WORKBENCH", "(taken off)"
+OWN_PAPER_EARNED = ("candidate", "writing", "submitted", "published")
+RUN_CEILING = 3   # sealed runs not yet closed at which no further experiment is registered (MESH.json run_ceiling)
+OWN_HEAD = """# The brain's own work: what each card said, and when it changed
+
+Written by `mesh.py build`, one line for each part of a hypothesis, theory, experiment or paper card the first time it is seen and each time it changes: its state, its claim, each numbered equation, each prediction, the legs of a paper. The newest line of a part is what the card says now; the lines above it are what it said before, word for word. Lines are only ever added. `mesh.py workbench <card>` prints one card's history. The fields: date and time | card | part | where the text was read (`build`, or the commit it was found in) | the text.
+"""
+
+
+def own_eq_lines(c):
+    """{number: text} of the numbered equations of a card's '## Mathematical statement' (`E1: …`), each to the next
+    label, blank line or heading."""
+    mo = re.search(r"^## Mathematical statement\s*\n(.*?)(?=^## |\Z)", c.human, re.S | re.M); out, at = {}, None
+    for l in (mo.group(1).splitlines() if mo else []):
+        e = re.match(r"\s*(?:- )?\**E(\d+)\**:\**\s*(.*)$", l)
+        if e: at = int(e.group(1)); out[at] = e.group(2)
+        elif not l.strip() or re.match(r"(#|Symbols|Parameters)", l): at = None
+        elif at is not None: out[at] += " " + l.strip()
+    return out
+
+
+def own_text(m, t):
+    """A text for the record: on one line, each link to a card reduced to its id, so that `build` expanding a link
+    changes nothing."""
+    return " ".join(WIKI.sub(lambda mo: "[[" + (m.resolve(mo.group(1).strip()) or mo.group(1).strip()) + "]]", t).split())
+
+
+def own_parts(m, c):
+    """{part: text}: what the history of a hypothesis, theory, experiment or paper card follows."""
+    out = {"state": str(c.fm.get("status", ""))}
+    out["title" if c.id[0] in "EM" else "claim"] = own_text(m, c.title)
+    if c.id[0] in "HT":
+        for n, x in own_eq_lines(c).items(): out[f"E{n}"] = own_text(m, x)
+        for k in ("expects", "predicts"):
+            for v in c.all(k): x = own_text(m, v); out[f"prediction {calib_hash(x)[:6]}"] = x
+    if c.id[0] == "E":
+        for v in c.all("tests"): x = own_text(m, v.partition(" — ")[0]); out[f"tests {x}"] = x
+        for v in c.all("verdict"): x = own_text(m, v); out[f"verdict {calib_hash(x)[:6]}"] = x
+    if c.id[0] == "M":
+        if c.get("claim"): out["claim"] = own_text(m, c.get("claim"))
+        for k, name in (("leg", "leg"), ("must_beat", "must beat")):
+            for v in c.all(k):
+                for i in m.ids(v)[0]: out[f"{name} {i}"] = own_text(m, reason(v)) or "no reason given"
+    return {k: v for k, v in out.items() if v}
+
+
+def own_rows(root):
+    """The lines of ledger/own-work.md, oldest first: [dict(at, id, part, where, text)]."""
+    p, out = J(root, "ledger", OWN_LEDGER), []
+    for l in (rd(p).splitlines() if os.path.exists(p) else []):
+        x = l[2:].split(" | ", 4) if l.startswith("- ") else []
+        if len(x) == 5 and re.match(r"\d{4}-\d\d-\d\d", x[0]): out.append(dict(at=x[0], id=x[1], part=x[2], where=x[3], text=x[4]))
+    return out
+
+
+def own_new_rows(have, cid, parts, at, where):
+    """The lines a card's parts add to what is recorded of it, `have` = {part: last text}, which is brought up to date."""
+    new = []
+    for p_, x in parts.items():
+        if have.get(p_) != x: new.append(dict(at=at, id=cid, part=p_, where=where, text=x)); have[p_] = x
+    for p_ in [p_ for p_, x in have.items() if p_ not in parts and x != OWN_OFF]: new.append(dict(at=at, id=cid, part=p_, where=where, text=OWN_OFF)); have[p_] = OWN_OFF
+    return new
+
+
+def own_backfill(m):
+    """The history the vault's git already holds: every committed version of every hypothesis, theory, experiment and paper
+    card along the main line, oldest first. Used once, when the ledger is first written, so that nothing said before the
+    record began is lost; a vault without git, or a shallow clone, starts from what it has."""
+    dirs = [PAGES[k][0] for k in "HTEM"]
+    r = git(m.root, "log", "--first-parent", "-m", "--reverse", "--format=@%H|%ad", "--date=format:%Y-%m-%d %H:%M", "--name-only", "--", *dirs, check=False)
+    if r.returncode or not r.stdout.strip(): return []
+    want, at, sha_ = [], "", ""
+    for l in r.stdout.splitlines():
+        if l.startswith("@"): sha_, _b, at = l[1:].partition("|")
+        elif re.search(r"(?:^|/)[HTEM]\d{3}-[^/]*\.md$", l): want.append((sha_, at, l.strip().strip('"')))
+    if not want: return []
+    top = git(m.root, "rev-parse", "--show-prefix", check=False).stdout.strip()
+    names = [(s_, a_, f_, f"{s_}:{f_ if f_.startswith(top) else top + f_}") for s_, a_, f_ in want]
+    pr = subprocess.run(["git", "cat-file", "--batch"], cwd=m.root, input="\n".join(x[3] for x in names).encode() + b"\n", capture_output=True)
+    buf, i, have, out = pr.stdout, 0, {}, []
+    for s_, a_, f_, _n in names:
+        nl = buf.find(b"\n", i); head = buf[i:nl].decode("utf-8", "replace") if nl >= 0 else ""
+        mo = re.search(r" blob (\d+)$", head)
+        if not mo: i = nl + 1; continue   # not in that commit: the card was removed or renamed there
+        size = int(mo.group(1)); raw = buf[nl + 1:nl + 1 + size].decode("utf-8", "replace"); i = nl + 1 + size + 1
+        cid = os.path.basename(f_)[:4]; c = Card(f_, "page", cid, raw=raw)
+        out += own_new_rows(have.setdefault(cid, {}), cid, own_parts(m, c), a_, s_[:9])
+    return out
+
+
+def own_settle(m):
+    """Bring ledger/own-work.md up to date with the cards: what `build` does. Returns the lines added by a change to a
+    card (not those of a first sight)."""
+    if read_only() or DRY: return []
+    p = J(m.root, "ledger", OWN_LEDGER); first = not os.path.exists(p)
+    rows = own_rows(m.root); old = own_backfill(m) if first else []
+    have = defaultdict(dict)
+    for r in rows + old: have[r["id"]][r["part"]] = r["text"]
+    seen, now, new = {k for k, v in have.items() if v}, datetime.datetime.now().strftime("%Y-%m-%d %H:%M"), []
+    for c in sorted(m.pages("HTEM"), key=lambda c: c.id): new += own_new_rows(have[c.id], c.id, own_parts(m, c), now, "build")
+    if old or new or (first and m.pages("HTEM")):
+        line = lambda r: f"- {r['at']} | {r['id']} | {r['part']} | {r['where']} | {r['text']}"
+        wr(p, (OWN_HEAD + "\n" if first else rd(p).rstrip("\n") + "\n") + "\n".join(line(r) for r in old + new) + "\n")
+        m._own_rows = None
+    if old: print(f"own work: {len(old)} lines of history read from git into ledger/{OWN_LEDGER}")
+    return [r for r in new if r["id"] in seen]
+
+
+def own_history(m):
+    """{card: [its lines]} from ledger/own-work.md."""
+    if getattr(m, "_own_rows", None) is None:
+        m._own_rows = defaultdict(list)
+        for r in own_rows(m.root): m._own_rows[r["id"]].append(r)
+    return m._own_rows
+
+
+CHANGED_RX = re.compile(r"\s*(\d{4}-\d\d-\d\d)\s+(.+?)\s+—\s+([a-z ]+?)\s+—\s+(.*)$")
+def change_parts(v):
+    """A `changed::` line read: (date, part, the word, what was wrong, by whom, problem or '')."""
+    mo = CHANGED_RX.match(v)
+    if not mo: return "", "", "", "", "", "it reads '<date> <E2|claim|state|the statistic> — corrected|narrowed|replaced|withdrawn — <what was wrong> — by <who>'"
+    d, part, word, rest = mo.groups(); why, _b, by = rest.rpartition(" — by ")
+    if not why: why, by = rest, ""
+    prob = "" if part == "state" or word in CHANGE_WORDS else f"'{word}' is not one of {', '.join(CHANGE_WORDS)}"
+    if not prob and not by: prob = "it does not end ' — by <who found it>'"
+    return d, part, word, why, by, prob
+
+
+def implements_parts(m, v):
+    """An `implements::` line read: (card id or '', [equation numbers], the clause, problem or ''): `[[H016]] E3, E5 — in
+    which form, and what the code leaves out`, or `none — <why>`."""
+    head, _d, rest = v.partition(" — ")
+    if re.match(r"none\b", head.strip(), re.I): return "", [], rest, "" if rest.strip() else "'none' gives no reason"
+    ids = m.ids(head)[0]; eqs = [int(x) for x in re.findall(r"\bE(\d+)\b", WIKI.sub(" ", head))]
+    if len(ids) != 1: return "", eqs, rest, "it links one card, the hypothesis, theory or model whose equations the code computes; or it reads 'none — <why>'"
+    c = m.cards[ids[0]]
+    if c.id[0] in "HT" and c.fam == "page":
+        held = own_eq_lines(c)
+        if not eqs: return c.id, eqs, rest, f"it does not say which of {c.id}'s equations the code computes (E{', E'.join(map(str, sorted(held)))})" if held else f"{c.id} states no numbered equation"
+        miss = [n for n in eqs if n not in held]
+        if miss: return c.id, eqs, rest, f"{c.id} has no E{', E'.join(map(str, miss))}"
+    if not rest.strip(): return c.id, eqs, rest, "it does not say in which form, or what the code leaves out"
+    return c.id, eqs, rest, ""
+
+
+def verdict_parts(m, v):
+    """A `verdict::` line read: dict(date, id, word, why, cards, problem): `<date> | [[H021]] | inconclusive — <why>; [[P159-001]]`."""
+    x = [y.strip() for y in WIKI.sub(lambda mo: mo.group(0).replace("|", "\0"), v).split("|", 2)]; x = [y.replace("\0", "|") for y in x]
+    out = dict(date="", id="", word="", why="", cards=[], problem="")
+    if len(x) != 3 or not re.fullmatch(r"\d{4}-\d\d-\d\d", x[0]): out["problem"] = "it reads '<date> | [[<hypothesis or theory>]] | supported|refuted|inconclusive|not tested — <why>; [[<result card>]]'"; return out
+    ids = m.ids(x[1])[0]; word, _d, why = x[2].partition(" — ")
+    out.update(date=x[0], id=ids[0] if ids else "", word=" ".join(word.lower().split()), why=why.strip(), cards=[i for i in m.ids(why)[0] if m.cards[i].fam == "evidence"])
+    if not ids: out["problem"] = "it links no hypothesis or theory after the date"
+    elif out["word"] not in VERDICT_WORDS: out["problem"] = f"'{one(out['word'], 30)}' is not one of {', '.join(VERDICT_WORDS)}"
+    elif not out["cards"] and out["word"] != "not tested": out["problem"] = "it links no result card for the verdict"
+    return out
+
+
+def verdicts_on(m, hid):
+    """[(experiment card, the verdict read)] of every experiment on one hypothesis or theory, oldest first."""
+    return sorted(((e, x) for e in m.pages("E") if not e.get("retired") for x in (verdict_parts(m, v) for v in e.all("verdict")) if x["id"] == hid and not x["problem"]), key=lambda p: p[1]["date"])
+
+
+def tested_of(m, e): return list(dict.fromkeys(i for v in e.all("tests") for i in m.ids(v)[0] if i[0] in "HT" and m.cards[i].fam == "page"))
+
+
+def own_runs(m):
+    """[(source card, its experiment)] of every result of the brain's own that comes from an experiment."""
+    out = []
+    for p in m.cards.values():
+        if p.fam == "source" and p.get("kind") == "own-result" and (p.get("run_of") or p.get("experiment")) and not p.get("retired"):   # run_of:: a run sealed by the tool; experiment:: a bench result written by hand
+            e = next((m.cards[i] for i in m.ids(p.get("run_of") or p.get("experiment"))[0] if i[0] == "E"), None)
+            if e is not None and not e.get("retired"): out.append((p, e))
+    return sorted(out, key=lambda x: x[0].id)
+
+
+def run_owed(m, p, e, state=True):
+    """What a sealed run still lacks before it is closed: the card that says how its numbers were made, what each number is
+    evidence of, a verdict on each hypothesis it tests, and that hypothesis's own grade after the run."""
+    ev = [c for c in source_evidence(m, p.id) if not c.get("retired")]; out = []
+    if not any(c.type in ("model", "method") for c in ev): out.append("a model card for what its code computes, or a method card where it only analyses data")
+    bare = [c.id for c in ev if c.type == "model" and (not c.get("implements") or any(implements_parts(m, v)[3] for v in c.all("implements")))]
+    if bare: out.append(f"on {', '.join(bare)}, an '- implements::' line that can be read (whose equations the code computes)")
+    res = [c for c in ev if c.type in ("observation", "oddity")]; bare = [c.id for c in res if c.get("result_from").split(" — ")[0].strip() not in RESULT_FROM]
+    if not res: out.append("a card for each result")
+    if bare: out.append(f"on {len(bare)} result card{'s' * (len(bare) != 1)} ({', '.join(bare[:4])}{' …' if len(bare) > 4 else ''}), '- result_from:: {' | '.join(RESULT_FROM)}'")
+    said = {x["id"] for x in (verdict_parts(m, v) for v in e.all("verdict")) if not x["problem"]}
+    for h in tested_of(m, e):
+        if h not in said: out.append(f"on {e.id}, a verdict on {h}")
+        if h[0] == "H" and not any(e.id in g or p.id in g for g in m.cards[h].all("graded")): out.append(f"on {h}, a new graded:: line that names {e.id}")
+    if state and e.status not in ("done", "exploratory"): out.append(f"{e.id}'s state, which still says {e.status} (`mesh.py experiment close {e.id}`)")
+    return out
+
+
+def runs_open(m):
+    if getattr(m, "_runs_open", None) is None: m._runs_open = [(p, e, o) for p, e in own_runs(m) for o in [run_owed(m, p, e)] if o]
+    return m._runs_open
+
+
+def data_of(m, i):
+    """The data sets a card's number rests on: its own uses_data:: lines, or its source's."""
+    c = m.cards[i]; own = {x for v in c.all("uses_data") for x in m.ids(v)[0] if x[0] == "D"}
+    return own or ({x for v in m.cards[i[:4]].all("uses_data") for x in m.ids(v)[0] if x[0] == "D"} if c.fam == "evidence" and i[:4] in m.cards else set())
+
+
+def written_from(m, hid):
+    """The data sets a hypothesis was written from: those of the evidence it explains, cited itself or through a finding.
+    A result of the brain's own that stands under a finding it explains is left out: it came after, often from the very
+    experiment that tests the hypothesis."""
+    B = calib_base(m); return {d for e, via in B.written_for(hid).items() if not (via and B.own(e)) for d in data_of(m, e)} if hid[0] == "H" else set()
+
+
+def same_data(m, x):
+    """The data sets a verdict rests on, where every one of them is one its hypothesis was written from; else an empty
+    set. A hypothesis read from a pattern in some data is not tested by those data again (principle 8)."""
+    d = {y for i in x["cards"] for y in data_of(m, i)}
+    return d if d and d <= written_from(m, x["id"]) else set()
+
+
+def earned_by(m, hid):
+    """The verdict that makes a leg count towards a paper (principle 14): `supported`, on a registered experiment, by a
+    result that comes from measured data the hypothesis was not written from. None where there is none: a simulation shows
+    what a model implies, an unregistered run nothing that was fixed in advance, and the data that suggested a hypothesis
+    cannot test it."""
+    reg = registrations(m.root)
+    for e, x in verdicts_on(m, hid):
+        if x["word"] == "supported" and e.id in reg and any(m.cards[i].get("result_from").startswith("measured data") for i in x["cards"]) and not same_data(m, x): return e, x
+    return None
+
+
+def leg_state(m, i):
+    """Where one leg of a paper stands, in words, worked out from the verdicts and never typed."""
+    c = m.cards[i]
+    if c.fam != "page" or c.id[0] not in "HTE": return c.status
+    vs = verdicts_on(m, i) if c.id[0] in "HT" else [(c, x) for x in (verdict_parts(m, v) for v in c.all("verdict")) if not x["problem"]]
+    if vs:
+        def said(e, x):
+            kinds = sorted({m.cards[k].get("result_from").split(" — ")[0] for k in x["cards"] if m.cards[k].get("result_from")})
+            return f"{x['word']} by {e.id} on {x['date']}" + (f" (evidence: {', '.join(kinds)}{', the same data it was written from' if same_data(m, x) else ''})" if kinds else "")
+        return "; ".join(said(e, x) for e, x in vs[-3:])
+    if c.id[0] == "E": return c.status
+    es = [e for e in m.pages("E") if i in tested_of(m, e) and e.status not in ("abandoned",) and not e.get("retired")]
+    return "not tested" + (f"; {', '.join(f'{e.id} is {e.status}' for e in es)}" if es else "; no experiment is designed")
+
+
+def own_check(m, c, W, E):
+    """The checks on one card of the brain's own work, and on the cards of its runs (called by `check`)."""
+    i, L = c.id, c.id[0]
+    for v in c.all("changed"):
+        d, part, word, why, by, prob = change_parts(v)
+        if prob: W.append(f"{i}: 'changed::' {prob} (got '{one(v, 60)}')")
+        elif re.fullmatch(r"E\d+", part) and word != "narrowed" and c.fam == "page" and L in "HT" and f"### {part}" not in c.human and sum(1 for r in own_history(m).get(i, []) if r["part"] == part) < 2:
+            W.append(f"{i}: 'changed::' says {part} was {word}, and its old form is neither under '## Earlier forms' (### {part}, …) nor in ledger/{OWN_LEDGER}: write it there")
+    if c.fam == "evidence":
+        own = c.id[:4] in m.cards and m.cards[c.id[:4]].get("kind") == "own-result"
+        for v in c.all("implements"):
+            h, eqs, _why, prob = implements_parts(m, v)
+            if prob: W.append(f"{i}: 'implements::' {prob}"); continue
+            ran = m.cards[i[:4]].get("ran")[:10] if own else ""
+            for x in (m.cards[h].all("changed") if h and ran else []):
+                d, part, word, *_r = change_parts(x)
+                if d > ran and part in {f"E{n}" for n in eqs}: W.append(f"{i}: computed {h}'s {part} on {ran}, before it was {word} on {d}: say in the card whether its results still hold, and run it again if they do not")
+        for v in c.all("result_from"):
+            if v.split(" — ")[0].strip() not in RESULT_FROM: W.append(f"{i}: 'result_from::' begins {' | '.join(RESULT_FROM)}, then ' — ' and which (got '{one(v, 40)}')")
+        return
+    if L in "HEM":
+        if not c.get("origin"): W.append(f"{i}: no '- origin:: {' | '.join(ORIGINS)} — <date>, <where it was proposed>': nobody can tell later whose idea it was")
+        elif c.get("origin").split(" — ")[0].strip() not in ORIGINS: W.append(f"{i}: 'origin::' begins {' | '.join(ORIGINS)}, then ' — <date>, <where it was proposed>' (got '{one(c.get('origin'), 40)}')")
+    if L == "E":
+        for p, e in own_runs(m):   # what the sealed rule left open, no other number of the same run decides
+            if e.id != i: continue
+            for x in (verdict_parts(m, v) for v in c.all("verdict")):
+                if x["problem"] or x["word"] not in ("inconclusive", "not tested") or any(y["id"] == x["id"] and y["word"] in ("supported", "refuted") for y in (verdict_parts(m, v) for v in c.all("verdict"))): continue
+                V = calib_view(m); hit = sorted({r["eid"] for (cid, _n), es in V.entries.items() if cid == x["id"] for r in es if r["eid"][:4] == p.id and r["verdict"] in ("supports", "contradicts")})
+                if hit: W.append(f"{x['id']}: {', '.join(hit)}, from the run of {i}, is judged to support or contradict it, and the sealed rule of {i} says {x['word']}: a secondary number does not decide what the registered one left open. Judge it `narrows` or `unclear` (`mesh.py calibrate judge`)")
+        for v in c.all("verdict"):
+            x = verdict_parts(m, v)
+            if x["problem"]: W.append(f"{i}: 'verdict::' {x['problem']}")
+            elif x["id"] not in tested_of(m, c): W.append(f"{i}: 'verdict::' is on {x['id']}, which the experiment does not test (no tests:: line)")
+            elif x["word"] == "supported" and same_data(m, x): W.append(f"{i}: its verdict on {x['id']} rests on {', '.join(sorted(same_data(m, x)))}, the data {x['id']} was written from: it shows the pattern again and does not test it. Say so in the verdict; data it was not written from must decide")
+    if L == "H" and c.status == "supported" and not earned_by(m, i):
+        W.append(f"{i}: status supported, and no registered experiment supports it on measured data it was not written from" + (": " + leg_state(m, i) if verdicts_on(m, i) else "") + ". Until one does it is open")
+    if L == "M":
+        if not c.get("claim"): W.append(f"{i}: no '- claim:: <one sentence: what the paper would assert>'")
+        if not c.all("leg"): W.append(f"{i}: no '- leg:: [[<hypothesis or result>]] — <what it must show>'")
+        if not c.all("must_beat"): W.append(f"{i}: no '- must_beat:: [[<theory>]]': a candidate for a paper is what sealed evidence puts ahead of a theory")
+        if c.status in OWN_PAPER_EARNED:
+            legs = [x for v in c.all("leg") for x in m.ids(v)[0]]
+            if not any(earned_by(m, x) for x in legs): E.append(f"{i}: status {c.status}, and no leg has earned it: one needs the verdict 'supported' by a registered experiment, on measured data the hypothesis was not written from. Until then it is an idea. The legs: " + "; ".join(f"{x}, {leg_state(m, x)}" for x in legs[:6]))
+        if c.status in ("parked", "dropped") and not c.all("changed"): W.append(f"{i}: {c.status}, and no '- changed:: <date> state — {c.status} — <why> — by <who>' says why")
+    hist = own_history(m).get(i, []); last = {}
+    for r in hist: last.setdefault(r["part"], []).append(r)
+    said = [change_parts(v) for v in c.all("changed")]
+    for part, rows in sorted(last.items()):   # a change the record saw and no line explains; what git held from before the record is not asked for
+        if len(rows) < 2 or rows[-1]["where"] != "build": continue
+        d = rows[-1]["at"][:10]; need = re.fullmatch(r"E\d+", part) and L in "HT" or part == "claim" and L in "HM"
+        if need and not any(x[1] == part and x[0] >= d for x in said): W.append(f"{i}: its {'claim' if part == 'claim' else part} was changed on {d} and no line says why: add '- changed:: {d} {part} — {'|'.join(CHANGE_WORDS)} — <what was wrong> — by <who>'. The earlier form is kept in ledger/{OWN_LEDGER}")
+
+
+def own_line(m):
+    """What the brain's own work owes, for `sync` and `health`; '' where nothing."""
+    out = []; op = runs_open(m)
+    if op: out.append(f"Runs not closed: {len(op)} (" + "; ".join(f"{p.id} of {e.id}: {len(o)} thing{'s' * (len(o) != 1)} owed" for p, e, o in op[:6]) + ("; …" if len(op) > 6 else "") + f"). `mesh.py experiment close <E###>` says what each lacks; at {int(m.cfg.get('run_ceiling', RUN_CEILING))} no further experiment is registered.")
+    pr = [h.id for h in m.pages("H") if h.status == "proposed" and not h.get("retired")]
+    if pr: out.append(f"Hypotheses the brain proposed, waiting for the user to accept or refuse: {', '.join(pr)}.")
+    return "\n".join(out)
+
+
+def own_gate(m, what):
+    n, top = len(runs_open(m)), int(m.cfg.get("run_ceiling", RUN_CEILING))
+    if n >= top: sys.exit(f"{what}: {n} sealed runs are not closed, and the ceiling is {top} (MESH.json run_ceiling, the user's to change). Close them first, so that no result is left where nobody will find it:\n" + "\n".join(f"- {p.id}, the run of {e.id}: " + "; ".join(o) for p, e, o in runs_open(m)))
+
+
+def own_when(m, c):
+    """The date a card of the brain's own work was first on record."""
+    h = own_history(m).get(c.id, []); d = re.search(r"\d{4}-\d\d-\d\d", c.get("origin") or "")
+    ds = [r["at"][:10] for r in h[:1]] + ([d.group(0)] if d else []) + [v.strip()[:10] for v in c.all("graded")[:1]]
+    return min((x for x in ds if re.fullmatch(r"\d{4}-\d\d-\d\d", x)), default=str(c.fm.get("updated") or ""))
+
+
+def own_withdrawn(c):
+    """A statistic of an experiment withdrawn after its run, in words: shown before any outcome that rests on it."""
+    return "; ".join(f"{x[1]} withdrawn on {x[0]}: {one(plain(x[3]), 150)}" for x in map(change_parts, c.all("changed")) if x[2] == "withdrawn")
+
+
+def own_answer(m, c):
+    """What an experiment that asks a question, and tests no hypothesis, found: the first bold line of its assessment."""
+    if tested_of(m, c) or not c.get("results"): return ""
+    if own_withdrawn(c): return own_withdrawn(c)
+    mo = re.search(r"^- \*\*(.+?)$", (re.search(r"^## Outcome and assessment\s*\n(.*?)(?=^## |\Z)", c.human, re.S | re.M) or [""] * 2)[1], re.M)
+    return one(plain(mo.group(1).replace("**", "")), 200) if mo else ""
+
+
+def own_last(m, c):
+    """(date, words): the last thing that happened to a card, from its dated lines and the record."""
+    L = [(v.strip()[:10], one(v.strip()[10:].partition(" — ")[2], 120) or "registered") for v in c.all("registered")]
+    short = lambda v: re.sub(r"\[\[([^\]]+)\]\]", r"\1", own_text(m, v))   # a link as its id, not its long file name
+    L += [(v.strip()[:10], one(short(v.strip()[10:]).strip(" —"), 170)) for v in c.all("graded") if "status when the grading history began" not in v]
+    L += [(x["date"], one(f"{x['word']} on {x['id']}: {short(x['why'])}", 170)) for x in (verdict_parts(m, v) for v in c.all("verdict")) if not x["problem"]]
+    if c.id[0] == "E" and own_answer(m, c): L.append((max((m.cards[i].get("ran")[:10] for v in c.all("results") for i in m.ids(v)[0]), default=""), own_answer(m, c)))
+    L += [(x[0], f"{x[1]} {x[2]}: {one(plain(x[3]), 150)}") for x in map(change_parts, c.all("changed")) if x[0]]
+    L = [x for x in L if re.fullmatch(r"\d{4}-\d\d-\d\d", x[0])]
+    return max(enumerate(L), key=lambda p: (p[1][0], p[0]))[1] if L else ("", "")
+
+
+def own_waits(m, c):
+    """What a card is waiting for."""
+    L = c.id[0]
+    if c.status in ("parked", "dropped", "refuted", "retired", "abandoned", "published"): return "—"
+    if L == "H":
+        if c.status == "proposed": return "the user's word"
+        es = [e for e in m.pages("E") if c.id in tested_of(m, e) and not e.get("retired")]; todo = [e for e in es if e.status in ("proposed", "registered", "running")]
+        if todo: return "; ".join(f"{e.id} ({e.status})" for e in todo)
+        return "a further experiment" if es else "an experiment to be designed"
+    if L == "E":
+        o = next((o for _p, e, o in runs_open(m) if e.id == c.id), None)
+        if o: return f"its run to be closed ({len(o)} things owed)"
+        if c.status == "proposed":
+            n = days_since(own_when(m, c)); return "to be registered and run" + (f"; designed {n} day{'s' * (n != 1)} ago" if n and n < 9999 else "")
+        return {"registered": "its run", "running": "its result"}.get(c.status, "—")
+    legs = [x for v in c.all("leg") for x in m.ids(v)[0]]; bare = [x for x in legs if x[0] in "HT" and not earned_by(m, x)]
+    return ("a leg supported on measured data; " if c.status == "idea" else "") + ("legs still open: " + ", ".join(bare) if bare else "nothing: every leg is supported")
+
+
+def own_models(m):
+    """[(card, {equation: text}, {equation: [runs that computed it]}, [equations with an earlier form])] for each
+    hypothesis that states a model, and [(model card)] of own runs that implement none."""
+    by, free = defaultdict(lambda: defaultdict(list)), []
+    for p, _e in own_runs(m):
+        for c in source_evidence(m, p.id):
+            if (c.type == "model" or c.type == "method" and c.get("implements")) and not c.get("retired"):
+                got = [implements_parts(m, v) for v in c.all("implements")]
+                for h, eqs, _w, prob in got:
+                    if h and not prob:
+                        for n in eqs or [0]: by[h][n].append(c.id)   # 0: a paper's model card, which is one model whole
+                if not any(h for h, *_r in got): free.append(c)
+    out = []
+    for h in sorted(m.pages("H") + [m.cards[i] for i in by if i in m.cards and i[0] != "H"], key=lambda c: c.id):
+        eq = own_eq_lines(h) if h.fam == "page" else {}
+        if (eq or h.id in by) and not h.get("retired"): out.append((h, eq, by.get(h.id, {}), sorted({r["part"] for rs in [own_history(m).get(h.id, [])] for r in rs if re.fullmatch(r"E\d+", r["part"]) and sum(1 for q in rs if q["part"] == r["part"]) > 1}, key=lambda x: int(x[1:]))))
+    return out, free
+
+
+def own_untaken(m):
+    """[(id, title, what became of it, where)] of what a discovery campaign or a seed proposed: every proposal and seed,
+    with the card it became or the last line of its own history."""
+    out = []
+    for f in sorted(glob.glob(J(m.root, "campaigns", "*", "proposals", "*.md"))):
+        x = rd(f); g = lambda k: [v.strip() for v in re.findall(rf"^- {k}:: *(.*)$", x, re.M)]
+        i = (g("id") or [os.path.basename(f)[:6]])[0]; ti = re.search(r"^# (.+)$", x, re.M); h = g("history")
+        to = sorted({c.id for c in m.pages("HE") if re.search(r"\b" + re.escape(i) + r"\b", " ".join(c.all("from_proposal"))) or re.search(r"campaign proposal " + re.escape(i) + r", (?:promoted|accepted)", " ".join(c.all("origin"))) or re.search(r"promoted from campaign proposal " + re.escape(i) + r"\b", " ".join(c.all("graded")))})
+        out.append((i, plain(ti.group(1)) if ti else "", ("became " + ", ".join(to) if to else (g("status") or ["?"])[0] + (": " + (g("killed_by") + g("merged_into") + h[-1:])[0] if g("killed_by") + g("merged_into") + h else "")), relp(f, m.root)))
+    for c in sorted(m.pages("S"), key=lambda c: c.id): d, w = own_last(m, c); out.append((c.id, plain(c.title), c.status + (": " + plain(c.get("dropped") or w) if c.get("dropped") or w else ""), relp(c.path, m.root)))
+    return out
+
+
+def own_page(m, only="", links=True):
+    """The page that lists everything the brain and its owner have proposed, and what became of it."""
+    ln = (lambda c, t=None: f"[[{c.name}\\|{t or c.id}]]") if links else (lambda c, t=None: t or c.id)
+    cell = lambda x: " ".join(str(x).replace("|", "/").split()) or "—"
+    L = [f"# Workbench: what has been proposed, and what became of it", "", f"Written by `mesh.py build`; do not edit it. Everything the user and the brain have proposed stays here, whatever became of it. `python3 tools/mesh.py workbench <card>` prints the whole history of one card, with every earlier form of its claim, equations and predictions.", ""] if not only else []
+    org = lambda c: (c.get("origin").split(" — ")[0].strip() or "not recorded")
+    def table(rows, head, title, empty):
+        L.extend([f"## {title}", ""] + ([f"| {' | '.join(head)} |", "|" + "---|" * len(head)] + rows if rows else [empty]) + [""])
+    def rows(cs, extra):
+        out = []
+        for c in cs:
+            d, w = own_last(m, c); out.append("| " + " | ".join([f"**{ln(c)}** {cell(one(plain(c.title), 150))}", cell(org(c)), own_when(m, c), c.status] + extra(c) + [cell(f"{d}: {w}" if d else "—"), cell(own_waits(m, c))]) + " |")
+        return out
+    live = lambda c: c.status not in ("parked", "dropped", "refuted", "retired", "abandoned", "published")
+    cards = lambda k: sorted((c for c in m.pages(k) if not c.get("retired")), key=lambda c: (not live(c), c.id))
+    if only in ("", "papers"):
+        ms = cards("M")
+        table(rows(ms, lambda c: [cell("; ".join(f"{x}: {leg_state(m, x)}" for v in c.all("leg") for x in m.ids(v)[0]))]), ["Paper", "Proposed by", "Since", "State", "Its legs", "Last change", "Waiting for"], "Papers", "None yet. `mesh.py candidate new` writes one.")
+    if only in ("", "models"):
+        hs, free = own_models(m); rs = []
+        for h, eq, by, old in hs:
+            done = sorted(n for n in by); never = [n for n in sorted(eq) if n not in by]
+            rs.append("| " + " | ".join([f"**{ln(h)}** {cell(one(plain(h.title), 120))}", ", ".join(f"E{n}" for n in sorted(eq)) or "—", cell("; ".join((f"E{n} by " if n else "by ") + ", ".join(by[n]) for n in done)), ", ".join(f"E{n}" for n in never) or "—", ", ".join(old) or "—"]) + " |")
+        for c in free: rs.append("| " + " | ".join([f"**{ln(c)}** {cell(one(plain(c.title), 120))}", "its own", f"by {c.id[:4]}", "—", "—"]) + " |")
+        table(rs, ["Model", "Equations", "Computed by a sealed run", "Never computed", "With an earlier form"], "Models", "No hypothesis states a numbered equation yet.")
+    if only in ("", "hypotheses"):
+        def tests(c):
+            vs = verdicts_on(m, c.id); return [cell("; ".join(f"{e.id} {x['word']}" for e, x in vs) or "none yet")]
+        table(rows(cards("H"), tests), ["Hypothesis", "Proposed by", "Since", "State", "Verdicts", "Last change", "Waiting for"], "Hypotheses", "None yet.")
+    if only in ("", "experiments"):
+        def res(c):
+            vs = [verdict_parts(m, v) for v in c.all("verdict")]; ps = [i for v in c.all("results") for i in m.ids(v)[0]]
+            return [cell(", ".join(tested_of(m, c)) or "a question"), cell((own_withdrawn(c) + "; " if own_withdrawn(c) and tested_of(m, c) else "") + "; ".join(f"{x['id']} {x['word']}" for x in vs if not x["problem"]) or own_answer(m, c) or "—"), cell(", ".join(ps) or "—")]
+        table(rows(cards("E"), res), ["Experiment", "Proposed by", "Since", "State", "Tests", "Verdict", "Run", "Last change", "Waiting for"], "Experiments", "None yet.")
+    if only in ("", "ideas"):
+        un = own_untaken(m)
+        if un or only: table([f"| **{cell(i)}** {cell(one(ti, 220))} | {cell(one(w, 260))} | `{p}` |" for i, ti, w, p in un], ["Idea", "What became of it", "Where"], "Ideas from campaigns and seeds", "None yet.")
+    return "\n".join(L).rstrip("\n") + "\n"
+
+
+def own_card_history(m, c):
+    """One card's whole history, oldest first within each part, with its dated lines."""
+    L = [f"{c.id} [{c.type}, {c.status}] {plain(c.title)}", f"  proposed by: {plain(c.get('origin')) or 'not recorded'}"]
+    by = defaultdict(list)
+    for r in own_history(m).get(c.id, []): by[r["part"]].append(r)
+    for part, rows in by.items():
+        if len(rows) == 1: L.append(f"  {part}: since {rows[0]['at']}: {one(rows[0]['text'], 400)}"); continue
+        L.append(f"  {part}: {len(rows)} forms")
+        L += [f"    {r['at']}{'' if r['where'] == 'build' else ' (commit ' + r['where'] + ')'}{'  NOW' if r is rows[-1] else ''}: {r['text']}" for r in rows]
+    for k in ("graded", "verdict", "changed", "dropped_leg", "registered", "reviewed"):
+        for v in c.all(k): L.append(f"  {k}: {one(plain(v), 500)}")
+    if c.id[0] in "HT":
+        for _h, _eq, runs, _old in [x for x in own_models(m)[0] if x[0].id == c.id]: L += [f"  E{n} was computed by {', '.join(ids)}" for n, ids in sorted(runs.items()) if n]
+        L += [f"  a leg of {p.id}: {plain(p.title)}" for p in m.pages("M") if c.id in {x for v in p.all("leg") for x in m.ids(v)[0]}]
+    return "\n".join(L)
+
+
+def cmd_workbench(m, args):
+    """Everything proposed and what became of it; one kind of thing; or one card's whole history."""
+    a = args[0] if args else ""
+    if a in ("", "papers", "models", "hypotheses", "experiments", "ideas"): print(own_page(m, a, links=False).replace("**", "")); return
+    c = m.cards.get(m.resolve(a) or a)
+    if c is None or c.id[0] not in "HTEM" or c.fam != "page": sys.exit("workbench [papers|models|hypotheses|experiments|ideas] | <H###|T###|E###|M###>: the list of what has been proposed, or one card's whole history")
+    print(own_card_history(m, c))
+
+
+def cmd_candidate(m, args):
+    """`candidate new "<title>" --claim "<one sentence>" --origin "owner — <date>, <where>" --legs H001 H002 --beat T001`: the
+    card of a possible paper. It starts as an idea; it is a candidate when a leg has earned it (`earned_by`)."""
+    usage = 'candidate new "<title>" --claim "<one sentence: what the paper would assert>" --origin "owner|brain|literature — <date>, <where it was proposed>" --legs <H###|P###-###|E###> [...] --beat <T###> [...]'
+    if args[:1] != ["new"] or len(args) < 2: sys.exit(usage)
+    pos, opt, k = [], defaultdict(list), None
+    for a in args[1:]:
+        if a.startswith("--"): k = a[2:]; continue
+        (opt[k] if k else pos).append(a)
+    title, claim, origin = " ".join(pos), " ".join(opt["claim"]), " ".join(opt["origin"]); legs, beat = opt["legs"], opt["beat"]
+    if not (title and claim and origin and legs): sys.exit(usage)
+    if origin.split(" — ")[0].strip() not in ORIGINS: sys.exit(f"candidate new: --origin begins {' | '.join(ORIGINS)}, then ' — <date>, <where>'")
+    for i in legs + beat:
+        if i not in m.cards: sys.exit(f"candidate new: no card {i}")
+    mid = next_free(m, "M"); p = J(m.root, PAGES["M"][0], f"{mid}-{(re.sub(r'[^a-z0-9]+', '-', title.lower()).strip('-') or 'paper')[:60].rstrip('-')}.md"); os.makedirs(os.path.dirname(p), exist_ok=True)
+    L = ["---", f"type: {PAGES['M'][1]}", "status: idea", f"updated: {TODAY}", "---", f"# {title}", "", f"**Claim.** {claim}", "", "## Where its legs stand", "", "<!--AUTO:START (rebuilt by `mesh.py build`; do not edit by hand)-->", "<!--AUTO:END-->", "",
+         "## What is already published", "", "What each earlier work took, and what is left. One `already_published::` line for each.", "", "## What would sink it", "", "The result that would end it, and which experiment would give it.", "", "## Codes", f"- id:: {mid}", f"- origin:: {origin}", f"- claim:: {claim}"]
+    L += [f"- leg:: [[{i}]] — what it must show" for i in legs] + [f"- must_beat:: [[{i}]] — {one(plain(m.cards[i].title), 90)}" for i in beat]
+    cs = list(dict.fromkeys(x for i in legs for v in m.cards[i].all("concepts") for x in m.ids(v)[0]))[:6]
+    if cs: L.append("- concepts:: " + ", ".join(f"[[{x}]]" for x in cs))
+    wr(p, "\n".join(L) + "\n"); print(f"written: {relp(p, m.root)}, as an idea. Say on each leg:: line what it must show, and fill the two sections. It becomes a candidate when a leg is supported by a registered experiment on measured data the hypothesis was not written from; `check` holds it to that.")
+
+
+def cmd_revise(m, args):
+    """`revise <card> <E2|claim> "<the new form>" --as corrected|narrowed|replaced|withdrawn --why "<what was wrong>" --by "<who>"`:
+    change an equation or the claim of a card of the brain's own, keeping the old form on the card."""
+    usage = 'revise <H###|T###|M###> <E#|claim> "<the new form>" --as ' + "|".join(CHANGE_WORDS) + ' --why "<what was wrong>" --by "<who found it>"'
+    pos, opt, k = [], {}, None
+    for a in args:
+        if a.startswith("--"): k = a[2:]; opt[k] = ""; continue
+        if k: opt[k] = (opt[k] + " " + a).strip()
+        else: pos.append(a)
+    if len(pos) != 3 or not (opt.get("as") in CHANGE_WORDS and opt.get("why") and opt.get("by")): sys.exit(usage)
+    c = m.cards.get(m.resolve(pos[0]) or pos[0]); part, new = pos[1], " ".join(pos[2].split())
+    if c is None or c.fam != "page" or c.id[0] not in "HTM": sys.exit(usage)
+    t = c.raw.replace("\r\n", "\n")
+    if re.fullmatch(r"E\d+", part) and c.id[0] in "HT":
+        old = own_eq_lines(c).get(int(part[1:]))
+        if old is None: sys.exit(f"revise: {c.id} has no equation {part}")
+        if "formalised here" not in new and "printed in" not in new: a_, b_, c_ = new.partition(" — "); new = a_ + " — " + ("printed in " + mo_.group(1) if (mo_ := re.search(r"printed in (\[\[[^\]]+\]\])", old)) else "formalised here") + (f"; {c_}" if b_ else "")   # where it comes from is kept: an equation without it is not read as one
+        mo = re.search(r"^(\s*(?:- )?\**" + part + r"\**:\**\s*)(.*(?:\n(?!\s*(?:- )?\**E\d+\**:|\s*$|#|Symbols|Parameters).*)*)$", t, re.M); t = t[:mo.start(2)] + new + t[mo.end(2):]
+    elif part == "claim" and c.id[0] == "M": old = c.get("claim"); t = t.replace(f"- claim:: {old}", f"- claim:: {new}", 1).replace(f"**Claim.** {old}", f"**Claim.** {new}", 1)
+    elif part == "claim": old = c.title; t = t.replace(f"# {old}", f"# {new}", 1)
+    else: sys.exit(usage)
+    if old == new: sys.exit(f"revise: that is what {c.id} already says")
+    first = next((r["at"][:10] for r in reversed(own_history(m).get(c.id, [])) if r["part"] == part), own_when(m, c))
+    kept_ = f"### {part}, from {first} to {TODAY} ({opt['as']})\n\n{old}\n"
+    cut = "\n## Codes"; head, sep, tail = t.partition(cut)
+    head = head.rstrip("\n") + ("\n\n" if "\n## Earlier forms" in head else "\n\n## Earlier forms\n\n") + kept_
+    t = head + sep + tail.replace(f"- id:: {c.id}\n", f"- id:: {c.id}\n- changed:: {TODAY} {part} — {opt['as']} — {opt['why']} — by {opt['by']}\n", 1)
+    wr(c.path, re.sub(r"^updated: .*$", f"updated: {TODAY}", t, count=1, flags=re.M))
+    ns = [l["n"] for l in calib_base(m).lines.get(c.id, []) if part[1:].isdigit() and l["eq"] == int(part[1:])]
+    print(f"{c.id}: {part} {opt['as']}; its earlier form is kept under '## Earlier forms'." + (f" Judgements made before today on its prediction{'s' * (len(ns) != 1)} {', '.join(map(str, ns))}, which follow{'s' * (len(ns) == 1)} from {part}, are reopened." if ns else "") + (f" Runs that computed it: {', '.join(x for h, _e, by, _o in own_models(m)[0] if h.id == c.id for x in by.get(int(part[1:]), []))}." if part[1:].isdigit() and any(h.id == c.id and by.get(int(part[1:])) for h, _e, by, _o in own_models(m)[0]) else ""))
+
+
+def exp_close(m, pos):
+    """`experiment close <E###>`: say what the sealed runs of an experiment still lack, or mark it done."""
+    c = exp_card(m, pos[0] if pos else ""); runs = [(p, e) for p, e in own_runs(m) if e.id == c.id]
+    if not runs: sys.exit(f"experiment close: {c.id} has no sealed run (`mesh.py experiment run {c.id} --from <folder>`)")
+    owed = [f"- {p.id}: {x}" for p, e in runs for x in run_owed(m, p, e, state=False)]
+    if owed: sys.exit(f"experiment close: {c.id} is not closed. Still owed:\n" + "\n".join(owed))
+    st = "done" if c.id in registrations(m.root) else "exploratory"
+    wr(c.path, re.sub(r"^status: .*$", f"status: {st}", rd(c.path), count=1, flags=re.M))
+    print(f"{c.id}: {st}. " + "; ".join(f"{x['id']} {x['word']}" for x in (verdict_parts(m, v) for v in c.all("verdict")) if not x["problem"]) + ("" if st == "done" else " It was never registered, so its result is exploratory and earns no paper a leg."))
+
+
 def exp_card(m, eid):
     c = m.cards.get(eid)
     if not c or c.id[0] != "E": sys.exit(f"experiment: {eid} is not an experiment card")
@@ -21186,7 +21757,8 @@ def cmd_experiment(m, args):
     if sub == "new": return exp_new(m, pos, o)
     if sub == "register": return exp_register(m, pos, o)
     if sub == "run": return exp_run(m, pos, o)
-    sys.exit("experiment: sweep <H###|E###|concept ...> | new <H###|\"the question\"|--from-proposal REC-04> [--bench] [--concepts a b] | new <T###|H###> --expects <n> | register <E###> | run <E###> --from <folder> [--log <file>] [--as P###]")
+    if sub == "close": return exp_close(m, pos)
+    sys.exit("experiment: sweep <H###|E###|concept ...> | new <H###|\"the question\"|--from-proposal REC-04> [--bench] [--concepts a b] | new <T###|H###> --expects <n> | register <E###> | run <E###> --from <folder> [--log <file>] [--as P###] | close <E###>")
 
 
 def proposal_file(m, ref):
@@ -21217,6 +21789,7 @@ def exp_new(m, pos, o):
     bench, eid = o("--bench", False), next_free(m, "E")
     cs = sorted(m.terms(h)) if h is not None else []
     if prop and not cs: cs = sorted({x for r in prop["rests"] if r in m.cards for x in m.terms(m.cards[r])})
+    wt_ = {}
     if o("--concepts"): cs = sorted({x for x in re.split(r"[,\s]+", o("--concepts")) if x in m.cards and m.cards[x].fam == "concept"} | set(cs))
     if h is not None:  # the design answers to everything the claim reaches, not only to the concepts its card lists
         wt_, _why = deep_concepts(m, (h.title or "") + "\n" + h.prose(), [x for x in m.ids(h.raw)[0] if x in m.cards], cs)
@@ -21269,6 +21842,7 @@ def exp_new(m, pos, o):
     if bench: L += ["", "**Bench.** What is varied, at which levels, what is measured and how, what is held fixed, the controls, and the number of replicates, with the arithmetic behind it."]
     L += ["", "## Amendments", "", "None.", "", "## Outcome and assessment", "", "Not yet run.", "", "## Codes", f"- id:: {eid}"]
     L.append(f"- swept:: {TODAY} {' '.join(used)}")
+    L.append("- origin:: " + (o("--origin") or (f"brain — {TODAY}, campaign proposal {prop['id']}, accepted by the user" if prop else f"brain — {TODAY}, drafted from {h.id}" + (f", its expectation line {exl['n']}" if exl is not None else "") if h is not None else f"brain — {TODAY}, drafted from a question")))
     if prop: L.append(f"- from_proposal:: {prop['id']} — accepted by the user from campaign {os.path.basename(os.path.dirname(os.path.dirname(prop['file'])))}")
     for r in (prop["rests"] if prop else [])[:6]:
         if r in m.cards and m.cards[r].fam == "evidence": L.append(f"- uses:: [[{r}]] — evidence the proposal rests on")
@@ -21277,7 +21851,10 @@ def exp_new(m, pos, o):
     for a in addresses[:4]: L.append(f"- addresses:: [[{a}]] — what it would settle")
     for c in data: L.append(f"- uses:: [[{c.id}]] — the data")
     for c in code: L.append(f"- uses:: [[{c.id}]] — the code")
-    if cs: L.append("- concepts:: " + ", ".join(f"[[{x}]]" for x in cs[:8]))
+    near_ = list(dict.fromkeys((exl["vars"] if exl is not None else []) + [x for v in (h.all("concepts") if h is not None else []) for x in m.ids(v)[0]] + [x for v in (h.all("expects") if h is not None else []) for x in expect_parts(v)["vars"]] + sorted(cs, key=lambda x: (-wt_.get(x, 0), x))))   # 2.3.18: before, the first eight of the alphabet, so that a card could not be found from what it is about
+    if not near_ and h is None and pos: near_ = list(question_concepts(m, pos[0])[0])   # a question in plain words: the concepts it names
+    near_ = [x for x in near_ if x in m.cards and m.cards[x].fam == "concept"]
+    if near_: L.append("- concepts:: " + ", ".join(f"[[{x}]]" for x in near_[:8]))
     p = J(m.root, "experiments", f"{eid}-{(re.sub(r'[^a-z0-9]+', '-', (h.title if h is not None else pos[0]).lower()).strip('-') or 'experiment')[:50]}.md")
     if os.path.exists(p): sys.exit(f"experiment new: {relp(p, m.root)} exists")
     wr(p, "\n".join(L) + "\n")
@@ -21289,7 +21866,7 @@ def exp_new(m, pos, o):
 
 def exp_register(m, pos, o):
     if not pos: sys.exit("experiment register <E###>: seal the analysis plan, registered predictions and decision rule")
-    c = exp_card(m, pos[0])
+    c = exp_card(m, pos[0]); own_gate(m, "experiment register")
     miss = [s for s in FROZEN if not sect_body(c, s) or still_template(plain(sect_body(c, s)))]
     if miss: sys.exit("experiment register: fill " + ", ".join(f"## {s}" for s in miss) + " first, in your own words; a study is registered only when its predictions and decision rule are written")
     owed = values_checked_needed(m, c)  # 2.2.0: never seal an analysis of values nobody has read the documentation of
@@ -21358,13 +21935,16 @@ def exp_run(m, pos, o):
     wr(J(d, f"{pid}-{slug}.md"), "\n".join(L) + "\n")
     t_ = rd(c.path).rstrip("\n")
     if "## Outcome and assessment" in t_: t_ = t_.replace("Not yet run.", f"Run on {when.date().isoformat()}: [[{pid}]]. Judge each registered prediction here, then set the status.", 1)
-    t_ = re.sub(r"^status: proposed$|^status: registered$", "status: running", t_, count=1, flags=re.M)
+    t_ = re.sub(r"^status: proposed$|^status: registered$", "status: running" if reg else "status: exploratory", t_, count=1, flags=re.M)
     wr(c.path, t_ + f"\n- results:: [[{pid}]] — the run and its sealed output\n")
     print(f"{pid}: run of {c.id} sealed in {relp(d, m.root)}\n"
           f"  {n} output lines anchored in {pid}_text.md · {len(kept_)} code and configuration files stored and sealed · {len(man)} files recorded in {pid}_MANIFEST.tsv\n"
           f"  commit {commit or 'none'} · {env}\n"
-          f"Now write one observation card per result in that folder, each with '- anchor:: [[{pid}_text#^bNNNN]]' and '- loc:: \"<the line>\"', as for a paper;\n"
-          f"then judge each registered prediction under '## Outcome and assessment' of {c.id} (brain-mesh-experiment).\n"
+          f"Now, in that folder:\n"
+          f"  1. a model card for the equations its code computes, with '- implements:: [[<hypothesis or theory>]] E1, E2 — <in which form, and what the code leaves out>' (or 'none — <why>'); a method card where it only analyses data;\n"
+          f"  2. one observation card per result, each with '- anchor:: [[{pid}_text#^bNNNN]]' and '- loc:: \"<the line>\"', as for a paper, and '- result_from:: {' | '.join(RESULT_FROM)} — <which>'.\n"
+          f"Then on {c.id}: each registered prediction judged under '## Outcome and assessment' by the sealed rule, and one '- verdict:: {TODAY} | [[<hypothesis>]] | {' | '.join(VERDICT_WORDS)} — <why>; [[<result card>]]' for each hypothesis it tests;\n"
+          f"on each of those hypotheses, a new graded:: line that names {c.id}, whatever the outcome. `mesh.py experiment close {c.id}` says what is still owed, and marks it done.\n"
           f"The run's cards, once written, are judged with `mesh.py calibrate digest {pid}`; the hypothesis it tests is always among the conclusions listed.")
 
 
@@ -23155,7 +23735,7 @@ def parameter_place(c):
 
 def parameter_problem(p):
     if not p["name"]: return "it gives no name"
-    if p["state"] not in ("fitted", "fixed", "assumed", "free"): return f"'{p['state'] or 'nothing'}' does not say how it was set"
+    if p["state"] not in PARAMETER_STATES: return f"'{p['state'] or 'nothing'}' does not say how it was set"
     if p["state"] not in ("fitted", "free") and not p["value"]: return f"it is {p['state']} but gives no value"
     return ""
 
@@ -23844,7 +24424,7 @@ CALIB_NAMES = ("value", "when", "concepts", "maps", "space_map", "space_geometry
 CALIB_NAMES_MODEL = ("input", "output", "parameter")   # and, in a format-2 vault, the interface lines of a model card
 CALIB_REPORTS = ("value", "stat", "when", "space_map", "space_geometry", "corrected", "retracted")   # the lines whose change reopens a judged pair
 CALIB_SEEDS = {"K": (("support", "supports"), ("against", "contradicts")), "T": (("explains", "supports"), ("conflicts_with", "contradicts")),
-               "H": (("explains", "supports"), ("conflicts_with", "contradicts")),
+               "H": (("explains", "supports"), ("conflicts_with", "contradicts")),   # 2.3.18: what a hypothesis explains is what it was written for: kept apart (`Calib.written_for`), never counted as support
                "G": (("closed_by", "supports"), ("answered_by", "supports"))}   # the lines on which a card cites evidence for or against itself
 CALIB_THROUGH = "TH"   # the cards whose explains:: and conflicts_with:: lines reach evidence through a finding: the cards on the finding's support:: line count for it (explains) or against it (conflicts_with)
 CALIB_SEED_REASON = "cited on the card before calibration"
@@ -24129,6 +24709,7 @@ class Calib:
                     for p in sorted(srcs):
                         for x in s.by_src.get(p, []): s.runs[t].setdefault(x, eid)
         s._match, s._card, s._near, s._whens, s._state, s._seeds, s._how = {}, {}, defaultdict(list), {}, {}, None, {}
+        s._written, s.count_written = {}, False
 
     def whens(s, eid):
         if eid not in s._whens:
@@ -24188,6 +24769,7 @@ class Calib:
             for eid in owed:
                 if eid in s.model_tests.get(cid, {}): owed[eid] = s.model_tests[cid][eid] + "; " + owed[eid]
                 if eid in cites: owed[eid] = f"{CALIB_CITED}, {cites[eid]}; " + owed[eid]
+            for eid in (s.written_for(cid, direct=True) if s._seeds is not None else ()): owed.pop(eid, None); poss.pop(eid, None)
             s._match[(cid, n)] = (owed, poss)
         return s._match[(cid, n)]
 
@@ -24202,7 +24784,7 @@ class Calib:
             s.seeds(); on = {e for l in s.lines[cid] for e in s.match(cid, l["n"])[0]}; out = {}
             mt, cs = s.model_tests.get(cid, {}), s.cites.get(cid, {})
             for e in list(cs) + [e for e in mt if e not in cs]:
-                if e in on: continue
+                if e in on or e in s.written_for(cid, direct=True): continue
                 near = s._near.get((cid, e), [])
                 out[e] = "; ".join([f"{CALIB_CITED}, {cs[e]}" for _x in (1,) if e in cs] + [mt[e] for _x in (1,) if e in mt]) + ("; " + "; ".join(f"it names a variable of line {k} and leaves a condition unnamed ({', '.join(un)})" for k, un in near) if near else "")
             for e, by in s.split.get(cid, {}).items():
@@ -24273,7 +24855,7 @@ class Calib:
         card with expectation lines the judgement belongs to each line the cited card is paired with; otherwise to the
         card as a whole."""
         if s._seeds is None:
-            s._seeds, s.cited_all, s.split = {}, set(), defaultdict(dict)   # cited_all: every card a conclusion cites for or against itself, live or not
+            s._seeds, s.cited_all, s.split, s._written = {}, set(), defaultdict(dict), defaultdict(dict)   # cited_all: every card a conclusion cites for or against itself, live or not
             m, direct, thru = s.m, {}, defaultdict(lambda: defaultdict(list))
             for cid, c in s.concl.items():
                 for key, verdict in CALIB_SEEDS.get(cid[0], ()):
@@ -24291,10 +24873,20 @@ class Calib:
                 verdict, ks = next(iter(by.items()))
                 direct[(cid, e)] = (verdict, ks[0][0], ", ".join(k for _key, k in ks))
             for (cid, e), (verdict, key, via) in direct.items():
+                if cid[0] == "H" and key == "explains" and not s.count_written: s._written[cid][e] = via; continue
                 s.cited_all.add((cid, e, verdict))
                 if e not in s.ev: continue
                 for n in [l["n"] for l in s.lines[cid] if e in s.match(cid, l["n"])[0]] or [0]: s._seeds[(cid, n, e)] = (verdict, key, via)
         return s._seeds
+
+    def written_for(s, cid, direct=False):
+        """{evidence card: the findings it is reached through, or ''}: the evidence a hypothesis was written to explain,
+        by its own explains:: lines. A hypothesis read from a pattern in some data is not supported by those data, so
+        none of it counts for the hypothesis (2.3.18; before, the tool recorded each as a judgement `supports`, and
+        hypotheses nothing had tested were shown as supported). `direct`: only the cards it cites itself, which no
+        reader's judgement can turn into support either; a card that supports a finding it explains may have arrived
+        after the hypothesis did, so a reader may judge it."""
+        s.seeds(); return {e: via for e, via in s._written.get(cid, {}).items() if not (direct and via)}
 
 
 def calib_base(m):
@@ -24359,6 +24951,7 @@ class CalibView:
         s.entries, s.withdrawn, s.withdrawn_new = defaultdict(list), [], []
         for (cid, n, eid), (r, changed) in sorted(latest.items(), key=lambda kv: (kv[0][0], kv[0][1], kv[1][0]["order"])):
             if r["by"] == "card" and (cid, eid, r["verdict"]) not in B.cited_all: continue   # the card no longer cites it so
+            if r["verdict"] == "supports" and not B.count_written and eid in B.written_for(cid, direct=True): continue   # 2.3.18: it is what the hypothesis was written to explain, whoever judged it
             if r["by"] == "card" and eid not in B.ev and home.get((cid, eid)) is not r: continue   # an earlier home of the card's judgement, before a line was written
             if r["by"] == "card" and eid in B.ev and seeds.get((cid, n, eid), ("",))[0] != r["verdict"] and not (loose and (cid, eid, r["verdict"]) in cited): continue   # it is the card's judgement of another line now
             if eid not in B.ev:   # retired, removed, or no longer a measurement, a model or an oddity
@@ -24371,9 +24964,16 @@ class CalibView:
                 else: s.withdrawn.append(gone)
                 continue
             why = ("the line's text has changed" if changed else "the evidence card has changed in what it reports" if r["state"] != B.state(eid)
-                   else "a reassessment was asked for" if s.reopen_at.get(cid, -1) > r["order"] else "")
+                   else "a reassessment was asked for" if s.reopen_at.get(cid, -1) > r["order"] else s.equation_changed(cid, n, r["date"]))
             s.entries[(cid, n)].append(dict(r, ref=n, status="reopened" if why else "stands", why=why, own=B.own(eid), via=calib_via(r["reason"]) if r["by"] == "card" else ""))
         s._open, s._poss = {}, {}
+
+    def equation_changed(s, cid, n, date):
+        """Why a judgement on line n made on `date` is reopened, where the equation the line follows from (`from E2`) has
+        been changed since (2.3.18); '' where it has not."""
+        eq = s.B.lines[cid][n - 1].get("eq") if n else None
+        ch = [x for x in map(change_parts, s.B.concl[cid].all("changed")) if eq and x[1] == f"E{eq}" and x[0] > date]
+        return f"E{eq}, which the line follows from, was {ch[-1][2]} on {ch[-1][0]}" if ch else ""
 
     def judged(s, cid, n): return {e["eid"]: e for e in s.entries.get((cid, n), [])}
 
@@ -24520,13 +25120,30 @@ def calib_moves_read(m, since=""):
     return out
 
 
+def calib_unwritten(m):
+    """Once in each vault (2.3.18): the judgements `supports` that the tool had recorded for evidence a hypothesis was
+    written to explain are withdrawn on the record, and each standing that changes by it is logged as a move. Returns
+    how many were withdrawn."""
+    B, rows = calib_base(m), calib_rows(m); gone = {(r["cid"], r["eid"]) for r in rows if r["verdict"] == "withdrawn"}
+    was = {}
+    for r in rows:
+        if r["cid"][:1] == "H" and r["by"] == "card" and r["verdict"] == "supports" and (r["cid"], r["eid"]) not in gone and r["cid"] in B.concl and r["eid"] in B.written_for(r["cid"]): was[(r["cid"], r["eid"])] = r
+    if not was: return 0
+    after = CalibView(m, virtual=False); B2 = Calib(m); B2.count_written = True; m._calib = B2
+    try: before = CalibView(m, virtual=False)
+    finally: m._calib = B
+    new = [dict(date=TODAY, cid=c_, n=r["n"], hash=r["hash"], eid=e_, origin=r.get("origin") or "-", verdict="withdrawn", by="tool", proposed=r["proposed"], state=r["state"], reason="it is what the hypothesis was written to explain, which is no support for it", order=0) for (c_, e_), r in sorted(was.items())]
+    calib_moves_write(m, calib_moves(m, before, after, new, why="what the hypothesis was written to explain no longer counts as support for it (2.3.18)", lines=False)); calib_append(m, new)
+    return len(new)
+
+
 def calib_settle(m):
     """Write what the cards themselves say and nobody has recorded yet: the judgements a card makes by citing evidence
     for or against itself, and the judged evidence cards since retired. Done by `build` and before any judgement is
     recorded. The first time, it sets the starting position and logs no move; after that a move is logged like any other.
     Returns (judgements taken from the cards, withdrawals, moves)."""
     if read_only() or DRY: return 0, 0, []
-    V = calib_view(m)
+    calib_unwritten(m); V = calib_view(m)
     if not V.virtual: return 0, 0, []
     new = list(V.virtual); moves = []
     if V.began:
@@ -24869,6 +25486,8 @@ def calib_standing_lines(m, cid, full=True):
         a, b = V.owed(cid, n); k = len(V.possible(cid, n))
         if a + b + k: L.append(f"{pad}owed: {a + b} ({a} never judged, {b} reopened)" + (f" · {CALIB_POSSIBLE}: {k}" if k else ""))
     L += [f"  {x}" for x in V.standing(cid, None, names=True)]; owed(None, "  ")
+    wf = B.written_for(cid) if cid[0] == "H" else {}
+    if wf: L.append(f"  written to explain, which is no support for it: " + ", ".join(sorted({via or e for e, via in wf.items()})))
     if not B.lines[cid]: L.append("  It states no expectation line, so no new evidence is paired with it: add `- expects:: [[variable]] | [[condition]] = <value> — for: <what a measurement shows if this holds>; against: <what it shows if it does not>`.")
     for l in B.lines[cid]:
         L.append(f"  {calib_line_text(m, l)}"); L += [f"    {x}" for x in V.standing(cid, l["n"], names=True)]; owed(l["n"], "    ")
@@ -25460,7 +26079,7 @@ WRITES_WHEN = {  # command: the subcommands or options that write; any other use
     "scan": "always", "handover": ("--apply",), "resolve": "unless --dry", "zoom": ("--explored",), "routes": ("--record",),
     "profile": ("init", "have", "reach", "out", "drop", "designs", "data", "brings", "applications", "scale"), "outside": ("add",), "prior-art": ("add",), "priorart": ("add",),
     "queue": ("add", "mark"), "literature": ("judge", "record"), "capture": ("--apply",), "beyond": ("judge",), "linked": "args", "weekly": ("--write",), "campaign": ("init", "score", "compare", "set", "poc", "meeting", "close"),
-    "tests": ("--looked",), "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run"), "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish", "self-read"),
+    "tests": ("--looked",), "obvious": ("--write",), "calibrate": ("judge", "reopen", "swept", "--close"), "experiment": ("new", "register", "run", "close"), "candidate": ("new",), "revise": "always", "hypothesis": ("--write",), "challenge": ("record",), "crops": ("--convert",), "ingest": ("next", "finish", "self-read"),
 }
 DRY_RUN = {"outside": "outside add", "queue": "queue add", "propose": "propose", "answer": "answer", "challenge": "challenge record", "contradictions": "contradictions propose|confirm",
            "experiment": "experiment new", "pilot": "pilot seal|score", "resolve": "resolve --dry", "literature": "literature judge|record", "capture": "capture"}
@@ -25676,6 +26295,11 @@ experiment new <H###|"question"|--from-proposal REC-04> [--bench] [--concepts a 
 experiment new <T###|H###> --expects <n>   draft a proposed experiment from one untested expectation line: its question and registered prediction from the line, the held data `calibrate untested` names; nothing is registered or run
 experiment register <E###>    seal its analysis plan, registered predictions and decision rule before anything runs
 experiment run <E###> --from <folder> [--log <file>] [--as P###]   seal a finished run as an own-result source: code, manifest, environment, and its output anchored line by line
+experiment close <E###>       what its sealed run still owes (a model or method card, what each number is evidence of, a verdict, the hypothesis's new grade), or, with nothing owed, mark it done
+workbench [papers|models|hypotheses|experiments|ideas]   everything the user and the brain have proposed and what became of it: who proposed it, its state, the last change and why, what it waits for (WORKBENCH.md)
+workbench <H###|T###|E###|M###>   one card's whole history: every earlier form of its claim, equations and predictions, with dates
+candidate new "<title>" --claim "<…>" --origin "owner — <date>, <where>" --legs <cards> --beat <T###>   write the card of a possible paper, as an idea; it is a candidate once a leg is supported on measured data
+revise <H###|T###|M###> <E#|claim> "<new form>" --as corrected|narrowed|replaced|withdrawn --why "<…>" --by "<who>"   change an equation or a claim and keep the old form on the card
 discover [miner ...] [--top n] [--focus concept] [--all] [--full]   mine the ontology for candidate cards (no miner named: an overview; --full: every miner in full): """ + ", ".join(MINERS) + """
 discover --recheck            after new sources: what changed for stamped cards and rejected signals
 report [<kind> [target]] [--focus concept] [--since date|P###] [--top n]   assemble a dated report in reports/: frontier, contradictions [V001 ...], theories, causal,
@@ -25732,7 +26356,16 @@ MARKERS = {
     "retired": dict(on=CARD_KINDS, form="<why and what replaces it> | merged into [[<card>]]", means="The card is no longer asserted and stays only as a pointer; its id is never used again.", reads=["build", "check", "find", "ask", "zoom"], writes=["merge", "cite", "brain-mesh-housekeeping"]),
     "kind": dict(on=["source", "concept", "reference", "gap", "contradiction"], form="<the kind, from the list for the card's type>", values={"source": SOURCE_KINDS, "concept": CONCEPT_KINDS, "gap": GAP_KINDS, "contradiction": CONTRA_KINDS}, means="What sort of thing the card is: a source's kind of work, a concept's kind, a cited work's BibTeX type, a gap's or a contradiction's kind.", reads=["build", "check", "concept", "table", "contradictions", "gaps"], writes=["propose", "adopt", "build", "cite", "contradictions", "experiment"] + _ADD),
     "concepts": dict(on=["evidence", "reference"] + [p[1] for p in PAGES.values()], many=True, form="[[<concept>]], [[<concept>]] (on a cited work also: none — <why>)", means="Every concept the card involves beyond its values and conditions, which puts it on their hubs.", reads=["build", "check", "ask", "zoom", "scan", "literature"], writes=["contradictions", "experiment", "scan", "resolve", "tidy", "brain-mesh-citation-index"] + _ADD),
-    "origin": dict(on=["evidence", "concept"], form="claude | made by the user, <date>", values=ORIGIN, means="Whose reading the statement is (the authors' unless it says claude), or that the user made the concept from a note of their own.", reads=["check", "report"], writes=["build"] + _ADD),
+    "origin": dict(on=["evidence", "concept", "hypothesis", "experiment", "candidate-paper"], form="claude | made by the user, <date>; on a hypothesis, an experiment or a candidate paper: owner | brain | literature — <date>, <where it was proposed>", means="Whose reading the statement is (the authors' unless it says claude), or that the user made the concept from a note of their own; on the brain's own work, who proposed it.", reads=["check", "report", "workbench"], writes=["build", "experiment", "candidate", "brain-mesh-experiment"] + _ADD),
+    "implements": dict(on=["evidence"], types=["model", "method"], many=True, form="[[<hypothesis, theory or model card>]] E1, E3 — <in which form, and what the code leaves out> | none — <why>", means="On the model card of a sealed run, or its method card where the equations are given only there: whose equations its code computed. A result bears only on the equations that were computed.", reads=_LINK + ["experiment", "workbench"], writes=["brain-mesh-experiment"]),
+    "result_from": dict(on=["evidence"], types=["observation", "oddity"], form="measured data | the model | a check of the code — <which>", means="On a result of the brain's own, what its number is evidence of: a simulation shows what a model implies, never what the world does.", reads=["check", "experiment", "candidate", "workbench"], writes=["brain-mesh-experiment"]),
+    "verdict": dict(on=["experiment"], many=True, form="<date> | [[<hypothesis or theory>]] | supported | refuted | inconclusive | not tested — <why>; [[<result card>]] (the third field takes one of the four words)", means="What a sealed run decided about one hypothesis, by the rule registered before it and no other.", reads=["check", "experiment", "candidate", "workbench"], writes=["brain-mesh-experiment"]),
+    "changed": dict(on=["hypothesis", "theory", "experiment", "candidate-paper", "evidence"], many=True, form="<date> <E2 | claim | the statistic> — corrected | narrowed | replaced | withdrawn — <what was wrong> — by <who found it>; or <date> state — <the new state> — <why> — by <who>", means="A part of the brain's own work that was changed after it was written; the old form is kept. A judgement on a prediction that follows from a changed equation is reopened.", reads=["check", "calibrate", "workbench"], writes=["revise", "brain-mesh-experiment"]),
+    "claim": dict(on=["candidate-paper"], form="<one sentence: what the paper would assert>", means="The claim of a possible paper; each earlier claim is kept in ledger/own-work.md and under '## Earlier forms'.", reads=["check", "workbench"], writes=["candidate", "revise"]),
+    "leg": dict(on=["candidate-paper"], many=True, form="[[<hypothesis or result>]] — <what it must show>", means="What a possible paper stands on; `build` writes on the card where each leg stands.", reads=_LINK + ["candidate", "workbench"], writes=["candidate"]),
+    "dropped_leg": dict(on=["candidate-paper"], many=True, form="[[<card>]] — <date>: <why it was dropped>", means="A leg the paper once had, and what took it away.", reads=_LINK + ["workbench"], writes=["brain-mesh-experiment"]),
+    "must_beat": dict(on=["candidate-paper"], many=True, form="[[<theory>]] — <what it says>", means="The theory the paper sets out to improve on.", reads=_LINK + ["check", "workbench"], writes=["candidate"]),
+    "already_published": dict(on=["candidate-paper"], many=True, form="[[<source or cited work>]] — <which part of the claim it already holds>", means="Earlier work that holds part of the claim, so that what is new is stated against it.", reads=_LINK, writes=["brain-mesh-experiment"]),
     "corrected": dict(on=CARD_KINDS, many=True, form="<date> — <what changed>", means="The card was fixed: after a published correction, which its anchor points into, or when a verifying reader found it wrong against the page. Every hub and synthesis card whose prose links it and was last updated before that date owes a look (2.3.12).", reads=["check", "health", "ingest"], writes=["brain-mesh-housekeeping", "brain-mesh-add-paper"]),
     "retraction_checked": dict(on=["evidence", "claims"] + [p[1] for p in PAGES.values()], many=True, form="<P### or card> — <what changed>", means="The card was reviewed after a retraction of something it rests on.", reads=["check", "health"], writes=["brain-mesh-housekeeping"]),
     "retracted": dict(on=["source", "evidence"], form="<date and reason>", means="The source, or the single card, was retracted.", reads=["build", "check", "health", "mark", "ask", "draft"], writes=["brain-mesh-housekeeping"]),
@@ -25875,7 +26508,7 @@ MARKERS = {
     "challenged": dict(on=["seed", "hypothesis", "gap", "experiment"], many=True, form="<date> new|partly|known-in-vault|known-in-literature|ill-posed — <what decides it> — by <who>[ — found <DOI or card>]", values=CHALLENGE_VERDICTS, means="A second reader's challenge of the proposal, given only its statement and proposed test; the last line stands.", reads=["routes", "report", "gaps"], writes=["challenge", "brain-mesh-discover"]),
     "test_judged": dict(on=["seed", "hypothesis", "gap", "experiment"], many=True, form="<date> sound|unsound — <why> — by <who>", means="Whether the proposed test can bear on the claim on the data named, as the challenger judged it.", reads=["routes", "report"], writes=["challenge", "brain-mesh-discover"]),
     "still_open": dict(on=["gap", "evidence"], types=["question"], form="<the part no card and no paper answers>", means="What of the gap or question is still open after what answers part of it; without it, a gap answered by a card or a paper is not listed as open.", reads=["gaps", "routes", "answer"], writes=["answer", "brain-mesh-gaps"]),
-    "graded": dict(on=["finding", "tension", "gap", "hypothesis", "theory", "analogy", "contradiction"], many=True, form="<date> <status> — <why>", means="One change of the card's status with its reason; the last line must match the status.", reads=["build", "check", "chronology", "report", "place"], writes=["build", "contradictions", "prior-art", "brain-mesh"]),
+    "graded": dict(on=["finding", "tension", "gap", "hypothesis", "theory", "analogy", "contradiction", "candidate-paper"], many=True, form="<date> <status> — <why>", means="One change of the card's status with its reason; the last line must match the status.", reads=["build", "check", "chronology", "report", "place"], writes=["build", "contradictions", "prior-art", "brain-mesh"]),
     "reviewed": dict(on=_SYN + ["experiment"], many=True, form="<date> <P### or id> — <what changes | untouched: <why>>", means="The decision recorded on an open card after a paper or a search that bears on it.", reads=["check", "place", "chronology", "report"], writes=["brain-mesh-add-paper", "brain-mesh-prior-art", "brain-mesh-experiment"]),
     "literature_checked": dict(on=_SYN, many=True, form="<date> — <what was read>; agree [[R…]]; disagree [[R…]] (queued); answer [[R…]] | none", means="The card was checked against the indexed works that bear on it.", reads=["literature", "capture"], writes=["literature", "brain-mesh-citation-index"]),
     "mined": dict(on=[p[1] for p in PAGES.values()], form="<signal key> | <date> | <score> | <sources>", means="The miner signal the card came from, so `discover --recheck` can tell whether it still stands.", reads=["discover", "check", "health", "report"], writes=["brain-mesh-discover"]),
@@ -26363,6 +26996,14 @@ STRUCTURES = [
          documented_in=["brain-mesh-discover", "brain-mesh-experiment", "brain-mesh-gaps", "brain-mesh-housekeeping"], keyword="expects::",
          survives="a line is identified by a hash of its text, so a reworded line is a changed line and its judgements are reopened, while a line moved up or down keeps them; a retired conclusion is left out; a merge keeps the lines of the card kept; upgrade leaves cards alone",
          tested_by="a faulty expects line is an error in both formats"),
+    dict(name="the record of the brain's own work: its models, hypotheses, experiments and possible papers", weekly="reports the runs not closed, the hypotheses the brain proposed that wait for the user, and what changed state in the week, from WORKBENCH.md", since="2.3.18",
+         files=["ledger/own-work.md", "WORKBENCH.md"], settings=["run_ceiling"], lines=["implements", "result_from", "verdict", "changed", "claim", "leg", "dropped_leg", "must_beat", "already_published"],
+         stored="ledger/own-work.md, append-only: one line for each part of a hypothesis, theory, experiment or candidate-paper card (its state, claim, each numbered equation, each prediction, a paper's legs) the first time it is seen and each time it changes: date and time | card | part | build, or the commit it was read from | the text. The first build of a vault with a git history writes every earlier version of those cards from it. WORKBENCH.md is generated from the cards and that ledger",
+         written_by="build", checked_by="check asks a changed equation or claim for its changed:: line; reads origin::, verdict::, implements::, result_from:: and the state of a candidate paper; and names what each sealed run still owes",
+         reminded_by="every sync says which runs are not closed and which hypotheses the brain proposed wait for the user; at run_ceiling runs not closed (3 unless set) no further experiment is registered; `experiment close` lists what one run owes",
+         documented_in=["brain-mesh-experiment", "brain-mesh"], keyword="mesh.py workbench",
+         survives="a line is never rewritten or removed; the text is recorded with its links reduced to ids, so that build expanding a link adds nothing; a retired card keeps its lines; two clones' lines are both kept by a merge (.gitattributes, merge=union)",
+         tested_by="a changed equation keeps its old form and its reason, and a judgement on the prediction that follows from it is reopened"),
     dict(name="the calibration ledger: judgements of conclusions against evidence", weekly="reports the pairs never judged and reopened, the evidence withdrawn, the miss rate of the pairing and the conclusions not yet swept, in the calibration section `weekly` prints", since="2.3.14",
          files=["ledger/calibration.md"], settings=["calibration_ceiling", "calibrate_from"],
          stored="ledger/calibration.md, append-only: one line a judgement (date | conclusion | line number, 0 for the card as a whole | hash of the line | evidence card | origin | verdict | reader | proposed by tool, card, possible or reader | state of the evidence card | reason, which ends `, through K###` where a card's own judgement reaches the evidence through a finding), and one line an event (reopen, swept, withdrawn, taken). The latest judgement of a pair stands. A paper's reader leaves a table of judgements in sources/*/P###_calibration.md. MESH.json \"calibration_ceiling\": a number of pairs owed, unset by default (then nothing is enforced) and set only by the user, by hand; MESH.json \"calibrate_from\": an earlier date from which a source's pairs must be judged before `ingest finish`, unset by default",
@@ -26686,6 +27327,9 @@ def main():
     elif c == "campaign": cmd_campaign(m, a)
     elif c == "obvious": cmd_obvious(m, a)
     elif c == "experiment": cmd_experiment(m, a)
+    elif c == "workbench": cmd_workbench(m, a)
+    elif c == "candidate": cmd_candidate(m, a)
+    elif c == "revise": cmd_revise(m, a)
     elif c == "hypothesis": cmd_hypothesis(m, a)
     elif c == "dismiss": cmd_dismiss(m, a[0], " ".join(a[1:]))
     elif c == "theories": cmd_theories(m)

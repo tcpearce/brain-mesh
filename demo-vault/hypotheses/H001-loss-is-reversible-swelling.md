@@ -99,7 +99,9 @@ the mechanism of one stage, an alternative route, a confound, a scope limit, or 
 ## Codes
 - deepened:: 2026-11-27 21 cards, 12 concepts
 - graded:: 2026-11-20 supported — status when the grading history began
+- graded:: 2026-11-20 supported — [[E001-heat-cool-cycle-two-solvents|E001]]: the capacity in water came back to 3.8 on cooling, within error of its start, as only reversible swelling predicts
 - id:: H001
+- origin:: owner — 2026-11-20, his note on why the films lose capacity
 - explains:: [[K001-capacity-falls-on-heating-in-water]], [[X001-does-heat-or-solvent-uptake-lower-capacity]]
 - concepts:: [[binding-capacity]], [[swelling]], [[temperature]], [[water]]
 - needs_of_data:: [[D050-own-heat-cool-cycle-measurements]] — repeats per film at each step; levels of temperature at three steps; matched films at every step

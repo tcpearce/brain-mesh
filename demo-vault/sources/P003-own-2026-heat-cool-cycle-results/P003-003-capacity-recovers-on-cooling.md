@@ -11,6 +11,7 @@ After heating to 45 °C and cooling back to 25 °C in [[water]], the [[binding-c
 
 ## Codes
 - id:: P003-003
+- result_from:: measured data — our own films, four per condition
 - n:: 4 films
 - measured_in:: response — analyte bound by the film
 - value:: [[binding-capacity]] = 3.8 ± 0.3 (± unspecified, n = 4)
@@ -26,5 +27,5 @@ After heating to 45 °C and cooling back to 25 °C in [[water]], the [[binding-c
 - answers:: [[G001-is-capacity-loss-reversible-on-cooling|Is the loss of binding capacity on heating in water reversible on cooling?]] — capacity returns to its 25 °C value after one heat-then-cool cycle
 - closes:: [[G001-is-capacity-loss-reversible-on-cooling|Is the loss of binding capacity on heating in water reversible on cooling?]]
 - in_source:: [[P003-own-2026-heat-cool-cycle-results|Own result (2026) Heat-then-cool cycle in water and acetonitrile, experiment E001]]
-- mentioned_in:: [[E001-heat-cool-cycle-two-solvents|Heat-then-cool cycle in water and acetonitrile with one assay]]
 - mentioned_in:: [[H001-loss-is-reversible-swelling|The loss of binding capacity on heating in water is reversible swelling, not damage]]
+- verdict_of:: [[E001-heat-cool-cycle-two-solvents|Heat-then-cool cycle in water and acetonitrile with one assay]]

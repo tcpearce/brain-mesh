@@ -68,7 +68,8 @@ between two, property by property.
 ## Where things are
 
 `MAP.md` (start here) · `concepts/` hubs · `sources/P###-…/` papers, their evidence cards and claims cards ·
-`findings/` `tensions/` `gaps/` synthesis · `hypotheses/` `experiments/` workbench · `data-sets/` · `code/` ·
+`findings/` `tensions/` `gaps/` synthesis · `hypotheses/` `experiments/` `candidate-papers/` the brain's own work, all of
+it listed with what became of it in `WORKBENCH.md` · `data-sets/` · `code/` ·
 `references/` cited works and `library.bib` · `contradictions/` and `ledger/contradictions.md` the contradictions
 register · `ledger/` changelog, reading queue, checksums, and discovery's history (routes record, outside checks,
 explored branches, `beyond.md` and the Wikipedia pages cached in `beyond/wiki/`) · `reports/` dated reports (`mesh.py report`) · `PROFILE.md` the user's research profile ·

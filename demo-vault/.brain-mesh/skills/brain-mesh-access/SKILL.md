@@ -78,6 +78,7 @@ Tools:
 | What a proposal must respect | `facts <concepts>` |
 | How knowledge of a concept developed, and when the brain learnt it | `chronology <concept> --arc` (by year of publication), `--brain` (by the brain's own dates); `report chronology` for the whole brain in time |
 | See how many independent groups of sources stand behind a finding | `independence K001` |
+| What the user and the brain have proposed (models, hypotheses, experiments, possible papers), who proposed it and what became of it | `workbench [papers\|models\|hypotheses\|experiments\|ideas]`, or `WORKBENCH.md`; `workbench <card>` for one card's whole history, every earlier form included |
 | Everything that rests on a card or source | `impact <id>` |
 | Which combinations of conditions were measured | `matrix <variable> <variable>` |
 | Cards in other sources to link | `neighbours <id>` |

@@ -324,6 +324,7 @@ Where a vault names spaces, they are the coordinate system for everything in thi
 **What is built, and what is not**
 
 - *Built:* the experiment card, registration that seals the plan, sealed runs kept as sources, result cards anchored to the run's output; a search for prior art on a hypothesis (forward, authors, keywords, reviews, preprints) and a second reader's challenge with a verdict of new, partly known, known in the vault or known in the literature. Since 2.3.14: drafting from an untested prediction that held data could test (`mesh.py calibrate untested`, then `experiment new <T###|H###> --expects <n>`: the card is marked proposed, and nothing is registered or run); judgements owed after a run (the cards of a sealed run are paired with every line of the card its experiment tests, and its digest lists them).
+- *Built in 2.3.18 (`brain-mesh-experiment`, section 7):* a verdict line for each account an experiment tests, by the sealed rule; the model or method card of a sealed run, saying whose equations its code computed; what each number is evidence of, so that a simulation settles nothing about the world; a run is not closed, and past three no further experiment is registered, until these and the hypothesis's own new grade are written; who proposed each hypothesis and experiment; the history of each, kept at every change; one page that lists them all.
 - *Not built:* the experiment plan and the roles; the flags on a plan; the search of the brain for the same design; the refusal to seal without the searches and the judgement of novelty; what an experiment would move, stated before it runs; choosing by how much an experiment decides.
 
 ## 8. Carry what beats the benchmark to a new paper
@@ -343,8 +344,8 @@ Where a vault names spaces, they are the coordinate system for everything in thi
 
 **What is built, and what is not**
 
-- *Built:* claims cards per source; the report and writing skills.
-- *Not built:* the candidate line; the frontier list.
+- *Built:* claims cards per source; the report and writing skills. Since 2.3.18: a card for each possible paper (`candidate-papers/M###`), because a paper stands on several hypotheses and a line on one of them cannot hold it; its claim and every earlier claim; its legs, where each stands, and the legs it lost; the theory it must beat; what is already published; and the list, on `WORKBENCH.md`. It is an **idea** until a leg is supported by a registered experiment on measured data its hypothesis was not written from (principle 8), and only then a **candidate** (principle 14); the tool refuses the word before that.
+- *Not built:* the comparison with the theory it must beat, on named measures (it waits for function 4); handing a candidate on as claims with their evidence.
 
 ---
 
@@ -358,6 +359,7 @@ Designed on 23 December 2026 from the principles above; none of it is built but 
 | **Premise** (new) | One thing that must be true; its formal statement; how it could fail | `held_by::` the accounts resting on it; `stated_by::`, `rejected_by::` sources; `from_assumptions::` the sources' own assumption cards; `excludes::` a premise that cannot hold with it; `expects::` what counts for and against it |
 | **Hypothesis** (the brain's or the owner's) | Origin and date sealed; what it arises from; the phenomenon; mathematics; premises, and those of its rivals it does without; typed predictions; what it would unify; what it improves on; rivals and incompatibility; whether it is new, judged against the brain and the literature; standing; its experiment plan by role; the works it wants; the paper it would make | `origin`; `sealed`; `arises_from::`; `phenomenon::`; `place::`; `novelty::`; `rests_on::`, `does_without::`; `unifies::` findings, `across::` spaces; `improves_on::` a theory, with what is gained; `incompatible_with::`; `proposes::`; `paper::` |
 | **Own account** (new; apart from the theories) | As a hypothesis, at the size of a theory | `assembled_from::` theories and premises; `predicts_alone::` a prediction none of its parts makes |
+| **Possible paper** (`M`, built in 2.3.18) | The claim and its earlier forms; its legs and where each stands; the theory it must beat; what is already published; what would sink it; its state, from idea to published, parked or dropped | `claim::`; `leg::`, `dropped_leg::`; `must_beat::`; `already_published::`; `origin::`; `changed::` |
 | **Experiment** | As now, plus where it came from, its role for each account, what it decides, and the checks that it is new | `from_prediction::`; `role_for::` an account, with the role and what each outcome would mean for it; `decides_between::`; `probes::` the cell of the grid; `data_used_before::`; `run_before_in_brain::`; `run_before_outside::`; `novelty::`; `would_move::`; `moved::` (generated) |
 | **Source** | As now, plus its accounts | `accounts::` lines on the source's own card (not a new kind of card) that group its model, assumption and claim cards into each account it proposes, adopts, tests or argues against; `works_within::` a theory |
 | **Model card** (evidence) | As now, plus the checklist | `implements::` a theory, or none; `units::`, `limits::`, `reproduces::`, `text_against_equation::`; a link to code that runs it; the fitting and testing lines the format already has |

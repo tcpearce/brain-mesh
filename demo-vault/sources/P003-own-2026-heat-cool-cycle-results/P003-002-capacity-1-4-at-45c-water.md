@@ -11,6 +11,7 @@ At 45 °C in [[water]] the [[binding-capacity|binding capacity]] was 1.4 ± 0.2 
 
 ## Codes
 - id:: P003-002
+- result_from:: measured data — our own films, four per condition
 - n:: 4 films
 - measured_in:: response — analyte bound by the film
 - value:: [[binding-capacity]] = 1.4 ± 0.2 (± unspecified, n = 4)

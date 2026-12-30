@@ -17,10 +17,6 @@ A line whose verdict is `reopen`, `swept`, `withdrawn` or `taken` records an eve
 asked for, a sweep closed, a judged evidence card retired, a paper's file of judgements taken in.
 
 - 2026-12-24 | G001 | 0 | - | P003-003 | own | supports | card | card | c652202f | cited on the card before calibration
-- 2026-12-24 | H001 | 0 | - | P001-003 | literature | supports | card | card | daaec5a2 | cited on the card before calibration, through K001
-- 2026-12-24 | H001 | 0 | - | P001-004 | literature | supports | card | card | 9b8e7035 | cited on the card before calibration, through K001
-- 2026-12-24 | H001 | 0 | - | P003-001 | own | supports | card | card | a41bf700 | cited on the card before calibration, through K001
-- 2026-12-24 | H001 | 0 | - | P003-002 | own | supports | card | card | ac78c5d6 | cited on the card before calibration, through K001
 - 2026-12-24 | K001 | 0 | - | P001-003 | literature | supports | card | card | daaec5a2 | cited on the card before calibration
 - 2026-12-24 | K001 | 0 | - | P001-004 | literature | supports | card | card | 9b8e7035 | cited on the card before calibration
 - 2026-12-24 | K001 | 0 | - | P003-001 | own | supports | card | card | a41bf700 | cited on the card before calibration

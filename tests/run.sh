@@ -5475,7 +5475,7 @@ t = re.sub(r"(?ms)\n## (?:Concept cards with equations or figures on their evide
 if re.search(r"(?m)^warn  \d+ concept cards? ha(?:ve|s) equations or figures on the evidence cards", t):  # 2.3.15: check says when a build has not caught up with the cards, which the older release does not
     t = re.sub(r"(?m)^warn  \d+ concept cards? ha(?:ve|s) equations or figures on the evidence cards.*\n", "", t)
     t = re.sub(r"(?m)^check: (\d+) errors, (\d+) warnings", lambda mo: f"check: {mo.group(1)} errors, {int(mo.group(2)) - 1} warnings", t)
-t = re.sub(r"(?m)^(?:Calibration owed: |Completeness owed: |Theories and hypotheses that state no mathematics: |PLAN\.md: ).*\n", "", t)  # 2.3.14
+t = re.sub(r"(?m)^(?:Calibration owed: |Completeness owed: |Second readings owed: |Theories and hypotheses that state no mathematics: |PLAN\.md: ).*\n", "", t)  # 2.3.14; second readings 2.3.20
 open(sys.argv[1], "w", encoding="utf-8").write(t)
 PY
 find . -name "*.md" -path "./[a-z]*" -not -path "./tools/*" -exec sed -i "/^- \\($LINES_SINCE_220\\|$LINES_OF_A_FIT\\):: /d" {} +  # the demo's 2.2.0 lines, which the older release does not know
@@ -5511,7 +5511,7 @@ open("ledger/migration.md", "w").write("# Migration\n\n- 2026-12-01 | P001 | rea
 PY
 python3 tools/mesh.py weekly > w2.txt 2>&1 || { cat w2.txt; fail "weekly failed in format 2"; }
 cp "$ROOT/demo-vault/MESH.json" MESH.json; rm -f ledger/migration.md
-[ "$(grep -c '^date=' w1f.txt)" = 1 ] && sed -n 3p w1f.txt | grep -q "^## Calibration" && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_awaiting_second_reader=[0-9]*; sources_in_no_conflict_pass=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; likely_mentions_waiting=[0-9]*; relations_with_no_proposal=[0-9]*; relations_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; conclusions_with_no_expectation_line=[0-9]*; calibration_pairs_owed=[0-9]*; theories_and_hypotheses_with_no_mathematics=[0-9]*; format=1$" w1.txt \
+[ "$(grep -c '^date=' w1f.txt)" = 1 ] && sed -n 3p w1f.txt | grep -q "^## Calibration" && grep -q "^date=$D; version=$V; sources=3; sources_read_in_full=[0-9]*; sources_extracted=3; sources_with_material_not_held=[0-9]*; evidence_cards=[0-9]*; concepts=[0-9]*; concepts_in_no_space=-; check_errors=0; check_warnings=[0-9]*; open_contradictions=[0-9]*; contradictions_awaiting_second_reader=[0-9]*; sources_in_no_conflict_pass=[0-9]*; contradictions_not_logged=[0-9]*; parallels_not_judged=[0-9]*; proposals_waiting=0; likely_mentions_waiting=[0-9]*; relations_with_no_proposal=[0-9]*; relations_waiting=0; after_paper_undecided=[0-9]*; reading_queue=[0-9]*; conclusions_with_no_expectation_line=[0-9]*; calibration_pairs_owed=[0-9]*; theories_and_hypotheses_with_no_mathematics=[0-9]*; second_readings_owed=[0-9]*; format=1$" w1.txt \
   && grep -q "; format=2; migration_coded=1; migration_read=1$" w2.txt \
   && pass "weekly prints one line of counts with the date and the version" || { cat w1.txt w2.txt; fail "weekly prints one line of counts with the date and the version"; }
 python3 tools/mesh.py weekly --write > w3.txt 2>&1 || { cat w3.txt; fail "weekly --write failed"; }

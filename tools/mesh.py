@@ -6135,7 +6135,7 @@ def weekly_counts(m):
            ("likely_mentions_waiting", len(interlink_waiting(m))), ("relations_with_no_proposal", sum(1 for r in relations_listed(relations_rows(m)[0]) if not r["sug"])), ("relations_waiting", sum(1 for r in relations_rows(m)[0] if r["sug"])),
            ("after_paper_undecided", len(review_due(m))), ("reading_queue", len(queue_rows_suggested(m))), ("format", 2 if format2(m) else 1)]
     co = calib_owed(m)  # 2.3.14
-    out[-1:-1] = [("second_readings_owed", len(reread_owed(m))), ("conclusions_with_no_expectation_line", co["no_line"]), ("calibration_pairs_owed", co["never"] + co["reopened"]), ("theories_and_hypotheses_with_no_mathematics", len(mathematics_owed(m)[0]))]
+    out[-1:-1] = [("conclusions_with_no_expectation_line", co["no_line"]), ("calibration_pairs_owed", co["never"] + co["reopened"]), ("theories_and_hypotheses_with_no_mathematics", len(mathematics_owed(m)[0])), ("second_readings_owed", len(reread_owed(m)))]  # second readings 2.3.20
     mp = J(m.root, "ledger", MIGRATION_LEDGER)
     if format2(m) and os.path.exists(mp):  # read defensively: a line it cannot read is left out, the newest line of a source stands
         last = {}

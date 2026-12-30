@@ -71,7 +71,8 @@ sources/P012-<first author>-<year>-<words>/  one folder per source:
   P012_refs.md  P012_refs.bib  P012_scan.md  P012_concepts.md  P012_progress.md   reference list, concept scan, proposals, an agent's notes
 references/R0042-<slug>.md  library.bib    the works the sources cite
 findings/K###  tensions/X###  contradictions/V###  gaps/G###   the brain's own conclusions and unknowns
-hypotheses/H###  experiments/E###          the workbench
+hypotheses/H###  experiments/E###  candidate-papers/M###   the brain's own work: hypotheses and their models, experiments, possible papers
+WORKBENCH.md                               all of it on one page, with what became of each (generated)
 theories/T###  analogies/A###  seeds/S###  discovery cards
 data-sets/D###  code/C###                  what the studies use
 reports/<date>-<kind>.md                   dated snapshots, never sources

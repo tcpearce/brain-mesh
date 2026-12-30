@@ -12,6 +12,7 @@ The brain's own reading, not a statement of the record. A straight line through 
 
 ## Codes
 - id:: P003-040
+- implements:: none — a straight line through another laboratory's two capacities; it belongs to no hypothesis
 - parameter:: slope of capacity against temperature — fitted
 - parameter:: reference temperature — fixed = 25 °C
 - parameter:: time to equilibrium — assumed = 60 min

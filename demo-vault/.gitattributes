@@ -5,3 +5,6 @@
 *.jpg binary
 *.xlsx binary
 *.webp binary
+ledger/calibration.md merge=union
+ledger/calibration-moves.md merge=union
+ledger/own-work.md merge=union

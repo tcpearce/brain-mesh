@@ -8,7 +8,7 @@ export BRAIN_MESH_NO_RESOLVE=1  # build makes connections by itself (1.34.0); se
 pass() { echo "ok   $1"; }; fail() { echo "FAIL $1"; exit 1; }
 BEFORE_FORMAT2=25e86c5f665b2dc98332d9bfb730fe4ee64a80c5  # release 1.50.1, the last tool with no format-2 code: the tests that show a format-1 vault is unchanged run it beside the present tool
 # The Codes lines the demo vault has gained since 2.2.0, which release 1.50.1 does not know: every comparison with that release takes them off first, by this one list. A new line of the demo vault's cards is added here and nowhere else.
-LINES_SINCE_220='answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|tests_model\|tested_by_result\|tests_looked\|glyphs_read\|measured_in\|space_map\|space_geometry'
+LINES_SINCE_220='implements\|result_from\|verdict\|answered_by\|answered_outside\|still_open\|challenged\|test_judged\|needs_of_data\|values_checked\|holds\|n\|panel\|test_kind\|tested\|tests_model\|tested_by_result\|tests_looked\|glyphs_read\|measured_in\|space_map\|space_geometry'
 LINES_OF_A_FIT='parameter\|fitted_on\|tested_on'  # taken off as well, but not where a test writes them itself (the format-2 vaults)
 
 # 1. versions agree
@@ -7922,20 +7922,24 @@ f2edit "findings/K001-*.md" "- against::
 " "- against:: [[P002-004]] — no fall on heating in acetonitrile
 "
 python3 tools/mesh.py build > b0.txt 2>&1; bad=0; L=ledger/calibration.md
-grep -q "^calibration: 10 judgements read from the cards' own lines" b0.txt || bad=1   # the finding's five, the gap's one, and four the hypothesis takes through the finding it explains
+grep -q "^calibration: 6 judgements read from the cards' own lines" b0.txt || bad=1   # the finding's five and the gap's one; what the hypothesis explains is no support for it (2.3.18)
 grep -q "^- [0-9-]* | K001 | 0 | - | P001-003 | literature | supports | card | card | [0-9a-f]\{8\} | cited on the card before calibration$" $L && grep -q "^- [0-9-]* | K001 | 0 | - | P002-004 | literature | contradicts | card | card | " $L && grep -q "| K001 | 0 | - | P003-001 | own | supports | card | card | " $L || bad=1
 python3 tools/mesh.py calibrate standing K001 > s0.txt; grep -q "^  against the literature: contested · independent sources for 1 (P001), against 1 (P002)$" s0.txt && grep -q "^  with the brain's own results (E001): contested · independent sources for 2 (P001 | the brain's own), against 1 (P002)$" s0.txt \
   && grep -q "^  on the card as a whole" s0.txt && grep -q "^    contradicts P002-004 .* by card (pair proposed by the card): cited on the card before calibration$" s0.txt && grep -q "^    supports    P003-001 .* by card (the brain's own result: E001) " s0.txt || bad=1
 [ ! -e ledger/calibration-moves.md ] || bad=1   # the first run sets the starting position and logs no move
-python3 tools/mesh.py build > b0b.txt 2>&1; ! grep -q "^calibration:" b0b.txt && [ "$(grep -c '^- ' $L)" = 10 ] || bad=1
+python3 tools/mesh.py build > b0b.txt 2>&1; ! grep -q "^calibration:" b0b.txt && [ "$(grep -c '^- ' $L)" = 6 ] || bad=1
 [ $bad = 0 ] && pass "a card's own support and counter-evidence lines are taken as judged by the card, once, and give every conclusion a standing from the first run" || { cat b0.txt s0.txt $L; fail "calibration: seeding"; }
-# through a finding: a hypothesis that explains a finding takes the evidence on the finding's support line as its own, for it; the finding's counter-evidence is not carried over
-grep -q "^- [0-9-]* | H001 | 0 | - | P001-003 | literature | supports | card | card | [0-9a-f]\{8\} | cited on the card before calibration, through K001$" $L && grep -q "| H001 | 0 | - | P003-002 | own | supports | card | card | .*, through K001$" $L \
-  && [ "$(grep -c '| H001 | .* through K001$' $L)" = 4 ] && ! grep -q "| H001 | 0 | - | P002-004 |" $L || bad=1
-python3 tools/mesh.py calibrate standing H001 > s0h.txt; grep -q "^  against the literature: supported · independent sources for 1 (P001), against 0 · through K001$" s0h.txt && grep -q "^  with the brain's own results (E001): supported · independent sources for 2 (P001 | the brain's own), against 0 · through K001$" s0h.txt \
-  && grep -q "^    supports    P001-004 .* by card (pair proposed by the card): cited on the card before calibration, through K001$" s0h.txt || bad=1
-python3 tools/mesh.py show H001 | grep -q "^STANDING against the literature: supported · independent sources for 1, against 0 · through K001 · " || bad=1
-[ $bad = 0 ] && pass "a hypothesis that explains a finding takes the cards on the finding's support line as supporting it, recorded as its own judgement through the finding" || { cat s0h.txt $L; fail "calibration: through a finding"; }
+# 2.3.18: a hypothesis is not supported by what it was written to explain, whether it cites the evidence itself or a finding that rests on it
+! grep -q "| H001 |" $L || bad=1
+python3 tools/mesh.py calibrate standing H001 > s0h.txt; grep -q "^  against the literature: nothing is judged here yet · " s0h.txt && grep -q "^  written to explain, which is no support for it: K001$" s0h.txt && ! grep -q "supports" s0h.txt || bad=1
+[ $bad = 0 ] && pass "the finding a hypothesis was written to explain is shown as that, and counts as no support for it" || { cat s0h.txt $L; fail "calibration: written to explain"; }
+# a vault calibrated before 2.3.18 holds those judgements: they are withdrawn on the record, once, and the move is logged
+cp $L "$T/L.keep"; echo "- 2026-12-20 | H001 | 0 | - | P001-003 | literature | supports | card | card | 00000000 | cited on the card before calibration, through K001" >> $L
+python3 tools/mesh.py build > b0c.txt 2>&1; grep -q "| H001 | 0 | - | P001-003 | literature | withdrawn | tool | card | .* | it is what the hypothesis was written to explain, which is no support for it$" $L \
+  && [ "$(grep -c '| H001 |' ledger/calibration-moves.md)" = 1 ] && grep -q "| H001 | against the literature | supported → untested; independent sources for 1 → 0, against 0 → 0" ledger/calibration-moves.md || bad=1
+python3 tools/mesh.py build > /dev/null 2>&1; [ "$(grep -c '| H001 |' $L)" = 2 ] || bad=1
+[ $bad = 0 ] && pass "support an earlier version had recorded for a hypothesis from what it explains is withdrawn once, and the changed standing is logged" || { cat $L ledger/calibration-moves.md; fail "calibration: earlier false support"; }
+cp "$T/L.keep" $L; rm -f ledger/calibration-moves.md
 sed -i 's/^- against:: .*$/- against::/' findings/K001-*.md
 # the tests below start from a hypothesis nothing is judged against: it is taken off the finding here, and what a card takes through a finding is tested again with the theories
 sed -i 's/^- explains:: \[\[K001-capacity-falls-on-heating-in-water\]\], /- explains:: /' hypotheses/H001-*.md; grep -q "^- explains:: \[\[X001-" hypotheses/H001-*.md || fail "calibration: the fixture"
@@ -8968,5 +8972,78 @@ python3 tools/mesh.py check P001 > ck.txt 2>&1 || true; python3 tools/mesh.py co
 grep -q "P001-003: 'contradicts::' links the card itself" ck.txt && ! grep -q "link:P001-003~P001-003" cr.txt \
   && pass "a contradicts:: link from a card to itself is warned of and goes to no second reader" || { grep "itself" ck.txt; grep "P001-003" cr.txt | head -3; fail "self-link"; }
 cd "$ROOT"
+
+# 2.3.18: the brain's own work. What was proposed, by whom, what became of it and why: a page, a history nobody has to
+# keep, runs that are not closed until they say what they show, and a paper that is an idea until a leg has earned more
+rm -rf "$T/own"; cp -r "$ROOT/demo-vault" "$T/own"; cd "$T/own"; cp "$MESH" tools/mesh.py; export BRAIN_MESH_NO_MARK=1; bad=0
+git init -q . && git config user.email t@example.org && git config user.name t; git add -A; git commit -qm "the brain"
+H=$(ls hypotheses/H001-*.md); X=$(ls experiments/E001-*.md); OW=ledger/own-work.md; rm -f $OW
+# the first build reads the earlier forms out of git
+sed -i 's/^E2: .*$/E2: $s(T_1 \\to T_2 \\to T_1) = 1.1 \\, s(T_1)$ — formalised here/' $H; git commit -qam "E2, another form"
+python3 tools/mesh.py build > o1.txt 2>&1; grep -q "^own work: [0-9]* lines of history read from git" o1.txt && [ "$(grep -c '| H001 | E2 |' $OW)" = 2 ] && grep "| H001 | E2 |" $OW | head -1 | grep -q 's(T_1)\$ — formalised here$' && grep "| H001 | E2 |" $OW | tail -1 | grep -q '= 1.1 ' || bad=1
+grep -q "^## Papers$" WORKBENCH.md && grep -q "^| \*\*\[\[H001-loss-is-reversible-swelling\\\\|H001\]\]\*\* .* | owner | 2026-11-20 | supported | E001 supported | " WORKBENCH.md && grep -q "^| \*\*\[\[E001-.* | done | H001 | H001 supported | P003 | " WORKBENCH.md && grep -q "\[\[WORKBENCH\]\] — 0 possible papers, 1 hypotheses, 1 experiments" MAP.md || bad=1
+N=$(grep -c '^- ' $OW); python3 tools/mesh.py build > /dev/null 2>&1; [ "$(grep -c '^- ' $OW)" = "$N" ] || bad=1
+[ $bad = 0 ] && pass "the first build reads each earlier form of a hypothesis out of git, lists everything proposed on one page, and a build that changes nothing records nothing" || { cat o1.txt $OW WORKBENCH.md; fail "own work: the record"; }
+# a change made by hand is recorded with its date, and asked for its reason; revise writes all of it
+sed -i 's/^E1: .*$/E1: $Q(T) = Q_0 \\, (1 - \\alpha \\, s(T)^2)$ — formalised here/' $H; python3 tools/mesh.py build > o2.txt 2>&1
+[ "$(grep -c '| H001 | E1 |' $OW)" = 2 ] && python3 tools/mesh.py check --all | grep -q "H001: its E1 was changed on .* and no line says why: add '- changed:: " || bad=1
+sed -i "s/^- id:: H001$/&\n- changed:: $(date +%F) E1 — corrected — the loss goes with the square of the thickening — by reader B/" $H; ! python3 tools/mesh.py check --all | grep -q "H001: its E1 was changed" || bad=1
+cadd2() { python3 - "$@" <<'PY'
+import glob, sys
+f = glob.glob(sys.argv[1])[0]; t = open(f, encoding="utf-8").read()
+t = t.replace("\n## Codes\n", "\n## Codes\n" + "".join(f"- {l}\n" for l in sys.argv[2:]), 1); open(f, "w", encoding="utf-8").write(t)
+PY
+}
+cadd2 "$H" "expects:: [[binding-capacity]] | [[solvent]] = [[water]] — for: the capacity comes back on cooling; against: it stays low; from E2"
+python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py calibrate judge H001 P003-003 supports "3.8 after cooling, within error of 4.0" --line 1 --by "reader B" > o3.txt 2>&1
+sed -i 's/^- \([0-9-]*\) | H001 | 1 | \(.*\) | P003-003 | own | supports | /- 2026-11-21 | H001 | 1 | \2 | P003-003 | own | supports | /' ledger/calibration.md
+python3 tools/mesh.py revise H001 E2 "\$s(T_1 \\to T_2 \\to T_1) = s(T_1)\$ — at equilibrium only" --as narrowed --why "it says nothing of how long the return takes" --by "reader B" > o4.txt 2>&1
+grep -q "^H001: E2 narrowed; its earlier form is kept under '## Earlier forms'\. Judgements made before today on its prediction 1, which follows from E2, are reopened\.$" o4.txt && grep -q "^### E2, from .* to .* (narrowed)$" $H && grep -q "^\$s(T_1 .*= 1.1 " $H && grep -q "^E2: \$s(T_1 .* — formalised here; at equilibrium only$" $H && grep -q "^- changed:: $(date +%F) E2 — narrowed — it says nothing of how long the return takes — by reader B$" $H || bad=1
+python3 tools/mesh.py calibrate standing H001 | grep -q "P003-003 .*REOPENED: E2, which the line follows from, was narrowed on " || bad=1
+python3 tools/mesh.py build > o5.txt 2>&1; ! grep -q "^ERROR" o5.txt && python3 tools/mesh.py workbench H001 > o6.txt && grep -q "^  E2: 3 forms$" o6.txt && grep -q "  NOW: .*at equilibrium only$" o6.txt || bad=1
+[ $bad = 0 ] && pass "a changed equation keeps its old form and its reason, and a judgement on the prediction that follows from it is reopened" || { cat o2.txt o3.txt o4.txt o5.txt o6.txt; fail "own work: a changed equation"; }
+# an experiment: filed under what it is about, sealed, run, and not closed until it says what it shows
+python3 tools/mesh.py experiment new H001 > n1.txt 2>&1; X2=$(ls experiments/E002-*.md); grep -q "^- concepts:: \[\[binding-capacity[^]]*\]\], \[\[swelling[^]]*\]\], \[\[temperature[^]]*\]\], \[\[water" $X2 && grep -q "^- origin:: brain — .*, drafted from H001$" $X2 || bad=1
+python3 - "$X2" <<'PY'
+import re, sys
+f = sys.argv[1]; t = open(f, encoding="utf-8").read()
+for h, x in (("Analysis plan", "**Primary statistic.** The capacity after cooling over the capacity before heating."), ("Registered predictions", "- Under [[H001]]: the ratio is above 0.9."), ("Decision rule", "Above 0.9 supports; below 0.6 refutes; between them the question stays open.")):
+    t = re.sub(rf"(^## {h}\n).*?(?=^## )", lambda mo: mo.group(1) + "\n" + x + "\n\n", t, count=1, flags=re.S | re.M)
+t = re.sub(r"^- uses:: .*\n", "", t, flags=re.M); open(f, "w", encoding="utf-8").write(t)
+PY
+python3 tools/mesh.py experiment register E002 > n2.txt 2>&1; mkdir -p "$T/ownrun"; echo "print(0.95)" > "$T/ownrun/run.py"; echo "ratio after cooling: 0.95" > "$T/ownrun/output.txt"
+python3 tools/mesh.py experiment run E002 --from "$T/ownrun" > n3.txt 2>&1; P=$(grep -o "^P0[0-9][0-9]" n3.txt | head -1); SD=$(ls -d sources/$P-*)
+grep -q "1\. a model card for the equations its code computes, with '- implements::" n3.txt && grep -q "one '- verdict:: .* | \[\[<hypothesis>\]\] | supported | refuted | inconclusive | not tested" n3.txt || bad=1
+python3 tools/mesh.py experiment close E002 > n4.txt 2>&1 && bad=1; grep -q "a model card for what its code computes, or a method card" n4.txt && grep -q "a card for each result" n4.txt && grep -q "on E002, a verdict on H001" n4.txt && grep -q "on H001, a new graded:: line that names E002" n4.txt || bad=1
+python3 tools/mesh.py check --all | grep -q "^warn  $P: the run of E002 is not closed: it owes " || bad=1
+printf -- "---\ntype: model\nstatus: derived\nupdated: 2026-11-26\n---\n# The run follows the thickening through one cycle\n\nThe code computes the return of the [[swelling]] on cooling, at equilibrium.\n\n## Codes\n- id:: $P-001\n- implements:: [[H001]] E7 — the form of the day\n- test_kind:: not tested — a calculation\n- concepts:: [[swelling]]\n- anchor:: [[${P}_text#^b0001]]\n- loc:: \"ratio after cooling: 0.95\"\n" > $SD/$P-001-the-run-follows-one-cycle.md
+printf -- "---\ntype: observation\nstatus: derived\nupdated: 2026-11-26\n---\n# The computed ratio after cooling is 0.95\n\nThe ratio of [[binding-capacity]] after cooling to before heating is 0.95.\n\n## Codes\n- id:: $P-002\n- result_from:: a guess — ours\n- stat:: ratio = 0.95\n- concepts:: [[binding-capacity]]\n- anchor:: [[${P}_text#^b0001]]\n- loc:: \"ratio after cooling: 0.95\"\n" > $SD/$P-002-the-computed-ratio-is-0-95.md
+sed -i "s/^- id:: E002$/&\n- verdict:: 2026-11-26 | [[H001]] | looks good — 0.95; [[$P-002]]/" $X2
+python3 tools/mesh.py check --all > n5.txt 2>&1; grep -q "$P-001: 'implements::' H001 has no E7" n5.txt && grep -q "$P-002: 'result_from::' begins measured data | the model | a check of the code" n5.txt && grep -q "E002: 'verdict::' 'looks good' is not one of supported, refuted, inconclusive, not tested" n5.txt || bad=1
+sed -i 's/ E7 — / E2 — /' $SD/$P-001-*.md; sed -i 's/^- result_from:: .*/- result_from:: the model — E2 at equilibrium/' $SD/$P-002-*.md; sed -i 's/| looks good — /| supported — /' $X2
+sed -i "s/^- id:: H001$/&\n- graded:: 2026-11-26 supported — E002: the model returns to 0.95 of its start/" $H
+python3 tools/mesh.py experiment close E002 > n6.txt 2>&1; grep -q "^E002: done\. H001 supported$" n6.txt && grep -q "^status: done$" $X2 && python3 tools/mesh.py workbench models | grep -q "H001.*| E1, E2 | E2 by $P-001 | E1 |" || bad=1
+[ $bad = 0 ] && pass "a sealed run is not closed until it has a model or method card, says what each number is evidence of, gives its verdict and grades the hypothesis; the equations no run has computed are listed" || { cat n1.txt n2.txt n3.txt n4.txt n6.txt; grep "$P\|E002\|H001" n5.txt; fail "own work: a run closed"; }
+# a paper: an idea until a leg is supported by a registered experiment on measured data; a simulation does not earn it
+python3 tools/mesh.py candidate new "Is the loss on heating swelling alone?" --claim "The loss of capacity on heating is swelling and nothing else" --origin "owner — 2026-11-26, his note" --legs H001 > c1.txt 2>&1; MC=$(ls candidate-papers/M001-*.md); python3 tools/mesh.py build > c2.txt 2>&1
+grep -q "^status: idea$" $MC && grep -q "^| \[\[H001-.*supported by E001 on 2026-11-20 (evidence: measured data); supported by E002 on 2026-11-26 (evidence: the model) |$" $MC && ! grep -q "^ERROR" c2.txt && grep -q "^| \*\*\[\[M001-.* | owner | 2026-11-26 | idea | H001: supported by E001" WORKBENCH.md || bad=1
+sed -i 's/^status: idea$/status: candidate/' $MC; python3 tools/mesh.py check --all > c3.txt 2>&1; ! grep -q "^ERROR M001" c3.txt || bad=1   # E001 is registered and rests on measured data
+cp $X "$T/x.keep"; sed -i '/^- verdict:: /d' $X; (python3 tools/mesh.py check --all || true) > c4.txt 2>&1; grep -q "^ERROR M001: status candidate, and no leg has earned it: .*The legs: H001, supported by E002 on 2026-11-26 (evidence: the model)" c4.txt || bad=1; cp "$T/x.keep" $X
+python3 tools/mesh.py revise M001 claim "The loss of capacity on heating in water is swelling" --as narrowed --why "acetonitrile shows no loss" --by "reader B" > c5.txt 2>&1; python3 tools/mesh.py build > /dev/null 2>&1; python3 tools/mesh.py workbench M001 | grep -q "^  claim: 2 forms$" && grep -q "^\*\*Claim.\*\* The loss of capacity on heating in water is swelling$" $MC && grep -q "^The loss of capacity on heating is swelling and nothing else$" $MC || bad=1
+[ $bad = 0 ] && pass "a possible paper is an idea until a leg is supported on measured data by a registered experiment, which a simulation does not do; its earlier claims are kept" || { cat c1.txt c2.txt c4.txt c5.txt $MC; fail "own work: a paper"; }
+# at the ceiling of runs not closed no further experiment is registered; a run never registered is exploratory, not abandoned
+python3 tools/mesh.py experiment new "Does the binding capacity return more slowly in a thicker film?" > g1.txt 2>&1; mkdir -p "$T/ownrun2"; echo "x = 1" > "$T/ownrun2/run.py"; echo "time: 3 h" > "$T/ownrun2/output.txt"
+python3 tools/mesh.py experiment run E003 --from "$T/ownrun2" --force > g2.txt 2>&1; grep -q "^status: exploratory$" experiments/E003-*.md || bad=1
+python3 -c "import json; c = json.load(open('MESH.json')); c['run_ceiling'] = 1; json.dump(c, open('MESH.json', 'w'), indent=1)"
+python3 tools/mesh.py experiment register E003 > g3.txt 2>&1 && bad=1; grep -q "^experiment register: 1 sealed runs are not closed, and the ceiling is 1" g3.txt && grep -q "^- P0[0-9][0-9], the run of E003: a model card" g3.txt || bad=1
+git add -A; git commit -qm more; python3 tools/mesh.py sync --no-push > g4.txt 2>&1; grep -q "^Runs not closed: 1 (P0[0-9][0-9] of E003: " g4.txt || bad=1
+grep -q "^ledger/own-work.md merge=union$" "$ROOT/demo-vault/.gitattributes" || bad=1
+[ $bad = 0 ] && pass "an unregistered run is recorded as exploratory, open runs are named at every sync, and at the ceiling no further experiment is registered" || { cat g1.txt g2.txt g3.txt g4.txt | tail -40; fail "own work: the ceiling"; }
+# the snapshot's half-written copies: this run's own when it cannot be put in place, and any an hour old
+cd "$T/own"; mkdir -p index/.scratch/cache; touch -d "2 hours ago" index/.scratch/cache/cards.snapshot.111.tmp; touch index/.scratch/cache/cards.snapshot.222.tmp
+MESH_SNAPSHOT=1 python3 tools/mesh.py show H001 > /dev/null 2>&1; [ ! -e index/.scratch/cache/cards.snapshot.111.tmp ] && [ -e index/.scratch/cache/cards.snapshot.222.tmp ] && [ -s index/.scratch/cache/cards.snapshot ] || bad=1
+rm -f index/.scratch/cache/cards.snapshot*; mkdir index/.scratch/cache/cards.snapshot; MESH_SNAPSHOT=1 python3 tools/mesh.py show H001 > /dev/null 2>&1; [ -z "$(ls index/.scratch/cache/ | grep 'cards.snapshot\..*tmp')" ] || bad=1; rmdir index/.scratch/cache/cards.snapshot
+[ $bad = 0 ] && pass "a snapshot that cannot be put in place leaves no copy behind, and older leftovers are removed" || { ls -la index/.scratch/cache; fail "snapshot leftovers"; }
+unset BRAIN_MESH_NO_MARK; cd "$ROOT"
 
 echo "ALL TESTS PASSED"

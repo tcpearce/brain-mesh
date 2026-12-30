@@ -56,6 +56,8 @@ Run 2026-11-18 as registered, with no deviations ([[P003-own-2026-heat-cool-cycl
 
 ## Codes
 - id:: E001
+- origin:: owner — 2026-11-20, his note on why the films lose capacity
+- verdict:: 2026-11-20 | [[H001-loss-is-reversible-swelling]] | supported — 4.0 falls to 1.4 and returns to 3.8 on cooling, within one standard deviation of the start; [[P003-003-capacity-recovers-on-cooling]]
 - tests:: [[H001-loss-is-reversible-swelling]]
 - addresses:: [[G001-is-capacity-loss-reversible-on-cooling]], [[X001-does-heat-or-solvent-uptake-lower-capacity]]
 - uses:: [[P001-002-batch-rebinding-uv-254]]
